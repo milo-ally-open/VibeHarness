@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LuAlarmClock,
@@ -9,6 +9,7 @@ import {
   LuChevronDown,
   LuCircleHelp,
   LuFileText,
+  LuFolder,
   LuGitBranch,
   LuHouse,
   LuMinus,
@@ -22,7 +23,9 @@ import {
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
+import emptyLogo from "./meowcode/logo-cat.webp";
 import "./styles.css";
+import "./meowcode/renderer.css";
 
 type Session = {
   id: string;
@@ -57,6 +60,9 @@ function App() {
   const [inspector, setInspector] = useState(true);
   const [view, setView] = useState("chat");
   const [openAI, setOpenAI] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchIndex, setSearchIndex] = useState(0);
   const [maximized, setMaximized] = useState(false);
   const streamRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -72,6 +78,40 @@ function App() {
   useEffect(() => {
     streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight, behavior: "smooth" });
   }, [session?.messages.length, events]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchQuery("");
+        setSearchOpen(true);
+      }
+      if (event.key === "Escape") setSearchOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    if (!query) return [];
+    const hits: Array<{
+      session: Session;
+      role: string;
+      text: string;
+      start: number;
+    }> = [];
+    for (const item of sessions) {
+      for (const message of item.messages) {
+        if (message.role !== "user" && message.role !== "assistant") continue;
+        const start = message.content.toLocaleLowerCase().indexOf(query);
+        if (start < 0) continue;
+        hits.push({ session: item, role: message.role, text: message.content, start });
+        if (hits.length >= 20) return hits;
+      }
+    }
+    return hits;
+  }, [searchQuery, sessions]);
 
   async function refreshSessions(selectId?: string) {
     try {
@@ -192,6 +232,16 @@ function App() {
   }
 
   const empty = !session?.messages.length;
+  const openSearch = () => {
+    setSearchQuery("");
+    setSearchIndex(0);
+    setSearchOpen(true);
+  };
+
+  const chooseSearchResult = (sessionId: string) => {
+    setSearchOpen(false);
+    void selectSession(sessionId);
+  };
   const navItems = [
     ["chat", LuHouse, "对话"], ["architecture", LuWorkflow, "Agent 架构"],
     ["git", LuGitBranch, "Git"], ["plugins", LuBlocks, "插件"],
@@ -200,15 +250,15 @@ function App() {
 
   return <div className="mc-root">
     <header className={`mc-titlebar${window.vibeHarness ? " is-electron" : ""}`}>
-      <div className="mc-titlebar__brand"><span className="wordmark">VibeHarness</span></div>
+      <div className="mc-titlebar__brand"><span className="mc-titlebar__wordmark wordmark">VibeHarness</span></div>
       <div className="titlebar-status"><span className="status-dot" /> Agent Runtime</div>
       <div className="mc-titlebar__plugins">
         <button className="mc-pill" onClick={login}>{openAI ? "OpenAI 已连接" : "连接 OpenAI"}</button>
       </div>
-      {window.vibeHarness && <div className="window-controls">
-        <button className="window-control" title="最小化" aria-label="最小化" onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
-        <button className="window-control" title={maximized ? "还原" : "最大化"} aria-label={maximized ? "还原" : "最大化"} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}><LuSquare size={12} /></button>
-        <button className="window-control window-control--close" title="关闭" aria-label="关闭" onClick={() => window.vibeHarness?.controlWindow("close")}><LuX size={15} /></button>
+      {window.vibeHarness && <div className="mc-titlebar__controls">
+        <button className="mc-winbtn" title="最小化" aria-label="最小化" onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
+        <button className="mc-winbtn" title={maximized ? "还原" : "最大化"} aria-label={maximized ? "还原" : "最大化"} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}><LuSquare size={12} /></button>
+        <button className="mc-winbtn mc-winbtn--close" title="关闭" aria-label="关闭" onClick={() => window.vibeHarness?.controlWindow("close")}><LuX size={15} /></button>
       </div>}
     </header>
     <div className="mc-body">
@@ -218,15 +268,37 @@ function App() {
       </nav>
       <div className="mc-columns">
         <aside className="mc-listcol">
-          <section className="mc-panel mc-panel--conversations">
-            <div className="conv-head"><span>工作区</span><button className="icon-btn" title="新建对话" onClick={() => void createSession()}><LuSquarePen size={16} /></button></div>
-            <button className="workspace-row"><LuChevronDown size={14} /><span>当前工作区</span></button>
-            <div className="session-label"><span>最近对话</span><button className="icon-btn" title="新建对话" onClick={() => void createSession()}><LuPlus size={15} /></button></div>
-            <div className="session-list">
-              {sessions.map((item) => <button key={item.id} className="session-row" data-active={item.id === session?.id} onClick={() => void selectSession(item.id)}>
-                <span className="session-title">{item.messages.find((message) => message.role === "user")?.content.slice(0, 48) || "新对话"}</span>
-                <span className="session-date">{new Date(item.updatedAt).toLocaleDateString()}</span>
-              </button>)}
+          <section className="mc-panel mc-panel--conversations mc-convpanel">
+            <div className="mc-convpanel__top">
+              <button className="mc-convpanel__new" onClick={() => void createSession()}>
+                <LuSquarePen size={14} />
+                <span>新建对话</span>
+              </button>
+            </div>
+            <div className="mc-convpanel__scroll">
+              <p className="mc-convpanel__section">工作区</p>
+              <div className="mc-convpanel__group">
+                <div className="mc-convpanel__grouprow" data-active="true">
+                  <button className="mc-convpanel__groupname" data-collapsed="false">
+                    <LuChevronDown className="mc-convpanel__chevron" size={13} />
+                    <LuFolder className="mc-convpanel__folder" size={14} />
+                    <span className="mc-truncate">当前工作区</span>
+                    <span className="mc-convpanel__groupcount">{sessions.length}</span>
+                  </button>
+                </div>
+                <div className="mc-convpanel__collapse" data-open="true">
+                  <div className="mc-convpanel__collapse-inner">
+                    <ul className="mc-convpanel__items">
+                      {sessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
+                        <button className="mc-convpanel__item" data-active={item.id === session?.id} onClick={() => void selectSession(item.id)}>
+                          <span className="mc-convpanel__itemtitle">{item.messages.find((message) => message.role === "user")?.content.slice(0, 48) || "新对话"}</span>
+                          <span className="mc-convpanel__itemtime">{new Date(item.updatedAt).toLocaleDateString()}</span>
+                        </button>
+                      </li>)}
+                    </ul>
+                  </div>
+                </div>
+              </div>
             </div>
             <div className="session-footer"><span className="avatar">V</span><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
           </section>
@@ -234,28 +306,70 @@ function App() {
         <main className="mc-panel mc-panel--content">
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
-              <div className="mc-header__titles"><span className="mc-header__name">{session?.messages.find((message) => message.role === "user")?.content.slice(0, 60) || "新对话"}</span><span className="mc-header__cwd">{status}</span></div>
-              <div className="mc-header__actions"><label className="model-select"><span>{model.split("/")[0] || "Model"}</span><select value={model} onChange={(event) => { setModel(event.target.value); localStorage.setItem("vibeharness.model", event.target.value); }} aria-label="选择模型">{models.map((item) => <option key={item.id} value={item.id}>{item.displayName}</option>)}</select><LuChevronDown size={13} /></label><button className="icon-btn" title="搜索会话"><LuSearch size={16} /></button><button className="icon-btn" title="切换检查器" onClick={() => setInspector((value) => !value)}><LuPanelRight size={16} /></button></div>
+              <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{session?.messages.find((message) => message.role === "user")?.content.slice(0, 60) || "新对话"}</span><span className="mc-header__cwd">{status}</span></div></div>
+              <div className="mc-header__right">
+                <div className="mc-header__actions">
+                  <label className="model-select">
+                    <span>{model.split("/")[0] || "Model"}</span>
+                    <select
+                      value={model}
+                      onChange={(event) => {
+                        setModel(event.target.value);
+                        localStorage.setItem("vibeharness.model", event.target.value);
+                      }}
+                      aria-label="选择模型"
+                    >
+                      {models.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.displayName}
+                        </option>
+                      ))}
+                    </select>
+                    <LuChevronDown size={13} />
+                  </label>
+                  <button
+                    className="icon-btn"
+                    title="搜索对话（Ctrl+K）"
+                    aria-label="搜索对话"
+                    onClick={openSearch}
+                  >
+                    <LuSearch size={16} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    title="切换检查器"
+                    onClick={() => setInspector((value) => !value)}
+                  >
+                    <LuPanelRight size={16} />
+                  </button>
+                </div>
+              </div>
             </div></header>
             <div className="mc-chatflow" data-empty={empty}>
-              <div className="mc-streamwrap" ref={streamRef}>
-                {empty ? <div className="mc-empty"><div className="empty-mark">V</div><h1>今天想构建什么？</h1><p>描述任务，Agent 会使用当前工作区中的工具协助你。</p></div> : <div className="mc-stream">
-                  {session?.messages.map((message, index) => <article className={`message message--${message.role}`} key={`${index}-${message.role}`}>
-                    <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
-                    <div className="message-content">{message.content}</div>
-                  </article>)}
-                  {events.map((event, index) => <EventCard key={`${index}-${String(event.type)}`} event={event} />)}
-                  {busy && <div className="thinking"><span /> Agent 正在处理</div>}
-                </div>}
+              <div className="mc-streamwrap">
+                <div className="mc-stream" ref={streamRef}>
+                  <div className="mc-stream__inner">
+                    {empty ? <div className="mc-empty"><img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} /><p className="mc-empty__text">今天想构建什么？</p><span className="empty-description">描述任务，Agent 会使用当前工作区中的工具协助你。</span></div> : <div className="mc-stream__list">
+                      {session?.messages.map((message, index) => <div className="mc-turn" key={`${index}-${message.role}`}>
+                        <div className="mc-turn__body"><article className={`message message--${message.role}`}>
+                          <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
+                          <div className="message-content">{message.content}</div>
+                        </article></div>
+                      </div>)}
+                      {events.map((event, index) => <EventCard key={`${index}-${String(event.type)}`} event={event} />)}
+                      {busy && <div className="thinking"><span /> Agent 正在处理</div>}
+                    </div>}
+                  </div>
+                </div>
               </div>
               {approvals.length > 0 && <div className="approval-stack">{approvals.map((approval) => <section className="approval-card" key={approval.approvalId}>
                 <div className="approval-title"><LuShieldAlert size={17} /><strong>需要批准：{approval.tool}</strong></div><pre>{JSON.stringify(approval.arguments, null, 2)}</pre>
                 <div className="approval-actions"><button className="btn-quiet" onClick={() => void decide(approval, false)}>拒绝</button><button className="btn-primary" onClick={() => void decide(approval, true)}><LuCheck size={14} /> 允许一次</button></div>
               </section>)}</div>}
-              <div className="mc-composerwrap"><div className="mc-composer">
-                <textarea ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder="描述你想完成的任务…" rows={3} />
-                <div className="composer-bottom"><span><LuFileText size={14} /> 工具调用会按权限策略请求审批</span><button className="send-btn" disabled={!draft.trim() || busy} onClick={() => void send()} title="发送"><LuArrowUp size={18} /></button></div>
-              </div><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div>
+              <div className="mc-composerwrap"><div className="mc-composerstack"><div className="mc-composer-host"><div className="mc-composer">
+                <textarea className="mc-composer__input" ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder="描述你想完成的任务…" rows={3} />
+                <div className="mc-composer__bar"><div className="mc-composer__left"><span className="composer-helper"><LuFileText size={14} /> 工具调用需要审批</span></div><div className="mc-composer__right"><button className="mc-sendbtn" disabled={!draft.trim() || busy} onClick={() => void send()} title="发送"><LuArrowUp size={17} /></button></div></div>
+              </div></div><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>
             </div>
           </> : <section className="feature-view"><div className="feature-icon">{view === "settings" ? <LuSettings /> : view === "git" ? <LuGitBranch /> : view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>此工作区正在接入 MeowCode 的对应产品能力。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前页面骨架已接入 VibeHarness 内核；此功能页将在能力移植过程中逐项补齐。</span></div></section>}
         </main>
@@ -267,6 +381,111 @@ function App() {
         </aside>}
       </div>
     </div>
+    {searchOpen && (
+      <div
+        className="mc-sesssearch-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setSearchOpen(false);
+        }}
+      >
+        <section
+          className="mc-dialog mc-sesssearch"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mc-sesssearch-title"
+        >
+          <span className="mc-dialog__title" id="mc-sesssearch-title">
+            搜索对话
+          </span>
+          <div className="mc-sesssearch__search">
+            <LuSearch size={14} />
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setSearchIndex(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  setSearchIndex((current) =>
+                    Math.min(current + 1, Math.max(searchResults.length - 1, 0)),
+                  );
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setSearchIndex((current) => Math.max(current - 1, 0));
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  const hit = searchResults[searchIndex];
+                  if (hit) chooseSearchResult(hit.session.id);
+                }
+              }}
+              placeholder="搜索历史对话内容…"
+            />
+            <span className="mc-sesssearch__count">
+              {searchQuery.trim() ? searchResults.length : "Ctrl+K"}
+            </span>
+          </div>
+          {!searchQuery.trim() ? (
+            <p className="mc-sesssearch__empty">
+              输入关键词搜索所有对话中的消息。
+            </p>
+          ) : searchResults.length === 0 ? (
+            <p className="mc-sesssearch__empty">没有找到匹配的消息。</p>
+          ) : (
+            <ul className="mc-sesssearch__list">
+              {searchResults.map((hit, index) => {
+                const title = hit.session.messages.find(
+                  (message) => message.role === "user",
+                )?.content || "新对话";
+                const snippetStart = Math.max(0, hit.start - 45);
+                const snippetEnd = Math.min(
+                  hit.text.length,
+                  hit.start + searchQuery.trim().length + 65,
+                );
+                const snippet = hit.text.slice(snippetStart, snippetEnd);
+                const matchStart = hit.start - snippetStart;
+                const matchEnd = matchStart + searchQuery.trim().length;
+
+                return (
+                  <li key={`${hit.session.id}-${index}`}>
+                    <button
+                      className="mc-sesssearch__item mc-sesssearch__item--snippet"
+                      data-active={index === searchIndex}
+                      onMouseEnter={() => setSearchIndex(index)}
+                      onClick={() => chooseSearchResult(hit.session.id)}
+                    >
+                      <span
+                        className={`mc-sesssearch__role mc-sesssearch__role--${hit.role}`}
+                      >
+                        {hit.role === "user" ? "你" : "AI"}
+                      </span>
+                      <span className="mc-sesssearch__result">
+                        <strong>{title.slice(0, 70)}</strong>
+                        <span className="mc-sesssearch__snippet">
+                          {snippetStart > 0 ? "…" : ""}
+                          {snippet.slice(0, matchStart)}
+                          <mark className="mc-sesssearch__mark">
+                            {snippet.slice(matchStart, matchEnd)}
+                          </mark>
+                          {snippet.slice(matchEnd)}
+                          {snippetEnd < hit.text.length ? "…" : ""}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div className="mc-sesssearch__hint">
+            <span>Esc 关闭 · 点击结果跳转到对话</span>
+          </div>
+        </section>
+      </div>
+    )}
   </div>;
 }
 
