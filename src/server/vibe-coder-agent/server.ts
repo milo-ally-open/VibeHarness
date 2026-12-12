@@ -11,6 +11,7 @@ import {
   createAgentHarness,
   createProviderId,
   deleteProviderSettings,
+  deletePersistentSession,
   listWorkspaceFiles,
   readWorkspaceFile,
   commitGitChanges,
@@ -112,6 +113,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
   const approvals = new ApprovalBroker();
   const eventClients = new Set<ServerResponse>();
   const activeRuns = new ActiveRuns();
+  const deletingSessions = new Set<string>();
   const broadcast = (event: string, value: unknown): void => {
     for (const client of eventClients) {
       if (!client.writableEnded) sse(client, event, value);
@@ -137,17 +139,24 @@ export async function startServer(options: { readonly port?: number; readonly ho
 
   const runAutomation = async (sessionId: string, message: string): Promise<void> => {
     let status = "completed";
+    const controller = new AbortController();
+    if (deletingSessions.has(sessionId) || !activeRuns.register(sessionId, controller)) {
+      automationScheduler.handleTurnComplete(sessionId, "error");
+      return;
+    }
     try {
       const stream = runtime.run({
         sessionId,
         runId: randomUUID(),
         message,
+        signal: controller.signal,
         budget: { maxTokens: 100_000, maxToolCalls: 100, deadlineMs: 30 * 60_000 },
       });
       for await (const event of stream) broadcast("agent", event);
     } catch {
       status = "error";
     } finally {
+      activeRuns.finish(sessionId, controller);
       automationScheduler.handleTurnComplete(sessionId, status);
       broadcast("automation-session-complete", { sessionId, status });
     }
@@ -457,6 +466,42 @@ export async function startServer(options: { readonly port?: number; readonly ho
         return;
       }
       const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
+      if (request.method === "DELETE" && sessionMatch) {
+        const sessionId = decodeURIComponent(sessionMatch[1]!);
+        const body = await readJson(request);
+        if (activeRuns.has(sessionId) || deletingSessions.has(sessionId)) {
+          sendJson(response, 409, { error: "Stop the active run before deleting this session." });
+          return;
+        }
+
+        deletingSessions.add(sessionId);
+        try {
+          const session = await runtime.get(SessionStoreToken).get(sessionId);
+          if (!session) {
+            sendJson(response, 404, { error: "Session not found." });
+            return;
+          }
+          const deleted = await deletePersistentSession(
+            runtime.get(SessionDirectoryToken),
+            sessionId,
+          );
+          if (!deleted) {
+            sendJson(response, 404, { error: "Session not found." });
+            return;
+          }
+
+          const result: { deleted: true; activeSessionId?: string } = { deleted: true };
+          if (body.activeSessionId === sessionId) {
+            const replacementId = randomUUID();
+            await runtime.get(SessionStoreToken).getOrCreate(replacementId);
+            result.activeSessionId = replacementId;
+          }
+          sendJson(response, 200, result);
+        } finally {
+          deletingSessions.delete(sessionId);
+        }
+        return;
+      }
       if (request.method === "GET" && sessionMatch) {
         const sessionId = decodeURIComponent(sessionMatch[1]!);
         const session = await runtime.get(SessionStoreToken).get(sessionId);
@@ -470,9 +515,17 @@ export async function startServer(options: { readonly port?: number; readonly ho
       const runMatch = /^\/api\/sessions\/([^/]+)\/run$/.exec(url.pathname);
       if (request.method === "POST" && runMatch) {
         const sessionId = decodeURIComponent(runMatch[1]!);
+        if (deletingSessions.has(sessionId)) {
+          sendJson(response, 409, { error: "This session is being deleted." });
+          return;
+        }
         const body = await readJson(request);
         if (typeof body.message !== "string" || !body.message.trim()) {
           sendJson(response, 400, { error: "A non-empty message is required." });
+          return;
+        }
+        if (deletingSessions.has(sessionId)) {
+          sendJson(response, 409, { error: "This session is being deleted." });
           return;
         }
         const controller = new AbortController();

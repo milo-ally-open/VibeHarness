@@ -20,6 +20,7 @@ import {
   LuShieldAlert,
   LuSquarePen,
   LuSquare,
+  LuTrash2,
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
@@ -99,6 +100,7 @@ function workspaceName(path: string): string {
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [session, setSession] = useState<Session | null>(null);
+  const [sessionToDelete, setSessionToDelete] = useState<Session | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [models, setModels] = useState<Model[]>([]);
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
@@ -301,6 +303,23 @@ function App() {
     setEvents([]);
     setStatus("新会话已就绪");
     textareaRef.current?.focus();
+  }
+
+  async function deleteSession(target: Session) {
+    try {
+      const result = await api<{ deleted: boolean; activeSessionId?: string }>(
+        `/api/sessions/${encodeURIComponent(target.id)}`,
+        {
+          method: "DELETE",
+          body: JSON.stringify({ activeSessionId: session?.id }),
+        },
+      );
+      setSessionToDelete(null);
+      await refreshSessions(result.activeSessionId ?? session?.id);
+      setStatus("会话已删除");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
   }
 
   async function loadModels() {
@@ -676,6 +695,18 @@ function App() {
                         <button className="mc-convpanel__item" data-active={item.id === session?.id} onClick={() => void selectSession(item.id)}>
                           <span className="mc-convpanel__itemtitle">{item.messages.find((message) => message.role === "user")?.content.slice(0, 48) || "新对话"}</span>
                           <span className="mc-convpanel__itemtime">{new Date(item.updatedAt).toLocaleDateString()}</span>
+                        </button>
+                        <button
+                          className="mc-convpanel__rowbtn"
+                          type="button"
+                          title="删除会话"
+                          aria-label={`删除会话：${
+                            item.messages.find((message) => message.role === "user")
+                              ?.content.slice(0, 48) || "新对话"
+                          }`}
+                          onClick={() => setSessionToDelete(item)}
+                        >
+                          <LuTrash2 size={13} />
                         </button>
                       </li>)}
                     </ul>
@@ -1060,6 +1091,38 @@ function App() {
           )}
           <div className="mc-sesssearch__hint">
             <span>Esc 关闭 · 点击结果跳转到对话</span>
+          </div>
+        </section>
+      </div>
+    )}
+    {sessionToDelete && (
+      <div
+        className="mc-sesssearch-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setSessionToDelete(null);
+        }}
+      >
+        <section
+          className="mc-dialog mc-session-delete-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="mc-session-delete-title"
+        >
+          <span className="mc-dialog__title" id="mc-session-delete-title">
+            删除这段对话？
+          </span>
+          <p>删除后无法恢复。正在运行的会话需要先停止。</p>
+          <div className="mc-session-delete-dialog__actions">
+            <button className="btn-quiet" onClick={() => setSessionToDelete(null)}>
+              取消
+            </button>
+            <button
+              className="btn-danger"
+              disabled={busy && sessionToDelete.id === session?.id}
+              onClick={() => void deleteSession(sessionToDelete)}
+            >
+              删除对话
+            </button>
           </div>
         </section>
       </div>

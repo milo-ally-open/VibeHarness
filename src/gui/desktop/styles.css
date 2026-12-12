@@ -740,6 +740,10 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .git-confirm-dialog p { margin: 0; color: var(--fg-subtle); font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere; }
 .git-confirm-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .btn-danger { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--danger); border-radius: var(--radius-full); background: var(--danger); color: white; font-size: var(--fs-xs); }
+.btn-danger:disabled { opacity: .45; cursor: not-allowed; }
+.mc-session-delete-dialog { width: min(420px, calc(100vw - 32px)); }
+.mc-session-delete-dialog > p { margin: 10px 0 18px; color: var(--fg-subtle); font-size: var(--fs-sm); line-height: 1.5; }
+.mc-session-delete-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .mc-architecture-nav { padding: 22px 18px; }
 .mc-architecture-nav h1 { margin: 0 0 7px; font-size: var(--fs-lg); font-weight: 500; }

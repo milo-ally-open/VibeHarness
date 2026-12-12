@@ -15,6 +15,10 @@ export class ActiveRuns {
     return true;
   }
 
+  has(sessionId: string): boolean {
+    return this.#controllers.has(sessionId);
+  }
+
   finish(sessionId: string, controller: AbortController): void {
     if (this.#controllers.get(sessionId) === controller) {
       this.#controllers.delete(sessionId);

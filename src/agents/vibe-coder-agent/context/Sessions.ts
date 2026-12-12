@@ -74,6 +74,19 @@ export async function listPersistentSessions(directory: string): Promise<Session
     .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
 }
 
+export async function deletePersistentSession(
+  directory: string,
+  sessionId: string,
+): Promise<boolean> {
+  try {
+    await unlink(join(resolve(directory), `${fileKey(sessionId)}.json`));
+    return true;
+  } catch (error) {
+    if (isMissingFile(error)) return false;
+    throw error;
+  }
+}
+
 class JsonSessionStore implements SessionStore {
   readonly #directory: string;
   readonly #tails = new Map<string, Promise<void>>();

@@ -463,6 +463,7 @@ body.mc-convpanel-dragging {
   transition: opacity var(--dur) var(--ease), background-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .mc-convpanel__itemrow[data-hover="true"] .mc-convpanel__rowbtn,
+.mc-convpanel__itemrow:hover .mc-convpanel__rowbtn,
 .mc-convpanel__rowbtn:focus-visible,
 .mc-convpanel__rowbtn[aria-expanded="true"] {
   opacity: 1;
