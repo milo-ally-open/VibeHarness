@@ -6,6 +6,7 @@ const path = require("node:path");
 let agentServer;
 let mainWindow;
 let serverUrl;
+let workspaceRoot;
 
 function availablePort() {
   return new Promise((resolve, reject) => {
@@ -39,34 +40,104 @@ async function waitForServer(url, child) {
   throw new Error(`Agent server did not become ready: ${String(lastError ?? "timeout")}`);
 }
 
-async function startAgentServer() {
+async function createAgentServer(workspace) {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
   const bun = process.env.VIBEHARNESS_BUN_EXECUTABLE || "bun";
   const entry = path.join(root, "src", "server", "server.ts");
   const port = await availablePort();
 
-  agentServer = spawn(bun, [entry], {
-    cwd: root,
+  const child = spawn(bun, [entry], {
+    cwd: workspace,
     env: {
       ...process.env,
       HOST: "127.0.0.1",
       PORT: String(port),
+      VIBEHARNESS_PROJECT_ROOT: root,
+      VIBEHARNESS_WORKSPACE_ROOT: workspace,
     },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
 
-  agentServer.stdout.on("data", (chunk) => process.stdout.write(chunk));
-  agentServer.stderr.on("data", (chunk) => process.stderr.write(chunk));
-  agentServer.once("error", (error) => {
+  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  child.once("error", (error) => {
     console.error(`Agent server failed to start: ${error.message}`);
   });
 
-  serverUrl = `http://127.0.0.1:${port}`;
-  await waitForServer(serverUrl, agentServer);
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    await waitForServer(url, child);
+    return { child, url };
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+}
+
+async function stopAgentServer(child) {
+  if (!child || child.exitCode !== null) return;
+  await new Promise((resolve) => {
+    child.once("exit", resolve);
+    child.kill();
+  });
+}
+
+async function startAgentServer() {
+  const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
+  workspaceRoot = process.env.VIBEHARNESS_WORKSPACE_ROOT || root;
+  const server = await createAgentServer(workspaceRoot);
+  agentServer = server.child;
+  serverUrl = server.url;
+}
+
+async function selectWorkspace() {
+  if (!mainWindow) return { cancelled: true, workspace: workspaceRoot };
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: "选择工作区",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (selection.canceled || !selection.filePaths[0]) {
+    return { cancelled: true, workspace: workspaceRoot };
+  }
+
+  const nextWorkspace = path.resolve(selection.filePaths[0]);
+  if (nextWorkspace === workspaceRoot) {
+    return { cancelled: false, workspace: workspaceRoot };
+  }
+
+  const previousServer = {
+    child: agentServer,
+    url: serverUrl,
+    workspace: workspaceRoot,
+  };
+  const nextServer = await createAgentServer(nextWorkspace);
+  try {
+    agentServer = nextServer.child;
+    serverUrl = nextServer.url;
+    workspaceRoot = nextWorkspace;
+    const retirePreviousServer = (_event, navigatedUrl) => {
+      if (navigatedUrl !== `${nextServer.url}/`) return;
+      mainWindow.webContents.removeListener("did-navigate", retirePreviousServer);
+      void stopAgentServer(previousServer.child);
+    };
+    mainWindow.webContents.on("did-navigate", retirePreviousServer);
+    return {
+      cancelled: false,
+      workspace: workspaceRoot,
+      serverUrl: nextServer.url,
+    };
+  } catch (error) {
+    agentServer = previousServer.child;
+    serverUrl = previousServer.url;
+    workspaceRoot = previousServer.workspace;
+    await stopAgentServer(nextServer.child);
+    throw error;
+  }
 }
 
 function exposeWindowControls() {
+  ipcMain.handle("vibeharness:select-workspace", selectWorkspace);
   ipcMain.handle("vibeharness:window-state", () => ({
     maximized: mainWindow?.isMaximized() ?? false,
   }));

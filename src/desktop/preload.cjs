@@ -12,6 +12,9 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   getWindowState() {
     return ipcRenderer.invoke("vibeharness:window-state");
   },
+  selectWorkspace() {
+    return ipcRenderer.invoke("vibeharness:select-workspace");
+  },
   onWindowStateChange(listener) {
     listeners.add(listener);
     return () => listeners.delete(listener);

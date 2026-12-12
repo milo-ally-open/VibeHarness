@@ -16,7 +16,17 @@ function defaultDirectory(): string {
   const dataRoot = process.env.XDG_DATA_HOME
     ?? process.env.LOCALAPPDATA
     ?? join(homedir(), ".local", "share");
-  return join(dataRoot, "VibeHarness", "sessions");
+  const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
+  const applicationRoot = process.env.VIBEHARNESS_PROJECT_ROOT
+    ? resolve(process.env.VIBEHARNESS_PROJECT_ROOT)
+    : undefined;
+  if (applicationRoot === workspace) {
+    return join(dataRoot, "VibeHarness", "sessions");
+  }
+
+  const identity = process.platform === "win32" ? workspace.toLocaleLowerCase() : workspace;
+  const workspaceKey = createHash("sha256").update(identity).digest("hex").slice(0, 24);
+  return join(dataRoot, "VibeHarness", "workspaces", workspaceKey, "sessions");
 }
 
 function fileKey(sessionId: string): string {

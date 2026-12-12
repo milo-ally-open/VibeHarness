@@ -7,6 +7,7 @@ import { ModelProviderToken, SessionStoreToken } from "@vibeharness/sdk";
 import { createAgentHarness } from "../agent/Harness.js";
 import { listPersistentSessions, SessionDirectoryToken } from "../agent/context/Sessions.js";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
+import { getGitDiff, getGitStatus } from "./Git.js";
 
 const MAX_BODY_BYTES = 1_048_576;
 
@@ -63,6 +64,24 @@ export async function startServer(options: { readonly port?: number; readonly ho
     try {
       if (request.method === "GET" && url.pathname === "/healthz") {
         sendJson(response, 200, { ok: true });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/workspace") {
+        sendJson(response, 200, {
+          path: process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
+        });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/git/status") {
+        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
+        sendJson(response, 200, await getGitStatus(workspace));
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/git/diff") {
+        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
+        const filePath = url.searchParams.get("path") ?? "";
+        const staged = url.searchParams.get("staged") === "true";
+        sendJson(response, 200, { diff: await getGitDiff(workspace, filePath, staged) });
         return;
       }
       if (request.method === "GET" && url.pathname === "/") {

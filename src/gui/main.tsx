@@ -36,6 +36,18 @@ type Session = {
 type Model = { id: string; provider: string; displayName: string };
 type Approval = { approvalId: string; tool: string; arguments: unknown };
 type AgentEvent = Record<string, unknown> & { type?: string };
+type GitStatus = {
+  root: string;
+  branch: string;
+  ahead: number;
+  behind: number;
+  files: Array<{
+    path: string;
+    index: string;
+    worktree: string;
+    untracked: boolean;
+  }>;
+};
 
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
   const response = await fetch(path, {
@@ -47,9 +59,14 @@ const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
   return value as T;
 };
 
+function workspaceName(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [session, setSession] = useState<Session | null>(null);
+  const [workspace, setWorkspace] = useState("");
   const [models, setModels] = useState<Model[]>([]);
   const [model, setModel] = useState(localStorage.getItem("vibeharness.model") ?? "");
   const [draft, setDraft] = useState("");
@@ -64,16 +81,28 @@ function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
   const [maximized, setMaximized] = useState(false);
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [gitDiff, setGitDiff] = useState("");
+  const [gitFile, setGitFile] = useState("");
+  const [gitError, setGitError] = useState("");
+  const [gitLoading, setGitLoading] = useState(false);
   const streamRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     void refreshSessions();
     void loadModels();
+    void api<{ path: string }>("/api/workspace")
+      .then(({ path }) => setWorkspace(path))
+      .catch(() => undefined);
     void api<{ profile: unknown }>("/api/openai/profile").then(({ profile }) => setOpenAI(Boolean(profile))).catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
     return window.vibeHarness?.onWindowStateChange(setMaximized);
   }, []);
+
+  useEffect(() => {
+    if (view === "git") void refreshGit();
+  }, [view]);
 
   useEffect(() => {
     streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight, behavior: "smooth" });
@@ -231,6 +260,55 @@ function App() {
     }
   }
 
+  async function refreshGit() {
+    setGitLoading(true);
+    setGitError("");
+    try {
+      const result = await api<GitStatus>("/api/git/status");
+      setGitStatus(result);
+      const selectedPath = result.files.some((file) => file.path === gitFile)
+        ? gitFile
+        : result.files[0]?.path ?? "";
+      setGitFile(selectedPath);
+      if (selectedPath) await loadGitDiff(selectedPath);
+      else setGitDiff("");
+    } catch (error) {
+      setGitStatus(null);
+      setGitError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setGitLoading(false);
+    }
+  }
+
+  async function loadGitDiff(filePath: string) {
+    setGitFile(filePath);
+    setGitError("");
+    try {
+      const result = await api<{ diff: string }>(
+        `/api/git/diff?path=${encodeURIComponent(filePath)}`,
+      );
+      setGitDiff(result.diff);
+    } catch (error) {
+      setGitDiff("");
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function chooseWorkspace() {
+    if (!window.vibeHarness) {
+      setStatus("工作区选择需要桌面宿主提供目录选择器。");
+      return;
+    }
+    try {
+      const result = await window.vibeHarness.selectWorkspace();
+      if (result.cancelled || !result.workspace) return;
+      setWorkspace(result.workspace);
+      if (result.serverUrl) window.location.assign(result.serverUrl);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   const empty = !session?.messages.length;
   const openSearch = () => {
     setSearchQuery("");
@@ -279,10 +357,17 @@ function App() {
               <p className="mc-convpanel__section">工作区</p>
               <div className="mc-convpanel__group">
                 <div className="mc-convpanel__grouprow" data-active="true">
-                  <button className="mc-convpanel__groupname" data-collapsed="false">
+                  <button
+                    className="mc-convpanel__groupname"
+                    data-collapsed="false"
+                    title={workspace || "选择工作区"}
+                    onClick={() => void chooseWorkspace()}
+                  >
                     <LuChevronDown className="mc-convpanel__chevron" size={13} />
                     <LuFolder className="mc-convpanel__folder" size={14} />
-                    <span className="mc-truncate">当前工作区</span>
+                    <span className="mc-truncate">
+                      {workspace ? workspaceName(workspace) : "当前工作区"}
+                    </span>
                     <span className="mc-convpanel__groupcount">{sessions.length}</span>
                   </button>
                 </div>
@@ -306,7 +391,7 @@ function App() {
         <main className="mc-panel mc-panel--content">
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
-              <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{session?.messages.find((message) => message.role === "user")?.content.slice(0, 60) || "新对话"}</span><span className="mc-header__cwd">{status}</span></div></div>
+              <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{session?.messages.find((message) => message.role === "user")?.content.slice(0, 60) || "新对话"}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
               <div className="mc-header__right">
                 <div className="mc-header__actions">
                   <label className="model-select">
@@ -371,7 +456,48 @@ function App() {
                 <div className="mc-composer__bar"><div className="mc-composer__left"><span className="composer-helper"><LuFileText size={14} /> 工具调用需要审批</span></div><div className="mc-composer__right"><button className="mc-sendbtn" disabled={!draft.trim() || busy} onClick={() => void send()} title="发送"><LuArrowUp size={17} /></button></div></div>
               </div></div><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>
             </div>
-          </> : <section className="feature-view"><div className="feature-icon">{view === "settings" ? <LuSettings /> : view === "git" ? <LuGitBranch /> : view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>此工作区正在接入 MeowCode 的对应产品能力。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前页面骨架已接入 VibeHarness 内核；此功能页将在能力移植过程中逐项补齐。</span></div></section>}
+          </> : view === "git" ? <section className="git-view">
+            <header className="git-view__header">
+              <div>
+                <span className="inspector-eyebrow">WORKSPACE SOURCE CONTROL</span>
+                <h1>Git</h1>
+                <p>{gitStatus?.root ?? workspace}</p>
+              </div>
+              <button className="btn-quiet" onClick={() => void refreshGit()} disabled={gitLoading}>
+                {gitLoading ? "刷新中…" : "刷新状态"}
+              </button>
+            </header>
+            {gitError && <div className="git-error">{gitError}</div>}
+            {gitStatus && <>
+              <div className="git-summary">
+                <div><span>分支</span><strong><LuGitBranch size={14} />{gitStatus.branch}</strong></div>
+                <div><span>更改</span><strong>{gitStatus.files.length}</strong></div>
+                <div><span>领先 / 落后</span><strong>{gitStatus.ahead} / {gitStatus.behind}</strong></div>
+              </div>
+              <div className="git-browser">
+                <section className="git-files">
+                  <h2>更改文件</h2>
+                  {gitStatus.files.length === 0
+                    ? <p className="muted-note">工作区干净，没有待查看的更改。</p>
+                    : gitStatus.files.map((file) => <button
+                      key={file.path}
+                      className="git-file"
+                      data-active={gitFile === file.path}
+                      onClick={() => void loadGitDiff(file.path)}
+                    >
+                      <span>{file.path}</span>
+                      <small>{file.untracked ? "未跟踪" : `${file.index}${file.worktree}`.trim()}</small>
+                    </button>)}
+                </section>
+                <section className="git-diff">
+                  <h2>{gitFile || "差异预览"}</h2>
+                  <pre>{gitFile
+                    ? gitDiff || "此文件暂无可显示的文本差异（可能是未跟踪或二进制文件）。"
+                    : "选择一个更改文件以查看差异。"}</pre>
+                </section>
+              </div>
+            </>}
+          </section> : <section className="feature-view"><div className="feature-icon">{view === "settings" ? <LuSettings /> : view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>此工作区正在接入 MeowCode 的对应产品能力。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前页面骨架已接入 VibeHarness 内核；此功能页将在能力移植过程中逐项补齐。</span></div></section>}
         </main>
         {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
           <div className="inspector-head"><div><span className="inspector-eyebrow">SESSION INSPECTOR</span><h2>运行详情</h2></div><button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}><LuX size={16} /></button></div>
