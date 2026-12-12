@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { ModelProviderToken } from "@vibeharness/sdk";
-import { createAgentHarness } from "../agent/Harness.js";
+import { createAgentHarness } from "@vibeharness/vibe-coder-agent";
 
 const terminal = createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
 let activeRun: AbortController | undefined;

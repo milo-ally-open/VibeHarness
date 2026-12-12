@@ -47,7 +47,8 @@ function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
 
 export async function createAgentHarness(options: AgentHarnessOptions = {}): Promise<AgentHarness> {
   const manifestPath = resolve(
-    options.manifestPath ?? resolve(dirname(fileURLToPath(import.meta.url)), "vibeharness.agent.json"),
+    options.manifestPath
+      ?? resolve(dirname(fileURLToPath(import.meta.url)), "../vibeharness.agent.json"),
   );
   const bundle = await loadRuntimeBundle(manifestPath, {
     ...(options.watch === undefined ? {} : { watch: options.watch }),

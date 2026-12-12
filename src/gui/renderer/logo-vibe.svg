@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="20" fill="#17171c" />
+  <path d="M15 18h9l8 19 8-19h9L36 48h-8L15 18Z" fill="url(#vibe)" />
+  <path d="M24 31h16" stroke="#fff" stroke-linecap="round" stroke-width="3" />
+  <defs>
+    <linearGradient id="vibe" x1="16" x2="49" y1="18" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a78bfa" />
+      <stop offset="1" stop-color="#67e8f9" />
+    </linearGradient>
+  </defs>
+</svg>

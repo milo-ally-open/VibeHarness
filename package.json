@@ -11,20 +11,22 @@
   },
   "workspaces": [
     "kernel/*",
+    "agents/*",
+    "servers/*",
     "examples/vibe-coder-agent",
     "examples/meow-agent"
   ],
   "scripts": {
     "build": "bun ./node_modules/typescript/bin/tsc -b && bun run gui:check && bun run gui:build",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
-    "test": "bun run check:types && bun test kernel/system/test kernel/runtime/test src/agent src/server",
+    "test": "bun run check:types && bun test kernel/system/test kernel/runtime/test agents/vibe-coder-agent servers/vibe-coder-agent",
     "test:watch": "bun test --watch kernel/system/test kernel/runtime/test",
     "example": "bun examples/vibe-coder-agent/main.ts",
     "dev": "bun examples/vibe-coder-agent/main.ts --watch",
     "tui": "bun src/tui/main.ts",
     "gui:check": "bun ./node_modules/typescript/bin/tsc -p tsconfig.gui.json",
     "gui:build": "bun ./node_modules/vite/bin/vite.js build --config src/gui/vite.config.ts",
-    "server": "bun run gui:build && bun src/server/server.ts",
+    "server": "bun run gui:build && bun servers/vibe-coder-agent/server.ts",
     "desktop": "bun run gui:build && bun src/desktop/launch.ts",
     "gui": "bun run desktop"
   },
@@ -46,6 +48,7 @@
     "@vibeharness/sdk": "workspace:*",
     "@vibeharness/system": "workspace:*",
     "@vibeharness/tool": "workspace:*",
+    "@vibeharness/vibe-coder-agent": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",

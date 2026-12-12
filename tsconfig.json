@@ -8,6 +8,8 @@
     { "path": "./kernel/loop" },
     { "path": "./kernel/runtime" },
     { "path": "./kernel/sdk" },
+    { "path": "./agents/vibe-coder-agent" },
+    { "path": "./servers/vibe-coder-agent" },
     { "path": "./src" },
     { "path": "./examples/vibe-coder-agent" },
     { "path": "./examples/meow-agent" }

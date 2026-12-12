@@ -23,7 +23,7 @@ import {
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
-import emptyLogo from "./meowcode/logo-cat.webp";
+import emptyLogo from "./renderer/logo-vibe.svg";
 import {
   SettingsContent,
   SettingsNavigation,
@@ -31,7 +31,7 @@ import {
   type ThemePreference,
 } from "./SettingsView";
 import "./styles.css";
-import "./meowcode/renderer.css";
+import "./renderer/renderer.css";
 
 type Session = {
   id: string;
@@ -40,6 +40,13 @@ type Session = {
   messages: Array<{ role: string; content: string; name?: string }>;
 };
 type Model = { id: string; provider: string; displayName: string };
+type ProviderProfile = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  models: Array<{ id: string; displayName?: string }>;
+  hasApiKey: boolean;
+};
 type Approval = { approvalId: string; tool: string; arguments: unknown };
 type AgentEvent = Record<string, unknown> & { type?: string };
 type GitStatus = {
@@ -74,6 +81,7 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [models, setModels] = useState<Model[]>([]);
+  const [providers, setProviders] = useState<ProviderProfile[]>([]);
   const [model, setModel] = useState(localStorage.getItem("vibeharness.model") ?? "");
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -103,6 +111,7 @@ function App() {
   useEffect(() => {
     void refreshSessions();
     void loadModels();
+    void loadProviders();
     void api<{ path: string }>("/api/workspace")
       .then(({ path }) => setWorkspace(path))
       .catch(() => undefined);
@@ -212,6 +221,41 @@ function App() {
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  async function loadProviders() {
+    try {
+      const result = await api<{ providers: ProviderProfile[] }>("/api/providers");
+      setProviders(result.providers);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function saveProvider(input: {
+    id?: string;
+    name: string;
+    baseUrl: string;
+    apiKey?: string;
+    models: Array<{ id: string; displayName?: string }>;
+  }) {
+    await api("/api/providers", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    await Promise.all([loadProviders(), loadModels()]);
+  }
+
+  async function deleteProvider(id: string) {
+    await api(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await Promise.all([loadProviders(), loadModels()]);
+  }
+
+  async function discoverProviderModels(baseUrl: string, apiKey: string) {
+    return api<{ models: Array<{ id: string; displayName?: string }> }>(
+      "/api/providers/discover",
+      { method: "POST", body: JSON.stringify({ baseUrl, apiKey }) },
+    );
   }
 
   function selectModel(modelId: string) {
@@ -545,13 +589,17 @@ function App() {
             workspace={workspace}
             model={model}
             models={models}
+            providers={providers}
             connected={openAI}
             theme={theme}
             onTheme={selectTheme}
             onModel={selectModel}
             onConnect={() => void login()}
+            onSaveProvider={saveProvider}
+            onDeleteProvider={deleteProvider}
+            onDiscoverProviderModels={discoverProviderModels}
             onWorkspace={() => void chooseWorkspace()}
-          /> : <section className="feature-view"><div className="feature-icon">{view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>此工作区正在接入 MeowCode 的对应产品能力。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前页面骨架已接入 VibeHarness 内核；此功能页将在能力移植过程中逐项补齐。</span></div></section>}
+          /> : <section className="feature-view"><div className="feature-icon">{view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
         </main>
         {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
           <div className="inspector-head"><div><span className="inspector-eyebrow">SESSION INSPECTOR</span><h2>运行详情</h2></div><button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}><LuX size={16} /></button></div>

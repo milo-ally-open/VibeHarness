@@ -8,6 +8,7 @@
   "include": ["**/*.ts"],
   "exclude": ["build", "dist", "**/*.test.ts"],
   "references": [
+    { "path": "../agents/vibe-coder-agent" },
     { "path": "../kernel/system" },
     { "path": "../kernel/model" },
     { "path": "../kernel/tool" },

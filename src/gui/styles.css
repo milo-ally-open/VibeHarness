@@ -1,4 +1,4 @@
-/* MeowCode renderer shell tokens adapted for VibeHarness web hosting. */
+/* Shared shell tokens for the VibeHarness desktop and web hosts. */
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -404,6 +404,90 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   color: var(--fg-subtlest);
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
+}
+
+.mc-settings__provider-head,
+.mc-settings__provider-actions,
+.mc-provider-editor__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mc-settings__provider-head {
+  justify-content: space-between;
+}
+
+.mc-settings__provider-head > div:first-child {
+  min-width: 0;
+}
+
+.mc-settings__provider-head span,
+.mc-settings__provider > p {
+  display: block;
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-settings__button--danger {
+  color: var(--danger);
+}
+
+.mc-settings__button--primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: white;
+}
+
+.mc-provider-editor {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.mc-provider-editor > header h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+
+.mc-provider-editor label {
+  display: grid;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.mc-provider-editor input,
+.mc-provider-editor textarea {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.mc-provider-editor textarea {
+  resize: vertical;
+}
+
+.mc-provider-editor__actions > span {
+  flex: 1;
+}
+
+.mc-provider-editor__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-sm);
 }
 .mc-settings__model {
   display: flex;

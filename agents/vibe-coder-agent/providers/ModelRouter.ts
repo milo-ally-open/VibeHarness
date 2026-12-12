@@ -9,15 +9,32 @@ import {
 } from "@vibeharness/sdk";
 import { DeepSeekModelToken } from "./DeepSeek.js";
 import { OpenAISubscriptionModelToken } from "./OpenAISubscription.js";
+import { OpenAICompatibleProvider } from "./OpenAICompatible.js";
+import { readProviderSettings } from "./ProviderSettings.js";
 
 type ProviderName = "deepseek" | "openai";
 
-interface RoutedProvider {
+type RoutedProvider = {
   readonly name: ProviderName;
   readonly provider: ModelProvider;
-}
+};
 
-function parseSelection(model: string): { readonly provider: ProviderName; readonly model: string } | undefined {
+type ProviderSelection = {
+  readonly provider: ProviderName | "custom";
+  readonly model: string;
+  readonly profileId?: string;
+};
+
+function parseSelection(model: string): ProviderSelection | undefined {
+  const customMatch = /^custom\/([^/]+)\/(.+)$/.exec(model);
+  if (customMatch) {
+    return {
+      provider: "custom",
+      profileId: customMatch[1]!,
+      model: customMatch[2]!,
+    };
+  }
+
   const match = /^(deepseek|openai)\/(.+)$/.exec(model);
   if (!match) return undefined;
   return { provider: match[1] as ProviderName, model: match[2]! };
@@ -34,7 +51,7 @@ class ModelRouter implements ModelProvider {
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
-    const catalogs = await Promise.all([...this.#providers].map(async ([providerName, provider]) => {
+    const configured = [...this.#providers].map(async ([providerName, provider]) => {
       try {
         const models = await provider.listModels();
         return models.map((model) => ({
@@ -43,30 +60,64 @@ class ModelRouter implements ModelProvider {
           provider: providerName,
         }));
       } catch {
-        // A signed-out subscription provider should not hide models from another configured provider.
         return [];
       }
+    });
+
+    const custom = readProviderSettings().then((profiles) => profiles.flatMap((profile) => {
+      const provider = new OpenAICompatibleProvider(profile);
+      return profile.models
+        .filter((model) => model.enabled)
+        .map((model) => ({
+          id: `custom/${profile.id}/${model.id}`,
+          displayName: model.displayName ?? model.id,
+          provider: profile.name,
+          supportsTools: true,
+          contextWindow: model.contextWindow,
+        } satisfies ModelInfo));
     }));
-    return catalogs.flat();
+
+    return (await Promise.all([...configured, custom])).flat();
   }
 
   async resolveModel(modelId: string): Promise<ModelInfo> {
     const selection = parseSelection(modelId);
+    if (selection?.provider === "custom") {
+      const profile = (await readProviderSettings())
+        .find((candidate) => candidate.id === selection.profileId);
+      if (!profile) throw new Error(`Custom model provider '${selection.profileId}' was not found.`);
+      const resolved = await new OpenAICompatibleProvider(profile).resolveModel(selection.model);
+      return {
+        ...resolved,
+        id: modelId,
+        provider: profile.name,
+      };
+    }
+
     const providerName = selection?.provider ?? this.#defaultProvider;
     const provider = this.#requireProvider(providerName);
-    const model = selection?.model ?? modelId;
-    const resolved = await provider.resolveModel(model);
+    const resolved = await provider.resolveModel(selection?.model ?? modelId);
     return { ...resolved, id: `${providerName}/${resolved.id}`, provider: providerName };
   }
 
   async *generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent> {
     const selection = request.model === undefined ? undefined : parseSelection(request.model);
+    if (selection?.provider === "custom") {
+      const profile = (await readProviderSettings())
+        .find((candidate) => candidate.id === selection.profileId);
+      if (!profile) throw new Error(`Custom model provider '${selection.profileId}' was not found.`);
+      yield* new OpenAICompatibleProvider(profile).generate({
+        ...request,
+        model: selection.model,
+      }, options);
+      return;
+    }
+
     const providerName = selection?.provider ?? this.#defaultProvider;
     const provider = this.#requireProvider(providerName);
-    const model = selection?.model ?? request.model;
     const routedRequest = {
       ...request,
-      ...(model === undefined ? {} : { model }),
+      ...(selection ? { model: selection.model } : {}),
     };
     yield* provider.generate(routedRequest, options);
   }

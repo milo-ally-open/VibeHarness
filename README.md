@@ -8,7 +8,7 @@ VibeHarness 把运行时限制在契约与生命周期上：模型、循环、�
 
 - Bun 1.4.3 或更高版本
 - 桌面端使用 Electron；依赖由 Bun 安装，在 Windows、macOS 和 Linux 上使用同一启动入口
-- 保存 OpenAI 登录凭据时，所有系统都需要设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）
+- 保存模型凭据时，所有系统都需要设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）。同一密钥用于 OpenAI 登录凭据和兼容 Provider 的 API Key。
 
 ### 启动桌面应用
 
@@ -23,7 +23,7 @@ bun run gui
 bun run server
 ```
 
-服务器只监听 loopback 地址，不开放到局域网。凭据密钥示例可通过系统环境变量设置；不要把密钥写入仓库或提交到版本控制。
+服务器只监听 loopback 地址，不开放到局域网。凭据密钥通过系统环境变量设置；不要把密钥写入仓库或提交到版本控制。
 
 ## 快速开始
 
@@ -248,10 +248,16 @@ try {
 ## 目录结构
 
 ```text
-kernel/     内核包（system/model/tool/context/loop/runtime/sdk）
-examples/   可运行的示例 Agent
-docs/       教程
+kernel/                       内核包（system/model/tool/context/loop/runtime/sdk）
+agents/vibe-coder-agent/       独立的 Agent Runtime package
+servers/vibe-coder-agent/      对应 Agent 的 BFF 服务
+src/gui/                       Electron 与 Web 共用的桌面 renderer
+src/desktop/                   Electron 宿主与安全 preload
+examples/                      可运行的示例 Agent
+docs/                           教程
 ```
+
+每个 Agent 是可独立构建和替换的 package；它的 BFF 单独位于 `servers/<agent>/`，负责把 GUI 请求编排到该 Agent Runtime。GUI 是产品壳，不把 Agent 策略塞进内核。桌面版由 Electron 承载；`bun run server` 只启动同一 renderer 对应的本地 Web 服务。
 
 ## 学习路径
 

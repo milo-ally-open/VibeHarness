@@ -4,10 +4,20 @@ import { readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ModelProviderToken, SessionStoreToken } from "@vibeharness/sdk";
-import { createAgentHarness } from "../agent/Harness.js";
-import { listPersistentSessions, SessionDirectoryToken } from "../agent/context/Sessions.js";
+import {
+  createAgentHarness,
+  createProviderId,
+  deleteProviderSettings,
+  discoverOpenAICompatibleModels,
+  listPersistentSessions,
+  SessionDirectoryToken,
+  parseConfiguredProvider,
+  readProviderSettings,
+  saveProviderSettings,
+} from "@vibeharness/vibe-coder-agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
 import { getGitDiff, getGitStatus } from "./Git.js";
+import { z } from "zod";
 
 const MAX_BODY_BYTES = 1_048_576;
 
@@ -112,6 +122,49 @@ export async function startServer(options: { readonly port?: number; readonly ho
         sendJson(response, 200, { models });
         return;
       }
+      if (request.method === "GET" && url.pathname === "/api/providers") {
+        const providers = await readProviderSettings();
+        sendJson(response, 200, {
+          providers: providers.map(({ apiKey, ...provider }) => ({
+            ...provider,
+            hasApiKey: Boolean(apiKey),
+          })),
+        });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/providers/discover") {
+        const body = await readJson(request);
+        if (
+          typeof body.baseUrl !== "string"
+          || (body.apiKey !== undefined && typeof body.apiKey !== "string")
+        ) {
+          sendJson(response, 400, { error: "baseUrl and an optional apiKey are required." });
+          return;
+        }
+        const models = await discoverOpenAICompatibleModels(
+          body.baseUrl,
+          typeof body.apiKey === "string" ? body.apiKey : undefined,
+        );
+        sendJson(response, 200, { models });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/providers") {
+        const body = await readJson(request);
+        const candidate = parseConfiguredProvider({
+          ...body,
+          id: typeof body.id === "string" ? body.id : createProviderId(),
+        });
+        const profile = await saveProviderSettings(candidate);
+        const { apiKey, ...safeProfile } = profile;
+        sendJson(response, 200, { provider: { ...safeProfile, hasApiKey: Boolean(apiKey) } });
+        return;
+      }
+      const customProviderMatch = /^\/api\/providers\/([^/]+)$/.exec(url.pathname);
+      if (request.method === "DELETE" && customProviderMatch) {
+        const deleted = await deleteProviderSettings(decodeURIComponent(customProviderMatch[1]!));
+        sendJson(response, deleted ? 200 : 404, { deleted });
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/api/sessions") {
         const sessions = (await listPersistentSessions(runtime.get(SessionDirectoryToken)))
           .filter((session) => !session.id.startsWith("subagent-"));
@@ -210,7 +263,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           response.end();
         }
       } else {
-        sendJson(response, error instanceof RangeError ? 413 : 500, {
+        sendJson(response, error instanceof RangeError ? 413 : error instanceof z.ZodError ? 400 : 500, {
           error: isError(error) ? error.message : String(error),
         });
       }

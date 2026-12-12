@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useState } from "react";
 import {
   LuBoxes,
   LuCable,
@@ -10,6 +11,13 @@ import {
 } from "react-icons/lu";
 
 type Model = { id: string; provider: string; displayName: string };
+type ProviderProfile = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  models: Array<{ id: string; displayName?: string }>;
+  hasApiKey: boolean;
+};
 
 export type SettingsSection = "general" | "appearance" | "models" | "connections" | "about";
 export type ThemePreference = "system" | "light" | "dark";
@@ -28,12 +36,25 @@ type SettingsViewProps = {
   workspace: string;
   model: string;
   models: Model[];
+  providers: ProviderProfile[];
   connected: boolean;
   theme: ThemePreference;
   onTheme: (theme: ThemePreference) => void;
   onModel: (model: string) => void;
   onConnect: () => void;
   onWorkspace: () => void;
+  onSaveProvider: (input: {
+    id?: string;
+    name: string;
+    baseUrl: string;
+    apiKey?: string;
+    models: Array<{ id: string; displayName?: string }>;
+  }) => Promise<void>;
+  onDeleteProvider: (id: string) => Promise<void>;
+  onDiscoverProviderModels: (
+    baseUrl: string,
+    apiKey: string,
+  ) => Promise<{ models: Array<{ id: string; displayName?: string }> }>;
 };
 
 export function SettingsNavigation({
@@ -138,6 +159,7 @@ function AppearanceSettings(props: SettingsViewProps) {
 }
 
 function ModelSettings(props: SettingsViewProps) {
+  const [editing, setEditing] = useState<ProviderProfile | null | undefined>();
   const providers = new Map<string, Model[]>();
   for (const model of props.models) {
     const group = providers.get(model.provider) ?? [];
@@ -152,10 +174,37 @@ function ModelSettings(props: SettingsViewProps) {
     >
       <div className="mc-settings__toolbar">
         <strong>已配置 {props.models.length} 个模型</strong>
-        <button className="mc-settings__button" onClick={props.onConnect}>
-          {props.connected ? "OpenAI 已连接" : "连接 OpenAI"}
+        <button className="mc-settings__button" onClick={() => setEditing(null)}>
+          添加兼容 Provider
         </button>
       </div>
+      {props.providers.map((provider) => (
+        <section className="mc-settings__provider" key={provider.id}>
+          <div className="mc-settings__provider-head">
+            <div>
+              <h3>{provider.name}</h3>
+              <span>{provider.baseUrl}</span>
+            </div>
+            <div className="mc-settings__provider-actions">
+              <button className="mc-settings__button" onClick={() => setEditing(provider)}>
+                编辑
+              </button>
+              <button
+                className="mc-settings__button mc-settings__button--danger"
+                onClick={() => void props.onDeleteProvider(provider.id)}
+              >删除</button>
+            </div>
+          </div>
+          <p>{provider.models.length} 个模型 · API Key {provider.hasApiKey ? "已保存" : "未设置"}</p>
+        </section>
+      ))}
+      {editing !== undefined && <ProviderEditor
+        key={editing?.id ?? "new-provider"}
+        profile={editing}
+        onCancel={() => setEditing(undefined)}
+        onSave={props.onSaveProvider}
+        onDiscover={props.onDiscoverProviderModels}
+      />}
       {props.models.length === 0
         ? <p className="mc-settings__empty">当前没有可用模型。请配置模型服务后重试。</p>
         : [...providers].map(([provider, models]) => (
@@ -179,6 +228,77 @@ function ModelSettings(props: SettingsViewProps) {
         ))}
     </SettingSection>
   </div>;
+}
+
+function ProviderEditor({
+  profile,
+  onCancel,
+  onSave,
+  onDiscover,
+}: {
+  profile: ProviderProfile | null;
+  onCancel: () => void;
+  onSave: SettingsViewProps["onSaveProvider"];
+  onDiscover: SettingsViewProps["onDiscoverProviderModels"];
+}) {
+  const [name, setName] = useState(profile?.name ?? "");
+  const [baseUrl, setBaseUrl] = useState(profile?.baseUrl ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [modelIds, setModelIds] = useState(profile?.models.map((model) => model.id).join("\n") ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function discover() {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await onDiscover(baseUrl, apiKey);
+      setModelIds(result.models.map((model) => model.id).join("\n"));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      const models = modelIds.split(/[\n,]/).map((id) => id.trim()).filter(Boolean);
+      await onSave({
+        ...(profile ? { id: profile.id } : {}),
+        name,
+        baseUrl,
+        ...(apiKey ? { apiKey } : {}),
+        models: models.map((id) => ({ id })),
+      });
+      onCancel();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="mc-provider-editor">
+    <header><h3>{profile ? "编辑 Provider" : "添加 OpenAI 兼容 Provider"}</h3></header>
+    <label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：本地模型服务" /></label>
+    <label>API Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label>
+    <label>API Key<input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile?.hasApiKey ? "留空以保留已保存的 Key" : "API Key（可选）"} /></label>
+    <label>模型 ID<textarea rows={4} value={modelIds} onChange={(event) => setModelIds(event.target.value)} placeholder="每行一个模型 ID，也可自动发现" /></label>
+    {error && <p className="mc-provider-editor__error">{error}</p>}
+    <div className="mc-provider-editor__actions">
+      <button className="mc-settings__button" disabled={busy || !baseUrl} onClick={() => void discover()}>
+        {busy ? "处理中…" : "发现模型"}
+      </button>
+      <span />
+      <button className="mc-settings__button" disabled={busy} onClick={onCancel}>取消</button>
+      <button className="mc-settings__button mc-settings__button--primary" disabled={busy || !name || !baseUrl || !modelIds.trim()} onClick={() => void save()}>
+        保存 Provider
+      </button>
+    </div>
+  </section>;
 }
 
 function ConnectionSettings(props: SettingsViewProps) {

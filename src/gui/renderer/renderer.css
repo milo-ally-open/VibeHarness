@@ -1,4 +1,4 @@
-/* MeowCode desktop renderer component styles, adapted to the VibeHarness host. */
+/* Renderer components shared by the VibeHarness desktop and web hosts. */
 @import "./AppShell.css";
 @import "./TitleBar.css";
 @import "./Rail.css";

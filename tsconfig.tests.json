@@ -4,7 +4,8 @@
   "include": [
     "kernel/system/test/**/*.test.ts",
     "kernel/runtime/test/**/*.ts",
-    "src/**/*.test.ts"
+    "agents/**/*.test.ts",
+    "servers/**/*.test.ts"
   ],
   "references": [
     { "path": "./kernel/system" },
@@ -15,6 +16,8 @@
     { "path": "./kernel/runtime" },
     { "path": "./kernel/sdk" },
     { "path": "./examples/vibe-coder-agent" },
+    { "path": "./agents/vibe-coder-agent" },
+    { "path": "./servers/vibe-coder-agent" },
     { "path": "./src" }
   ]
 }
