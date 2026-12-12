@@ -34,6 +34,7 @@ import { PluginNavigation, PluginView } from "./PluginView";
 import { AutomationNavigation, AutomationView } from "./AutomationView";
 import { ArchitectureNavigation, ArchitectureView } from "./ArchitectureView";
 import { Markdown } from "./Markdown";
+import { WorkspacePanel } from "./WorkspacePanel";
 import "./styles.css";
 import "./renderer/renderer.css";
 
@@ -106,6 +107,7 @@ function App() {
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [inspector, setInspector] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace">("session");
   const [view, setView] = useState("chat");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [openAI, setOpenAI] = useState(false);
@@ -851,10 +853,34 @@ function App() {
           /> : view === "plugins" ? <PluginView /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
         </main>
         {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
-          <div className="inspector-head"><div><span className="inspector-eyebrow">SESSION INSPECTOR</span><h2>运行详情</h2></div><button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}><LuX size={16} /></button></div>
-          <section className="inspector-section"><h3>模型</h3><div className="inspector-row"><span>Provider</span><strong>{model.split("/")[0] || "未选择"}</strong></div><div className="inspector-row"><span>Model</span><strong>{models.find((item) => item.id === model)?.displayName ?? model ?? "—"}</strong></div></section>
-          <section className="inspector-section"><h3>执行轨迹</h3>{events.length ? events.map((event, index) => <EventCard compact key={index} event={event} />) : <p className="muted-note">发送消息后，这里会显示工具调用和运行事件。</p>}</section>
-          <section className="inspector-section"><h3>安全策略</h3><div className="policy-row"><LuShieldAlert size={15} /><span>写入与执行操作需要宿主批准</span></div></section>
+          <div className="inspector-head">
+            <div className="inspector-tabs" role="tablist" aria-label="右侧面板">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "session"}
+                onClick={() => setInspectorTab("session")}
+              >
+                会话
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "workspace"}
+                onClick={() => setInspectorTab("workspace")}
+              >
+                工作区
+              </button>
+            </div>
+            <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
+              <LuX size={16} />
+            </button>
+          </div>
+          {inspectorTab === "workspace" ? <WorkspacePanel /> : <div className="inspector-session-content">
+            <section className="inspector-section"><h3>模型</h3><div className="inspector-row"><span>Provider</span><strong>{model.split("/")[0] || "未选择"}</strong></div><div className="inspector-row"><span>Model</span><strong>{models.find((item) => item.id === model)?.displayName ?? model ?? "—"}</strong></div></section>
+            <section className="inspector-section"><h3>执行轨迹</h3>{events.length ? events.map((event, index) => <EventCard compact key={index} event={event} />) : <p className="muted-note">发送消息后，这里会显示工具调用和运行事件。</p>}</section>
+            <section className="inspector-section"><h3>安全策略</h3><div className="policy-row"><LuShieldAlert size={15} /><span>写入与执行操作需要宿主批准</span></div></section>
+          </div>}
         </aside>}
       </div>
     </div>

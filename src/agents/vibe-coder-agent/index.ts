@@ -3,6 +3,7 @@ export * from "./AgentArchitecture.js";
 export * from "./git/Git.js";
 export * from "./Subagents.js";
 export * from "./context/Sessions.js";
+export * from "./workspace/Files.js";
 export * from "./providers/DeepSeek.js";
 export * from "./providers/ModelRouter.js";
 export * from "./providers/OpenAICompatible.js";

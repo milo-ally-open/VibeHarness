@@ -11,6 +11,8 @@ import {
   createAgentHarness,
   createProviderId,
   deleteProviderSettings,
+  listWorkspaceFiles,
+  readWorkspaceFile,
   commitGitChanges,
   createGitBranch,
   discardGitPaths,
@@ -204,9 +206,20 @@ export async function startServer(options: { readonly port?: number; readonly ho
         });
         return;
       }
+      if (request.method === "GET" && url.pathname === "/api/workspace/files") {
+        const directory = url.searchParams.get("path") ?? "";
+        sendJson(response, 200, {
+          entries: await listWorkspaceFiles(workspaceRoot, directory),
+        });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/workspace/file") {
+        const path = url.searchParams.get("path") ?? "";
+        sendJson(response, 200, await readWorkspaceFile(workspaceRoot, path));
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/api/git/status") {
-        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
-        sendJson(response, 200, await getGitStatus(workspace));
+        sendJson(response, 200, await getGitStatus(workspaceRoot));
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/git/log") {

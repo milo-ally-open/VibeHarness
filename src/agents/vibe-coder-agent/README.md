@@ -7,6 +7,7 @@
 - `Harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
 - `loop/ReAct.ts` 实现这个 Agent 的对话循环。
 - `context/` 管理持久会话和模型上下文窗口。
+- `workspace/` 提供路径受限的工作区目录枚举与文本预览。
 - `providers/` 接入 ChatGPT 订阅、DeepSeek 与可配置的 OpenAI 兼容服务。
 - `tools/` 定义文件、命令、Git、任务委派和受控的 `spec` / `enhance` 工具。
 - `vibeharness.agent.json` 声明此 Agent 使用的插件和配置。

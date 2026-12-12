@@ -137,7 +137,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-panel { position: relative; overflow: hidden; border-radius: var(--radius-xl); background: var(--bg); }
 .mc-panel--conversations { display: flex; width: 100%; height: 100%; flex-direction: column; background: var(--bg-panel); }
 .mc-panel--content { display: flex; flex: 1; min-width: 0; min-height: 0; flex-direction: column; background: var(--bg); }
-.mc-panel--inspector { width: var(--inspector-w); flex: none; padding: 20px 16px; overflow: auto; background: var(--bg-panel); }
+.mc-panel--inspector { display: flex; width: var(--inspector-w); flex: none; flex-direction: column; padding: 20px 16px; overflow: hidden; background: var(--bg-panel); }
 .conv-head { height: 58px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 16px 0 18px; color: var(--fg-subtle); font-size: var(--fs-sm); }
 .icon-btn { width: 30px; height: 30px; display: inline-flex; flex: none; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-subtle); transition: .16s ease; }
 .icon-btn:hover { background: var(--surface-hover); color: var(--fg); }
@@ -206,7 +206,12 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .btn-quiet, .btn-primary { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface); color: var(--fg-subtle); font-size: var(--fs-xs); }
 .btn-quiet:hover { color: var(--fg); background: var(--surface-hover); }
 .btn-primary { border-color: var(--brand); background: var(--brand); color: var(--bg); }
-.inspector-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 24px; }
+.inspector-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
+.inspector-tabs { display: flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface); }
+.inspector-tabs button { padding: 4px 10px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--fg-subtle); font-size: var(--fs-xs); }
+.inspector-tabs button[aria-selected="true"] { background: var(--surface-hover); color: var(--fg); }
+.inspector-tabs button:hover { color: var(--fg); }
+.inspector-session-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-eyebrow { color: var(--fg-subtlest); font-size: 9px; letter-spacing: .12em; }
 .inspector-head h2 { margin: 3px 0 0; font-size: 17px; font-weight: 500; }
 .inspector-section { padding: 15px 0; border-top: 1px solid var(--border); }
