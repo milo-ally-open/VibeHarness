@@ -7,7 +7,23 @@ VibeHarness 把运行时限制在契约与生命周期上：模型、循环、�
 ## 环境要求
 
 - Bun 1.4.3 或更高版本
-- 默认凭据库在 Windows 上使用 DPAPI；其他系统需要设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）
+- 桌面端使用 Electron；依赖由 Bun 安装，在 Windows、macOS 和 Linux 上使用同一启动入口
+- 保存 OpenAI 登录凭据时，所有系统都需要设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）
+
+### 启动桌面应用
+
+```sh
+bun install
+bun run gui
+```
+
+`bun run gui` 会先构建 renderer，再启动 Electron 桌面窗口和本地 Agent server。GUI 通过受限 preload API 控制窗口，聊天请求经 loopback HTTP 送到 Agent server。也可以只启动本地 HTTP server（例如用于调试 renderer）：
+
+```sh
+bun run server
+```
+
+服务器只监听 loopback 地址，不开放到局域网。凭据密钥示例可通过系统环境变量设置；不要把密钥写入仓库或提交到版本控制。
 
 ## 快速开始
 

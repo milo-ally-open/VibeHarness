@@ -77,6 +77,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 
 .mc-root { display: flex; flex-direction: column; width: 100%; height: 100%; overflow: hidden; background: var(--bg-chrome); color: var(--fg); }
 .mc-titlebar { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding-left: 18px; padding-right: 10px; user-select: none; }
+.mc-titlebar.is-electron { padding-right: 0; -webkit-app-region: drag; app-region: drag; }
 .mc-titlebar__brand { display: flex; align-items: center; min-width: 0; }
 .wordmark { font-size: 15px; font-weight: 600; letter-spacing: -.035em; }
 .titlebar-status { display: flex; align-items: center; gap: 7px; margin-left: 5px; color: var(--fg-subtlest); font-size: var(--fs-xs); }
@@ -84,6 +85,10 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-titlebar__plugins { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .mc-pill { border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface); padding: 5px 11px; color: var(--fg-subtle); font-size: var(--fs-xs); transition: .16s ease; }
 .mc-pill:hover { color: var(--fg); background: var(--surface-hover); }
+.window-controls { height: 48px; display: flex; flex: none; -webkit-app-region: no-drag; app-region: no-drag; }
+.window-control { width: 46px; height: 48px; display: grid; place-items: center; border: 0; border-radius: 9px; background: transparent; color: var(--fg-subtle); transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+.window-control:hover { background: var(--surface-hover); color: var(--fg); }
+.window-control--close:hover { background: color-mix(in srgb, var(--danger) 78%, transparent); color: #fff; }
 .mc-body { display: flex; flex: 1; min-height: 0; gap: 8px; padding: 0 8px 8px 0; }
 .mc-rail { width: var(--rail-w); flex: none; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0; }
 .mc-rail__btn { width: 42px; height: 42px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 15px; background: transparent; color: var(--fg-subtle); transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }

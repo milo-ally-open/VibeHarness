@@ -11,12 +11,14 @@ import {
   LuFileText,
   LuGitBranch,
   LuHouse,
+  LuMinus,
   LuPanelRight,
   LuPlus,
   LuSearch,
   LuSettings,
   LuShieldAlert,
   LuSquarePen,
+  LuSquare,
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
@@ -55,6 +57,7 @@ function App() {
   const [inspector, setInspector] = useState(true);
   const [view, setView] = useState("chat");
   const [openAI, setOpenAI] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const streamRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -62,6 +65,8 @@ function App() {
     void refreshSessions();
     void loadModels();
     void api<{ profile: unknown }>("/api/openai/profile").then(({ profile }) => setOpenAI(Boolean(profile))).catch(() => {});
+    void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
+    return window.vibeHarness?.onWindowStateChange(setMaximized);
   }, []);
 
   useEffect(() => {
@@ -194,12 +199,17 @@ function App() {
   ] as const;
 
   return <div className="mc-root">
-    <header className="mc-titlebar">
+    <header className={`mc-titlebar${window.vibeHarness ? " is-electron" : ""}`}>
       <div className="mc-titlebar__brand"><span className="wordmark">VibeHarness</span></div>
       <div className="titlebar-status"><span className="status-dot" /> Agent Runtime</div>
       <div className="mc-titlebar__plugins">
         <button className="mc-pill" onClick={login}>{openAI ? "OpenAI 已连接" : "连接 OpenAI"}</button>
       </div>
+      {window.vibeHarness && <div className="window-controls">
+        <button className="window-control" title="最小化" aria-label="最小化" onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
+        <button className="window-control" title={maximized ? "还原" : "最大化"} aria-label={maximized ? "还原" : "最大化"} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}><LuSquare size={12} /></button>
+        <button className="window-control window-control--close" title="关闭" aria-label="关闭" onClick={() => window.vibeHarness?.controlWindow("close")}><LuX size={15} /></button>
+      </div>}
     </header>
     <div className="mc-body">
       <nav className="mc-rail" aria-label="主导航">
