@@ -340,6 +340,19 @@ function App() {
     }
   }
 
+  async function stopRun() {
+    if (!session || !busy) return;
+    setStatus("正在停止本轮…");
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.id)}/abort`, {
+        method: "POST",
+        body: "{}",
+      });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   function processFrame(frame: string) {
     const separator = frame.indexOf("\n\n");
     if (separator < 0) return;
@@ -360,7 +373,12 @@ function App() {
     if (data.type === "tool_start") setStatus(`正在运行 ${String(data.tool)}…`);
     if (data.type === "done") setStatus("就绪");
     if (data.type === "budget_exhausted") setStatus(`已达到预算上限：${String(data.reason)}`);
-    if (data.type === "error") setStatus(String((data.error as { message?: string })?.message ?? "Agent 错误"));
+    if (data.type === "error") {
+      const error = data.error as { message?: string; name?: string } | undefined;
+      setStatus(error?.name === "AbortError"
+        ? "本轮已停止"
+        : String(error?.message ?? "Agent 错误"));
+    }
   }
 
   async function decide(item: Approval, approved: boolean) {
@@ -672,7 +690,34 @@ function App() {
               </section>)}</div>}
               <div className="mc-composerwrap"><div className="mc-composerstack"><div className="mc-composer-host"><div className="mc-composer">
                 <textarea className="mc-composer__input" ref={textareaRef} value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder="描述你想完成的任务…" rows={3} />
-                <div className="mc-composer__bar"><div className="mc-composer__left"><span className="composer-helper"><LuFileText size={14} /> 工具调用需要审批</span></div><div className="mc-composer__right"><button className="mc-sendbtn" disabled={!draft.trim() || busy} onClick={() => void send()} title="发送"><LuArrowUp size={17} /></button></div></div>
+                <div className="mc-composer__bar">
+                  <div className="mc-composer__left">
+                    <span className="composer-helper">
+                      <LuFileText size={14} /> 工具调用需要审批
+                    </span>
+                  </div>
+                  <div className="mc-composer__right">
+                    {busy ? (
+                      <button
+                        className="mc-sendbtn"
+                        aria-label="停止本轮"
+                        title="停止本轮"
+                        onClick={() => void stopRun()}
+                      >
+                        <LuSquare size={13} />
+                      </button>
+                    ) : (
+                      <button
+                        className="mc-sendbtn"
+                        disabled={!draft.trim()}
+                        onClick={() => void send()}
+                        title="发送"
+                      >
+                        <LuArrowUp size={17} />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div></div><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>
             </div>
           </> : view === "git" ? <section className="git-view">
@@ -926,7 +971,11 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   if (type === "text_delta") return <div className="message message--assistant"><div className="message-author">VibeHarness</div><div className="message-content">{String(event.text ?? "")}</div></div>;
   if (type === "tool_result") return <details className={`tool-event ${compact ? "tool-event--compact" : ""}`}><summary><LuCheck size={14} /> {String(event.tool ?? "Tool")} <span>已完成</span></summary><pre>{String(event.result ?? "")}</pre></details>;
   if (type === "tool_start") return <div className="tool-event tool-event--running"><summary><LuArrowDown size={14} /> {String(event.tool ?? "Tool")} <span>运行中</span></summary></div>;
-  if (type === "error") return <div className="error-event">{String((event.error as { message?: string })?.message ?? "运行错误")}</div>;
+  if (type === "error") {
+    const error = event.error as { message?: string; name?: string } | undefined;
+    if (error?.name === "AbortError") return <div className="event-note">本轮已停止</div>;
+    return <div className="error-event">{String(error?.message ?? "运行错误")}</div>;
+  }
   return <div className="event-note">{type === "done" ? "本轮完成" : type === "budget_exhausted" ? "已达到预算限制" : type}</div>;
 }
 

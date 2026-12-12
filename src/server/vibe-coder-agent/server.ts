@@ -34,6 +34,7 @@ import {
   saveAgentArchitecture,
 } from "@vibeharness/vibe-coder-agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
+import { ActiveRuns } from "./ActiveRuns.js";
 import { z } from "zod";
 
 const require = createRequire(import.meta.url);
@@ -115,6 +116,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
   const runtime = harness.runtime;
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const eventClients = new Set<ServerResponse>();
+  const activeRuns = new ActiveRuns();
   const broadcast = (event: string, value: unknown): void => {
     for (const client of eventClients) {
       if (!client.writableEnded) sse(client, event, value);
@@ -429,6 +431,17 @@ export async function startServer(options: { readonly port?: number; readonly ho
         sendJson(response, 201, { session });
         return;
       }
+      const abortMatch = /^\/api\/sessions\/([^/]+)\/abort$/.exec(url.pathname);
+      if (request.method === "POST" && abortMatch) {
+        const sessionId = decodeURIComponent(abortMatch[1]!);
+        const aborted = activeRuns.abort(sessionId, "Run cancelled by the user.");
+        if (!aborted) {
+          sendJson(response, 200, { aborted: false });
+          return;
+        }
+        sendJson(response, 202, { aborted: true });
+        return;
+      }
       const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
       if (request.method === "GET" && sessionMatch) {
         const sessionId = decodeURIComponent(sessionMatch[1]!);
@@ -449,6 +462,10 @@ export async function startServer(options: { readonly port?: number; readonly ho
           return;
         }
         const controller = new AbortController();
+        if (!activeRuns.register(sessionId, controller)) {
+          sendJson(response, 409, { error: "This session already has an active run." });
+          return;
+        }
         response.once("close", () => {
           if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
         });
@@ -473,6 +490,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
             sse(response, "agent", event);
           }
         } finally {
+          activeRuns.finish(sessionId, controller);
           if (!response.writableEnded) response.end();
         }
         return;
@@ -544,6 +562,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
     close: async () => {
       automationScheduler.stop();
       unsubscribeApprovals();
+      activeRuns.abortAll("Agent server is shutting down.");
       for (const client of eventClients) client.end();
       eventClients.clear();
       approvals.close();
