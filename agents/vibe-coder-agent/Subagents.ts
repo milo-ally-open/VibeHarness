@@ -6,9 +6,8 @@ import {
   type SubagentResult,
 } from "@vibeharness/sdk";
 import { randomUUID } from "node:crypto";
+import { findAgentRole, readAgentArchitecture } from "./AgentArchitecture.js";
 
-const MAX_DEPTH = 2;
-const MAX_CHILDREN_PER_RUN = 5;
 const MAX_TRACKED_PARENTS = 2_000;
 const TRACKING_TTL_MS = 30 * 60_000;
 
@@ -31,16 +30,20 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       runOptions?: { readonly signal?: AbortSignal },
     ): Promise<SubagentResult> {
       pruneActivity(activityByParent);
+      const architecture = await readAgentArchitecture();
       const parentDepth = depthByRun.get(request.parentRunId) ?? 0;
       const depth = parentDepth + 1;
-      if (depth > MAX_DEPTH) {
-        throw new Error(`Subagent depth limit reached (maximum depth: ${MAX_DEPTH}).`);
+      if (depth > architecture.maxDepth) {
+        throw new Error(`Subagent depth limit reached (maximum depth: ${architecture.maxDepth}).`);
       }
 
       const activity = activityByParent.get(request.parentRunId) ?? { count: 0, touchedAt: Date.now() };
-      if (activity.count >= MAX_CHILDREN_PER_RUN) {
-        throw new Error(`A run may start at most ${MAX_CHILDREN_PER_RUN} child agents.`);
+      if (activity.count >= architecture.maxChildrenPerRun) {
+        throw new Error(`A run may start at most ${architecture.maxChildrenPerRun} child agents.`);
       }
+      const roleMatch = /^\[vibeharness-role:([a-z0-9-]+)\]\n/.exec(request.task);
+      const role = findAgentRole(architecture, roleMatch?.[1]);
+      const task = roleMatch ? request.task.slice(roleMatch[0].length) : request.task;
       activity.count += 1;
       activity.touchedAt = Date.now();
       activityByParent.set(request.parentRunId, activity);
@@ -57,9 +60,10 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         for await (const event of runtime.run({
           sessionId,
           runId,
-          message: request.task,
+          message: task,
           instructions: [
             "You are a delegated child Agent.",
+            `Your assigned role is '${role.name}'. ${role.instructions}`,
             "Complete only the assigned task and return a concise, evidence-based report to the parent Agent.",
             "The host enforces tool permissions and a strict per-child budget.",
           ].join(" "),

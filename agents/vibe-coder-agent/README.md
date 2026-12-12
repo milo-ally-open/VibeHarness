@@ -11,6 +11,21 @@
 - `tools/` 定义任务工具和受控的 `spec` / `enhance` 工具。
 - `vibeharness.agent.json` 声明此 Agent 使用的插件和配置。
 
+## 子 Agent 编排
+
+配套 GUI 的“Agent 架构”页配置子 Agent 角色、预算、委派深度和每个 Agent 的子任务数量。配置按工作区保存在用户配置目录下；`task` 工具和子 Agent runner 每次委派都会重新读取，因此保存后立即生效，不需要重启 Runtime。
+
+主 Agent 可调用 `task` 并传入角色 id，例如：
+
+```json
+{
+  "role": "researcher",
+  "task": "检查这个改动可能引入的回归，并提供文件与行号证据。"
+}
+```
+
+省略 `role` 时使用 `general`。每个角色独立定义指令、Token 上限和工具调用上限；所有角色目前共享同一个 Agent Runtime 和工具面。
+
 ## 使用
 
 在仓库根目录构建该 package：

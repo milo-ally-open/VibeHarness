@@ -11,12 +11,14 @@ import {
   createAgentHarness,
   createProviderId,
   deleteProviderSettings,
+  readAgentArchitecture,
   discoverOpenAICompatibleModels,
   listPersistentSessions,
   SessionDirectoryToken,
   parseConfiguredProvider,
   readProviderSettings,
   saveProviderSettings,
+  saveAgentArchitecture,
 } from "@vibeharness/vibe-coder-agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
 import { getGitDiff, getGitStatus } from "./Git.js";
@@ -237,6 +239,16 @@ export async function startServer(options: { readonly port?: number; readonly ho
           watched: plugin.watched,
         }));
         sendJson(response, 200, { plugins });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/architecture") {
+        sendJson(response, 200, { architecture: await readAgentArchitecture(workspaceRoot) });
+        return;
+      }
+      if (request.method === "PUT" && url.pathname === "/api/architecture") {
+        const body = await readJson(request);
+        const architecture = await saveAgentArchitecture(body, workspaceRoot);
+        sendJson(response, 200, { architecture });
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/automations") {

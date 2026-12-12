@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ModelProviderToken,
   SessionStoreToken,
@@ -14,6 +17,7 @@ import {
 import { reactLoop } from "./loop/ReAct.js";
 import { subagentRunnerPlugin } from "./Subagents.js";
 import { taskTool } from "./tools/Task.js";
+import { saveAgentArchitecture } from "./AgentArchitecture.js";
 
 describe("subagent delegation", () => {
   it("enforces a hard nesting limit even when children request more children", async () => {
@@ -140,6 +144,70 @@ describe("subagent delegation", () => {
       expect(events.some((event) => event.type === "text_delta" && event.text.includes("Parent incorporated"))).toBe(true);
     } finally {
       await runtime.dispose();
+    }
+  });
+
+  it("loads updated role instructions and delegation limits without rebuilding the runtime", async () => {
+    const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+    const previousWorkspace = process.env.VIBEHARNESS_WORKSPACE_ROOT;
+    const configDir = await mkdtemp(join(tmpdir(), "vibeharness-architecture-"));
+    process.env.VIBEHARNESS_CONFIG_DIR = configDir;
+    process.env.VIBEHARNESS_WORKSPACE_ROOT = process.cwd();
+
+    let runtime: AgentRuntime;
+    let childMessage = "";
+    let childInstructions = "";
+    const fakeRuntime = {
+      run(input: { readonly runId?: string; readonly sessionId: string; readonly message: string; readonly instructions?: string }) {
+        childMessage = input.message;
+        childInstructions = input.instructions ?? "";
+        return (async function* () {
+          yield { type: "text_delta", text: "Configured child report." };
+        })();
+      },
+      usage() {
+        return { inputTokens: 0, outputTokens: 0 };
+      },
+    } as unknown as AgentRuntime;
+
+    runtime = await createRuntime({ plugins: [{ plugin: subagentRunnerPlugin(fakeRuntime) }] });
+    try {
+      await saveAgentArchitecture({
+        maxDepth: 1,
+        maxChildrenPerRun: 1,
+        roles: [{
+          id: "reviewer",
+          name: "代码审查员",
+          instructions: "检查风险并给出可复现证据。",
+          maxTokens: 10_000,
+          maxToolCalls: 8,
+        }],
+      });
+
+      const result = await runtime.get(SubagentRunnerToken).run({
+        parentRunId: "configured-parent",
+        sessionId: "configured-session",
+        task: "[vibeharness-role:reviewer]\n检查改动",
+        depth: 0,
+      });
+
+      expect(result.summary).toContain("Configured child report.");
+      expect(childMessage).toBe("检查改动");
+      expect(childInstructions).toContain("代码审查员");
+      expect(childInstructions).toContain("检查风险并给出可复现证据");
+      await expect(runtime.get(SubagentRunnerToken).run({
+        parentRunId: "configured-parent",
+        sessionId: "configured-session",
+        task: "[vibeharness-role:reviewer]\n第二个任务",
+        depth: 0,
+      })).rejects.toThrow("at most 1 child agents");
+    } finally {
+      await runtime.dispose();
+      if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+      else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
+      if (previousWorkspace === undefined) delete process.env.VIBEHARNESS_WORKSPACE_ROOT;
+      else process.env.VIBEHARNESS_WORKSPACE_ROOT = previousWorkspace;
+      await rm(configDir, { recursive: true, force: true });
     }
   });
 });

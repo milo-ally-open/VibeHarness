@@ -703,6 +703,42 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   font-size: var(--fs-sm);
 }
 
+.mc-architecture-nav { padding: 22px 18px; }
+.mc-architecture-nav h1 { margin: 0 0 7px; font-size: var(--fs-lg); font-weight: 500; }
+.mc-architecture-nav p { margin: 0 0 20px; color: var(--fg-subtle); font-size: var(--fs-sm); line-height: 1.55; }
+.mc-architecture-nav__item { display: flex; align-items: center; gap: 8px; padding: 10px; border-radius: var(--radius-md); background: var(--surface); color: var(--fg); font-size: var(--fs-sm); }
+.mc-architecture-view { width: min(1040px, calc(100% - 48px)); margin: 34px auto; padding-bottom: 40px; overflow: auto; }
+.mc-architecture-view__header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.mc-architecture-view__header h1 { margin: 5px 0; font-size: 22px; font-weight: 500; }
+.mc-architecture-view__header p { margin: 0; color: var(--fg-subtle); }
+.mc-architecture-view__actions { display: flex; gap: 8px; }
+.mc-architecture-view__actions button { display: inline-flex; align-items: center; gap: 7px; }
+.mc-architecture-view__status { margin: 0 0 14px; color: var(--success, #45936c); font-size: var(--fs-sm); }
+.mc-architecture-flow { display: grid; grid-template-columns: minmax(125px, 1fr) auto minmax(170px, 1.25fr) auto minmax(125px, 1fr); align-items: center; gap: 12px; margin-bottom: 16px; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); }
+.mc-architecture-flow article { display: grid; grid-template-columns: 34px 1fr; align-items: center; column-gap: 9px; row-gap: 3px; min-width: 0; }
+.mc-architecture-flow__icon, .mc-role-card__icon { display: grid; width: 32px; height: 32px; grid-row: span 2; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--brand); }
+.mc-architecture-flow strong { overflow: hidden; font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.mc-architecture-flow small { color: var(--fg-subtlest); font-size: 10px; }
+.mc-architecture-flow__arrow { color: var(--fg-subtlest); font-size: 10px; white-space: nowrap; }
+.mc-architecture-grid { display: grid; grid-template-columns: minmax(230px, 0.7fr) minmax(0, 1.3fr); align-items: start; gap: 12px; }
+.mc-architecture-card { display: grid; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); }
+.mc-architecture-card__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mc-architecture-card__heading h2 { margin: 0 0 4px; font-size: var(--fs-md); font-weight: 500; }
+.mc-architecture-card__heading p { margin: 0; color: var(--fg-subtlest); font-size: var(--fs-xs); line-height: 1.5; }
+.mc-architecture-card__heading button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.mc-architecture-card label, .mc-role-card label { display: grid; gap: 6px; color: var(--fg-subtle); font-size: var(--fs-xs); }
+.mc-architecture-card input, .mc-role-card input, .mc-role-card textarea { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); outline: none; background: var(--surface); color: var(--fg); font: inherit; }
+.mc-architecture-card input:focus, .mc-role-card input:focus, .mc-role-card textarea:focus { border-color: var(--brand); }
+.mc-architecture-card label small { color: var(--fg-subtlest); font-size: 10px; line-height: 1.45; }
+.mc-role-card { display: grid; gap: 11px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.mc-role-card__heading { display: grid; grid-template-columns: 32px minmax(90px, 1fr) auto 28px; align-items: center; gap: 8px; }
+.mc-role-card__heading input { font-size: var(--fs-sm); }
+.mc-role-card__heading .mc-role-card__id { color: var(--fg-subtlest); font: 10px var(--font-mono); }
+.mc-role-card__heading .icon-btn { display: grid; place-items: center; }
+.mc-role-card__heading .icon-btn:disabled { opacity: 0.4; }
+.mc-role-card textarea { resize: vertical; line-height: 1.5; }
+.mc-role-card__budgets { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
 @media (max-width: 1120px) { .mc-panel--inspector { display: none; } }
 @media (max-width: 760px) {
   :root { --rail-w: 48px; --list-w: 220px; }
@@ -722,4 +758,9 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   .git-view { width: calc(100% - 24px); padding-top: 24px; }
   .git-summary { grid-template-columns: 1fr; }
   .git-browser { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 0.4fr) minmax(0, 1fr); }
+  .mc-architecture-view { width: calc(100% - 24px); margin-top: 24px; }
+  .mc-architecture-flow { grid-template-columns: 1fr; }
+  .mc-architecture-flow__arrow { padding-left: 8px; }
+  .mc-architecture-grid { grid-template-columns: 1fr; }
+  .mc-architecture-view__header { align-items: flex-start; flex-direction: column; }
 }

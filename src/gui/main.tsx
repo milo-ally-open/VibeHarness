@@ -32,6 +32,7 @@ import {
 } from "./SettingsView";
 import { PluginNavigation, PluginView } from "./PluginView";
 import { AutomationNavigation, AutomationView } from "./AutomationView";
+import { ArchitectureNavigation, ArchitectureView } from "./ArchitectureView";
 import "./styles.css";
 import "./renderer/renderer.css";
 
@@ -450,7 +451,7 @@ function App() {
       </nav>
       <div className="mc-columns">
         <aside className="mc-listcol">
-          {view === "settings" ? <SettingsNavigation
+          {view === "architecture" ? <ArchitectureNavigation /> : view === "settings" ? <SettingsNavigation
             section={settingsSection}
             onSection={setSettingsSection}
           /> : view === "plugins" ? <PluginNavigation /> : view === "automation" ? <AutomationNavigation /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
@@ -617,7 +618,7 @@ function App() {
             onDeleteProvider={deleteProvider}
             onDiscoverProviderModels={discoverProviderModels}
             onWorkspace={() => void chooseWorkspace()}
-          /> : view === "plugins" ? <PluginView /> : view === "automation" ? <AutomationView /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
+          /> : view === "plugins" ? <PluginView /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
         </main>
         {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
           <div className="inspector-head"><div><span className="inspector-eyebrow">SESSION INSPECTOR</span><h2>运行详情</h2></div><button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}><LuX size={16} /></button></div>

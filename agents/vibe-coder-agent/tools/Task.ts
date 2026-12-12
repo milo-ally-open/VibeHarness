@@ -6,9 +6,11 @@ import {
 } from "@vibeharness/sdk";
 import type { Tool, ToolCatalog } from "@vibeharness/sdk";
 import { z } from "zod";
+import { findAgentRole, readAgentArchitecture } from "../AgentArchitecture.js";
 
 const inputSchema = z.object({
   task: z.string().trim().min(1).max(8_000),
+  role: z.string().trim().min(1).max(40).optional(),
 });
 
 export const taskTool = definePlugin({
@@ -21,20 +23,29 @@ export const taskTool = definePlugin({
   const task = defineTool({
     definition: {
       name: "task",
-      description: "Delegate a bounded task to a child Agent and return its concise report.",
+      description: [
+        "Delegate a bounded task to a child Agent and return its concise report.",
+        "Optionally set role to an Agent architecture role id; omit it to use the general role.",
+      ].join(" "),
       inputSchema,
       timeoutMs: 6 * 60_000,
       permissions: ["agent:delegate"],
       maxOutputBytes: 16_000,
     },
-    execute: async ({ task: assignedTask }, execution) => {
+    execute: async ({ task: assignedTask, role: requestedRole }, execution) => {
       try {
+        const architecture = await readAgentArchitecture();
+        const role = findAgentRole(architecture, requestedRole);
         const result = await runner.run({
           parentRunId: execution.runId,
           sessionId: execution.sessionId,
-          task: assignedTask,
+          task: `[vibeharness-role:${role.id}]\n${assignedTask}`,
           depth: 0,
-          budget: { maxTokens: 30_000, maxToolCalls: 24, deadlineMs: 5 * 60_000 },
+          budget: {
+            maxTokens: role.maxTokens,
+            maxToolCalls: role.maxToolCalls,
+            deadlineMs: 5 * 60_000,
+          },
         }, { ...(execution.signal === undefined ? {} : { signal: execution.signal }) });
         const report = result.summary.trim() || "The child Agent returned no text summary.";
         return {
