@@ -87,6 +87,34 @@ export async function deletePersistentSession(
   }
 }
 
+export async function branchPersistentSession(
+  directory: string,
+  source: Session,
+): Promise<Session> {
+  const now = new Date();
+  const branch: Session = {
+    id: randomUUID(),
+    createdAt: now,
+    updatedAt: now,
+    messages: [...source.messages],
+  };
+  const root = resolve(directory);
+  const target = join(root, `${fileKey(branch.id)}.json`);
+  const temporary = `${target}.${randomUUID()}.tmp`;
+
+  await mkdir(root, { recursive: true });
+  try {
+    await writeFile(temporary, JSON.stringify(branch), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await rename(temporary, target);
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+  return branch;
+}
+
 class JsonSessionStore implements SessionStore {
   readonly #directory: string;
   readonly #tails = new Map<string, Promise<void>>();

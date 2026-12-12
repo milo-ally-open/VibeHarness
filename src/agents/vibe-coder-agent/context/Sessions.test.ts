@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deletePersistentSession } from "./Sessions.js";
+import { branchPersistentSession, deletePersistentSession } from "./Sessions.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -25,4 +25,25 @@ test("deletes only the requested persistent session", async () => {
   expect(await deletePersistentSession(directory, sessionId)).toBe(true);
   expect(await deletePersistentSession(directory, sessionId)).toBe(false);
   expect(await readdir(directory)).toEqual([fileName(otherSessionId)]);
+});
+
+test("branches a persistent session into an independent history copy", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-branch-"));
+  temporaryDirectories.push(directory);
+  const source = {
+    id: "source-session",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:01:00.000Z"),
+    messages: [
+      { role: "user" as const, content: "Implement a parser." },
+      { role: "assistant" as const, content: "I will inspect the current format." },
+    ],
+  };
+
+  const branch = await branchPersistentSession(directory, source);
+
+  expect(branch.id).not.toBe(source.id);
+  expect(branch.messages).toEqual(source.messages);
+  expect(branch.createdAt.getTime()).toBeGreaterThan(source.createdAt.getTime());
+  expect(await readdir(directory)).toHaveLength(1);
 });

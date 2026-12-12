@@ -39,6 +39,16 @@ test("session routes delete a chat and replace the active chat", async () => {
     expect(created.status).toBe(201);
     const { session } = await created.json() as { session: { id: string } };
 
+    const branched = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(branched.status).toBe(201);
+    const branch = await branched.json() as { session: { id: string; messages: unknown[] } };
+    expect(branch.session.id).not.toBe(session.id);
+    expect(branch.session.messages).toEqual([]);
+
     const deleted = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
       method: "DELETE",
       headers: { "content-type": "application/json" },

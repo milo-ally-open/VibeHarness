@@ -10,6 +10,7 @@ import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   createAgentHarness,
   createProviderId,
+  branchPersistentSession,
   deleteProviderSettings,
   deletePersistentSession,
   listWorkspaceFiles,
@@ -465,6 +466,32 @@ export async function startServer(options: { readonly port?: number; readonly ho
         sendJson(response, 202, { aborted: true });
         return;
       }
+      const branchMatch = /^\/api\/sessions\/([^/]+)\/branch$/.exec(url.pathname);
+      if (request.method === "POST" && branchMatch) {
+        const sourceId = decodeURIComponent(branchMatch[1]!);
+        if (activeRuns.has(sourceId) || deletingSessions.has(sourceId)) {
+          sendJson(response, 409, { error: "Stop the active run before branching this session." });
+          return;
+        }
+
+        deletingSessions.add(sourceId);
+        try {
+          const source = await runtime.get(SessionStoreToken).get(sourceId);
+          if (!source) {
+            sendJson(response, 404, { error: "Session not found." });
+            return;
+          }
+          const session = await branchPersistentSession(
+            runtime.get(SessionDirectoryToken),
+            source,
+          );
+          sendJson(response, 201, { session });
+        } finally {
+          deletingSessions.delete(sourceId);
+        }
+        return;
+      }
+
       const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
       if (request.method === "DELETE" && sessionMatch) {
         const sessionId = decodeURIComponent(sessionMatch[1]!);
@@ -516,7 +543,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
       if (request.method === "POST" && runMatch) {
         const sessionId = decodeURIComponent(runMatch[1]!);
         if (deletingSessions.has(sessionId)) {
-          sendJson(response, 409, { error: "This session is being deleted." });
+          sendJson(response, 409, { error: "This session is being changed." });
           return;
         }
         const body = await readJson(request);
@@ -525,7 +552,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           return;
         }
         if (deletingSessions.has(sessionId)) {
-          sendJson(response, 409, { error: "This session is being deleted." });
+          sendJson(response, 409, { error: "This session is being changed." });
           return;
         }
         const controller = new AbortController();

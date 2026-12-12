@@ -322,6 +322,25 @@ function App() {
     }
   }
 
+  async function branchSession(source: Session) {
+    try {
+      const result = await api<{ session: Session }>(
+        `/api/sessions/${encodeURIComponent(source.id)}/branch`,
+        { method: "POST", body: "{}" },
+      );
+      setSessions((items) => [
+        result.session,
+        ...items.filter((item) => item.id !== result.session.id),
+      ]);
+      setSession(result.session);
+      localStorage.setItem("vibeharness.session", result.session.id);
+      setEvents([]);
+      setStatus("已从当前对话创建分支");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function loadModels() {
     try {
       const result = await api<{ models: Model[] }>("/api/models");
@@ -695,6 +714,15 @@ function App() {
                         <button className="mc-convpanel__item" data-active={item.id === session?.id} onClick={() => void selectSession(item.id)}>
                           <span className="mc-convpanel__itemtitle">{item.messages.find((message) => message.role === "user")?.content.slice(0, 48) || "新对话"}</span>
                           <span className="mc-convpanel__itemtime">{new Date(item.updatedAt).toLocaleDateString()}</span>
+                        </button>
+                        <button
+                          className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
+                          type="button"
+                          title="从此对话创建分支"
+                          aria-label="从此对话创建分支"
+                          onClick={() => void branchSession(item)}
+                        >
+                          <LuGitBranch size={13} />
                         </button>
                         <button
                           className="mc-convpanel__rowbtn"
