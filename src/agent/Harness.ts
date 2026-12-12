@@ -6,6 +6,7 @@ import {
   type LoadRuntimeBundleOptions,
   type ToolApprovalRequest,
 } from "@vibeharness/sdk";
+import { subagentRunnerPlugin } from "./Subagents.js";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -17,6 +18,7 @@ export interface AgentHarnessOptions {
   readonly manifestPath?: string;
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
+  readonly linkSubagentSession?: (childSessionId: string, parentSessionId: string) => () => void;
   readonly runtime?: LoadRuntimeBundleOptions["runtime"];
   readonly reload?: LoadRuntimeBundleOptions["reload"];
 }
@@ -52,6 +54,9 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
     ...(options.reload === undefined ? {} : { reload: options.reload }),
   });
+  await bundle.runtime.addPlugin(subagentRunnerPlugin(bundle.runtime, {
+    ...(options.linkSubagentSession === undefined ? {} : { linkSession: options.linkSubagentSession }),
+  }));
   await bundle.runtime.addPlugin(approvalPlugin(options.approveTool));
   return {
     runtime: bundle.runtime,

@@ -6,7 +6,7 @@
     "outDir": "../build/src"
   },
   "include": ["**/*.ts"],
-  "exclude": ["build", "dist"],
+  "exclude": ["build", "dist", "**/*.test.ts"],
   "references": [
     { "path": "../kernel/system" },
     { "path": "../kernel/model" },

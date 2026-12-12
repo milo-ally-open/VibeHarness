@@ -20,6 +20,7 @@ interface PendingApproval {
 export class ApprovalBroker {
   readonly #pending = new Map<string, PendingApproval>();
   readonly #listeners = new Set<(event: ApprovalRequestEvent) => void>();
+  readonly #sessionAliases = new Map<string, string>();
   readonly #timeoutMs: number;
 
   constructor(timeoutMs = 90_000) {
@@ -44,12 +45,21 @@ export class ApprovalBroker {
       const event: ApprovalRequestEvent = {
         approvalId,
         runId: input.context.runId,
-        sessionId: input.context.sessionId,
+        sessionId: this.#sessionAliases.get(input.context.sessionId) ?? input.context.sessionId,
         tool: input.tool,
         arguments: input.arguments,
       };
       for (const listener of this.#listeners) listener(event);
     });
+  }
+
+  linkSession(childSessionId: string, parentSessionId: string): () => void {
+    this.#sessionAliases.set(childSessionId, parentSessionId);
+    return () => {
+      if (this.#sessionAliases.get(childSessionId) === parentSessionId) {
+        this.#sessionAliases.delete(childSessionId);
+      }
+    };
   }
 
   resolve(approvalId: string, approved: boolean): boolean {
@@ -72,5 +82,6 @@ export class ApprovalBroker {
   close(): void {
     for (const approvalId of this.#pending.keys()) this.resolve(approvalId, false);
     this.#listeners.clear();
+    this.#sessionAliases.clear();
   }
 }

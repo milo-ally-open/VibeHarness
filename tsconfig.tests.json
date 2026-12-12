@@ -3,7 +3,8 @@
   "compilerOptions": { "composite": true, "noEmit": true },
   "include": [
     "kernel/system/test/**/*.test.ts",
-    "kernel/runtime/test/**/*.ts"
+    "kernel/runtime/test/**/*.ts",
+    "src/**/*.test.ts"
   ],
   "references": [
     { "path": "./kernel/system" },
@@ -13,6 +14,7 @@
     { "path": "./kernel/loop" },
     { "path": "./kernel/runtime" },
     { "path": "./kernel/sdk" },
-    { "path": "./examples/vibe-coder-agent" }
+    { "path": "./examples/vibe-coder-agent" },
+    { "path": "./src" }
   ]
 }

@@ -15,6 +15,7 @@
     { "name": "@vibeharness/agent.exec", "entry": "./tools/Exec.ts", "exportName": "exec", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
     { "name": "@vibeharness/agent.spec", "entry": "./tools/Spec.ts", "exportName": "spec", "config": {} },
     { "name": "@vibeharness/agent.enhance", "entry": "./tools/Enhance.ts", "exportName": "enhance", "config": {} },
+    { "name": "@vibeharness/agent.task-tool", "entry": "./tools/Task.ts", "exportName": "taskTool" },
     { "name": "@vibeharness/agent.react-loop", "entry": "./loop/ReAct.ts", "exportName": "reactLoop", "config": {} }
   ]
 }

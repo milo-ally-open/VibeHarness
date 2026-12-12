@@ -17,7 +17,7 @@
   "scripts": {
     "build": "bun ./node_modules/typescript/bin/tsc -b && bun run gui:check && bun run gui:build",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
-    "test": "bun run check:types && bun test kernel/system/test kernel/runtime/test",
+    "test": "bun run check:types && bun test kernel/system/test kernel/runtime/test src/agent src/server",
     "test:watch": "bun test --watch kernel/system/test kernel/runtime/test",
     "example": "bun examples/vibe-coder-agent/main.ts",
     "dev": "bun examples/vibe-coder-agent/main.ts --watch",

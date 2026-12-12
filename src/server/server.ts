@@ -53,6 +53,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
   const harness = await createAgentHarness({
     watch: process.env.VIBEHARNESS_WATCH === "1",
     approveTool: (request) => approvals.request(request),
+    linkSubagentSession: (child, parent) => approvals.linkSession(child, parent),
   });
   const runtime = harness.runtime;
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../build/gui");
@@ -93,7 +94,8 @@ export async function startServer(options: { readonly port?: number; readonly ho
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/sessions") {
-        const sessions = await listPersistentSessions(runtime.get(SessionDirectoryToken));
+        const sessions = (await listPersistentSessions(runtime.get(SessionDirectoryToken)))
+          .filter((session) => !session.id.startsWith("subagent-"));
         sendJson(response, 200, { sessions });
         return;
       }

@@ -17,7 +17,7 @@ import { z } from "zod";
 
 const configSchema = z.object({
   maxIterations: z.number().int().min(1).max(64).default(10),
-  instructions: z.string().default("You are a coding agent. Use task tools only in the user workspace. Use spec to inspect tool interfaces and recent outcomes. Use enhance only for structured changes supported by a tool's own ToolProgram; never treat workspace tools as a way to modify the Agent implementation."),
+  instructions: z.string().default("You are a coding agent. Use task tools only in the user workspace. Delegate independent or substantial work with task when useful. Use spec to inspect tool interfaces and recent outcomes. Use enhance only for structured changes supported by a tool's own ToolProgram; never treat workspace tools as a way to modify the Agent implementation."),
 });
 type ReactLoopConfig = z.infer<typeof configSchema>;
 
