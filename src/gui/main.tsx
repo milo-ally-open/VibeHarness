@@ -24,6 +24,12 @@ import {
   LuX,
 } from "react-icons/lu";
 import emptyLogo from "./meowcode/logo-cat.webp";
+import {
+  SettingsContent,
+  SettingsNavigation,
+  type SettingsSection,
+  type ThemePreference,
+} from "./SettingsView";
 import "./styles.css";
 import "./meowcode/renderer.css";
 
@@ -76,7 +82,12 @@ function App() {
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [inspector, setInspector] = useState(true);
   const [view, setView] = useState("chat");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [openAI, setOpenAI] = useState(false);
+  const [theme, setTheme] = useState<ThemePreference>(() => {
+    const saved = localStorage.getItem("vibeharness.theme");
+    return saved === "light" || saved === "dark" ? saved : "system";
+  });
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
@@ -95,7 +106,9 @@ function App() {
     void api<{ path: string }>("/api/workspace")
       .then(({ path }) => setWorkspace(path))
       .catch(() => undefined);
-    void api<{ profile: unknown }>("/api/openai/profile").then(({ profile }) => setOpenAI(Boolean(profile))).catch(() => {});
+    void api<{ profile: unknown }>("/api/openai/profile")
+      .then(({ profile }) => setOpenAI(Boolean(profile)))
+      .catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
     return window.vibeHarness?.onWindowStateChange(setMaximized);
   }, []);
@@ -103,6 +116,18 @@ function App() {
   useEffect(() => {
     if (view === "git") void refreshGit();
   }, [view]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      document.documentElement.dataset.theme = theme === "system"
+        ? (media.matches ? "dark" : "light")
+        : theme;
+    };
+    applyTheme();
+    media.addEventListener("change", applyTheme);
+    return () => media.removeEventListener("change", applyTheme);
+  }, [theme]);
 
   useEffect(() => {
     streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight, behavior: "smooth" });
@@ -176,10 +201,27 @@ function App() {
     try {
       const result = await api<{ models: Model[] }>("/api/models");
       setModels(result.models);
-      if (!model && result.models[0]) setModel(result.models[0].id);
+      const current = result.models.find((item) => item.id === model)
+        ?? result.models.find((item) => item.displayName === model)
+        ?? result.models.find((item) => item.id.endsWith(`/${model}`));
+      if (current) {
+        selectModel(current.id);
+      } else if (result.models[0]) {
+        selectModel(result.models[0].id);
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  function selectModel(modelId: string) {
+    setModel(modelId);
+    localStorage.setItem("vibeharness.model", modelId);
+  }
+
+  function selectTheme(value: ThemePreference) {
+    setTheme(value);
+    localStorage.setItem("vibeharness.theme", value);
   }
 
   async function send() {
@@ -346,7 +388,10 @@ function App() {
       </nav>
       <div className="mc-columns">
         <aside className="mc-listcol">
-          <section className="mc-panel mc-panel--conversations mc-convpanel">
+          {view === "settings" ? <SettingsNavigation
+            section={settingsSection}
+            onSection={setSettingsSection}
+          /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__top">
               <button className="mc-convpanel__new" onClick={() => void createSession()}>
                 <LuSquarePen size={14} />
@@ -386,7 +431,7 @@ function App() {
               </div>
             </div>
             <div className="session-footer"><span className="avatar">V</span><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
-          </section>
+          </section>}
         </aside>
         <main className="mc-panel mc-panel--content">
           {view === "chat" ? <>
@@ -398,10 +443,7 @@ function App() {
                     <span>{model.split("/")[0] || "Model"}</span>
                     <select
                       value={model}
-                      onChange={(event) => {
-                        setModel(event.target.value);
-                        localStorage.setItem("vibeharness.model", event.target.value);
-                      }}
+                      onChange={(event) => selectModel(event.target.value)}
                       aria-label="选择模型"
                     >
                       {models.map((item) => (
@@ -497,7 +539,19 @@ function App() {
                 </section>
               </div>
             </>}
-          </section> : <section className="feature-view"><div className="feature-icon">{view === "settings" ? <LuSettings /> : view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>此工作区正在接入 MeowCode 的对应产品能力。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前页面骨架已接入 VibeHarness 内核；此功能页将在能力移植过程中逐项补齐。</span></div></section>}
+          </section> : view === "settings" ? <SettingsContent
+            section={settingsSection}
+            onSection={setSettingsSection}
+            workspace={workspace}
+            model={model}
+            models={models}
+            connected={openAI}
+            theme={theme}
+            onTheme={selectTheme}
+            onModel={selectModel}
+            onConnect={() => void login()}
+            onWorkspace={() => void chooseWorkspace()}
+          /> : <section className="feature-view"><div className="feature-icon">{view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>此工作区正在接入 MeowCode 的对应产品能力。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前页面骨架已接入 VibeHarness 内核；此功能页将在能力移植过程中逐项补齐。</span></div></section>}
         </main>
         {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
           <div className="inspector-head"><div><span className="inspector-eyebrow">SESSION INSPECTOR</span><h2>运行详情</h2></div><button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}><LuX size={16} /></button></div>
