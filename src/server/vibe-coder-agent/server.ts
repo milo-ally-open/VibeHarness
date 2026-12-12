@@ -32,6 +32,7 @@ import {
   discoverOpenAICompatibleModels,
   listPersistentSessions,
   readPersistentSessionTitle,
+  searchPersistentSessions,
   SessionDirectoryToken,
   parseConfiguredProvider,
   readProviderSettings,
@@ -449,11 +450,36 @@ export async function startServer(options: { readonly port?: number; readonly ho
         const sessions = (await listPersistentSessions(runtime.get(SessionDirectoryToken)))
           .filter((session) => !session.id.startsWith("subagent-"));
         const directory = runtime.get(SessionDirectoryToken);
-        const sessionsWithTitles = await Promise.all(sessions.map(async (session) => ({
-          ...session,
-          title: await readPersistentSessionTitle(directory, session.id),
-        })));
+        const sessionsWithTitles = await Promise.all(sessions.map(async (session) => {
+          const title = await readPersistentSessionTitle(directory, session.id);
+          const preview = session.messages.find((message) => message.role === "user")?.content;
+          return {
+            id: session.id,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            title,
+            preview: preview?.slice(0, 120) ?? "",
+          };
+        }));
         sendJson(response, 200, { sessions: sessionsWithTitles });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/sessions/search") {
+        const query = url.searchParams.get("q") ?? "";
+        if (!query.trim() || query.length > 200) {
+          sendJson(response, 400, { error: "Search query must contain 1 to 200 characters." });
+          return;
+        }
+        const requestedLimit = Number(url.searchParams.get("limit") ?? 20);
+        const limit = Number.isFinite(requestedLimit)
+          ? Math.max(1, Math.min(50, Math.trunc(requestedLimit)))
+          : 20;
+        const hits = await searchPersistentSessions(
+          runtime.get(SessionDirectoryToken),
+          query,
+          limit,
+        );
+        sendJson(response, 200, { hits });
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/sessions") {

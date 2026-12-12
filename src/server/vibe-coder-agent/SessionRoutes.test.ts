@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { startServer } from "./server.js";
 
 const temporaryDirectories: string[] = [];
@@ -38,6 +39,29 @@ test("session routes delete a chat and replace the active chat", async () => {
     const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
     expect(created.status).toBe(201);
     const { session } = await created.json() as { session: { id: string } };
+    const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT!);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspace.toLocaleLowerCase()
+      : workspace;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(
+      process.env.XDG_DATA_HOME!,
+      "VibeHarness",
+      "workspaces",
+      workspaceKey,
+      "sessions",
+    );
+    const sessionFile = `${createHash("sha256").update(session.id).digest("hex")}.json`;
+    await mkdir(sessionDirectory, { recursive: true });
+    await writeFile(join(sessionDirectory, sessionFile), JSON.stringify({
+      id: session.id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [{ role: "user", content: "Please improve calculator behavior." }],
+    }));
 
     const renamed = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
       method: "PATCH",
@@ -51,7 +75,25 @@ test("session routes delete a chat and replace the active chat", async () => {
       sessions: Array<{ id: string; title?: string }>;
     };
     expect(listResult.sessions).toEqual([
-      expect.objectContaining({ id: session.id, title: "Parser implementation" }),
+      expect.objectContaining({
+        id: session.id,
+        title: "Parser implementation",
+        preview: "Please improve calculator behavior.",
+      }),
+    ]);
+    expect(listResult.sessions[0]).not.toHaveProperty("messages");
+
+    const search = await fetch(`${baseUrl}/api/sessions/search?q=calculator`);
+    expect(search.status).toBe(200);
+    const searchResult = await search.json() as {
+      hits: Array<{ sessionId: string; title: string; messageIndex: number }>;
+    };
+    expect(searchResult.hits).toEqual([
+      expect.objectContaining({
+        sessionId: session.id,
+        title: "Parser implementation",
+        messageIndex: 0,
+      }),
     ]);
 
     const branched = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
@@ -61,10 +103,16 @@ test("session routes delete a chat and replace the active chat", async () => {
     });
     expect(branched.status).toBe(201);
     const branch = await branched.json() as {
-      session: { id: string; messages: unknown[]; title?: string };
+      session: {
+        id: string;
+        messages: Array<{ role: string; content: string }>;
+        title?: string;
+      };
     };
     expect(branch.session.id).not.toBe(session.id);
-    expect(branch.session.messages).toEqual([]);
+    expect(branch.session.messages).toEqual([
+      { role: "user", content: "Please improve calculator behavior." },
+    ]);
     expect(branch.session.title).toBe("Parser implementation（分支）");
 
     const deleted = await fetch(`${baseUrl}/api/sessions/${session.id}`, {

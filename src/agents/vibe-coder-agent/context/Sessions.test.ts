@@ -7,6 +7,7 @@ import {
   branchPersistentSession,
   deletePersistentSession,
   readPersistentSessionTitle,
+  searchPersistentSessions,
   writePersistentSessionTitle,
 } from "./Sessions.js";
 
@@ -55,4 +56,47 @@ test("branches a persistent session into an independent history copy", async () 
   expect(branch.createdAt.getTime()).toBeGreaterThan(source.createdAt.getTime());
   expect(await readPersistentSessionTitle(directory, branch.id)).toBe("Parser implementation（分支）");
   expect(await readdir(directory)).toHaveLength(3);
+});
+
+test("searches saved message history and returns safe excerpts with message positions", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-search-"));
+  temporaryDirectories.push(directory);
+  const session = {
+    id: "searchable-session",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:03:00.000Z"),
+    messages: [
+      { role: "user" as const, content: "Please improve the calculator." },
+      { role: "assistant" as const, content: "I will inspect its tests." },
+      { role: "tool" as const, name: "read", content: "calculator.test.ts" },
+    ],
+  };
+  const fileName = `${createHash("sha256").update(session.id).digest("hex")}.json`;
+  await writeFile(join(directory, fileName), JSON.stringify(session));
+  await writePersistentSessionTitle(directory, session.id, "Calculator improvements");
+
+  const hits = await searchPersistentSessions(directory, "CALCULATOR");
+
+  expect(hits).toHaveLength(2);
+  expect(hits.find((hit) => !hit.titleMatch)).toMatchObject({
+    sessionId: session.id,
+    title: "Calculator improvements",
+    messageIndex: 0,
+    role: "user",
+    snippet: "Please improve the calculator.",
+    matchStart: 19,
+    matchEnd: 29,
+    prefix: false,
+    suffix: false,
+    titleMatch: false,
+  });
+
+  const titleHits = await searchPersistentSessions(directory, "calculator improvements");
+  expect(titleHits).toHaveLength(1);
+  expect(titleHits[0]).toMatchObject({
+    sessionId: session.id,
+    messageIndex: null,
+    snippet: "Calculator improvements",
+    titleMatch: true,
+  });
 });

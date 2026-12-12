@@ -82,6 +82,95 @@ export async function listPersistentSessions(directory: string): Promise<Session
     .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
 }
 
+export interface PersistentSessionSearchHit {
+  readonly sessionId: string;
+  readonly title: string;
+  readonly updatedAt: Date;
+  readonly messageIndex: number | null;
+  readonly role: "user" | "assistant";
+  readonly snippet: string;
+  readonly matchStart: number;
+  readonly matchEnd: number;
+  readonly prefix: boolean;
+  readonly suffix: boolean;
+  readonly titleMatch: boolean;
+}
+
+export async function searchPersistentSessions(
+  directory: string,
+  query: string,
+  limit = 20,
+): Promise<PersistentSessionSearchHit[]> {
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  if (!normalizedQuery) return [];
+  const maxHits = Number.isFinite(limit)
+    ? Math.max(1, Math.min(50, Math.trunc(limit)))
+    : 20;
+
+  const sessions = await listPersistentSessions(directory);
+  const sessionsWithTitles = await Promise.all(sessions.map(async (session) => ({
+    session,
+    customTitle: await readPersistentSessionTitle(directory, session.id),
+  })));
+  const hits: PersistentSessionSearchHit[] = [];
+  for (const { session, customTitle } of sessionsWithTitles) {
+    if (session.id.startsWith("subagent-")) continue;
+    const fallbackTitle = session.messages.find((message) => message.role === "user")?.content;
+    const title = customTitle ?? fallbackTitle?.slice(0, 60) ?? "新对话";
+
+    if (customTitle) {
+      const titleMatchIndex = customTitle.toLocaleLowerCase().indexOf(normalizedQuery);
+      if (titleMatchIndex >= 0) {
+        const snippetStart = Math.max(0, titleMatchIndex - 45);
+        const snippetEnd = Math.min(
+          customTitle.length,
+          titleMatchIndex + normalizedQuery.length + 65,
+        );
+        hits.push({
+          sessionId: session.id,
+          title,
+          updatedAt: session.updatedAt,
+          messageIndex: null,
+          role: "user",
+          snippet: customTitle.slice(snippetStart, snippetEnd),
+          matchStart: titleMatchIndex - snippetStart,
+          matchEnd: titleMatchIndex - snippetStart + normalizedQuery.length,
+          prefix: snippetStart > 0,
+          suffix: snippetEnd < customTitle.length,
+          titleMatch: true,
+        });
+        if (hits.length >= maxHits) return hits;
+      }
+    }
+
+    for (let index = session.messages.length - 1; index >= 0; index -= 1) {
+      const message = session.messages[index];
+      if (message?.role !== "user" && message?.role !== "assistant") continue;
+      const text = message.content;
+      const matchStart = text.toLocaleLowerCase().indexOf(normalizedQuery);
+      if (matchStart < 0) continue;
+
+      const snippetStart = Math.max(0, matchStart - 45);
+      const snippetEnd = Math.min(text.length, matchStart + normalizedQuery.length + 65);
+      hits.push({
+        sessionId: session.id,
+        title,
+        updatedAt: session.updatedAt,
+        messageIndex: index,
+        role: message.role,
+        snippet: text.slice(snippetStart, snippetEnd),
+        matchStart: matchStart - snippetStart,
+        matchEnd: matchStart - snippetStart + normalizedQuery.length,
+        prefix: snippetStart > 0,
+        suffix: snippetEnd < text.length,
+        titleMatch: false,
+      });
+      if (hits.length >= maxHits) return hits;
+    }
+  }
+  return hits;
+}
+
 export async function readPersistentSessionTitle(
   directory: string,
   sessionId: string,

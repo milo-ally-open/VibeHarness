@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LuAlarmClock,
@@ -47,7 +47,21 @@ type Session = {
   createdAt: string;
   updatedAt: string;
   title?: string;
-  messages: Array<{ role: string; content: string; name?: string }>;
+  preview?: string;
+  messages?: Array<{ role: string; content: string; name?: string }>;
+};
+type SessionSearchHit = {
+  sessionId: string;
+  title: string;
+  updatedAt: string;
+  messageIndex: number | null;
+  role: "user" | "assistant";
+  snippet: string;
+  matchStart: number;
+  matchEnd: number;
+  prefix: boolean;
+  suffix: boolean;
+  titleMatch: boolean;
 };
 type Model = { id: string; provider: string; displayName: string };
 type ProviderProfile = {
@@ -101,7 +115,8 @@ function workspaceName(path: string): string {
 
 function sessionTitle(session: Session | null | undefined): string {
   return session?.title?.trim()
-    || session?.messages.find((message) => message.role === "user")?.content.slice(0, 60)
+    || session?.preview
+    || session?.messages?.find((message) => message.role === "user")?.content.slice(0, 60)
     || "新对话";
 }
 
@@ -133,6 +148,14 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
+  const [searchResults, setSearchResults] = useState<SessionSearchHit[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<{
+    sessionId: string;
+    messageIndex: number;
+  } | null>(null);
+  const searchRequestRef = useRef(0);
   const [maximized, setMaximized] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState("");
@@ -249,7 +272,16 @@ function App() {
 
   useEffect(() => {
     streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight, behavior: "smooth" });
-  }, [session?.messages.length, events]);
+  }, [session?.messages?.length, events]);
+
+  useEffect(() => {
+    if (!searchTarget || session?.id !== searchTarget.sessionId) return;
+    const target = streamRef.current?.querySelector<HTMLElement>(
+      `[data-message-index="${searchTarget.messageIndex}"]`,
+    );
+    target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    setSearchTarget(null);
+  }, [searchTarget, session?.id, session?.messages?.length]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -268,26 +300,43 @@ function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const searchResults = useMemo(() => {
-    const query = searchQuery.trim().toLocaleLowerCase();
-    if (!query) return [];
-    const hits: Array<{
-      session: Session;
-      role: string;
-      text: string;
-      start: number;
-    }> = [];
-    for (const item of sessions) {
-      for (const message of item.messages) {
-        if (message.role !== "user" && message.role !== "assistant") continue;
-        const start = message.content.toLocaleLowerCase().indexOf(query);
-        if (start < 0) continue;
-        hits.push({ session: item, role: message.role, text: message.content, start });
-        if (hits.length >= 20) return hits;
-      }
+  useEffect(() => {
+    if (!searchOpen) return;
+    const query = searchQuery.trim();
+    const requestId = ++searchRequestRef.current;
+    if (!query) {
+      setSearchResults([]);
+      setSearchError(false);
+      setSearchLoading(false);
+      return;
     }
-    return hits;
-  }, [searchQuery, sessions]);
+
+    setSearchLoading(true);
+    setSearchError(false);
+    const timer = setTimeout(() => {
+      void api<{ hits: SessionSearchHit[] }>(
+        `/api/sessions/search?q=${encodeURIComponent(query)}&limit=20`,
+      ).then(({ hits }) => {
+        if (searchRequestRef.current === requestId) setSearchResults(hits);
+      }).catch(() => {
+        if (searchRequestRef.current === requestId) {
+          setSearchResults([]);
+          setSearchError(true);
+        }
+      }).finally(() => {
+        if (searchRequestRef.current === requestId) setSearchLoading(false);
+      });
+    }, 160);
+
+    return () => {
+      clearTimeout(timer);
+      searchRequestRef.current += 1;
+    };
+  }, [searchOpen, searchQuery]);
+
+  useEffect(() => {
+    setSearchIndex(0);
+  }, [searchResults]);
 
   async function refreshSessions(selectId?: string) {
     try {
@@ -674,7 +723,7 @@ function App() {
     }
   }
 
-  const empty = !session?.messages.length;
+  const empty = !session?.messages?.length;
   const activeSubagentCount = subagentRuns.filter(
     (run) => run.parentSessionId === session?.id && run.status === "running",
   ).length;
@@ -684,9 +733,12 @@ function App() {
     setSearchOpen(true);
   };
 
-  const chooseSearchResult = (sessionId: string) => {
+  const chooseSearchResult = (hit: SessionSearchHit) => {
     setSearchOpen(false);
-    void selectSession(sessionId);
+    setSearchTarget(hit.messageIndex === null
+      ? null
+      : { sessionId: hit.sessionId, messageIndex: hit.messageIndex });
+    void selectSession(hit.sessionId);
   };
   const navItems = [
     ["chat", LuHouse, "对话"], ["architecture", LuWorkflow, "Agent 架构"],
@@ -835,7 +887,11 @@ function App() {
                 <div className="mc-stream" ref={streamRef}>
                   <div className="mc-stream__inner">
                     {empty ? <div className="mc-empty"><img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} /><p className="mc-empty__text">今天想构建什么？</p><span className="empty-description">描述任务，Agent 会使用当前工作区中的工具协助你。</span></div> : <div className="mc-stream__list">
-                      {session?.messages.map((message, index) => <div className="mc-turn" key={`${index}-${message.role}`}>
+                      {session?.messages?.map((message, index) => <div
+                        className="mc-turn"
+                        data-message-index={index}
+                        key={`${index}-${message.role}`}
+                      >
                         <div className="mc-turn__body"><article className={`message message--${message.role}`}>
                           <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
                           <div className="message-content">
@@ -1102,16 +1158,20 @@ function App() {
                 } else if (event.key === "Enter") {
                   event.preventDefault();
                   const hit = searchResults[searchIndex];
-                  if (hit) chooseSearchResult(hit.session.id);
+                  if (hit) chooseSearchResult(hit);
                 }
               }}
               placeholder="搜索历史对话内容…"
             />
             <span className="mc-sesssearch__count">
-              {searchQuery.trim() ? searchResults.length : "Ctrl+K"}
+              {searchLoading ? "…" : searchQuery.trim() ? searchResults.length : "Ctrl+K"}
             </span>
           </div>
-          {!searchQuery.trim() ? (
+          {searchError ? (
+            <p className="mc-sesssearch__empty">搜索失败，请重试。</p>
+          ) : searchLoading ? (
+            <p className="mc-sesssearch__empty">正在搜索历史对话…</p>
+          ) : !searchQuery.trim() ? (
             <p className="mc-sesssearch__empty">
               输入关键词搜索所有对话中的消息。
             </p>
@@ -1119,48 +1179,34 @@ function App() {
             <p className="mc-sesssearch__empty">没有找到匹配的消息。</p>
           ) : (
             <ul className="mc-sesssearch__list">
-              {searchResults.map((hit, index) => {
-                const title = hit.session.messages.find(
-                  (message) => message.role === "user",
-                )?.content || "新对话";
-                const snippetStart = Math.max(0, hit.start - 45);
-                const snippetEnd = Math.min(
-                  hit.text.length,
-                  hit.start + searchQuery.trim().length + 65,
-                );
-                const snippet = hit.text.slice(snippetStart, snippetEnd);
-                const matchStart = hit.start - snippetStart;
-                const matchEnd = matchStart + searchQuery.trim().length;
-
-                return (
-                  <li key={`${hit.session.id}-${index}`}>
-                    <button
-                      className="mc-sesssearch__item mc-sesssearch__item--snippet"
-                      data-active={index === searchIndex}
-                      onMouseEnter={() => setSearchIndex(index)}
-                      onClick={() => chooseSearchResult(hit.session.id)}
+              {searchResults.map((hit, index) => (
+                <li key={`${hit.sessionId}-${hit.messageIndex}-${index}`}>
+                  <button
+                    className="mc-sesssearch__item mc-sesssearch__item--snippet"
+                    data-active={index === searchIndex}
+                    onMouseEnter={() => setSearchIndex(index)}
+                    onClick={() => chooseSearchResult(hit)}
+                  >
+                    <span
+                      className={`mc-sesssearch__role mc-sesssearch__role--${hit.role}`}
                     >
-                      <span
-                        className={`mc-sesssearch__role mc-sesssearch__role--${hit.role}`}
-                      >
-                        {hit.role === "user" ? "你" : "AI"}
+                      {hit.titleMatch ? "标题" : hit.role === "user" ? "你" : "AI"}
+                    </span>
+                    <span className="mc-sesssearch__result">
+                      <strong>{hit.title.slice(0, 70)}</strong>
+                      <span className="mc-sesssearch__snippet">
+                        {hit.prefix ? "…" : ""}
+                        {hit.snippet.slice(0, hit.matchStart)}
+                        <mark className="mc-sesssearch__mark">
+                          {hit.snippet.slice(hit.matchStart, hit.matchEnd)}
+                        </mark>
+                        {hit.snippet.slice(hit.matchEnd)}
+                        {hit.suffix ? "…" : ""}
                       </span>
-                      <span className="mc-sesssearch__result">
-                        <strong>{title.slice(0, 70)}</strong>
-                        <span className="mc-sesssearch__snippet">
-                          {snippetStart > 0 ? "…" : ""}
-                          {snippet.slice(0, matchStart)}
-                          <mark className="mc-sesssearch__mark">
-                            {snippet.slice(matchStart, matchEnd)}
-                          </mark>
-                          {snippet.slice(matchEnd)}
-                          {snippetEnd < hit.text.length ? "…" : ""}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
+                    </span>
+                  </button>
+                </li>
+              ))}
             </ul>
           )}
           <div className="mc-sesssearch__hint">
