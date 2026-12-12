@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listWorkspaceFiles, readWorkspaceFile } from "./Files.js";
+import { listWorkspaceFiles, readWorkspaceFile } from "./files.js";
 
 const temporaryDirectories: string[] = [];
 

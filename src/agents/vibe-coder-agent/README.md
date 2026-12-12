@@ -5,12 +5,15 @@
 ## 入口与组成
 
 - `Harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
-- `loop/ReAct.ts` 实现这个 Agent 的对话循环。
-- `context/` 管理持久会话和模型上下文窗口。
-- `workspace/` 提供路径受限的工作区目录枚举与文本预览。
-- `providers/` 接入 ChatGPT 订阅、DeepSeek 与可配置的 OpenAI 兼容服务。
-- `tools/` 定义文件、命令、Git、任务委派和受控的 `spec` / `enhance` 工具。
+- `loop/ReAct.ts` 是 ReAct 接入点，实现放在 `loop/ReAct/`；`loop/PlanExecute/` 留作后续实现。
+- `context/Sessions.ts` 与 `context/Window.ts` 是上下文接入点，各自实现放在同名目录。
+- `workspace/Files.ts` 和 `git/Git.ts` 是工作区与 Git 接入点，实现分别放在 `workspace/Files/` 和 `git/Git/`。
+- `providers/DeepSeek.ts`、`providers/OpenAISubscription.ts` 等是 provider 接入点，具体 provider 实现按 `providers/deepseek/`、`providers/openai/` 归档；`providers/ModelRouter.ts` 负责选择和路由。
+- `tools/Read.ts`、`tools/Edit.ts` 等是大驼峰工具接入点；每个工具的内部实现位于对应目录，并使用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`。工具注册名保持小写 `read`、`edit`；`tools/catalog.ts` 负责工具目录。
+- `platform/OpenExternal.ts` 是平台能力接入点，平台实现分别放在 `platform/win/`、`platform/mac/`、`platform/linux/`。
 - `vibeharness.agent.json` 声明此 Agent 使用的插件和配置。
+
+实现文件放在所属模块目录中，模块测试与实现相邻。跨模块调用通过明确的模块入口完成，避免把不同职责重新集中到大型工具或 provider 文件里。
 
 ## 子 Agent 编排
 
@@ -27,7 +30,7 @@
 
 省略 `role` 时使用 `general`。每个角色独立定义指令、Token 上限和工具调用上限；所有角色目前共享同一个 Agent Runtime 和工具面。
 
-Agent 的 `git` 工具与桌面 Git 页面共用 [git/Git.ts](./git/Git.ts) 中的工作区操作。状态、差异、日志和分支查询可直接读取；暂存、提交、创建和切换分支由宿主审批策略拦截后执行。
+Agent 的 `git` 工具与桌面 Git 页面共用 [git/Git.ts](./git/Git.ts) 暴露的工作区操作。状态、差异、日志和分支查询可直接读取；暂存、提交、创建和切换分支由宿主审批策略拦截后执行。
 
 ## 使用
 

@@ -7,7 +7,7 @@ import {
   parseConfiguredProvider,
   readProviderSettings,
   saveProviderSettings,
-} from "./ProviderSettings.js";
+} from "./providerSettings.js";
 
 const previousConfigDirectory = process.env.VIBEHARNESS_CONFIG_DIR;
 const previousCredentialsKey = process.env.VIBEHARNESS_CREDENTIALS_KEY;

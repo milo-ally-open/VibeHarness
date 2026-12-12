@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { exportSessionMarkdown } from "./SessionExport.js";
+import { exportSessionMarkdown } from "./sessionExport.js";
 
 test("exports a session with metadata and role-labelled transcript", () => {
   const markdown = exportSessionMarkdown({

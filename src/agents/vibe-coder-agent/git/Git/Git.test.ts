@@ -17,7 +17,7 @@ import {
   pushGitChanges,
   stageGitPaths,
   unstageGitPaths,
-} from "./Git.js";
+} from "./git.js";
 
 const execFileAsync = promisify(execFile);
 let repository = "";

@@ -9,7 +9,7 @@ import {
 import {
   subagentRunnerPlugin,
   type SubagentProgressEvent,
-} from "./Subagents.js";
+} from "./subagents/Runner.js";
 import { access } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

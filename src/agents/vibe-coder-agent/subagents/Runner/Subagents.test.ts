@@ -14,13 +14,13 @@ import {
   type ModelProvider,
   type AgentRuntime,
 } from "@vibeharness/sdk";
-import { reactLoop } from "./loop/ReAct.js";
+import { reactLoop } from "../../loop/ReAct.js";
 import {
   subagentRunnerPlugin,
   type SubagentProgressEvent,
-} from "./Subagents.js";
-import { taskTool } from "./tools/Task.js";
-import { saveAgentArchitecture } from "./AgentArchitecture.js";
+} from "./runner.js";
+import { taskTool } from "../../tools/Task.js";
+import { saveAgentArchitecture } from "../../architecture/AgentArchitecture.js";
 
 describe("subagent delegation", () => {
   it("enforces a hard nesting limit even when children request more children", async () => {

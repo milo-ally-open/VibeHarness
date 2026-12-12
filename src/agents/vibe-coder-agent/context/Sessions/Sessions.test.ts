@@ -9,7 +9,7 @@ import {
   readPersistentSessionTitle,
   searchPersistentSessions,
   writePersistentSessionTitle,
-} from "./Sessions.js";
+} from "./sessions.js";
 
 const temporaryDirectories: string[] = [];
 

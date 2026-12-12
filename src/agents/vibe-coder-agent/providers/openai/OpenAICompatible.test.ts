@@ -3,8 +3,8 @@ import {
   OpenAICompatibleProvider,
   discoverOpenAICompatibleModels,
   type OpenAICompatibleFetch,
-} from "./OpenAICompatible.js";
-import type { ConfiguredProvider } from "./ProviderSettings.js";
+} from "./openAICompatible.js";
+import type { ConfiguredProvider } from "./providerSettings.js";
 
 const profile: ConfiguredProvider = {
   id: "custom-example",
