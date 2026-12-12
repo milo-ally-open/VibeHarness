@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { branchPersistentSession, deletePersistentSession } from "./Sessions.js";
+import {
+  branchPersistentSession,
+  deletePersistentSession,
+  readPersistentSessionTitle,
+  writePersistentSessionTitle,
+} from "./Sessions.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -21,10 +26,12 @@ test("deletes only the requested persistent session", async () => {
   const fileName = (id: string) => `${createHash("sha256").update(id).digest("hex")}.json`;
   await writeFile(join(directory, fileName(sessionId)), "{}");
   await writeFile(join(directory, fileName(otherSessionId)), "{}");
+  await writePersistentSessionTitle(directory, sessionId, "Temporary title");
 
   expect(await deletePersistentSession(directory, sessionId)).toBe(true);
   expect(await deletePersistentSession(directory, sessionId)).toBe(false);
-  expect(await readdir(directory)).toEqual([fileName(otherSessionId)]);
+  expect(await readPersistentSessionTitle(directory, sessionId)).toBeUndefined();
+  expect((await readdir(directory)).sort()).toEqual([fileName(otherSessionId)]);
 });
 
 test("branches a persistent session into an independent history copy", async () => {
@@ -39,11 +46,13 @@ test("branches a persistent session into an independent history copy", async () 
       { role: "assistant" as const, content: "I will inspect the current format." },
     ],
   };
+  await writePersistentSessionTitle(directory, source.id, "Parser implementation");
 
   const branch = await branchPersistentSession(directory, source);
 
   expect(branch.id).not.toBe(source.id);
   expect(branch.messages).toEqual(source.messages);
   expect(branch.createdAt.getTime()).toBeGreaterThan(source.createdAt.getTime());
-  expect(await readdir(directory)).toHaveLength(1);
+  expect(await readPersistentSessionTitle(directory, branch.id)).toBe("Parser implementation（分支）");
+  expect(await readdir(directory)).toHaveLength(3);
 });

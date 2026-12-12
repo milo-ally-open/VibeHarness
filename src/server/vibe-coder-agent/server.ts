@@ -31,10 +31,12 @@ import {
   unstageGitPaths,
   discoverOpenAICompatibleModels,
   listPersistentSessions,
+  readPersistentSessionTitle,
   SessionDirectoryToken,
   parseConfiguredProvider,
   readProviderSettings,
   saveProviderSettings,
+  writePersistentSessionTitle,
   saveAgentArchitecture,
 } from "@vibeharness/vibe-coder-agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
@@ -114,7 +116,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
   const approvals = new ApprovalBroker();
   const eventClients = new Set<ServerResponse>();
   const activeRuns = new ActiveRuns();
-  const deletingSessions = new Set<string>();
+  const mutatingSessions = new Set<string>();
   const broadcast = (event: string, value: unknown): void => {
     for (const client of eventClients) {
       if (!client.writableEnded) sse(client, event, value);
@@ -141,7 +143,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
   const runAutomation = async (sessionId: string, message: string): Promise<void> => {
     let status = "completed";
     const controller = new AbortController();
-    if (deletingSessions.has(sessionId) || !activeRuns.register(sessionId, controller)) {
+    if (mutatingSessions.has(sessionId) || !activeRuns.register(sessionId, controller)) {
       automationScheduler.handleTurnComplete(sessionId, "error");
       return;
     }
@@ -446,7 +448,12 @@ export async function startServer(options: { readonly port?: number; readonly ho
       if (request.method === "GET" && url.pathname === "/api/sessions") {
         const sessions = (await listPersistentSessions(runtime.get(SessionDirectoryToken)))
           .filter((session) => !session.id.startsWith("subagent-"));
-        sendJson(response, 200, { sessions });
+        const directory = runtime.get(SessionDirectoryToken);
+        const sessionsWithTitles = await Promise.all(sessions.map(async (session) => ({
+          ...session,
+          title: await readPersistentSessionTitle(directory, session.id),
+        })));
+        sendJson(response, 200, { sessions: sessionsWithTitles });
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/sessions") {
@@ -469,12 +476,12 @@ export async function startServer(options: { readonly port?: number; readonly ho
       const branchMatch = /^\/api\/sessions\/([^/]+)\/branch$/.exec(url.pathname);
       if (request.method === "POST" && branchMatch) {
         const sourceId = decodeURIComponent(branchMatch[1]!);
-        if (activeRuns.has(sourceId) || deletingSessions.has(sourceId)) {
+        if (activeRuns.has(sourceId) || mutatingSessions.has(sourceId)) {
           sendJson(response, 409, { error: "Stop the active run before branching this session." });
           return;
         }
 
-        deletingSessions.add(sourceId);
+        mutatingSessions.add(sourceId);
         try {
           const source = await runtime.get(SessionStoreToken).get(sourceId);
           if (!source) {
@@ -485,23 +492,58 @@ export async function startServer(options: { readonly port?: number; readonly ho
             runtime.get(SessionDirectoryToken),
             source,
           );
-          sendJson(response, 201, { session });
+          sendJson(response, 201, {
+            session: {
+              ...session,
+              title: await readPersistentSessionTitle(
+                runtime.get(SessionDirectoryToken),
+                session.id,
+              ),
+            },
+          });
         } finally {
-          deletingSessions.delete(sourceId);
+          mutatingSessions.delete(sourceId);
         }
         return;
       }
 
       const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
+      if (request.method === "PATCH" && sessionMatch) {
+        const sessionId = decodeURIComponent(sessionMatch[1]!);
+        const body = await readJson(request);
+        if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 100) {
+          sendJson(response, 400, { error: "A title between 1 and 100 characters is required." });
+          return;
+        }
+        if (mutatingSessions.has(sessionId)) {
+          sendJson(response, 409, { error: "This session is being changed." });
+          return;
+        }
+        mutatingSessions.add(sessionId);
+        try {
+          const directory = runtime.get(SessionDirectoryToken);
+          const session = await runtime.get(SessionStoreToken).get(sessionId);
+          if (!session) {
+            sendJson(response, 404, { error: "Session not found." });
+            return;
+          }
+          const title = body.title.trim();
+          await writePersistentSessionTitle(directory, sessionId, title);
+          sendJson(response, 200, { title });
+        } finally {
+          mutatingSessions.delete(sessionId);
+        }
+        return;
+      }
       if (request.method === "DELETE" && sessionMatch) {
         const sessionId = decodeURIComponent(sessionMatch[1]!);
         const body = await readJson(request);
-        if (activeRuns.has(sessionId) || deletingSessions.has(sessionId)) {
+        if (activeRuns.has(sessionId) || mutatingSessions.has(sessionId)) {
           sendJson(response, 409, { error: "Stop the active run before deleting this session." });
           return;
         }
 
-        deletingSessions.add(sessionId);
+        mutatingSessions.add(sessionId);
         try {
           const session = await runtime.get(SessionStoreToken).get(sessionId);
           if (!session) {
@@ -525,7 +567,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           }
           sendJson(response, 200, result);
         } finally {
-          deletingSessions.delete(sessionId);
+          mutatingSessions.delete(sessionId);
         }
         return;
       }
@@ -536,13 +578,21 @@ export async function startServer(options: { readonly port?: number; readonly ho
           sendJson(response, 404, { error: "Session not found." });
           return;
         }
-        sendJson(response, 200, { session });
+        sendJson(response, 200, {
+          session: {
+            ...session,
+            title: await readPersistentSessionTitle(
+              runtime.get(SessionDirectoryToken),
+              sessionId,
+            ),
+          },
+        });
         return;
       }
       const runMatch = /^\/api\/sessions\/([^/]+)\/run$/.exec(url.pathname);
       if (request.method === "POST" && runMatch) {
         const sessionId = decodeURIComponent(runMatch[1]!);
-        if (deletingSessions.has(sessionId)) {
+        if (mutatingSessions.has(sessionId)) {
           sendJson(response, 409, { error: "This session is being changed." });
           return;
         }
@@ -551,7 +601,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           sendJson(response, 400, { error: "A non-empty message is required." });
           return;
         }
-        if (deletingSessions.has(sessionId)) {
+        if (mutatingSessions.has(sessionId)) {
           sendJson(response, 409, { error: "This session is being changed." });
           return;
         }

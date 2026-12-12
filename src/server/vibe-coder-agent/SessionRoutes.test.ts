@@ -39,15 +39,33 @@ test("session routes delete a chat and replace the active chat", async () => {
     expect(created.status).toBe(201);
     const { session } = await created.json() as { session: { id: string } };
 
+    const renamed = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Parser implementation" }),
+    });
+    expect(renamed.status).toBe(200);
+    const listed = await fetch(`${baseUrl}/api/sessions`);
+    expect(listed.status).toBe(200);
+    const listResult = await listed.json() as {
+      sessions: Array<{ id: string; title?: string }>;
+    };
+    expect(listResult.sessions).toEqual([
+      expect.objectContaining({ id: session.id, title: "Parser implementation" }),
+    ]);
+
     const branched = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",
     });
     expect(branched.status).toBe(201);
-    const branch = await branched.json() as { session: { id: string; messages: unknown[] } };
+    const branch = await branched.json() as {
+      session: { id: string; messages: unknown[]; title?: string };
+    };
     expect(branch.session.id).not.toBe(session.id);
     expect(branch.session.messages).toEqual([]);
+    expect(branch.session.title).toBe("Parser implementation（分支）");
 
     const deleted = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
       method: "DELETE",

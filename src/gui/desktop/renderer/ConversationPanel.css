@@ -440,8 +440,8 @@ body.mc-convpanel-dragging {
 .mc-convpanel__itemrow .mc-convpanel__item {
   flex: 1;
   min-width: 0;
-  /* Keep the title clear of the branch and delete actions. */
-  padding-right: 54px;
+  /* Keep the title clear of branch, rename and delete actions. */
+  padding-right: 78px;
 }
 
 /* 归档按钮：悬停整行时淡入 */
@@ -464,6 +464,9 @@ body.mc-convpanel-dragging {
 }
 .mc-convpanel__rowbtn--branch {
   right: 30px;
+}
+.mc-convpanel__rowbtn--rename {
+  right: 54px;
 }
 .mc-convpanel__itemrow[data-hover="true"] .mc-convpanel__rowbtn,
 .mc-convpanel__itemrow:hover .mc-convpanel__rowbtn,

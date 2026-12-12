@@ -14,6 +14,7 @@ import {
   LuHouse,
   LuMinus,
   LuPanelRight,
+  LuPencil,
   LuPlus,
   LuSearch,
   LuSettings,
@@ -45,6 +46,7 @@ type Session = {
   id: string;
   createdAt: string;
   updatedAt: string;
+  title?: string;
   messages: Array<{ role: string; content: string; name?: string }>;
 };
 type Model = { id: string; provider: string; displayName: string };
@@ -97,10 +99,18 @@ function workspaceName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 }
 
+function sessionTitle(session: Session | null | undefined): string {
+  return session?.title?.trim()
+    || session?.messages.find((message) => message.role === "user")?.content.slice(0, 60)
+    || "新对话";
+}
+
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionToDelete, setSessionToDelete] = useState<Session | null>(null);
+  const [sessionToRename, setSessionToRename] = useState<Session | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
   const [models, setModels] = useState<Model[]>([]);
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
@@ -248,7 +258,11 @@ function App() {
         setSearchQuery("");
         setSearchOpen(true);
       }
-      if (event.key === "Escape") setSearchOpen(false);
+      if (event.key === "Escape") {
+        setSearchOpen(false);
+        setSessionToDelete(null);
+        setSessionToRename(null);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -336,6 +350,27 @@ function App() {
       localStorage.setItem("vibeharness.session", result.session.id);
       setEvents([]);
       setStatus("已从当前对话创建分支");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function renameSession(target: Session) {
+    const title = renameDraft.trim();
+    if (!title) return;
+    try {
+      await api(`/api/sessions/${encodeURIComponent(target.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ title }),
+      });
+      setSessions((items) => items.map((item) =>
+        item.id === target.id ? { ...item, title } : item,
+      ));
+      setSession((current) => current?.id === target.id
+        ? { ...current, title }
+        : current);
+      setSessionToRename(null);
+      setStatus("会话标题已更新");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -712,8 +747,20 @@ function App() {
                     <ul className="mc-convpanel__items">
                       {sessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
                         <button className="mc-convpanel__item" data-active={item.id === session?.id} onClick={() => void selectSession(item.id)}>
-                          <span className="mc-convpanel__itemtitle">{item.messages.find((message) => message.role === "user")?.content.slice(0, 48) || "新对话"}</span>
+                          <span className="mc-convpanel__itemtitle">{sessionTitle(item)}</span>
                           <span className="mc-convpanel__itemtime">{new Date(item.updatedAt).toLocaleDateString()}</span>
+                        </button>
+                        <button
+                          className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
+                          type="button"
+                          title="重命名会话"
+                          aria-label={`重命名会话：${sessionTitle(item)}`}
+                          onClick={() => {
+                            setSessionToRename(item);
+                            setRenameDraft(sessionTitle(item));
+                          }}
+                        >
+                          <LuPencil size={13} />
                         </button>
                         <button
                           className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
@@ -729,8 +776,7 @@ function App() {
                           type="button"
                           title="删除会话"
                           aria-label={`删除会话：${
-                            item.messages.find((message) => message.role === "user")
-                              ?.content.slice(0, 48) || "新对话"
+                            sessionTitle(item)
                           }`}
                           onClick={() => setSessionToDelete(item)}
                         >
@@ -748,7 +794,7 @@ function App() {
         <main className="mc-panel mc-panel--content">
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
-              <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{session?.messages.find((message) => message.role === "user")?.content.slice(0, 60) || "新对话"}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
+              <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{sessionTitle(session)}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
               <div className="mc-header__right">
                 <div className="mc-header__actions">
                   <label className="model-select">
@@ -1150,6 +1196,48 @@ function App() {
               onClick={() => void deleteSession(sessionToDelete)}
             >
               删除对话
+            </button>
+          </div>
+        </section>
+      </div>
+    )}
+    {sessionToRename && (
+      <div
+        className="mc-sesssearch-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setSessionToRename(null);
+        }}
+      >
+        <section
+          className="mc-dialog mc-session-delete-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mc-session-rename-title"
+        >
+          <span className="mc-dialog__title" id="mc-session-rename-title">
+            重命名对话
+          </span>
+          <input
+            className="mc-session-rename-input"
+            autoFocus
+            maxLength={100}
+            value={renameDraft}
+            onChange={(event) => setRenameDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") void renameSession(sessionToRename);
+            }}
+            aria-label="会话标题"
+          />
+          <div className="mc-session-delete-dialog__actions">
+            <button className="btn-quiet" onClick={() => setSessionToRename(null)}>
+              取消
+            </button>
+            <button
+              className="btn-primary"
+              disabled={!renameDraft.trim() || renameDraft.trim() === sessionTitle(sessionToRename)}
+              onClick={() => void renameSession(sessionToRename)}
+            >
+              保存
             </button>
           </div>
         </section>

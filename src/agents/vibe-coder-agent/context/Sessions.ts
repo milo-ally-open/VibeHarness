@@ -1,4 +1,12 @@
-import { createServiceToken, definePlugin, SessionStoreToken, type ConversationMessage, type Session, type SessionStore, type ServiceToken } from "@vibeharness/sdk";
+import {
+  createServiceToken,
+  definePlugin,
+  SessionStoreToken,
+  type ConversationMessage,
+  type Session,
+  type SessionStore,
+  type ServiceToken,
+} from "@vibeharness/sdk";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -59,7 +67,7 @@ export async function listPersistentSessions(directory: string): Promise<Session
   }
 
   const sessions = await Promise.all(files
-    .filter((file) => file.endsWith(".json"))
+    .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
     .map(async (file) => {
       const value: unknown = JSON.parse(await readFile(join(directory, file), "utf8"));
       const sessionId = typeof value === "object" && value !== null
@@ -74,12 +82,52 @@ export async function listPersistentSessions(directory: string): Promise<Session
     .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
 }
 
+export async function readPersistentSessionTitle(
+  directory: string,
+  sessionId: string,
+): Promise<string | undefined> {
+  try {
+    const value: unknown = JSON.parse(
+      await readFile(sessionMetadataPath(directory, sessionId), "utf8"),
+    );
+    if (typeof value !== "object" || value === null || !("title" in value)) {
+      return undefined;
+    }
+    const title = (value as { title?: unknown }).title;
+    return typeof title === "string" && title.trim() ? title.trim() : undefined;
+  } catch (error) {
+    if (isMissingFile(error)) return undefined;
+    throw error;
+  }
+}
+
+export async function writePersistentSessionTitle(
+  directory: string,
+  sessionId: string,
+  title: string,
+): Promise<void> {
+  const root = resolve(directory);
+  const target = sessionMetadataPath(root, sessionId);
+  const temporary = `${target}.${randomUUID()}.tmp`;
+  await mkdir(root, { recursive: true });
+  try {
+    await writeFile(temporary, JSON.stringify({ title: title.trim() }), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await rename(temporary, target);
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+}
+
 export async function deletePersistentSession(
   directory: string,
   sessionId: string,
 ): Promise<boolean> {
   try {
     await unlink(join(resolve(directory), `${fileKey(sessionId)}.json`));
+    await unlink(sessionMetadataPath(directory, sessionId)).catch(() => undefined);
     return true;
   } catch (error) {
     if (isMissingFile(error)) return false;
@@ -112,7 +160,15 @@ export async function branchPersistentSession(
   } finally {
     await unlink(temporary).catch(() => undefined);
   }
+  const sourceTitle = await readPersistentSessionTitle(root, source.id);
+  if (sourceTitle) {
+    await writePersistentSessionTitle(root, branch.id, `${sourceTitle}（分支）`.slice(0, 100));
+  }
   return branch;
+}
+
+function sessionMetadataPath(directory: string, sessionId: string): string {
+  return join(resolve(directory), `${fileKey(sessionId)}.meta.json`);
 }
 
 class JsonSessionStore implements SessionStore {
