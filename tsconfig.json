@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/system" },
+    { "path": "./packages/model" },
+    { "path": "./packages/tool" },
+    { "path": "./packages/context" },
+    { "path": "./packages/loop" },
+    { "path": "./packages/runtime" },
+    { "path": "./packages/sdk" },
+    { "path": "./examples/vibe-coder-agent" }
+  ]
+}

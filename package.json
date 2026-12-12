@@ -1,0 +1,38 @@
+{
+  "name": "vibeharness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A small kernel for building programmable Agent runtimes.",
+  "packageManager": "bun@1.4.3",
+  "engines": {
+    "bun": ">=1.4.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "examples/vibe-coder-agent"
+  ],
+  "scripts": {
+    "build": "bun ./node_modules/typescript/bin/tsc -b",
+    "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
+    "test": "bun run check:types && bun test packages/system/test packages/runtime/test/composition.test.ts",
+    "test:watch": "bun test --watch packages/system/test packages/runtime/test/composition.test.ts",
+    "example": "bun examples/vibe-coder-agent/main.ts",
+    "dev": "bun examples/vibe-coder-agent/main.ts --watch"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "zod": "^4.1.0",
+    "@vibeharness/system": "workspace:*",
+    "@vibeharness/model": "workspace:*",
+    "@vibeharness/tool": "workspace:*",
+    "@vibeharness/context": "workspace:*",
+    "@vibeharness/loop": "workspace:*",
+    "@vibeharness/runtime": "workspace:*",
+    "@vibeharness/sdk": "workspace:*"
+  }
+}

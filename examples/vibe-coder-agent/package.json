@@ -1,0 +1,25 @@
+{
+  "name": "@vibeharness/example-vibe-coder-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": { "types": "./build/main.d.ts", "import": "./build/main.js" }
+  },
+  "scripts": {
+    "build": "bun ../../node_modules/typescript/bin/tsc -b",
+    "example": "bun main.ts",
+    "dev": "bun main.ts --watch",
+    "self-check": "bun main.ts --self-check"
+  },
+  "dependencies": {
+    "@vibeharness/system": "workspace:*",
+    "@vibeharness/model": "workspace:*",
+    "@vibeharness/tool": "workspace:*",
+    "@vibeharness/context": "workspace:*",
+    "@vibeharness/loop": "workspace:*",
+    "@vibeharness/runtime": "workspace:*",
+    "@vibeharness/sdk": "workspace:*",
+    "zod": "^4.1.0"
+  }
+}

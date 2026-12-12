@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "composite": true, "noEmit": true },
+  "include": [
+    "packages/system/test/events.test.ts",
+    "packages/system/test/lifecycle.test.ts",
+    "packages/system/test/hmr/**/*.test.ts",
+    "packages/runtime/test/composition.test.ts"
+  ],
+  "references": [
+    { "path": "./packages/system" },
+    { "path": "./packages/model" },
+    { "path": "./packages/tool" },
+    { "path": "./packages/context" },
+    { "path": "./packages/loop" },
+    { "path": "./packages/runtime" },
+    { "path": "./packages/sdk" },
+    { "path": "./examples/vibe-coder-agent" }
+  ]
+}

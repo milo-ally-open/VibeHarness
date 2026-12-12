@@ -1,0 +1,9 @@
+{
+  "name": "@vibeharness/tool",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": { "build": "bun ../../node_modules/typescript/bin/tsc -b" },
+  "dependencies": { "@vibeharness/system": "workspace:*", "zod": "^4.1.0" }
+}
