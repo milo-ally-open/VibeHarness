@@ -29,6 +29,185 @@ bun run example
 bun run example "检查并改进 calculate 工具"
 ```
 
+### 从零组装一个最小 Agent
+
+下面这个离线例子把五个部分都接起来：`ModelProvider`、一个 `Tool`、会话与上下文、开发者自定义的 `AgentLoop`，以及负责组合和运行它们的 `AgentRuntime`。模型是确定性的假模型，不需要 API key；接入真实模型时，只需替换 `demoModel` 插件。
+
+将代码保存为仓库根目录的 `quick-agent.ts`，然后运行 `bun quick-agent.ts`：
+
+```ts
+import { z } from "zod";
+import {
+  AgentLoopToken,
+  ModelProviderToken,
+  createContextWindow,
+  createRuntime,
+  createSessionStore,
+  createToolCatalog,
+  definePlugin,
+  defineTool,
+  defineTools,
+  type AgentEventPayload,
+  type AgentLoop,
+  type ModelEvent,
+  type ModelProvider,
+} from "@vibeharness/sdk";
+
+const hello = defineTool({
+  definition: {
+    name: "hello",
+    description: "Say hello to a person.",
+    inputSchema: z.object({ name: z.string() }),
+  },
+  execute: async ({ name }) => ({ content: `Hello, ${name}!` }),
+});
+
+// A deterministic model keeps this example offline. Replace it with your model adapter.
+const demoModel: ModelProvider = {
+  id: "demo-model",
+  async listModels() {
+    return [{ id: "demo", displayName: "Demo", provider: this.id, supportsTools: true }];
+  },
+  async resolveModel(modelId) {
+    return { id: modelId, displayName: "Demo", provider: this.id, supportsTools: true };
+  },
+  async *generate({ messages }): AsyncIterable<ModelEvent> {
+    const last = messages.at(-1);
+    if (last?.role === "tool") {
+      yield { type: "text_delta", text: last.content };
+      yield { type: "done", stopReason: "end_turn" };
+      return;
+    }
+    const user = [...messages].reverse().find((message) => message.role === "user");
+    yield {
+      type: "tool_call",
+      id: "hello-1",
+      name: "hello",
+      arguments: { name: user?.content ?? "world" },
+    };
+    yield { type: "done", stopReason: "tool_use" };
+  },
+};
+
+// This loop owns the ReAct control flow. The runtime supplies model, tools,
+// session storage and context management through AgentCapabilities.
+const loop: AgentLoop = {
+  id: "quick-start.react",
+  async *run(input, capabilities): AsyncIterable<AgentEventPayload> {
+    let session = await capabilities.sessions.append(input.sessionId, {
+      role: "user",
+      content: input.message,
+    });
+    let messages = [...session.messages];
+    const append = async (message: (typeof messages)[number]) => {
+      session = await capabilities.sessions.append(input.sessionId, message);
+      messages = [...messages, message];
+    };
+
+    for (let turn = 0; turn < (input.maxIterations ?? 4); turn += 1) {
+      const tools = capabilities.tools.list("task").map((tool) => ({
+        name: tool.definition.name,
+        description: tool.definition.description,
+        jsonSchema: z.toJSONSchema(tool.definition.inputSchema),
+      }));
+      const prepared = await capabilities.context.prepare({
+        session,
+        messages,
+        instructions: input.instructions ?? "Answer the user and use tools when useful.",
+        tools,
+      });
+      const calls: Extract<ModelEvent, { type: "tool_call" }>[] = [];
+      let text = "";
+
+      for await (const event of capabilities.model.generate({
+        messages: prepared.messages,
+        instructions: prepared.instructions,
+        tools: prepared.tools,
+      })) {
+        if (event.type === "tool_call") calls.push(event);
+        if (event.type === "text_delta") {
+          text += event.text;
+          yield { type: "text_delta", text: event.text };
+        }
+        if (event.type === "usage") yield event;
+      }
+
+      if (text !== "" || calls.length > 0) {
+        await append({ role: "assistant", content: text, ...(calls.length ? { toolCalls: calls } : {}) });
+      }
+      if (calls.length === 0) {
+        yield { type: "done", runId: input.runId ?? "quick-start" };
+        return;
+      }
+
+      for (const call of calls) {
+        yield { type: "tool_start", tool: call.name, callId: call.id };
+        const result = await capabilities.tools.execute(call.name, call.arguments, {
+          runId: input.runId ?? "quick-start",
+          sessionId: input.sessionId,
+        });
+        yield {
+          type: "tool_result",
+          tool: call.name,
+          callId: call.id,
+          result: result.content,
+          ...(result.isError ? { isError: true } : {}),
+        };
+        await append({
+          role: "tool",
+          content: result.content,
+          toolCallId: call.id,
+          ...(result.isError ? { isError: true } : {}),
+        });
+      }
+    }
+    yield { type: "done", runId: input.runId ?? "quick-start" };
+  },
+  async cancel() {},
+  async dispose() {},
+};
+
+const plugins = [
+  { plugin: createToolCatalog({ name: "quick.catalog", version: "1.0.0" }) },
+  { plugin: createSessionStore({ name: "quick.sessions", version: "1.0.0" }) },
+  {
+    plugin: createContextWindow({ name: "quick.context", version: "1.0.0" }),
+    config: { maxMessages: 80 },
+  },
+  { plugin: defineTools({ name: "quick.tools", version: "1.0.0", tools: [hello] }) },
+  {
+    plugin: definePlugin({
+      name: "quick.model",
+      version: "1.0.0",
+      provides: [ModelProviderToken],
+    }, (context) => context.provide(ModelProviderToken, demoModel)),
+  },
+  {
+    plugin: definePlugin({
+      name: "quick.loop",
+      version: "1.0.0",
+      provides: [AgentLoopToken],
+    }, (context) => context.provide(AgentLoopToken, loop)),
+  },
+];
+
+const runtime = await createRuntime({ plugins });
+try {
+  for await (const event of runtime.run({
+    sessionId: "quick-session",
+    runId: "quick-run",
+    message: "Ada",
+  })) {
+    if (event.type === "text_delta") process.stdout.write(event.text);
+  }
+  process.stdout.write("\n");
+} finally {
+  await runtime.dispose();
+}
+```
+
+运行结果是 `Hello, Ada!`。循环是示例自己的策略；可以独立替换模型、工具、上下文插件或 Loop，而 runtime 继续负责组合、用量和事件信封。
+
 ## 内核包（`kernel/`）
 
 | 包 | 提供什么 |
