@@ -10,7 +10,7 @@
     }
   },
   "scripts": {
-    "build": "bun ../../node_modules/typescript/bin/tsc -b"
+    "build": "bun ../../../node_modules/typescript/bin/tsc -b"
   },
   "dependencies": {
     "@vibeharness/sdk": "workspace:*",

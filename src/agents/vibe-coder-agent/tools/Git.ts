@@ -10,10 +10,13 @@ import { z } from "zod";
 import {
   commitGitChanges,
   createGitBranch,
+  discardGitPaths,
   getGitDiff,
   getGitStatus,
   listGitBranches,
   listGitCommits,
+  pullGitChanges,
+  pushGitChanges,
   stageAllGitChanges,
   stageGitPaths,
   switchGitBranch,
@@ -32,6 +35,9 @@ const actionSchema = z.enum([
   "commit",
   "branch_create",
   "branch_switch",
+  "discard",
+  "pull",
+  "push",
 ]);
 const inputSchema = z.object({
   action: actionSchema,
@@ -41,6 +47,7 @@ const inputSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
   message: z.string().max(8_000).optional(),
   name: z.string().max(200).optional(),
+  force: z.boolean().optional(),
 });
 
 export const git = definePlugin({
@@ -56,7 +63,7 @@ export const git = definePlugin({
       name: "git",
       description: [
         "Inspect and manage Git in the current workspace. Read actions: status, diff, log, branches.",
-        "Write actions (stage, unstage, stage_all, commit, branch_create, branch_switch) require host approval.",
+        "Write actions require host approval. Remote pull uses fast-forward only; force push uses a lease.",
       ].join(" "),
       inputSchema,
       timeoutMs: 30_000,
@@ -120,6 +127,9 @@ async function executeGitAction(
     case "stage_all":
       await stageAllGitChanges(workspace);
       return "Staged all workspace changes.";
+    case "discard":
+      await discardGitPaths(workspace, input.paths);
+      return `Discarded ${(input.paths ?? []).length} path(s).`;
     case "commit": {
       if (!input.message) throw new TypeError("git commit requires message.");
       const commit = await commitGitChanges(workspace, input.message);
@@ -133,5 +143,9 @@ async function executeGitAction(
       if (!input.name) throw new TypeError("git branch_switch requires name.");
       await switchGitBranch(workspace, input.name);
       return `Switched to ${input.name}.`;
+    case "pull":
+      return await pullGitChanges(workspace);
+    case "push":
+      return await pushGitChanges(workspace, { force: input.force === true });
   }
 }

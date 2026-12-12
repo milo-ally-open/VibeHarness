@@ -249,15 +249,14 @@ try {
 
 ```text
 kernel/                       内核包（system/model/tool/context/loop/runtime/sdk）
-agents/vibe-coder-agent/       独立的 Agent Runtime package
-servers/vibe-coder-agent/      对应 Agent 的 BFF 服务
-src/gui/                       Electron 与 Web 共用的桌面 renderer
-src/desktop/                   Electron 宿主与安全 preload
+src/agents/vibe-coder-agent/   独立的 Agent Runtime package
+src/server/vibe-coder-agent/   对应 Agent 的 BFF 服务
+src/gui/desktop/               Electron 主进程、preload、renderer 与桌面 UI
 examples/                      可运行的示例 Agent
 docs/                           教程
 ```
 
-每个 Agent 是可独立构建和替换的 package；它的 BFF 单独位于 `servers/<agent>/`，负责把 GUI 请求编排到该 Agent Runtime。GUI 是产品壳，不把 Agent 策略塞进内核。桌面版由 Electron 承载；`bun run server` 只启动同一 renderer 对应的本地 Web 服务。
+产品源码收敛在 `src/agents`、`src/server` 与 `src/gui` 三个边界。每个 Agent 是可独立构建和替换的 package；它的 BFF 单独位于 `src/server/<agent>/`，负责把 GUI 请求编排到该 Agent Runtime。GUI 是产品壳，不把 Agent 策略塞进内核。桌面版由 Electron 承载；`bun run server` 只启动同一 renderer 对应的本地 Web 服务。
 
 ## 学习路径
 

@@ -43,7 +43,7 @@ async function waitForServer(url, child) {
 async function createAgentServer(workspace) {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
   const bun = process.env.VIBEHARNESS_BUN_EXECUTABLE || "bun";
-  const entry = path.join(root, "servers", "vibe-coder-agent", "server.ts");
+  const entry = path.join(root, "src", "server", "vibe-coder-agent", "server.ts");
   const port = await availablePort();
 
   const child = spawn(bun, [entry], {

@@ -725,6 +725,15 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   color: var(--danger);
   font-size: var(--fs-sm);
 }
+.git-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.git-header-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.git-force-push, .git-file-action--danger { color: var(--danger); }
+.git-confirm-backdrop { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 20px; background: rgb(0 0 0 / 0.46); backdrop-filter: blur(5px); }
+.git-confirm-dialog { width: min(430px, 100%); padding: 22px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-panel); box-shadow: 0 18px 70px rgb(0 0 0 / 0.3); }
+.git-confirm-dialog h2 { margin: 8px 0; font-size: var(--fs-lg); font-weight: 500; }
+.git-confirm-dialog p { margin: 0; color: var(--fg-subtle); font-size: var(--fs-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.git-confirm-dialog__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.btn-danger { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--danger); border-radius: var(--radius-full); background: var(--danger); color: white; font-size: var(--fs-xs); }
 
 .mc-architecture-nav { padding: 22px 18px; }
 .mc-architecture-nav h1 { margin: 0 0 7px; font-size: var(--fs-lg); font-weight: 500; }
@@ -783,6 +792,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   .git-browser { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 0.4fr) minmax(0, 1fr); }
   .git-commitbox { align-items: stretch; flex-direction: column; }
   .git-toolbar { flex-wrap: wrap; }
+  .git-header-actions { justify-content: flex-start; }
   .mc-architecture-view { width: calc(100% - 24px); margin-top: 24px; }
   .mc-architecture-flow { grid-template-columns: 1fr; }
   .mc-architecture-flow__arrow { padding-left: 8px; }

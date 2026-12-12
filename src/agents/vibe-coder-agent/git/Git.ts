@@ -15,6 +15,7 @@ export type GitFileStatus = {
 export type GitStatus = {
   readonly root: string;
   readonly branch: string;
+  readonly upstream: string;
   readonly ahead: number;
   readonly behind: number;
   readonly files: readonly GitFileStatus[];
@@ -48,7 +49,9 @@ export async function getGitStatus(workspace: string): Promise<GitStatus> {
   const statusResult = await runGit(root, ["status", "--porcelain=v1", "-z", "--branch"]);
   const entries = statusResult.stdout.split("\0");
   const branchHeader = entries.find((entry) => entry.startsWith("## ")) ?? "## HEAD";
-  const branch = branchHeader.slice(3).split("...")[0] || "HEAD";
+  const [branchPart, upstreamPart] = branchHeader.slice(3).split("...");
+  const branch = branchPart?.split(" ")[0] || "HEAD";
+  const upstream = upstreamPart?.split(" ")[0] ?? "";
   const ahead = Number(/ahead (\d+)/.exec(branchHeader)?.[1] ?? 0);
   const behind = Number(/behind (\d+)/.exec(branchHeader)?.[1] ?? 0);
   const files: GitFileStatus[] = [];
@@ -65,7 +68,7 @@ export async function getGitStatus(workspace: string): Promise<GitStatus> {
     });
   }
 
-  return { root, branch, ahead, behind, files };
+  return { root, branch, upstream, ahead, behind, files };
 }
 
 export async function getGitDiff(
@@ -134,6 +137,25 @@ export async function stageAllGitChanges(workspace: string): Promise<void> {
   await runGit(await resolveGitRoot(workspace), ["add", "-A", "--", "."]);
 }
 
+export async function discardGitPaths(workspace: string, paths: unknown): Promise<void> {
+  const safePaths = await validatePaths(workspace, paths);
+  if (safePaths.length === 0) throw new TypeError("At least one workspace path is required.");
+
+  const status = await getGitStatus(workspace);
+  const untrackedPaths = new Set(
+    status.files.filter((file) => file.untracked).map((file) => file.path.replace(/\\/g, "/")),
+  );
+  const untracked = safePaths.filter((candidate) => {
+    const path = candidate.replace(/\\/g, "/");
+    return [...untrackedPaths].some((entry) => entry === path || entry.startsWith(`${path}/`));
+  });
+  const tracked = safePaths.filter((candidate) => !untracked.includes(candidate));
+  const root = await resolveGitRoot(workspace);
+
+  if (untracked.length) await runGit(root, ["clean", "-fd", "--", ...untracked]);
+  if (tracked.length) await runGit(root, ["restore", "--worktree", "--", ...tracked]);
+}
+
 export async function commitGitChanges(workspace: string, message: string): Promise<GitCommit> {
   const text = message.trim();
   if (!text || text.length > 8_000) throw new TypeError("Commit message must contain 1–8000 characters.");
@@ -187,6 +209,36 @@ export async function switchGitBranch(workspace: string, name: string): Promise<
   await runGit(await resolveGitRoot(workspace), ["switch", branch]);
 }
 
+export async function pullGitChanges(workspace: string): Promise<string> {
+  const root = await resolveGitRoot(workspace);
+  const status = await getGitStatus(root);
+  if (!status.upstream) throw new GitUnavailableError("The current branch has no upstream branch.");
+  const result = await runGit(root, ["pull", "--ff-only"], { timeoutMs: 120_000, remote: true });
+  return summarizeCommand(result) || "Already up to date.";
+}
+
+export async function pushGitChanges(
+  workspace: string,
+  options: { readonly force?: boolean } = {},
+): Promise<string> {
+  const root = await resolveGitRoot(workspace);
+  const status = await getGitStatus(root);
+  if (status.branch === "HEAD") throw new GitUnavailableError("Cannot push from a detached HEAD.");
+
+  const args = ["push"];
+  if (options.force) args.push("--force-with-lease");
+  if (!status.upstream) {
+    const remote = await runGit(root, ["remote", "get-url", "origin"]).catch(() => null);
+    if (!remote?.stdout.trim()) {
+      throw new GitUnavailableError("No 'origin' remote is configured for this repository.");
+    }
+    args.push("--set-upstream", "origin", status.branch);
+  }
+
+  const result = await runGit(root, args, { timeoutMs: 120_000, remote: true });
+  return summarizeCommand(result) || "Pushed.";
+}
+
 async function validatePaths(workspace: string, value: unknown): Promise<string[]> {
   if (!Array.isArray(value) || value.length > 200) throw new TypeError("paths must contain at most 200 entries.");
   const root = await resolveGitRoot(workspace);
@@ -214,16 +266,29 @@ function isInside(root: string, target: string): boolean {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
+function summarizeCommand(result: { readonly stdout: string; readonly stderr: string }): string {
+  return `${result.stdout}${result.stderr}`.trim().slice(0, 2_000);
+}
+
 async function runGit(
   cwd: string,
   args: readonly string[],
+  options: { readonly timeoutMs?: number; readonly remote?: boolean } = {},
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
   try {
     return await execFileAsync("git", ["-C", cwd, ...args], {
       encoding: "utf8",
-      timeout: 10_000,
+      timeout: options.timeoutMs ?? 10_000,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
+      ...(options.remote ? {
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_EDITOR: "true",
+          GIT_OPTIONAL_LOCKS: "0",
+        },
+      } : {}),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -40,7 +40,7 @@ bun run build
 宿主可以通过 `@vibeharness/vibe-coder-agent` 导入 `createAgentHarness`，或直接运行配套的 BFF：
 
 ```sh
-bun servers/vibe-coder-agent/server.ts
+bun src/server/vibe-coder-agent/server.ts
 ```
 
 凭据通过 `VIBEHARNESS_CREDENTIALS_KEY` 加密保存。Agent 自己不拥有 Electron、HTTP server 或 GUI 生命周期。

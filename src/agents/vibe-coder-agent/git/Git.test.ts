@@ -7,11 +7,14 @@ import { promisify } from "node:util";
 import {
   commitGitChanges,
   createGitBranch,
+  discardGitPaths,
   getGitDiff,
   getGitStatus,
   GitUnavailableError,
   listGitBranches,
   listGitCommits,
+  pullGitChanges,
+  pushGitChanges,
   stageGitPaths,
   unstageGitPaths,
 } from "./Git.js";
@@ -80,6 +83,47 @@ test("Git staging, commit history, and branch operations use workspace-scoped ar
     const branches = await listGitBranches(root);
     expect(branches.find((branch) => branch.current)?.name).toBe("feature/preview");
     await expect(stageGitPaths(root, ["../outside.txt"])).rejects.toThrow("escapes the workspace");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Git discard stays scoped and remote sync uses upstream-safe defaults", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-git-remote-"));
+  const remote = join(root, "remote.git");
+  const clone = join(root, "clone");
+  const author = ["-c", "user.name=VibeHarness Test", "-c", "user.email=test@example.invalid"];
+  try {
+    await execFileAsync("git", ["init", join(root, "repo")]);
+    const repository = join(root, "repo");
+    await execFileAsync("git", ["-C", repository, "config", "user.name", "VibeHarness Test"]);
+    await execFileAsync("git", ["-C", repository, "config", "user.email", "test@example.invalid"]);
+    await writeFile(join(repository, "tracked.txt"), "committed\n", "utf8");
+    await execFileAsync("git", ["-C", repository, "add", "tracked.txt"]);
+    await execFileAsync("git", ["-C", repository, "commit", "-m", "initial"]);
+    await execFileAsync("git", ["init", "--bare", remote]);
+    await execFileAsync("git", ["-C", repository, "remote", "add", "origin", remote]);
+    await pushGitChanges(repository);
+
+    await writeFile(join(repository, "tracked.txt"), "discard this edit\n", "utf8");
+    await writeFile(join(repository, "untracked.txt"), "discard this file\n", "utf8");
+    await discardGitPaths(repository, ["tracked.txt", "untracked.txt"]);
+    expect((await Bun.file(join(repository, "tracked.txt")).text()).replace(/\r\n/g, "\n"))
+      .toBe("committed\n");
+    expect(await Bun.file(join(repository, "untracked.txt")).exists()).toBe(false);
+
+    await execFileAsync("git", ["clone", remote, clone]);
+    await execFileAsync("git", ["-C", clone, "config", "user.name", "VibeHarness Test"]);
+    await execFileAsync("git", ["-C", clone, "config", "user.email", "test@example.invalid"]);
+    await writeFile(join(clone, "remote.txt"), "from remote\n", "utf8");
+    await execFileAsync("git", ["-C", clone, ...author, "add", "remote.txt"]);
+    await execFileAsync("git", ["-C", clone, ...author, "commit", "-m", "remote change"]);
+    await execFileAsync("git", ["-C", clone, ...author, "push"]);
+
+    expect((await pullGitChanges(repository)).length).toBeGreaterThan(0);
+    expect((await Bun.file(join(repository, "remote.txt")).text()).replace(/\r\n/g, "\n"))
+      .toBe("from remote\n");
+    expect((await getGitStatus(repository)).upstream).toBe("origin/master");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

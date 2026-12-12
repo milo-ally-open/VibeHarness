@@ -29,22 +29,6 @@
         "vite": "^8.4.2",
       },
     },
-    "agents/vibe-coder-agent": {
-      "name": "@vibeharness/vibe-coder-agent",
-      "version": "0.1.0",
-      "dependencies": {
-        "@vibeharness/sdk": "workspace:*",
-        "zod": "^4.1.0",
-      },
-    },
-    "examples/meow-agent": {
-      "name": "@vibeharness/example-meow-agent",
-      "version": "0.1.0",
-      "dependencies": {
-        "@vibeharness/sdk": "workspace:*",
-        "zod": "^4.1.0",
-      },
-    },
     "examples/vibe-coder-agent": {
       "name": "@vibeharness/example-vibe-coder-agent",
       "version": "0.1.0",
@@ -123,7 +107,15 @@
         "zod": "^4.1.0",
       },
     },
-    "servers/vibe-coder-agent": {
+    "src/agents/vibe-coder-agent": {
+      "name": "@vibeharness/vibe-coder-agent",
+      "version": "0.1.0",
+      "dependencies": {
+        "@vibeharness/sdk": "workspace:*",
+        "zod": "^4.1.0",
+      },
+    },
+    "src/server/vibe-coder-agent": {
       "name": "@vibeharness/vibe-coder-bff",
       "version": "0.1.0",
       "dependencies": {
@@ -186,8 +178,6 @@
 
     "@vibeharness/context": ["@vibeharness/context@workspace:kernel/context"],
 
-    "@vibeharness/example-meow-agent": ["@vibeharness/example-meow-agent@workspace:examples/meow-agent"],
-
     "@vibeharness/example-vibe-coder-agent": ["@vibeharness/example-vibe-coder-agent@workspace:examples/vibe-coder-agent"],
 
     "@vibeharness/loop": ["@vibeharness/loop@workspace:kernel/loop"],
@@ -202,9 +192,9 @@
 
     "@vibeharness/tool": ["@vibeharness/tool@workspace:kernel/tool"],
 
-    "@vibeharness/vibe-coder-agent": ["@vibeharness/vibe-coder-agent@workspace:agents/vibe-coder-agent"],
+    "@vibeharness/vibe-coder-agent": ["@vibeharness/vibe-coder-agent@workspace:src/agents/vibe-coder-agent"],
 
-    "@vibeharness/vibe-coder-bff": ["@vibeharness/vibe-coder-bff@workspace:servers/vibe-coder-agent"],
+    "@vibeharness/vibe-coder-bff": ["@vibeharness/vibe-coder-bff@workspace:src/server/vibe-coder-agent"],
 
     "@vitejs/plugin-react": ["@vitejs/plugin-react@6.3.1", "", { "dependencies": { "@rolldown/pluginutils": "^1.1.1" }, "peerDependencies": { "@rolldown/plugin-babel": "^0.1.7 || ^0.2.0 || ^0.3.0", "babel-plugin-react-compiler": "^1.0.0", "oxc-transform-react": ">=0.152.0 <0.157.0", "vite": "^8.0.0" }, "optionalPeers": ["@rolldown/plugin-babel", "babel-plugin-react-compiler", "oxc-transform-react"] }, "sha512-kYc/mQZ8hnpFXNJXdrbm6kUbLya+V+Q5o3V2j06tR+4lVSyY9Pgx0eBw+eYTVseNUiMY2hr/3PM/EHVOYNKuHw=="],
 

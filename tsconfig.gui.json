@@ -9,5 +9,5 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src/gui/**/*.ts", "src/gui/**/*.tsx"]
+  "include": ["src/gui/desktop/**/*.ts", "src/gui/desktop/**/*.tsx"]
 }

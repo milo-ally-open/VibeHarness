@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const electronCli = resolve(root, "node_modules/electron/cli.js");
-const entry = resolve(root, "src/desktop/main.cjs");
+const entry = resolve(root, "src/gui/desktop/main.cjs");
 
 const child = spawn(process.execPath, [electronCli, entry], {
   cwd: root,

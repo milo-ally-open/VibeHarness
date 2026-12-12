@@ -55,6 +55,7 @@ type AgentEvent = Record<string, unknown> & { type?: string };
 type GitStatus = {
   root: string;
   branch: string;
+  upstream: string;
   ahead: number;
   behind: number;
   files: Array<{
@@ -64,6 +65,10 @@ type GitStatus = {
     untracked: boolean;
   }>;
 };
+type GitConfirmation =
+  | { readonly action: "discard"; readonly paths: string[] }
+  | { readonly action: "pull" }
+  | { readonly action: "push"; readonly force: boolean; readonly step: 1 | 2 };
 type GitCommit = {
   hash: string;
   shortHash: string;
@@ -120,6 +125,7 @@ function App() {
   const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
   const [gitTab, setGitTab] = useState<"changes" | "history">("changes");
   const [commitMessage, setCommitMessage] = useState("");
+  const [gitConfirmation, setGitConfirmation] = useState<GitConfirmation | null>(null);
   const streamRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -467,6 +473,41 @@ function App() {
     }
   }
 
+  async function confirmGitAction() {
+    const confirmation = gitConfirmation;
+    if (!confirmation) return;
+    if (confirmation.action === "push" && confirmation.force && confirmation.step === 1) {
+      setGitConfirmation({ ...confirmation, step: 2 });
+      return;
+    }
+    setGitConfirmation(null);
+    try {
+      if (confirmation.action === "discard") {
+        await api("/api/git/discard", {
+          method: "POST",
+          body: JSON.stringify({ paths: confirmation.paths }),
+        });
+      } else if (confirmation.action === "pull") {
+        const result = await api<{ summary: string }>("/api/git/pull", {
+          method: "POST",
+          body: "{}",
+        });
+        setGitError("");
+        setStatus(result.summary);
+      } else {
+        const result = await api<{ summary: string }>("/api/git/push", {
+          method: "POST",
+          body: JSON.stringify({ force: confirmation.force }),
+        });
+        setGitError("");
+        setStatus(result.summary);
+      }
+      await refreshGit();
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function chooseWorkspace() {
     if (!window.vibeHarness) {
       setStatus("工作区选择需要桌面宿主提供目录选择器。");
@@ -634,16 +675,24 @@ function App() {
               <div>
                 <span className="inspector-eyebrow">WORKSPACE SOURCE CONTROL</span>
                 <h1>Git</h1>
-                <p>{gitStatus?.root ?? workspace}</p>
+                <p>{gitStatus?.root ?? workspace}{gitStatus?.upstream ? ` · ${gitStatus.upstream}` : ""}</p>
               </div>
-              <button className="btn-quiet" onClick={() => void refreshGit()} disabled={gitLoading}>
-                {gitLoading ? "刷新中…" : "刷新状态"}
-              </button>
+              <div className="git-header-actions">
+                <button className="btn-quiet" disabled={gitLoading || !gitStatus?.upstream}
+                  onClick={() => setGitConfirmation({ action: "pull" })}>拉取</button>
+                <button className="btn-quiet" disabled={gitLoading || gitStatus?.branch === "HEAD"}
+                  onClick={() => setGitConfirmation({ action: "push", force: false, step: 1 })}>推送</button>
+                {gitStatus?.upstream && <button className="btn-quiet git-force-push" disabled={gitLoading}
+                  onClick={() => setGitConfirmation({ action: "push", force: true, step: 1 })}>强制推送</button>}
+                <button className="btn-quiet" onClick={() => void refreshGit()} disabled={gitLoading}>
+                  {gitLoading ? "刷新中…" : "刷新状态"}
+                </button>
+              </div>
             </header>
             {gitError && <div className="git-error">{gitError}</div>}
             {gitStatus && <>
               <div className="git-summary">
-                <div><span>当前分支</span><strong><LuGitBranch size={14} />{gitStatus.branch}</strong></div>
+                <div><span>当前分支</span><strong><LuGitBranch size={14} />{gitStatus.branch}{gitStatus.upstream ? ` → ${gitStatus.upstream}` : ""}</strong></div>
                 <div><span>更改</span><strong>{gitStatus.files.length}</strong></div>
                 <div><span>领先 / 落后</span><strong>{gitStatus.ahead} / {gitStatus.behind}</strong></div>
               </div>
@@ -692,6 +741,8 @@ function App() {
                           onClick={() => void updateGitStage(file.path, true)}>暂存</button> : null}
                         {file.index.trim() ? <button className="git-file-action" title="取消暂存"
                           onClick={() => void updateGitStage(file.path, false)}>撤销</button> : null}
+                        {file.worktree.trim() || file.untracked ? <button className="git-file-action git-file-action--danger" title="丢弃工作区更改"
+                          onClick={() => setGitConfirmation({ action: "discard", paths: [file.path] })}>丢弃</button> : null}
                       </div>)}
                   </section>
                   <section className="git-diff">
@@ -703,6 +754,34 @@ function App() {
                 </div>
               </>}
             </>}
+            {gitConfirmation && <div className="git-confirm-backdrop" role="presentation">
+              <section className="git-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="git-confirm-title">
+                <span className="inspector-eyebrow">确认 Git 操作</span>
+                <h2 id="git-confirm-title">{gitConfirmation.action === "discard"
+                  ? "丢弃选中的工作区更改？"
+                  : gitConfirmation.action === "pull"
+                    ? "从上游拉取更改？"
+                    : gitConfirmation.force
+                      ? gitConfirmation.step === 1 ? "强制推送会覆盖远端历史" : "再次确认强制推送"
+                      : "推送当前分支？"}</h2>
+                <p>{gitConfirmation.action === "discard"
+                  ? gitConfirmation.paths.join("、")
+                  : gitConfirmation.action === "pull"
+                    ? "仅执行 fast-forward；如果本地与远端分叉，Git 会拒绝这次拉取。"
+                    : gitConfirmation.force
+                      ? "使用 --force-with-lease。第二次确认后才会开始操作。"
+                      : "提交将发送到当前分支的上游。首次推送会设置 origin 上游。"}</p>
+                <div className="git-confirm-dialog__actions">
+                  <button className="btn-quiet" onClick={() => setGitConfirmation(null)}>取消</button>
+                  <button className={gitConfirmation.action === "discard" || (gitConfirmation.action === "push" && gitConfirmation.force) ? "btn-danger" : "btn-primary"}
+                    onClick={() => void confirmGitAction()}>
+                    {gitConfirmation.action === "push" && gitConfirmation.force && gitConfirmation.step === 1
+                      ? "继续确认"
+                      : "确认操作"}
+                  </button>
+                </div>
+              </section>
+            </div>}
           </section> : view === "settings" ? <SettingsContent
             section={settingsSection}
             onSection={setSettingsSection}

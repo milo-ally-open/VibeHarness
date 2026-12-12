@@ -13,10 +13,13 @@ import {
   deleteProviderSettings,
   commitGitChanges,
   createGitBranch,
+  discardGitPaths,
   getGitDiff,
   getGitStatus,
   listGitBranches,
   listGitCommits,
+  pullGitChanges,
+  pushGitChanges,
   readAgentArchitecture,
   stageAllGitChanges,
   stageGitPaths,
@@ -110,7 +113,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
     linkSubagentSession: (child, parent) => approvals.linkSession(child, parent),
   });
   const runtime = harness.runtime;
-  const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../build/gui");
+  const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const eventClients = new Set<ServerResponse>();
   const broadcast = (event: string, value: unknown): void => {
     for (const client of eventClients) {
@@ -237,6 +240,26 @@ export async function startServer(options: { readonly port?: number; readonly ho
       if (request.method === "POST" && url.pathname === "/api/git/stage-all") {
         await stageAllGitChanges(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
         sendJson(response, 200, { staged: true });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/discard") {
+        const body = await readJson(request);
+        await discardGitPaths(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(), body.paths);
+        sendJson(response, 200, { discarded: true });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/pull") {
+        const summary = await pullGitChanges(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
+        sendJson(response, 200, { summary });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/push") {
+        const body = await readJson(request);
+        const summary = await pushGitChanges(
+          process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
+          { force: body.force === true },
+        );
+        sendJson(response, 200, { summary });
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/git/commit") {

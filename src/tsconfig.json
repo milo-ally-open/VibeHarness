@@ -5,10 +5,10 @@
     "rootDir": ".",
     "outDir": "../build/src"
   },
-  "include": ["**/*.ts"],
+  "include": ["tui/**/*.ts", "gui/desktop/launch.ts"],
   "exclude": ["build", "dist", "**/*.test.ts"],
   "references": [
-    { "path": "../agents/vibe-coder-agent" },
+    { "path": "./agents/vibe-coder-agent" },
     { "path": "../kernel/system" },
     { "path": "../kernel/model" },
     { "path": "../kernel/tool" },
