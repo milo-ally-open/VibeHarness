@@ -11,7 +11,7 @@
 - `providers/module.ts` 暴露模型插件；`providers/DeepSeek/`、`providers/OpenAI/` 分别维护 provider 实现，跨 provider 选择逻辑直接放在 `providers/router.ts`。
 - `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。
 - `platform/module.ts` 按当前操作系统选择 `platform/Win/`、`platform/Mac/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
-- `vibeharness.agent.json` 声明此 Agent 使用的插件和配置。
+- `vibeharness.agent.json` 按 `model`、`tool`、`context`、`loop` 四个维度声明插件及配置；harness 在 Agent 包内转换为 kernel bundle loader 所需的运行清单，不改变 kernel 契约。
 
 ## 模型、压缩与审批
 

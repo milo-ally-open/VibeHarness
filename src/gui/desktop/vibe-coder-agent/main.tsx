@@ -11,6 +11,7 @@ import {
   LuDownload,
   LuFileText,
   LuFolder,
+  LuFolderPlus,
   LuGitBranch,
   LuHouse,
   LuMinus,
@@ -39,6 +40,7 @@ import { ArchitectureNavigation, ArchitectureView } from "./architectureView";
 import { Markdown } from "./markdown";
 import { WorkspacePanel } from "./workspacePanel";
 import { SubagentsPanel, type SubagentActivity } from "./subagentsPanel";
+import { ModelSelector } from "./models/module.js";
 import type { SubagentProgressEvent } from "@vibeharness/vibe-coder-agent";
 import "./styles.css";
 import "./renderer/renderer.css";
@@ -128,6 +130,7 @@ function App() {
   const [sessionToRename, setSessionToRename] = useState<Session | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
+  const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [models, setModels] = useState<Model[]>([]);
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
   const [model, setModel] = useState(localStorage.getItem("vibeharness.model") ?? "");
@@ -175,8 +178,14 @@ function App() {
     void refreshSessions();
     void loadModels();
     void loadProviders();
+    void window.vibeHarness?.listWorkspaces()
+      .then(setWorkspaces)
+      .catch(() => undefined);
     void api<{ path: string }>("/api/workspace")
-      .then(({ path }) => setWorkspace(path))
+      .then(({ path }) => {
+        setWorkspace(path);
+        if (!window.vibeHarness) setWorkspaces([path]);
+      })
       .catch(() => undefined);
     void api<{ profile: unknown }>("/api/openai/profile")
       .then(({ profile }) => setOpenAI(Boolean(profile)))
@@ -360,13 +369,18 @@ function App() {
   }
 
   async function createSession() {
-    const result = await api<{ session: Session }>("/api/sessions", { method: "POST", body: "{}" });
-    setSession(result.session);
-    localStorage.setItem("vibeharness.session", result.session.id);
-    setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
-    setEvents([]);
-    setStatus("新会话已就绪");
-    textareaRef.current?.focus();
+    try {
+      const result = await api<{ session: Session }>("/api/sessions", { method: "POST", body: "{}" });
+      setSession(result.session);
+      localStorage.setItem("vibeharness.session", result.session.id);
+      setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
+      setEvents([]);
+      setStatus("新会话已就绪");
+      textareaRef.current?.focus();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setStatus(`无法新建对话：${message}`);
+    }
   }
 
   async function deleteSession(target: Session) {
@@ -761,6 +775,22 @@ function App() {
       const result = await window.vibeHarness.selectWorkspace();
       if (result.cancelled || !result.workspace) return;
       setWorkspace(result.workspace);
+      if (result.workspaces) setWorkspaces(result.workspaces);
+      if (result.serverUrl) window.location.assign(result.serverUrl);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function activateWorkspace(path: string) {
+    if (!window.vibeHarness) {
+      setStatus("切换工作区需要桌面宿主提供工作区服务。");
+      return;
+    }
+    try {
+      const result = await window.vibeHarness.activateWorkspace(path);
+      if (result.workspace) setWorkspace(result.workspace);
+      if (result.workspaces) setWorkspaces(result.workspaces);
       if (result.serverUrl) window.location.assign(result.serverUrl);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -821,68 +851,87 @@ function App() {
               </button>
             </div>
             <div className="mc-convpanel__scroll">
-              <p className="mc-convpanel__section">工作区</p>
-              <div className="mc-convpanel__group">
-                <div className="mc-convpanel__grouprow" data-active="true">
-                  <button
-                    className="mc-convpanel__groupname"
-                    data-collapsed="false"
-                    title={workspace || "选择工作区"}
-                    onClick={() => void chooseWorkspace()}
-                  >
-                    <LuChevronDown className="mc-convpanel__chevron" size={13} />
-                    <LuFolder className="mc-convpanel__folder" size={14} />
-                    <span className="mc-truncate">
-                      {workspace ? workspaceName(workspace) : "当前工作区"}
-                    </span>
-                    <span className="mc-convpanel__groupcount">{sessions.length}</span>
-                  </button>
-                </div>
-                <div className="mc-convpanel__collapse" data-open="true">
-                  <div className="mc-convpanel__collapse-inner">
-                    <ul className="mc-convpanel__items">
-                      {sessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
-                        <button className="mc-convpanel__item" data-active={item.id === session?.id} onClick={() => void selectSession(item.id)}>
-                          <span className="mc-convpanel__itemtitle">{sessionTitle(item)}</span>
-                          <span className="mc-convpanel__itemtime">{new Date(item.updatedAt).toLocaleDateString()}</span>
-                        </button>
-                        <button
-                          className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
-                          type="button"
-                          title="重命名会话"
-                          aria-label={`重命名会话：${sessionTitle(item)}`}
-                          onClick={() => {
-                            setSessionToRename(item);
-                            setRenameDraft(sessionTitle(item));
-                          }}
-                        >
-                          <LuPencil size={13} />
-                        </button>
-                        <button
-                          className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
-                          type="button"
-                          title="从此对话创建分支"
-                          aria-label="从此对话创建分支"
-                          onClick={() => void branchSession(item)}
-                        >
-                          <LuGitBranch size={13} />
-                        </button>
-                        <button
-                          className="mc-convpanel__rowbtn"
-                          type="button"
-                          title="删除会话"
-                          aria-label={`删除会话：${
-                            sessionTitle(item)
-                          }`}
-                          onClick={() => setSessionToDelete(item)}
-                        >
-                          <LuTrash2 size={13} />
-                        </button>
-                      </li>)}
-                    </ul>
-                  </div>
-                </div>
+              <div className="mc-convpanel__sectionbar">
+                <p className="mc-convpanel__section">工作区</p>
+                <button
+                  className="mc-convpanel__add-workspace"
+                  type="button"
+                  title="添加工作区"
+                  aria-label="添加工作区"
+                  onClick={() => void chooseWorkspace()}
+                >
+                  <LuFolderPlus size={15} />
+                  <span>添加</span>
+                </button>
               </div>
+              {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : []).map((path) => {
+                const active = path === workspace;
+                return (
+                  <div className="mc-convpanel__group" key={path}>
+                    <div className="mc-convpanel__grouprow" data-active={active}>
+                      <button
+                        className="mc-convpanel__groupname"
+                        data-collapsed={!active}
+                        title={path}
+                        onClick={() => void activateWorkspace(path)}
+                      >
+                        <LuChevronDown className="mc-convpanel__chevron" size={13} />
+                        <LuFolder className="mc-convpanel__folder" size={14} />
+                        <span className="mc-truncate">{workspaceName(path)}</span>
+                        {active ? <span className="mc-convpanel__groupcount">{sessions.length}</span> : null}
+                      </button>
+                    </div>
+                    {active ? <div className="mc-convpanel__collapse" data-open="true">
+                      <div className="mc-convpanel__collapse-inner">
+                        <ul className="mc-convpanel__items">
+                          {sessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
+                            <button
+                              className="mc-convpanel__item"
+                              data-active={item.id === session?.id}
+                              onClick={() => void selectSession(item.id)}
+                            >
+                              <span className="mc-convpanel__itemtitle">{sessionTitle(item)}</span>
+                              <span className="mc-convpanel__itemtime">
+                                {new Date(item.updatedAt).toLocaleDateString()}
+                              </span>
+                            </button>
+                            <button
+                              className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
+                              type="button"
+                              title="重命名会话"
+                              aria-label={`重命名会话：${sessionTitle(item)}`}
+                              onClick={() => {
+                                setSessionToRename(item);
+                                setRenameDraft(sessionTitle(item));
+                              }}
+                            >
+                              <LuPencil size={13} />
+                            </button>
+                            <button
+                              className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
+                              type="button"
+                              title="从此对话创建分支"
+                              aria-label="从此对话创建分支"
+                              onClick={() => void branchSession(item)}
+                            >
+                              <LuGitBranch size={13} />
+                            </button>
+                            <button
+                              className="mc-convpanel__rowbtn"
+                              type="button"
+                              title="删除会话"
+                              aria-label={`删除会话：${sessionTitle(item)}`}
+                              onClick={() => setSessionToDelete(item)}
+                            >
+                              <LuTrash2 size={13} />
+                            </button>
+                          </li>)}
+                        </ul>
+                      </div>
+                    </div> : null}
+                  </div>
+                );
+              })}
             </div>
             <div className="session-footer"><span className="avatar">V</span><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
           </section>}
@@ -893,21 +942,15 @@ function App() {
               <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{sessionTitle(session)}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
               <div className="mc-header__right">
                 <div className="mc-header__actions">
-                  <label className="model-select">
-                    <span>{model.split("/")[0] || "Model"}</span>
-                    <select
-                      value={model}
-                      onChange={(event) => selectModel(event.target.value)}
-                      aria-label="选择模型"
-                    >
-                      {models.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.displayName}
-                        </option>
-                      ))}
-                    </select>
-                    <LuChevronDown size={13} />
-                  </label>
+                  <ModelSelector
+                    models={models}
+                    selectedId={model}
+                    onSelect={selectModel}
+                    onManage={() => {
+                      setSettingsSection("models");
+                      setView("settings");
+                    }}
+                  />
                   <button
                     className="icon-btn"
                     title="导出对话为 Markdown"

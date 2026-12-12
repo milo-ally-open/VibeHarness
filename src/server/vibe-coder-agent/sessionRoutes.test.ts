@@ -39,6 +39,11 @@ test("session routes delete a chat and replace the active chat", async () => {
     const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
     expect(created.status).toBe(201);
     const { session } = await created.json() as { session: { id: string } };
+    const listedCreatedSession = await fetch(`${baseUrl}/api/sessions`);
+    expect(listedCreatedSession.status).toBe(200);
+    expect(await listedCreatedSession.json()).toMatchObject({
+      sessions: [expect.objectContaining({ id: session.id })],
+    });
     const steerWithoutActiveRun = await fetch(
       `${baseUrl}/api/sessions/${session.id}/steer`,
       {

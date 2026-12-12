@@ -13,6 +13,7 @@ import {
 import { access } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createRuntimeManifest } from "./manifest.js";
 import {
   OpenAISubscriptionModelToken,
   type ChatGPTPlanModelProvider,
@@ -58,20 +59,37 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
   const manifestPath = options.manifestPath === undefined
     ? await findManifestPath(dirname(fileURLToPath(import.meta.url)))
     : resolve(options.manifestPath);
-  const bundle = await loadRuntimeBundle(manifestPath, {
-    ...(options.watch === undefined ? {} : { watch: options.watch }),
-    ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
-    ...(options.reload === undefined ? {} : { reload: options.reload }),
-  });
-  await bundle.runtime.addPlugin(subagentRunnerPlugin(bundle.runtime, {
-    ...(options.linkSubagentSession === undefined ? {} : { linkSession: options.linkSubagentSession }),
-    ...(options.onSubagentProgress === undefined ? {} : { onProgress: options.onSubagentProgress }),
-  }));
-  await bundle.runtime.addPlugin(approvalPlugin(options.approveTool));
+  const runtimeManifest = await createRuntimeManifest(manifestPath);
+  let bundle: Awaited<ReturnType<typeof loadRuntimeBundle>> | undefined;
+  try {
+    bundle = await loadRuntimeBundle(runtimeManifest.path, {
+      ...(options.watch === undefined ? {} : { watch: options.watch }),
+      ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+      ...(options.reload === undefined ? {} : { reload: options.reload }),
+    });
+    await bundle.runtime.addPlugin(subagentRunnerPlugin(bundle.runtime, {
+      ...(options.linkSubagentSession === undefined ? {} : { linkSession: options.linkSubagentSession }),
+      ...(options.onSubagentProgress === undefined ? {} : { onProgress: options.onSubagentProgress }),
+    }));
+    await bundle.runtime.addPlugin(approvalPlugin(options.approveTool));
+  } catch (error) {
+    try {
+      await bundle?.dispose();
+    } finally {
+      await runtimeManifest.cleanup();
+    }
+    throw error;
+  }
   return {
     runtime: bundle.runtime,
     openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
-    dispose: () => bundle.dispose(),
+    async dispose() {
+      try {
+        await bundle.dispose();
+      } finally {
+        await runtimeManifest.cleanup();
+      }
+    },
   };
 }
 

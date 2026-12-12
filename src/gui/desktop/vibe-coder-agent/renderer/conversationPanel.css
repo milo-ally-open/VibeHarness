@@ -53,6 +53,32 @@
   color: var(--fg-subtlest);
 }
 
+.mc-convpanel__sectionbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 5px;
+}
+.mc-convpanel__add-workspace {
+  display: inline-flex;
+  min-width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.mc-convpanel__add-workspace:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
 .mc-convpanel__group {
   margin-bottom: 12px;
 }

@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   selectWorkspace() {
     return ipcRenderer.invoke("vibeharness:select-workspace");
   },
+  activateWorkspace(workspace) {
+    return ipcRenderer.invoke("vibeharness:activate-workspace", workspace);
+  },
+  listWorkspaces() {
+    return ipcRenderer.invoke("vibeharness:list-workspaces");
+  },
   saveSessionExport(filename, content) {
     return ipcRenderer.invoke("vibeharness:save-session-export", { filename, content });
   },

@@ -159,9 +159,6 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-header__name { overflow: hidden; font-weight: var(--fw-medium); line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
 .mc-header__cwd { color: var(--fg-subtlest); font-family: var(--font-mono); font-size: var(--fs-xs); }
 .mc-header__actions { display: flex; align-items: center; gap: 7px; }
-.model-select { display: flex; align-items: center; gap: 5px; position: relative; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-full); color: var(--fg-subtle); font-size: var(--fs-xs); }
-.model-select select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-.model-select select option { color: #eee; background: #161616; }
 .mc-chatflow { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .mc-chatflow[data-empty="true"] { justify-content: center; padding-bottom: clamp(24px, 12vh, 130px); }
 .mc-streamwrap { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: auto; }

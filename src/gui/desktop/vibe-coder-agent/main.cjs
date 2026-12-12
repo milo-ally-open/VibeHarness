@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
-const { writeFile } = require("node:fs/promises");
+const { randomUUID } = require("node:crypto");
+const { mkdir, readFile, rename, stat, writeFile } = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
 
@@ -8,6 +9,36 @@ let agentServer;
 let mainWindow;
 let serverUrl;
 let workspaceRoot;
+let workspaceRegistryPath;
+let registeredWorkspaces = [];
+
+function workspaceKey(value) {
+  const normalized = path.normalize(path.resolve(value));
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+async function loadWorkspaceRegistry() {
+  workspaceRegistryPath = path.join(app.getPath("userData"), "workspaces.json");
+  try {
+    const stored = JSON.parse(await readFile(workspaceRegistryPath, "utf8"));
+    if (!Array.isArray(stored)) throw new TypeError("Workspace registry must contain an array.");
+    registeredWorkspaces = stored.filter((value) => typeof value === "string");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    registeredWorkspaces = [];
+  }
+}
+
+async function registerWorkspace(workspace) {
+  const resolvedWorkspace = path.resolve(workspace);
+  if (registeredWorkspaces.some((item) => workspaceKey(item) === workspaceKey(resolvedWorkspace))) return;
+  const next = [...registeredWorkspaces, resolvedWorkspace];
+  await mkdir(path.dirname(workspaceRegistryPath), { recursive: true });
+  const temporaryPath = `${workspaceRegistryPath}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(temporaryPath, JSON.stringify(next, null, 2), "utf8");
+  await rename(temporaryPath, workspaceRegistryPath);
+  registeredWorkspaces = next;
+}
 
 function availablePort() {
   return new Promise((resolve, reject) => {
@@ -87,24 +118,29 @@ async function stopAgentServer(child) {
 async function startAgentServer() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
   workspaceRoot = process.env.VIBEHARNESS_WORKSPACE_ROOT || root;
+  await loadWorkspaceRegistry();
+  await registerWorkspace(workspaceRoot);
   const server = await createAgentServer(workspaceRoot);
   agentServer = server.child;
   serverUrl = server.url;
 }
 
-async function selectWorkspace() {
-  if (!mainWindow) return { cancelled: true, workspace: workspaceRoot };
-  const selection = await dialog.showOpenDialog(mainWindow, {
-    title: "选择工作区",
-    properties: ["openDirectory", "createDirectory"],
-  });
-  if (selection.canceled || !selection.filePaths[0]) {
-    return { cancelled: true, workspace: workspaceRoot };
+async function changeWorkspace(nextWorkspace) {
+  const resolvedWorkspace = path.resolve(nextWorkspace);
+  const workspaceInfo = await stat(resolvedWorkspace);
+  if (!workspaceInfo.isDirectory()) {
+    throw new Error("所选工作区必须是一个目录。");
   }
-
-  const nextWorkspace = path.resolve(selection.filePaths[0]);
-  if (nextWorkspace === workspaceRoot) {
-    return { cancelled: false, workspace: workspaceRoot };
+  const sameWorkspace = process.platform === "win32"
+    ? resolvedWorkspace.toLowerCase() === workspaceRoot.toLowerCase()
+    : resolvedWorkspace === workspaceRoot;
+  if (sameWorkspace) {
+    await registerWorkspace(resolvedWorkspace);
+    return {
+      cancelled: false,
+      workspace: workspaceRoot,
+      workspaces: registeredWorkspaces,
+    };
   }
 
   const previousServer = {
@@ -112,11 +148,12 @@ async function selectWorkspace() {
     url: serverUrl,
     workspace: workspaceRoot,
   };
-  const nextServer = await createAgentServer(nextWorkspace);
+  const nextServer = await createAgentServer(resolvedWorkspace);
   try {
+    await registerWorkspace(resolvedWorkspace);
     agentServer = nextServer.child;
     serverUrl = nextServer.url;
-    workspaceRoot = nextWorkspace;
+    workspaceRoot = resolvedWorkspace;
     const retirePreviousServer = (_event, navigatedUrl) => {
       if (navigatedUrl !== `${nextServer.url}/`) return;
       mainWindow.webContents.removeListener("did-navigate", retirePreviousServer);
@@ -126,6 +163,7 @@ async function selectWorkspace() {
     return {
       cancelled: false,
       workspace: workspaceRoot,
+      workspaces: registeredWorkspaces,
       serverUrl: nextServer.url,
     };
   } catch (error) {
@@ -137,8 +175,40 @@ async function selectWorkspace() {
   }
 }
 
+async function selectWorkspace(event) {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error("Only the VibeHarness window can select a workspace.");
+  }
+  if (!mainWindow) return { cancelled: true, workspace: workspaceRoot };
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: "打开或新建工作区",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (selection.canceled || !selection.filePaths[0]) {
+    return { cancelled: true, workspace: workspaceRoot };
+  }
+  return changeWorkspace(selection.filePaths[0]);
+}
+
+async function activateWorkspace(event, workspacePath) {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error("Only the VibeHarness window can activate a workspace.");
+  }
+  if (typeof workspacePath !== "string" || workspacePath.trim().length === 0) {
+    throw new TypeError("Workspace path must be a non-empty string.");
+  }
+  return changeWorkspace(workspacePath);
+}
+
 function exposeWindowControls() {
   ipcMain.handle("vibeharness:select-workspace", selectWorkspace);
+  ipcMain.handle("vibeharness:activate-workspace", activateWorkspace);
+  ipcMain.handle("vibeharness:list-workspaces", (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can list workspaces.");
+    }
+    return registeredWorkspaces;
+  });
   ipcMain.handle("vibeharness:save-session-export", async (event, input) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can export a conversation.");

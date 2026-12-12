@@ -1,30 +1,7 @@
 {
   "name": "@vibeharness/agent",
   "version": "0.1.0",
-  "plugins": [
-    {
-      "name": "@vibeharness/agent.tool-catalog",
-      "entry": "./tools/module.ts",
-      "exportName": "toolCatalog"
-    },
-    {
-      "name": "@vibeharness/agent.sessions",
-      "entry": "./context/module.ts",
-      "exportName": "persistentSessions",
-      "config": {}
-    },
-    {
-      "name": "@vibeharness/agent.context-window",
-      "entry": "./context/module.ts",
-      "exportName": "contextWindow",
-      "config": { "maxMessages": 80 }
-    },
-    {
-      "name": "@vibeharness/agent.compaction-policy",
-      "entry": "./context/module.ts",
-      "exportName": "compactionPolicy",
-      "config": {}
-    },
+  "model": [
     {
       "name": "@vibeharness/agent.deepseek",
       "entry": "./providers/module.ts",
@@ -44,6 +21,13 @@
       "name": "@vibeharness/agent.model-router",
       "entry": "./providers/module.ts",
       "exportName": "modelRouter"
+    }
+  ],
+  "tool": [
+    {
+      "name": "@vibeharness/agent.tool-catalog",
+      "entry": "./tools/module.ts",
+      "exportName": "toolCatalog"
     },
     {
       "name": "@vibeharness/agent.calculate",
@@ -55,31 +39,45 @@
       "name": "@vibeharness/agent.read",
       "entry": "./tools/module.ts",
       "exportName": "read",
-      "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
     },
     {
       "name": "@vibeharness/agent.write",
       "entry": "./tools/module.ts",
       "exportName": "write",
-      "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
     },
     {
       "name": "@vibeharness/agent.edit",
       "entry": "./tools/module.ts",
       "exportName": "edit",
-      "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
     },
     {
       "name": "@vibeharness/agent.git",
       "entry": "./tools/module.ts",
       "exportName": "git",
-      "config": { "workspaceRoot": "$workspace" }
+      "config": {
+        "workspaceRoot": "$workspace"
+      }
     },
     {
       "name": "@vibeharness/agent.exec",
       "entry": "./tools/module.ts",
       "exportName": "exec",
-      "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
     },
     {
       "name": "@vibeharness/agent.spec",
@@ -97,7 +95,29 @@
       "name": "@vibeharness/agent.task-tool",
       "entry": "./tools/module.ts",
       "exportName": "taskTool"
+    }
+  ],
+  "context": [
+    {
+      "name": "@vibeharness/agent.sessions",
+      "entry": "./context/module.ts",
+      "exportName": "persistentSessions",
+      "config": {}
     },
+    {
+      "name": "@vibeharness/agent.context-window",
+      "entry": "./context/module.ts",
+      "exportName": "contextWindow",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.compaction-policy",
+      "entry": "./context/module.ts",
+      "exportName": "compactionPolicy",
+      "config": {}
+    }
+  ],
+  "loop": [
     {
       "name": "@vibeharness/agent.steering-queue",
       "entry": "./loop/module.ts",

@@ -8,8 +8,16 @@ declare global {
       selectWorkspace(): Promise<{
         cancelled: boolean;
         workspace?: string;
+        workspaces?: string[];
         serverUrl?: string;
       }>;
+      activateWorkspace(workspace: string): Promise<{
+        cancelled: boolean;
+        workspace?: string;
+        workspaces?: string[];
+        serverUrl?: string;
+      }>;
+      listWorkspaces(): Promise<string[]>;
       saveSessionExport(
         filename: string,
         content: string,
