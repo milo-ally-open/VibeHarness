@@ -5,7 +5,7 @@
   "type": "module",
   "description": "A small kernel for building programmable Agent runtimes.",
   "packageManager": "bun@1.4.3",
-  "main": "src/gui/desktop/main.cjs",
+  "main": "src/gui/desktop/vibe-coder-agent/main.cjs",
   "engines": {
     "bun": ">=1.4.0"
   },
@@ -23,9 +23,9 @@
     "example": "bun examples/vibe-coder-agent/main.ts",
     "dev": "bun examples/vibe-coder-agent/main.ts --watch",
     "gui:check": "bun ./node_modules/typescript/bin/tsc -p tsconfig.gui.json",
-    "gui:build": "bun ./node_modules/vite/bin/vite.js build --config src/gui/desktop/vite.config.ts",
+    "gui:build": "bun ./node_modules/vite/bin/vite.js build --config src/gui/desktop/vibe-coder-agent/vite.config.ts",
     "server": "bun run gui:build && bun src/server/vibe-coder-agent/server.ts",
-    "desktop": "bun run gui:build && bun src/gui/desktop/launch.ts",
+    "desktop": "bun run gui:build && bun src/gui/desktop/vibe-coder-agent/launch.ts",
     "gui": "bun run desktop"
   },
   "devDependencies": {

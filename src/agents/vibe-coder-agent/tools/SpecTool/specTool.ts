@@ -17,6 +17,8 @@ export const spec = definePlugin({
       ].join(" "),
       inputSchema: z.object({ tool: z.string().optional() }),
       surface: "meta",
+      readOnly: true,
+      parallelSafe: true,
     },
     execute: async ({ tool }) => {
       const programs = evolution.list();

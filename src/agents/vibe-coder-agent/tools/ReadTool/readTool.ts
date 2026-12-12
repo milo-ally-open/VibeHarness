@@ -34,6 +34,8 @@ export const read = definePlugin({
       description: "Read a UTF-8 file from the task workspace. Agent implementation files are excluded.",
       inputSchema: z.object({ path: z.string().min(1) }),
       permissions: ["workspace:read"],
+      readOnly: true,
+      parallelSafe: true,
       taskWorkspace: true,
     },
     execute: async ({ path }) => ({

@@ -9,7 +9,7 @@ export default defineConfig({
   root: directory,
   plugins: [react()],
   build: {
-    outDir: resolve(directory, "../../../build/gui"),
+    outDir: resolve(directory, "../../../../build/gui"),
     emptyOutDir: true,
   },
 });

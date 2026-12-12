@@ -95,6 +95,8 @@ const calculatorTool = defineTool({
       "Expression length limit is programmable through this tool's own structured interface.",
     ].join(" "),
     inputSchema: z.object({ expression: z.string().min(1).max(10_000) }),
+    readOnly: true,
+    parallelSafe: true,
     timeoutMs: 2_000,
   },
   execute: async ({ expression }) => {

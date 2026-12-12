@@ -9,5 +9,8 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src/gui/desktop/**/*.ts", "src/gui/desktop/**/*.tsx"]
+  "include": [
+    "src/gui/desktop/vibe-coder-agent/**/*.ts",
+    "src/gui/desktop/vibe-coder-agent/**/*.tsx"
+  ]
 }

@@ -29,6 +29,28 @@ function toolsForModel(runtime: AgentCapabilities) {
   }));
 }
 
+function catalogForTool(runtime: AgentCapabilities, name: string) {
+  const isMetaTool = runtime.metaTools
+    .list("meta")
+    .some((tool) => tool.definition.name === name);
+
+  return isMetaTool ? runtime.metaTools : runtime.tools;
+}
+
+function canRunTogether(runtime: AgentCapabilities, calls: readonly ModelToolCall[]): boolean {
+  const availableTools = [
+    ...runtime.tools.list("task"),
+    ...runtime.metaTools.list("meta"),
+  ];
+
+  return calls.every((call) => {
+    const tool = availableTools.find((candidate) => candidate.definition.name === call.name);
+
+    return tool?.definition.readOnly === true
+      && tool.definition.parallelSafe === true;
+  });
+}
+
 export const reactLoop = definePlugin<ReactLoopConfig>({
   name: "@vibeharness/agent.react-loop",
   version: "0.1.0",
@@ -122,17 +144,32 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           return;
         }
 
-        for (const call of toolCalls) {
-          if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException("Run cancelled.", "AbortError");
-          yield { type: "tool_start", tool: call.name, callId: call.id };
-          const catalog = runtime.metaTools.list("meta").some((tool) => tool.definition.name === call.name)
-            ? runtime.metaTools
-            : runtime.tools;
-          const result = await catalog.execute(call.name, call.arguments, {
-            runId,
-            sessionId: input.sessionId,
-            signal: controller.signal,
-          });
+        const executeToolCall = async (call: ModelToolCall) => {
+          const catalog = catalogForTool(runtime, call.name);
+
+          try {
+            return await catalog.execute(call.name, call.arguments, {
+              runId,
+              sessionId: input.sessionId,
+              signal: controller.signal,
+            });
+          } catch (error) {
+            return {
+              content: error instanceof Error ? error.message : String(error),
+              isError: true,
+            };
+          }
+        };
+
+        const abortedToolResult = () => ({
+          content: "Tool call not executed: the turn was aborted.",
+          isError: true,
+        });
+
+        const appendToolResult = async (
+          call: ModelToolCall,
+          result: Awaited<ReturnType<typeof executeToolCall>>,
+        ): Promise<AgentEventPayload> => {
           await runtime.sessions.append(input.sessionId, {
             role: "tool",
             name: call.name,
@@ -140,7 +177,37 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             content: result.content,
             ...(result.isError === undefined ? {} : { isError: result.isError }),
           });
-          yield { type: "tool_result", tool: call.name, callId: call.id, result: result.content, ...(result.isError === undefined ? {} : { isError: result.isError }) };
+          return {
+            type: "tool_result",
+            tool: call.name,
+            callId: call.id,
+            result: result.content,
+            ...(result.isError === undefined ? {} : { isError: result.isError }),
+          };
+        };
+
+        if (toolCalls.length > 1 && canRunTogether(runtime, toolCalls)) {
+          for (const call of toolCalls) {
+            if (controller.signal.aborted) break;
+            yield { type: "tool_start", tool: call.name, callId: call.id };
+          }
+
+          const results = controller.signal.aborted
+            ? toolCalls.map(() => abortedToolResult())
+            : await Promise.all(toolCalls.map(executeToolCall));
+          for (const [index, call] of toolCalls.entries()) {
+            yield await appendToolResult(call, results[index]!);
+          }
+        } else {
+          for (const call of toolCalls) {
+            if (controller.signal.aborted) {
+              yield await appendToolResult(call, abortedToolResult());
+              continue;
+            }
+
+            yield { type: "tool_start", tool: call.name, callId: call.id };
+            yield await appendToolResult(call, await executeToolCall(call));
+          }
         }
       }
       if (!completed) throw new Error(`Agent reached its ${maxIterations}-iteration limit.`);

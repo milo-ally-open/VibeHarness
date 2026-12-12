@@ -251,7 +251,7 @@ try {
 kernel/                       内核包（system/model/tool/context/loop/runtime/sdk）
 src/agents/vibe-coder-agent/   独立的 Agent Runtime package
 src/server/vibe-coder-agent/   对应 Agent 的 BFF 服务
-src/gui/desktop/               Electron 主进程、preload、renderer 与桌面 UI
+src/gui/desktop/vibe-coder-agent/ Electron 主进程、preload、renderer 与桌面 UI
 examples/                      可运行的示例 Agent
 docs/                           教程
 ```
