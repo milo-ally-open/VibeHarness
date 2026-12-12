@@ -1,9 +1,12 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
-import { extname, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ModelProviderToken, SessionStoreToken } from "@vibeharness/sdk";
+import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   createAgentHarness,
   createProviderId,
@@ -19,7 +22,36 @@ import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
 import { getGitDiff, getGitStatus } from "./Git.js";
 import { z } from "zod";
 
+const require = createRequire(import.meta.url);
+const { createScheduler } = require("./AutomationScheduler.cjs") as {
+  createScheduler(options: Record<string, unknown>): AutomationScheduler;
+};
+
 const MAX_BODY_BYTES = 1_048_576;
+
+interface AutomationScheduler {
+  start(): void;
+  stop(): void;
+  list(): AutomationRecord[];
+  save(input: Record<string, unknown>): AutomationRecord;
+  remove(id: string): boolean;
+  setEnabled(id: string, enabled: boolean): AutomationRecord;
+  runNow(id: string): Promise<boolean>;
+  handleTurnComplete(sessionId: string, status: string): void;
+}
+
+interface AutomationRecord {
+  id: string;
+  title: string;
+  prompt: string;
+  cwd: string;
+  kind: string;
+  enabled: boolean;
+  nextRunAt: string | null;
+  history: Array<{ at: string; status: string; error?: string }>;
+  autonomy: string;
+  fireCount: number;
+}
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -68,10 +100,84 @@ export async function startServer(options: { readonly port?: number; readonly ho
   });
   const runtime = harness.runtime;
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../build/gui");
+  const eventClients = new Set<ServerResponse>();
+  const broadcast = (event: string, value: unknown): void => {
+    for (const client of eventClients) {
+      if (!client.writableEnded) sse(client, event, value);
+    }
+  };
+  const workspaceRoot = resolve(
+    process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
+  );
+  const configRoot = process.env.VIBEHARNESS_CONFIG_DIR
+    ?? process.env.XDG_CONFIG_HOME
+    ?? process.env.LOCALAPPDATA
+    ?? join(homedir(), ".config");
+  const workspaceKey = createHash("sha256").update(workspaceRoot).digest("hex");
+  let automationScheduler: AutomationScheduler;
+
+  const runAutomation = async (sessionId: string, message: string): Promise<void> => {
+    let status = "completed";
+    try {
+      const stream = runtime.run({
+        sessionId,
+        runId: randomUUID(),
+        message,
+        budget: { maxTokens: 100_000, maxToolCalls: 100, deadlineMs: 30 * 60_000 },
+      });
+      for await (const event of stream) broadcast("agent", event);
+    } catch {
+      status = "error";
+    } finally {
+      automationScheduler.handleTurnComplete(sessionId, status);
+      broadcast("automation-session-complete", { sessionId, status });
+    }
+  };
+
+  automationScheduler = createScheduler({
+    filePath: () => join(configRoot, "VibeHarness", "automations", `${workspaceKey}.json`),
+    openSession: async ({ cwd }: { cwd: string }) => {
+      if (resolve(cwd) !== workspaceRoot) {
+        throw new Error("Automation workspace must match this Agent server workspace.");
+      }
+      const sessionId = randomUUID();
+      await runtime.get(SessionStoreToken).getOrCreate(sessionId);
+      return { sessionId };
+    },
+    deliver: async ({ sessionId, message }: { sessionId: string; message: string }) => {
+      void runAutomation(sessionId, message);
+    },
+    onEvent: (event: { type?: string; automation?: unknown; error?: string }) => {
+      if (event.type === "changed") {
+        broadcast("automations", { automations: automationScheduler.list() });
+      }
+      if (event.type === "fire-failed") {
+        broadcast("automation-error", {
+          automation: event.automation,
+          error: event.error,
+        });
+      }
+    },
+  });
+  const unsubscribeApprovals = approvals.subscribe((approval) => {
+    broadcast("approval", approval);
+  });
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
     try {
+      if (request.method === "GET" && url.pathname === "/api/events") {
+        response.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-accel-buffering": "no",
+        });
+        response.flushHeaders();
+        eventClients.add(response);
+        request.once("close", () => eventClients.delete(response));
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/healthz") {
         sendJson(response, 200, { ok: true });
         return;
@@ -120,6 +226,51 @@ export async function startServer(options: { readonly port?: number; readonly ho
       if (request.method === "GET" && url.pathname === "/api/models") {
         const models = await runtime.get(ModelProviderToken).listModels();
         sendJson(response, 200, { models });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/plugins") {
+        const plugins = runtime.get(ReloadManagerToken).list().map((plugin) => ({
+          name: plugin.name,
+          version: plugin.version,
+          state: plugin.state,
+          enabled: plugin.enabled,
+          watched: plugin.watched,
+        }));
+        sendJson(response, 200, { plugins });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/automations") {
+        sendJson(response, 200, { automations: automationScheduler.list() });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/automations") {
+        const body = await readJson(request);
+        const automation = automationScheduler.save({ ...body, cwd: workspaceRoot });
+        sendJson(response, 200, { automation });
+        return;
+      }
+      const automationMatch = /^\/api\/automations\/([^/]+)$/.exec(url.pathname);
+      const automationActionMatch = /^\/api\/automations\/([^/]+)\/(toggle|run)$/.exec(url.pathname);
+      if (request.method === "DELETE" && automationMatch) {
+        const deleted = automationScheduler.remove(decodeURIComponent(automationMatch[1]!));
+        sendJson(response, deleted ? 200 : 404, { deleted });
+        return;
+      }
+      if (request.method === "POST" && automationActionMatch) {
+        const id = decodeURIComponent(automationActionMatch[1]!);
+        const action = automationActionMatch[2];
+        if (action === "toggle") {
+          const body = await readJson(request);
+          if (typeof body.enabled !== "boolean") {
+            sendJson(response, 400, { error: "enabled must be a boolean." });
+            return;
+          }
+          const automation = automationScheduler.setEnabled(id, body.enabled);
+          sendJson(response, 200, { automation });
+          return;
+        }
+        const triggered = await automationScheduler.runNow(id);
+        sendJson(response, triggered ? 202 : 409, { triggered });
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/providers") {
@@ -208,9 +359,6 @@ export async function startServer(options: { readonly port?: number; readonly ho
         });
         response.flushHeaders();
         const runId = randomUUID();
-        const unsubscribe = approvals.subscribe((approval: ApprovalRequestEvent) => {
-          if (approval.sessionId === sessionId && !response.writableEnded) sse(response, "approval", approval);
-        });
         try {
           for await (const event of runtime.run({
             sessionId,
@@ -224,7 +372,6 @@ export async function startServer(options: { readonly port?: number; readonly ho
             sse(response, "agent", event);
           }
         } finally {
-          unsubscribe();
           if (!response.writableEnded) response.end();
         }
         return;
@@ -273,6 +420,9 @@ export async function startServer(options: { readonly port?: number; readonly ho
   const port = options.port ?? Number(process.env.PORT ?? 8787);
   const host = options.host ?? process.env.HOST ?? "127.0.0.1";
   if (!["127.0.0.1", "localhost", "::1"].includes(host)) {
+    automationScheduler.stop();
+    unsubscribeApprovals();
+    approvals.close();
     await harness.dispose();
     throw new Error("The built-in server only binds to loopback. Add an authenticated TLS reverse proxy for remote access.");
   }
@@ -283,6 +433,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
       resolveListen();
     });
   });
+  automationScheduler.start();
   const address = server.address();
   const actualPort = typeof address === "object" && address ? address.port : port;
   console.log(`VibeHarness server listening at http://${host}:${actualPort}`);
@@ -290,6 +441,10 @@ export async function startServer(options: { readonly port?: number; readonly ho
   return {
     port: actualPort,
     close: async () => {
+      automationScheduler.stop();
+      unsubscribeApprovals();
+      for (const client of eventClients) client.end();
+      eventClients.clear();
       approvals.close();
       await new Promise<void>((resolveClose, reject) => {
         server.close((error) => error ? reject(error) : resolveClose());

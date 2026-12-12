@@ -15,7 +15,9 @@
   },
   "dependencies": {
     "@vibeharness/sdk": "workspace:*",
+    "@vibeharness/system": "workspace:*",
     "@vibeharness/vibe-coder-agent": "workspace:*",
-    "zod": "^4.1.0"
+    "zod": "^4.1.0",
+    "cron-parser": "^4.0.0"
   }
 }

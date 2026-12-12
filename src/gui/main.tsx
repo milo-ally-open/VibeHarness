@@ -30,6 +30,8 @@ import {
   type SettingsSection,
   type ThemePreference,
 } from "./SettingsView";
+import { PluginNavigation, PluginView } from "./PluginView";
+import { AutomationNavigation, AutomationView } from "./AutomationView";
 import "./styles.css";
 import "./renderer/renderer.css";
 
@@ -120,6 +122,22 @@ function App() {
       .catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
     return window.vibeHarness?.onWindowStateChange(setMaximized);
+  }, []);
+
+  useEffect(() => {
+    const source = new EventSource("/api/events");
+    source.addEventListener("approval", (event) => {
+      const approval = JSON.parse((event as MessageEvent<string>).data) as Approval;
+      setApprovals((items) => items.some((item) => item.approvalId === approval.approvalId)
+        ? items
+        : [...items, approval]);
+      setView("chat");
+      setStatus(`等待批准：${approval.tool}`);
+    });
+    source.addEventListener("automation-session-complete", () => {
+      void refreshSessions();
+    });
+    return () => source.close();
   }, []);
 
   useEffect(() => {
@@ -435,7 +453,7 @@ function App() {
           {view === "settings" ? <SettingsNavigation
             section={settingsSection}
             onSection={setSettingsSection}
-          /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
+          /> : view === "plugins" ? <PluginNavigation /> : view === "automation" ? <AutomationNavigation /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__top">
               <button className="mc-convpanel__new" onClick={() => void createSession()}>
                 <LuSquarePen size={14} />
@@ -599,7 +617,7 @@ function App() {
             onDeleteProvider={deleteProvider}
             onDiscoverProviderModels={discoverProviderModels}
             onWorkspace={() => void chooseWorkspace()}
-          /> : <section className="feature-view"><div className="feature-icon">{view === "plugins" ? <LuBlocks /> : view === "automation" ? <LuAlarmClock /> : <LuWorkflow />}</div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
+          /> : view === "plugins" ? <PluginView /> : view === "automation" ? <AutomationView /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
         </main>
         {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
           <div className="inspector-head"><div><span className="inspector-eyebrow">SESSION INSPECTOR</span><h2>运行详情</h2></div><button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}><LuX size={16} /></button></div>
