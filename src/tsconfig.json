@@ -1,0 +1,19 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": ".",
+    "outDir": "../build/src"
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["build", "dist"],
+  "references": [
+    { "path": "../kernel/system" },
+    { "path": "../kernel/model" },
+    { "path": "../kernel/tool" },
+    { "path": "../kernel/context" },
+    { "path": "../kernel/loop" },
+    { "path": "../kernel/runtime" },
+    { "path": "../kernel/sdk" }
+  ]
+}

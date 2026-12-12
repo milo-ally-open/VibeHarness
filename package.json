@@ -14,26 +14,38 @@
     "examples/meow-agent"
   ],
   "scripts": {
-    "build": "bun ./node_modules/typescript/bin/tsc -b",
+    "build": "bun ./node_modules/typescript/bin/tsc -b && bun run gui:check && bun run gui:build",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
     "test": "bun run check:types && bun test kernel/system/test kernel/runtime/test",
     "test:watch": "bun test --watch kernel/system/test kernel/runtime/test",
     "example": "bun examples/vibe-coder-agent/main.ts",
-    "dev": "bun examples/vibe-coder-agent/main.ts --watch"
+    "dev": "bun examples/vibe-coder-agent/main.ts --watch",
+    "tui": "bun src/tui/main.ts",
+    "gui:check": "bun ./node_modules/typescript/bin/tsc -p tsconfig.gui.json",
+    "gui:build": "bun ./node_modules/vite/bin/vite.js build --config src/gui/vite.config.ts",
+    "server": "bun run gui:build && bun src/server/server.ts",
+    "gui": "bun run gui:build && bun src/server/server.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",
     "@types/node": "^24.0.0",
-    "typescript": "^5.9.0"
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.2"
   },
   "dependencies": {
-    "zod": "^4.1.0",
-    "@vibeharness/system": "workspace:*",
-    "@vibeharness/model": "workspace:*",
-    "@vibeharness/tool": "workspace:*",
     "@vibeharness/context": "workspace:*",
     "@vibeharness/loop": "workspace:*",
+    "@vibeharness/model": "workspace:*",
     "@vibeharness/runtime": "workspace:*",
-    "@vibeharness/sdk": "workspace:*"
+    "@vibeharness/sdk": "workspace:*",
+    "@vibeharness/system": "workspace:*",
+    "@vibeharness/tool": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-icons": "^5.7.0",
+    "zod": "^4.1.0"
   }
 }

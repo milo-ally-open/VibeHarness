@@ -1,0 +1,156 @@
+import { createServiceToken, definePlugin, SessionStoreToken, type ConversationMessage, type Session, type SessionStore, type ServiceToken } from "@vibeharness/sdk";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
+
+const configSchema = z.object({ directory: z.string().min(1).optional() });
+type SessionConfig = z.infer<typeof configSchema>;
+
+export const SessionDirectoryToken: ServiceToken<string> = createServiceToken(
+  "vibeharness.agent.session-directory",
+);
+
+function defaultDirectory(): string {
+  const dataRoot = process.env.XDG_DATA_HOME
+    ?? process.env.LOCALAPPDATA
+    ?? join(homedir(), ".local", "share");
+  return join(dataRoot, "VibeHarness", "sessions");
+}
+
+function fileKey(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex");
+}
+
+function restoreSession(value: unknown, sessionId: string): Session {
+  if (typeof value !== "object" || value === null || !Array.isArray((value as { messages?: unknown }).messages)) {
+    throw new Error(`Session file for '${sessionId}' is malformed.`);
+  }
+  const record = value as { id?: unknown; createdAt?: unknown; updatedAt?: unknown; messages: unknown[] };
+  if (record.id !== sessionId || typeof record.createdAt !== "string" || typeof record.updatedAt !== "string") {
+    throw new Error(`Session file for '${sessionId}' has invalid metadata.`);
+  }
+  return {
+    id: sessionId,
+    createdAt: new Date(record.createdAt),
+    updatedAt: new Date(record.updatedAt),
+    messages: record.messages as ConversationMessage[],
+  };
+}
+
+export async function listPersistentSessions(directory: string): Promise<Session[]> {
+  let files: string[];
+  try {
+    files = await readdir(directory);
+  } catch (error) {
+    if (isMissingFile(error)) return [];
+    throw error;
+  }
+
+  const sessions = await Promise.all(files
+    .filter((file) => file.endsWith(".json"))
+    .map(async (file) => {
+      const value: unknown = JSON.parse(await readFile(join(directory, file), "utf8"));
+      const sessionId = typeof value === "object" && value !== null
+        ? (value as { id?: unknown }).id
+        : undefined;
+      if (typeof sessionId !== "string") return undefined;
+      return restoreSession(value, sessionId);
+    }));
+
+  return sessions
+    .filter((session): session is Session => session !== undefined)
+    .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
+}
+
+class JsonSessionStore implements SessionStore {
+  readonly #directory: string;
+  readonly #tails = new Map<string, Promise<void>>();
+
+  constructor(directory: string) {
+    this.#directory = resolve(directory);
+  }
+
+  async get(sessionId: string): Promise<Session | undefined> {
+    try {
+      const json = await readFile(this.#path(sessionId), "utf8");
+      return restoreSession(JSON.parse(json) as unknown, sessionId);
+    } catch (error) {
+      if (isMissingFile(error)) return undefined;
+      throw error;
+    }
+  }
+
+  async getOrCreate(sessionId: string): Promise<Session> {
+    return this.#exclusive(sessionId, async () => {
+      const existing = await this.get(sessionId);
+      if (existing) return existing;
+      const now = new Date();
+      const session: Session = { id: sessionId, createdAt: now, updatedAt: now, messages: [] };
+      await this.#write(session);
+      return session;
+    });
+  }
+
+  async append(sessionId: string, message: ConversationMessage): Promise<Session> {
+    return this.#exclusive(sessionId, async () => {
+      const current = await this.get(sessionId);
+      const now = new Date();
+      const session: Session = {
+        id: sessionId,
+        createdAt: current?.createdAt ?? now,
+        updatedAt: now,
+        messages: [...(current?.messages ?? []), message],
+      };
+      await this.#write(session);
+      return session;
+    });
+  }
+
+  #path(sessionId: string): string {
+    return join(this.#directory, `${fileKey(sessionId)}.json`);
+  }
+
+  async #write(session: Session): Promise<void> {
+    await mkdir(this.#directory, { recursive: true });
+    const target = this.#path(session.id);
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify(session), { encoding: "utf8", mode: 0o600 });
+      await rename(temporary, target);
+    } finally {
+      await unlink(temporary).catch(() => undefined);
+    }
+  }
+
+  async #exclusive<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.#tails.get(sessionId) ?? Promise.resolve();
+    let release = (): void => {};
+    const gate = new Promise<void>((resolveGate) => { release = resolveGate; });
+    const tail = previous.then(() => gate);
+    this.#tails.set(sessionId, tail);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.#tails.get(sessionId) === tail) this.#tails.delete(sessionId);
+    }
+  }
+}
+
+function isMissingFile(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+}
+
+export const persistentSessions = definePlugin<SessionConfig>({
+  name: "@vibeharness/agent.sessions",
+  version: "0.1.0",
+  configSchema,
+  provides: [SessionStoreToken, SessionDirectoryToken],
+}, (context) => {
+  const directory = resolve(context.config.directory ?? defaultDirectory());
+  context.provide(SessionStoreToken, new JsonSessionStore(directory));
+  context.provide(SessionDirectoryToken, directory);
+});

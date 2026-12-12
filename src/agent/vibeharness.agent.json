@@ -1,0 +1,20 @@
+{
+  "name": "@vibeharness/agent",
+  "version": "0.1.0",
+  "plugins": [
+    { "name": "@vibeharness/agent.tool-catalog", "entry": "./tools/catalog.ts", "exportName": "toolCatalog" },
+    { "name": "@vibeharness/agent.sessions", "entry": "./context/Sessions.ts", "exportName": "persistentSessions", "config": {} },
+    { "name": "@vibeharness/agent.context-window", "entry": "./context/Window.ts", "exportName": "contextWindow", "config": { "maxMessages": 80 } },
+    { "name": "@vibeharness/agent.deepseek", "entry": "./providers/DeepSeek.ts", "exportName": "deepSeek", "config": {} },
+    { "name": "@vibeharness/agent.openai-subscription", "entry": "./providers/OpenAISubscription.ts", "exportName": "openAISubscription", "config": { "appName": "VibeHarness", "credentialsPath": "$localData/VibeHarness/openai-subscription.enc" } },
+    { "name": "@vibeharness/agent.model-router", "entry": "./providers/ModelRouter.ts", "exportName": "modelRouter" },
+    { "name": "@vibeharness/agent.calculate", "entry": "./tools/Calculate.ts", "exportName": "calculator", "config": {} },
+    { "name": "@vibeharness/agent.read", "entry": "./tools/Read.ts", "exportName": "read", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/agent.write", "entry": "./tools/Write.ts", "exportName": "write", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/agent.edit", "entry": "./tools/Edit.ts", "exportName": "edit", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/agent.exec", "entry": "./tools/Exec.ts", "exportName": "exec", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/agent.spec", "entry": "./tools/Spec.ts", "exportName": "spec", "config": {} },
+    { "name": "@vibeharness/agent.enhance", "entry": "./tools/Enhance.ts", "exportName": "enhance", "config": {} },
+    { "name": "@vibeharness/agent.react-loop", "entry": "./loop/ReAct.ts", "exportName": "reactLoop", "config": {} }
+  ]
+}
