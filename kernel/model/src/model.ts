@@ -128,7 +128,8 @@ export interface ProviderPolicy {
 
 export const ProviderPolicyToken: ServiceToken<ProviderPolicy> = createServiceToken("model.provider-policy");
 
-const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set(["timeout", "rate_limit", "network"]);
+/** Provider failures safe for a runtime to retry before it has streamed output. */
+export const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set(["timeout", "rate_limit", "network"]);
 
 const OVERFLOW_PATTERN = /context length|context window|maximum context|too many tokens|prompt is too long|input is too long|reduce the length|exceeds the maximum/i;
 

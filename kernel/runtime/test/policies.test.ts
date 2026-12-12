@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { AgentEvent, AgentEventPayload, AgentLoop } from "@vibeharness/loop";
 import type { ModelEvent, ModelProvider, ModelRequest } from "@vibeharness/model";
 import { ProviderError } from "@vibeharness/model";
+import { MeteredModelProvider, UsageMeter } from "../src/budget.js";
 import type { CompactionPolicy, CompactionRequest, ContextManager, Session, SessionStore } from "@vibeharness/context";
 import type { ConversationMessage } from "@vibeharness/model";
 import type { ToolApprovalPolicy } from "@vibeharness/tool";
@@ -27,8 +28,8 @@ function toolLoop(toolName = "read"): AgentLoop {
   };
 }
 
-async function collect(iterable: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
-  const events: AgentEvent[] = [];
+async function collect<T>(iterable: AsyncIterable<T>): Promise<T[]> {
+  const events: T[] = [];
   for await (const event of iterable) events.push(event);
   return events;
 }
@@ -265,6 +266,9 @@ describe("provider retry policy", () => {
 
   it("checks the budget again before each retry attempt", async () => {
     let calls = 0;
+    let now = 1_000;
+    const realNow = Date.now;
+    Date.now = () => now;
     const model: ModelProvider = {
       id: "slow-failure",
       async listModels() {
@@ -275,8 +279,7 @@ describe("provider retry policy", () => {
       },
       async *generate(): AsyncIterable<ModelEvent> {
         calls += 1;
-        // The first attempt outlives the deadline, so only the retry path can notice it.
-        await new Promise((resolve) => setTimeout(resolve, 200));
+        now += 50;
         throw new ProviderError("rate_limit", "429", { status: 429 });
       },
     };
@@ -291,14 +294,106 @@ describe("provider retry policy", () => {
       async cancel() {},
       async dispose() {},
     };
-    const runtime = await runtimeWithLoop(loop, { model, providerPolicy: { retry: { attempts: 3, delaysMs: [] } } });
     try {
-      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-retry-budget", budget: { deadlineMs: 100 } }));
-      expect(calls).toBe(1);
-      expect(events.at(-1)).toMatchObject({ type: "budget_exhausted", reason: "deadline", limit: 100 });
+      const runtime = await runtimeWithLoop(loop, {
+        model,
+        providerPolicy: { retry: { attempts: 3, delaysMs: [] } },
+      });
+      try {
+        const events = await collect(runtime.run({
+          sessionId: "s1",
+          message: "hi",
+          runId: "run-retry-budget",
+          budget: { deadlineMs: 50 },
+        }));
+        expect(calls).toBe(1);
+        expect(events.at(-1)).toMatchObject({
+          type: "budget_exhausted",
+          reason: "deadline",
+          limit: 50,
+        });
+      } finally {
+        await runtime.dispose();
+      }
     } finally {
-      await runtime.dispose();
+      Date.now = realNow;
     }
+  });
+
+  it("caps attempts and honors a non-empty delay ladder", async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    const model: ModelProvider = {
+      id: "always-failing",
+      async listModels() { return []; },
+      async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        throw new ProviderError("network", "offline");
+      },
+    };
+    const metered = new MeteredModelProvider(
+      model,
+      new UsageMeter(),
+      undefined,
+      { retry: { attempts: Number.MAX_VALUE, delaysMs: [7, 11] } },
+      undefined,
+      async (ms) => {
+        delays.push(ms);
+        return true;
+      },
+    );
+    await expect(collect(metered.generate({ messages: [] }))).rejects.toThrow("offline");
+    expect(calls).toBe(8);
+    expect(delays).toEqual([7, 11, 11, 11, 11, 11, 11]);
+  });
+
+  it("does not retry invalid non-finite attempt counts", async () => {
+    for (const attempts of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      let calls = 0;
+      const model: ModelProvider = {
+        id: "invalid-policy",
+        async listModels() { return []; },
+        async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+        async *generate(): AsyncIterable<ModelEvent> {
+          calls += 1;
+          throw new ProviderError("network", "offline");
+        },
+      };
+      const metered = new MeteredModelProvider(
+        model,
+        new UsageMeter(),
+        undefined,
+        { retry: { attempts, delaysMs: [] } },
+      );
+      await expect(collect(metered.generate({ messages: [] }))).rejects.toThrow("offline");
+      expect(calls).toBe(1);
+    }
+  });
+
+  it("surfaces the original provider error when cancellation happens during retry delay", async () => {
+    const controller = new AbortController();
+    const providerError = new ProviderError("timeout", "original timeout");
+    const model: ModelProvider = {
+      id: "abort-delay",
+      async listModels() { return []; },
+      async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+      async *generate(): AsyncIterable<ModelEvent> { throw providerError; },
+    };
+    const metered = new MeteredModelProvider(
+      model,
+      new UsageMeter(),
+      undefined,
+      { retry: { attempts: 2, delaysMs: [50] } },
+      undefined,
+      async (ms, signal) => {
+        expect(ms).toBe(50);
+        expect(signal).toBe(controller.signal);
+        controller.abort();
+        return false;
+      },
+    );
+    await expect(collect(metered.generate({ messages: [] }, { signal: controller.signal }))).rejects.toBe(providerError);
   });
 });
 
@@ -392,6 +487,64 @@ describe("provider overflow policy", () => {
       expect(requests[0]?.instructions).toBe("be brief");
       expect(requests[0]?.signal).toBe(callSignal);
       expect(resolved).toEqual(["s9"]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("preserves the provider overflow when compaction itself throws", async () => {
+    const seen: ModelRequest[] = [];
+    const providerError = new ProviderError("overflow", "maximum context length exceeded");
+    const model: ModelProvider = {
+      ...overflowingProvider(seen, 0),
+      async *generate(request): AsyncIterable<ModelEvent> {
+        seen.push(request);
+        throw providerError;
+      },
+    };
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+      model,
+      compaction: {
+        shouldCompact: () => false,
+        compact: async () => { throw new Error("summary model failed"); },
+      },
+      providerPolicy: { overflow: "compact" },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compact-failed" })))
+        .rejects.toBe(providerError);
+      expect(seen).toHaveLength(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not retry after cancellation during compaction", async () => {
+    const controller = new AbortController();
+    const seen: ModelRequest[] = [];
+    const providerError = new ProviderError("overflow", "maximum context length exceeded");
+    const model: ModelProvider = {
+      ...overflowingProvider(seen, 0),
+      async *generate(request): AsyncIterable<ModelEvent> {
+        seen.push(request);
+        throw providerError;
+      },
+    };
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation, controller.signal), {
+      model,
+      compaction: {
+        shouldCompact: () => false,
+        compact: async () => {
+          controller.abort();
+          return summary;
+        },
+      },
+      providerPolicy: { overflow: "compact" },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compact-aborted" })))
+        .rejects.toBe(providerError);
+      expect(seen).toHaveLength(1);
     } finally {
       await runtime.dispose();
     }

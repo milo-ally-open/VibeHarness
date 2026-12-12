@@ -1,7 +1,16 @@
 import { BudgetExceededError } from "@vibeharness/system";
 import type { BudgetReason, RunBudget as RunBudgetView, TurnBudgetLimits } from "@vibeharness/loop";
-import { classifyProviderError } from "@vibeharness/model";
-import type { ModelEvent, ModelInfo, ModelProvider, ModelRequest, ModelRequestOptions, ProviderPolicy, Usage } from "@vibeharness/model";
+import { classifyProviderError, RETRYABLE_KINDS } from "@vibeharness/model";
+import type {
+  ConversationMessage,
+  ModelEvent,
+  ModelInfo,
+  ModelProvider,
+  ModelRequest,
+  ModelRequestOptions,
+  ProviderPolicy,
+  Usage,
+} from "@vibeharness/model";
 import type { OverflowCompactor } from "./policies.js";
 
 /** Accumulates provider-reported usage for one run. Cache fields keep "not reported" distinct from zero. */
@@ -123,6 +132,14 @@ async function pause(ms: number, signal: AbortSignal | undefined): Promise<boole
   });
 }
 
+/** Retry policy input is host supplied, so keep the total provider calls bounded. */
+const MAX_PROVIDER_ATTEMPTS = 8;
+
+function normalizeAttempts(attempts: number | undefined): number {
+  if (attempts === undefined || !Number.isFinite(attempts)) return 1;
+  return Math.min(MAX_PROVIDER_ATTEMPTS, Math.max(1, Math.trunc(attempts)));
+}
+
 /**
  * Wraps the provider the loop sees: every reported `usage` event is counted, and a spent budget
  * stops the run at the next model call even when the loop never consults it.
@@ -139,14 +156,23 @@ export class MeteredModelProvider implements ModelProvider {
   readonly #budget: RunBudget | undefined;
   readonly #policy: ProviderPolicy | undefined;
   readonly #overflow: OverflowCompactor | undefined;
+  readonly #retryWait: (ms: number, signal: AbortSignal | undefined) => Promise<boolean>;
 
-  constructor(inner: ModelProvider, meter: UsageMeter, budget?: RunBudget, policy?: ProviderPolicy, overflow?: OverflowCompactor) {
+  constructor(
+    inner: ModelProvider,
+    meter: UsageMeter,
+    budget?: RunBudget,
+    policy?: ProviderPolicy,
+    overflow?: OverflowCompactor,
+    retryWait: (ms: number, signal: AbortSignal | undefined) => Promise<boolean> = pause,
+  ) {
     this.id = inner.id;
     this.#inner = inner;
     this.#meter = meter;
     this.#budget = budget;
     this.#policy = policy;
     this.#overflow = overflow;
+    this.#retryWait = retryWait;
   }
 
   listModels(): Promise<readonly ModelInfo[]> {
@@ -158,7 +184,7 @@ export class MeteredModelProvider implements ModelProvider {
   }
 
   async *generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent> {
-    const attempts = Math.max(1, this.#policy?.retry?.attempts ?? 1);
+    const attempts = normalizeAttempts(this.#policy?.retry?.attempts);
     // The one place the overflow policy is read. Only `"compact"` paired with a registered
     // compactor changes behaviour: the default `"error"` (and a host with no compaction policy,
     // which the runtime wires as no compactor) surfaces the classified overflow unchanged.
@@ -186,7 +212,14 @@ export class MeteredModelProvider implements ModelProvider {
         // already received that event, so a silent second attempt would contradict what it saw.
         if (overflow !== undefined && kind === "overflow" && !emitted && !recovered && !cancelled(signal)) {
           recovered = true;
-          const compacted = await overflow.compact(current, signal);
+          let compacted: readonly ConversationMessage[] | undefined;
+          try {
+            compacted = await overflow.compact(current, signal);
+          } catch {
+            // Compaction is a recovery attempt. Keep the provider's classified overflow as the
+            // actionable error if a policy itself fails while trying to recover it.
+            throw error;
+          }
           // An unchanged message list cannot fit where the original did not, and a run cancelled
           // while compaction ran must not pay for another call: both surface the provider error.
           if (compacted !== undefined && compacted !== current.messages && !cancelled(signal)) {
@@ -194,12 +227,13 @@ export class MeteredModelProvider implements ModelProvider {
             continue;
           }
         }
-        const retryable = kind === "timeout" || kind === "rate_limit" || kind === "network";
+        const retryable = RETRYABLE_KINDS.has(kind);
         // Retrying after partial output would duplicate streamed content, so only clean failures retry.
         if (emitted || !retryable || attempt >= attempts) throw error;
         const delays = this.#policy?.retry?.delaysMs ?? [];
         const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
-        if (!(await pause(delay, signal))) throw error;
+        const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;
+        if (!(await this.#retryWait(safeDelay, signal))) throw error;
       }
     }
   }

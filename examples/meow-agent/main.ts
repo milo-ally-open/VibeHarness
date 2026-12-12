@@ -21,7 +21,6 @@ import {
   AgentLoopToken,
   CompactionPolicyToken,
   ModelProviderToken,
-  SurfaceScopedToolCatalog,
   ToolApprovalPolicyToken,
   ToolCatalogToken,
   createContextWindow,
@@ -45,6 +44,12 @@ import {
 } from "@vibeharness/sdk";
 
 const DEFAULT_INSTRUCTIONS = "You are a workspace file agent. Use read, and only write when asked.";
+let compactionRuns = 0;
+let observedLoopSurfaces: {
+  readonly runId: string;
+  readonly task: AgentCapabilities["tools"];
+  readonly meta: AgentCapabilities["metaTools"];
+} | undefined;
 
 /** Directory tools are allowed to touch. The self-check points it at a throwaway folder. */
 let workspace = resolve(process.env.MEOW_WORKSPACE ?? process.cwd());
@@ -150,15 +155,19 @@ const planTool = defineTool({
 /** Destructive work waits for the host: without an opt-in, every write is denied. */
 const approval: ToolApprovalPolicy = {
   decide(request) {
-    if (request.tool !== "write") return "allow";
-    return process.env.MEOW_ALLOW_WRITES === "1" ? "allow" : "deny";
+    if (request.tool === "read" || request.tool === "plan") return "allow";
+    if (request.tool === "write" && process.env.MEOW_ALLOW_WRITES === "1") return "allow";
+    return "deny";
   },
 };
 
 /** Summarizing compaction: keep the newest turns once a session outgrows the readable window. */
 const compaction: CompactionPolicy = {
-  shouldCompact: ({ messages }) => messages.length > 20,
-  compact: async ({ messages }) => messages.slice(-10),
+  shouldCompact: ({ messages }) => messages.length > 2,
+  compact: async ({ messages }) => {
+    compactionRuns += 1;
+    return messages.slice(-2);
+  },
 };
 
 interface ScriptedCall {
@@ -221,6 +230,7 @@ const reactLoop: AgentLoop = {
   id: "meow.react",
   async *run(input: AgentInput, capabilities: AgentCapabilities): AsyncIterable<AgentEventPayload> {
     const runId = input.runId ?? "local";
+    observedLoopSurfaces = { runId, task: capabilities.tools, meta: capabilities.metaTools };
     const userMessage: ConversationMessage = { role: "user", content: input.message };
     // `append` also creates the session, so the store never sees a run without its user turn.
     let session = await capabilities.sessions.append(input.sessionId, userMessage);
@@ -265,7 +275,13 @@ const reactLoop: AgentLoop = {
           return;
         }
       }
-      if (text !== "") await record({ role: "assistant", content: text });
+      if (text !== "" || calls.length > 0) {
+        await record({
+          role: "assistant",
+          content: text,
+          ...(calls.length === 0 ? {} : { toolCalls: calls }),
+        });
+      }
       if (calls.length === 0) {
         yield { type: "done", runId };
         return;
@@ -284,7 +300,6 @@ const reactLoop: AgentLoop = {
           result: result.content,
           ...(result.isError === true ? { isError: true } : {}),
         };
-        await record({ role: "assistant", content: "", toolCalls: [{ id: call.id, name: call.name, arguments: call.arguments }] });
         await record({
           role: "tool",
           content: result.content,
@@ -396,22 +411,20 @@ function usageSummary(events: readonly AgentEvent[]): { readonly inputTokens: nu
   return { inputTokens, outputTokens };
 }
 
-/**
- * Best-effort symlink inside the workspace pointing outside it. Windows may refuse links without
- * elevation, so the probe reports "skipped" instead of failing the check on such a host.
- */
-async function probeSymlink(root: string, outside: string): Promise<string | undefined> {
+/** Create a symlink inside the workspace pointing outside it; this security check is mandatory. */
+async function probeSymlink(root: string, outside: string): Promise<string> {
   const link = join(root, "escape");
   const flavours: readonly ("junction" | "dir")[] = process.platform === "win32" ? ["junction", "dir"] : ["dir"];
+  let lastError: unknown;
   for (const flavour of flavours) {
     try {
       await symlink(outside, link, flavour);
       return link;
-    } catch {
-      // Try the next flavour; a host that forbids links leaves the probe undefined.
+    } catch (error) {
+      lastError = error;
     }
   }
-  return undefined;
+  throw new Error("The host could not create a symlink for the workspace escape check.", { cause: lastError });
 }
 
 /** Runs `work` with `MEOW_ALLOW_WRITES=1`, restoring whatever the host had afterwards. */
@@ -426,6 +439,17 @@ async function withWritesAllowed<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Run a deny assertion with a known environment, restoring the host value afterwards. */
+async function withWritesDenied<T>(work: () => Promise<T>): Promise<T> {
+  const previous = process.env.MEOW_ALLOW_WRITES;
+  delete process.env.MEOW_ALLOW_WRITES;
+  try {
+    return await work();
+  } finally {
+    if (previous !== undefined) process.env.MEOW_ALLOW_WRITES = previous;
+  }
+}
+
 async function selfCheck(): Promise<void> {
   const folder = await mkdtemp(join(tmpdir(), "meow-agent-"));
   const outside = await mkdtemp(join(tmpdir(), "meow-agent-outside-"));
@@ -437,7 +461,7 @@ async function selfCheck(): Promise<void> {
     workspace = folder;
     await writeFile(join(folder, "notes.txt"), "hello meow", "utf8");
     await writeFile(join(outside, "secret.txt"), secret, "utf8");
-    const link = await probeSymlink(folder, outside);
+    await probeSymlink(folder, outside);
     const active = await createRuntime({ plugins: plugins() });
     runtime = active;
     // Task surface: the read tool returns file content.
@@ -446,9 +470,15 @@ async function selfCheck(): Promise<void> {
     if (readResult.isError === true) fail(`read failed: ${readResult.result}`);
     if (readResult.result !== "hello meow") fail(`read returned '${readResult.result}' instead of the file content`);
     expectEnvelope(readEvents, "meow-read");
+    if (compactionRuns === 0) fail("the low-threshold compaction policy did not run during the read loop");
 
     // Approval policy: the write is denied and never touches the disk.
-    const writeEvents = await collect(active, { sessionId: "self-write", message: "write out.txt", runId: "meow-write", budget });
+    const writeEvents = await withWritesDenied(() => collect(active, {
+      sessionId: "self-write",
+      message: "write out.txt",
+      runId: "meow-write",
+      budget,
+    }));
     const writeResult = toolResult(writeEvents, "write");
     if (writeResult.isError !== true) fail("the approval policy allowed a write");
     if (!writeResult.result.includes("denied")) fail(`the write error did not come from the approval policy: ${writeResult.result}`);
@@ -489,14 +519,16 @@ async function selfCheck(): Promise<void> {
     expectEnvelope(traversalEvents, "meow-traversal");
 
     // Guard: a symlink inside the workspace cannot be used to leave it.
-    let symlinkEvents: readonly AgentEvent[] | undefined;
-    if (link !== undefined) {
-      symlinkEvents = await collect(active, { sessionId: "self-symlink", message: "read escape/secret.txt", runId: "meow-symlink", budget });
-      const symlinkResult = toolResult(symlinkEvents, "read");
-      if (symlinkResult.isError !== true) fail("the path guard followed a symlink out of the workspace");
-      if (symlinkResult.result.includes(secret)) fail("the path guard leaked a file through a symlink");
-      expectEnvelope(symlinkEvents, "meow-symlink");
-    }
+    const symlinkEvents = await collect(active, {
+      sessionId: "self-symlink",
+      message: "read escape/secret.txt",
+      runId: "meow-symlink",
+      budget,
+    });
+    const symlinkResult = toolResult(symlinkEvents, "read");
+    if (symlinkResult.isError !== true) fail("the path guard followed a symlink out of the workspace");
+    if (symlinkResult.result.includes(secret)) fail("the path guard leaked a file through a symlink");
+    expectEnvelope(symlinkEvents, "meow-symlink");
 
     // Meta surface: `plan` runs through the loop's meta catalog.
     const planEvents = await collect(active, { sessionId: "self-plan", message: "plan the change", runId: "meow-plan", budget });
@@ -506,9 +538,10 @@ async function selfCheck(): Promise<void> {
     expectEnvelope(planEvents, "meow-plan");
 
     // Surface proof: the runtime's own scoped catalogs keep the meta tool off the task surface.
-    const catalog = active.get(ToolCatalogToken);
-    const task = new SurfaceScopedToolCatalog(catalog, "task");
-    const meta = new SurfaceScopedToolCatalog(catalog, "meta");
+    const surfaces = observedLoopSurfaces;
+    if (surfaces?.runId !== "meow-plan") fail("the ReAct loop did not expose catalogs for the plan run");
+    const task = surfaces.task;
+    const meta = surfaces.meta;
     const probeContext = { runId: "surface-probe", sessionId: "surface-probe" };
     const taskNames = task.list().map((tool) => tool.definition.name).sort();
     const metaNames = meta.list().map((tool) => tool.definition.name);
@@ -542,21 +575,26 @@ async function selfCheck(): Promise<void> {
     expectEnvelope(cappedEvents, "meow-budget");
 
     const totalEvents = readEvents.length + writeEvents.length + allowedEvents.length + traversalEvents.length
-      + planEvents.length + cappedEvents.length + (symlinkEvents?.length ?? 0);
-    const runs = 6 + (symlinkEvents === undefined ? 0 : 1);
+      + planEvents.length + cappedEvents.length + symlinkEvents.length;
+    const runs = 7;
     console.log("Self-check passed.");
     console.log(`  read:     ${readResult.result}`);
     console.log("  write:    denied by default (no file), allowed with MEOW_ALLOW_WRITES=1 (drafts/out.txt)");
-    console.log(`  guard:    lexical escape blocked${link === undefined ? " (symlink probe skipped: host forbids links)" : ", symlink escape blocked"}`);
+    console.log("  guard:    lexical and symlink escapes blocked");
     console.log(`  surfaces: task=[${taskNames.join(", ")}] meta=[${metaNames.join(", ")}] (plan is meta-only)`);
     console.log(`  plan:     ${planResult.result.split("\n")[0]}`);
     console.log(`  usage:    meow-read=${reported.inputTokens} in / ${reported.outputTokens} out tokens`);
     console.log(`  budget:   stopped with budget_exhausted(${stop.reason}) at ${cappedEvents.length} events`);
     console.log(`  envelope: monotonic seq on ${totalEvents} events across ${runs} runs`);
   } finally {
-    await runtime?.dispose();
-    await rm(folder, { recursive: true, force: true });
-    await rm(outside, { recursive: true, force: true });
+    try {
+      await runtime?.dispose();
+    } finally {
+      await Promise.all([
+        rm(folder, { recursive: true, force: true }),
+        rm(outside, { recursive: true, force: true }),
+      ]);
+    }
   }
 }
 

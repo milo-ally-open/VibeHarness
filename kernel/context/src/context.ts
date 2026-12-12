@@ -58,7 +58,9 @@ export interface CompactionRequest {
  * Conversation compaction as a policy, not a fixed algorithm. The loop asks `shouldCompact`
  * before a model call (or when a provider reports context overflow) and replaces the message
  * list with whatever `compact` returns. The returned list must already be sendable to the
- * provider and should keep the recent turns the loop still needs.
+ * provider and should keep the recent turns the loop still needs. A policy may call its own
+ * model, but that call is outside the runtime's provider usage meter and token budget unless the
+ * policy explicitly meters it itself.
  */
 export interface CompactionPolicy {
   shouldCompact(input: CompactionRequest): boolean | Promise<boolean>;
