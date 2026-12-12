@@ -1,0 +1,303 @@
+/**
+ * Reference MeowCode-style agent bundle on the VibeHarness kernel.
+ *
+ * It mirrors the architecture of MeowCode's src/agent with our primitives:
+ *   - a thin ReAct loop (the bundle owns control flow)
+ *   - task vs. meta tool surfaces
+ *   - approval, compaction and budget policies injected as tokens
+ *   - SDK default services (catalog, sessions, context window)
+ *
+ * This is a reference port, not a 1:1 copy of MeowCode's 15k-line runtime.
+ *
+ * Run the offline check:
+ *   bun examples/meow-agent/main.ts --self-check
+ */
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { z } from "zod";
+import {
+  AgentLoopToken,
+  CompactionPolicyToken,
+  ContextManagerToken,
+  ModelProviderToken,
+  SessionStoreToken,
+  ToolApprovalPolicyToken,
+  ToolCatalogToken,
+  createContextWindow,
+  createRuntime,
+  createSessionStore,
+  createToolCatalog,
+  definePlugin,
+  defineTool,
+  type AgentCapabilities,
+  type AgentEventPayload,
+  type AgentInput,
+  type AgentLoop,
+  type CompactionPolicy,
+  type ConversationMessage,
+  type ModelEvent,
+  type ModelProvider,
+  type ModelRequest,
+  type ToolApprovalPolicy,
+} from "@vibeharness/sdk";
+
+let workspace = resolve(process.env.MEOW_WORKSPACE ?? process.cwd());
+
+function within(target: string): boolean {
+  const rel = relative(workspace, target);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+function inside(path: string): string {
+  const target = resolve(workspace, path);
+  if (isAbsolute(path) || !within(target)) throw new Error("Path escapes the workspace.");
+  return target;
+}
+
+const readTool = defineTool({
+  definition: {
+    name: "read",
+    description: "Read a UTF-8 file from the workspace.",
+    inputSchema: z.object({ path: z.string().min(1) }),
+    readOnly: true,
+    parallelSafe: true,
+  },
+  execute: async ({ path }) => ({ content: await readFile(inside(path), "utf8") }),
+});
+
+const writeTool = defineTool({
+  definition: {
+    name: "write",
+    description: "Write a UTF-8 file inside the workspace.",
+    inputSchema: z.object({ path: z.string().min(1), content: z.string() }),
+    permissions: ["workspace:write"],
+  },
+  execute: async ({ path, content }) => {
+    await writeFile(inside(path), content, "utf8");
+    return { content: `wrote ${content.length} chars to ${path}` };
+  },
+});
+
+const planTool = defineTool({
+  definition: {
+    name: "plan",
+    description: "Record the current plan as a checklist.",
+    inputSchema: z.object({ steps: z.array(z.string().min(1)).min(1) }),
+    surface: "meta",
+  },
+  execute: async ({ steps }) => ({ content: steps.map((step, index) => `${index + 1}. ${step}`).join("\n") }),
+});
+
+const approval: ToolApprovalPolicy = {
+  decide(request) {
+    const needsApproval = request.tool === "write";
+    if (needsApproval && process.env.MEOW_ALLOW_WRITES !== "1") return "deny";
+    return "allow";
+  },
+};
+
+const compaction: CompactionPolicy = {
+  shouldCompact: ({ messages }) => messages.length > 20,
+  compact: async ({ messages }) => messages.slice(-10),
+};
+
+/** Deterministic provider: reads a file, or tries a write when the user asks for one. */
+class ScriptedProvider implements ModelProvider {
+  readonly id = "meow.scripted";
+
+  async listModels() {
+    return [{ id: "scripted", displayName: "Scripted", provider: this.id, supportsTools: true }];
+  }
+
+  async resolveModel(modelId: string) {
+    return { id: modelId, displayName: modelId, provider: this.id, supportsTools: true };
+  }
+
+  async *generate(request: ModelRequest): AsyncIterable<ModelEvent> {
+    const last = request.messages.at(-1);
+    if (last?.role !== "tool") {
+      const prompt = [...request.messages].reverse().find((message) => message.role === "user")?.content ?? "";
+      const call = prompt.includes("write")
+        ? { id: "call-write", name: "write", arguments: { path: "out.txt", content: "written" } }
+        : { id: "call-read", name: "read", arguments: { path: "notes.txt" } };
+      yield { type: "tool_call", ...call };
+      yield { type: "usage", inputTokens: 20, outputTokens: 5 };
+      yield { type: "done", stopReason: "tool_use" };
+      return;
+    }
+    yield { type: "text_delta", text: `ok: ${last.content.slice(0, 40)}` };
+    yield { type: "usage", inputTokens: 30, outputTokens: 6 };
+    yield { type: "done", stopReason: "end_turn" };
+  }
+}
+
+const reactLoop: AgentLoop = {
+  id: "meow.react",
+  async *run(input: AgentInput, capabilities: AgentCapabilities): AsyncIterable<AgentEventPayload> {
+    const runId = input.runId ?? "local";
+    const session = await capabilities.sessions.getOrCreate(input.sessionId);
+    const userMessage: ConversationMessage = { role: "user", content: input.message };
+    await capabilities.sessions.append(input.sessionId, userMessage);
+    let messages: ConversationMessage[] = [...session.messages, userMessage];
+    const maxIterations = input.maxIterations ?? 8;
+
+    for (let index = 0; index < maxIterations; index += 1) {
+      yield { type: "iteration", index };
+      const prepared = await capabilities.context.prepare({
+        session,
+        messages,
+        instructions: "You are a workspace file agent. Use read, and only write when asked.",
+        tools: [...capabilities.tools.list("task"), ...capabilities.metaTools.list("meta")].map((tool) => ({
+          name: tool.definition.name,
+          description: tool.definition.description,
+          jsonSchema: z.toJSONSchema(tool.definition.inputSchema) as Readonly<Record<string, unknown>>,
+        })),
+      });
+      let text = "";
+      const calls: { id: string; name: string; args: unknown }[] = [];
+      for await (const event of capabilities.model.generate({
+        messages: prepared.messages,
+        instructions: prepared.instructions,
+        tools: prepared.tools,
+      })) {
+        if (event.type === "text_delta") {
+          text += event.text;
+          yield { type: "text_delta", text: event.text };
+        } else if (event.type === "usage") {
+          yield event;
+        } else if (event.type === "tool_call") {
+          calls.push({ id: event.id, name: event.name, args: event.arguments });
+        } else if (event.type === "error") {
+          yield { type: "error", error: event.error };
+          return;
+        }
+      }
+      if (text !== "") messages = [...messages, { role: "assistant", content: text }];
+      if (calls.length === 0) {
+        yield { type: "done", runId };
+        return;
+      }
+      for (const call of calls) {
+        const isMeta = capabilities.metaTools.list("meta").some((tool) => tool.definition.name === call.name);
+        const catalog = isMeta ? capabilities.metaTools : capabilities.tools;
+        yield { type: "tool_start", tool: call.name, callId: call.id };
+        const result = await catalog.execute(call.name, call.args, { runId, sessionId: input.sessionId }, isMeta ? "meta" : "task");
+        yield {
+          type: "tool_result",
+          tool: call.name,
+          callId: call.id,
+          result: result.content,
+          ...(result.isError === true ? { isError: true } : {}),
+        };
+        messages = [
+          ...messages,
+          { role: "assistant", content: "", toolCalls: [{ id: call.id, name: call.name, arguments: call.args }] },
+          { role: "tool", content: result.content, toolCallId: call.id, ...(result.isError === true ? { isError: true } : {}) },
+        ];
+      }
+    }
+    yield { type: "done", runId };
+  },
+  async cancel() {},
+  async dispose() {},
+};
+
+function toolPlugin() {
+  return definePlugin({
+    name: "meow.tools",
+    version: "0.1.0",
+    inject: [ToolCatalogToken],
+  }, (context) => {
+    const catalog = context.get(ToolCatalogToken);
+    const registrations = [readTool, writeTool, planTool].map((tool) => catalog.register(tool, {
+      pluginName: context.plugin.name,
+      instanceId: context.plugin.instanceId,
+      isActive: () => context.isActive,
+    }));
+    return () => {
+      for (const registration of registrations) registration.dispose();
+    };
+  });
+}
+
+function plugins() {
+  return [
+    { plugin: createToolCatalog({ name: "meow.catalog", version: "0.1.0" }) },
+    { plugin: createSessionStore({ name: "meow.sessions", version: "0.1.0" }) },
+    { plugin: createContextWindow({ name: "meow.window", version: "0.1.0" }), config: { maxMessages: 40 } },
+    {
+      plugin: definePlugin({
+        name: "meow.policies",
+        version: "0.1.0",
+        provides: [ToolApprovalPolicyToken, CompactionPolicyToken],
+      }, (context) => {
+        context.provide(ToolApprovalPolicyToken, approval);
+        context.provide(CompactionPolicyToken, compaction);
+      }),
+    },
+    {
+      plugin: definePlugin({
+        name: "meow.model",
+        version: "0.1.0",
+        provides: [ModelProviderToken],
+      }, (context) => {
+        context.provide(ModelProviderToken, new ScriptedProvider());
+      }),
+    },
+    {
+      plugin: definePlugin({
+        name: "meow.loop",
+        version: "0.1.0",
+        provides: [AgentLoopToken],
+      }, (context) => {
+        context.provide(AgentLoopToken, reactLoop);
+      }),
+    },
+    { plugin: toolPlugin() },
+  ];
+}
+
+async function collect(runtime: Awaited<ReturnType<typeof createRuntime>>, sessionId: string, message: string, runId: string) {
+  const events = [];
+  for await (const event of runtime.run({ sessionId, message, runId, budget: { maxTokens: 1000, maxToolCalls: 10 } })) {
+    events.push(event);
+  }
+  return events;
+}
+
+async function selfCheck(): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), "meow-agent-"));
+  workspace = folder;
+  await writeFile(join(folder, "notes.txt"), "hello meow", "utf8");
+  const runtime = await createRuntime({ plugins: plugins() });
+  try {
+    const readRun = await collect(runtime, "self-read", "read notes.txt", "meow-read");
+    const readResult = readRun.find((event) => event.type === "tool_result");
+    if (readResult?.type !== "tool_result" || readResult.isError === true || readResult.result !== "hello meow") {
+      throw new Error("read tool did not return the file content");
+    }
+    const writeRun = await collect(runtime, "self-write", "write out.txt", "meow-write");
+    const writeResult = writeRun.find((event) => event.type === "tool_result");
+    if (writeResult?.type !== "tool_result" || writeResult.isError !== true || !writeResult.result.includes("denied")) {
+      throw new Error("approval policy did not block the write");
+    }
+    for (const run of [readRun, writeRun]) {
+      for (let index = 1; index < run.length; index += 1) {
+        if (run[index]!.seq < run[index - 1]!.seq) throw new Error("event sequence regressed");
+      }
+    }
+    console.log(`Self-check passed: read=${readResult.result}, write=blocked, events=${readRun.length + writeRun.length}`);
+    console.log(`Usage for meow-read: ${JSON.stringify(runtime.usage("meow-read"))}`);
+  } finally {
+    await runtime.dispose();
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+if (process.argv.includes("--self-check")) {
+  await selfCheck();
+} else {
+  console.log("This reference bundle is self-check oriented. Run with --self-check.");
+  console.log("Set MEOW_WORKSPACE to point tools at another directory; MEOW_ALLOW_WRITES=1 allows writes.");
+}

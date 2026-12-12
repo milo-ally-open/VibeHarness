@@ -1,0 +1,3 @@
+read(examples/vibe-coder-agent/package.json) -> 729 chars
+read(examples/meow-agent/README.md) -> 1294 chars
+read(kernel/sdk/src/define-tool.ts) -> 3947 chars

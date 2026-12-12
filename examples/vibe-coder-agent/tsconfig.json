@@ -4,12 +4,12 @@
   "include": ["**/*.ts"],
   "exclude": ["build", "dist", ".vibeharness-cache"],
   "references": [
-    { "path": "../../packages/system" },
-    { "path": "../../packages/model" },
-    { "path": "../../packages/tool" },
-    { "path": "../../packages/context" },
-    { "path": "../../packages/loop" },
-    { "path": "../../packages/runtime" },
-    { "path": "../../packages/sdk" }
+    { "path": "../../kernel/system" },
+    { "path": "../../kernel/model" },
+    { "path": "../../kernel/tool" },
+    { "path": "../../kernel/context" },
+    { "path": "../../kernel/loop" },
+    { "path": "../../kernel/runtime" },
+    { "path": "../../kernel/sdk" }
   ]
 }

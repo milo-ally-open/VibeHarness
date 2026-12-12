@@ -1,0 +1,4 @@
+read(kernel/runtime/src/runtime.ts) -> 9579 chars
+read(kernel/runtime/src/budget.ts) -> 3987 chars
+read(kernel/runtime/test/fakes.ts) -> 4013 chars
+read(kernel/model/src/model.ts) -> 7722 chars

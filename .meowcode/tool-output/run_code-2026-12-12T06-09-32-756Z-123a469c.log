@@ -1,0 +1,3 @@
+glob("kernel/runtime/**/*.ts") -> 11 paths
+grep("Token") -> 100 matches
+read(E:/workspace/VibeHarness/kernel/runtime/src/runtime.ts) -> 9579 chars

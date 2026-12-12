@@ -1,6 +1,4 @@
-import { definePlugin } from "@vibeharness/system";
-import { ToolCatalogToken, type ToolCatalog } from "@vibeharness/tool";
-import { defineTool } from "@vibeharness/sdk";
+import { definePlugin, ToolCatalogToken, defineTool, type ToolCatalog } from "@vibeharness/sdk";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -45,7 +43,7 @@ async function writePath(root: string, protectedRoot: string, path: string): Pro
   return target;
 }
 
-export const writePlugin = definePlugin({
+export const write = definePlugin({
   name: "@vibeharness/vibe-coder-agent.write",
   version: "0.1.0",
   configSchema,

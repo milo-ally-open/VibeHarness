@@ -1,0 +1,3 @@
+listDir(kernel/tool/src) -> 2 entries
+read(kernel/runtime/src/budget.ts) -> 8086 chars
+read(kernel/loop/src/agent-loop.ts) -> 4864 chars

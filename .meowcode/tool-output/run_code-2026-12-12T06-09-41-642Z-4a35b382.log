@@ -1,0 +1,1 @@
+run(cd E:/workspace/VibeHarness && bun run build 2>&1; echo EXIT:$?) -> failed

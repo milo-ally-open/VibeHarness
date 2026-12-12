@@ -1,0 +1,2 @@
+read(README.md) -> 2396 chars
+grep("meow-agent|Meow Agent|examples/") -> 47 matches

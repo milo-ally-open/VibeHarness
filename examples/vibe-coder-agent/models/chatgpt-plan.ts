@@ -3,8 +3,18 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { definePlugin, createServiceToken, type ServiceToken } from "@vibeharness/system";
-import { ModelProviderToken, type ConversationMessage, type ModelEvent, type ModelInfo, type ModelProvider, type ModelRequest, type ModelRequestOptions } from "@vibeharness/model";
+import {
+  createServiceToken,
+  definePlugin,
+  ModelProviderToken,
+  type ConversationMessage,
+  type ModelEvent,
+  type ModelInfo,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelRequestOptions,
+  type ServiceToken,
+} from "@vibeharness/sdk";
 import { z } from "zod";
 
 const configSchema = z.object({
@@ -603,7 +613,7 @@ function toResponsesInput(message: ConversationMessage): Record<string, unknown>
   return items;
 }
 
-export const chatGPTPlanPlugin = definePlugin<ChatGPTPlanConfig>({
+export const chatGPTPlan = definePlugin<ChatGPTPlanConfig>({
   name: "@vibeharness/vibe-coder-agent.chatgpt-plan",
   version: "0.1.0",
   configSchema,

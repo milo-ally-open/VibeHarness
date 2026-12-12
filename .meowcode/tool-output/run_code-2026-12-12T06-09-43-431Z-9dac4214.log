@@ -1,0 +1,2 @@
+read(E:/workspace/VibeHarness/.gitignore) -> 122 chars
+grep("attempts|delaysMs|ProviderPolicy") -> 5 matches

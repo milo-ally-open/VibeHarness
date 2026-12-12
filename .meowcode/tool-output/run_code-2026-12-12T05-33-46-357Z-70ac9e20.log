@@ -1,0 +1,67 @@
+[run_code] 1 internal call(s) in 0.0s; internal outputs stayed out of context; log: .meowcode/tool-output/run_code-2026-12-12T05-27-52-039Z-84b2a320.log
+405:           signal: controller.signal,
+406:         });
+407: 
+408:         let text = "";
+409:         const toolCalls: ModelToolCall[] = [];
+410:         const request = {
+411:           ...(prepared.model === undefined ? {} : { model: prepared.model }),
+412:           instructions: prepared.instructions,
+413:           messages: prepared.messages,
+414:           tools: prepared.tools,
+415:         };
+416:         for await (const event of capabilities.model.generate(request, { signal: controller.signal })) {
+417:           switch (event.type) {
+418:             case "text_delta":
+419:               text += event.text;
+420:               yield { type: "text_delta", text: event.text };
+421:               break;
+422:             case "tool_call":
+423:               toolCalls.push({ id: event.id, name: event.name, arguments: event.arguments });
+424:               break;
+425:             case "error":
+426:               yield { type: "error", error: event.error };
+427:               return;
+428:             default:
+429:               break;
+430:           }
+431:         }
+432: 
+433:         const assistant: ConversationMessage = { role: "assistant", content: text, ...(toolCalls.length === 0 ? {} : { toolCalls }) };
+434:         messages.push(assistant);
+435:         await capabilities.sessions.append(input.sessionId, assistant);
+436: 
+437:         if (toolCalls.length === 0) {
+438:           yield { type: "done", runId };
+439:           return;
+440:         }
+441: 
+442:         for (const call of toolCalls) {
+443:           if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException("Run cancelled.", "AbortError");
+444:           yield { type: "tool_start", tool: call.name, callId: call.id };
+445:           const catalog = capabilities.metaTools.list("meta").some((tool) => tool.definition.name === call.name)
+446:             ? capabilities.metaTools
+447:             : capabilities.tools;
+448:           const result = await catalog.execute(call.name, call.arguments, { runId, sessionId: input.sessionId, signal: controller.signal });
+449:           const toolMessage: ConversationMessage = {
+450:             role: "tool",
+451:             name: call.name,
+452:             toolCallId: call.id,
+453:             content: result.content,
+454:             ...(result.isError === undefined ? {} : { isError: result.isError }),
+455:           };
+456:           messages.push(toolMessage);
+457:           await capabilities.sessions.append(input.sessionId, toolMessage);
+458:           yield {
+459:             type: "tool_result",
+460:             tool: call.name,
+461:             callId: call.id,
+462:             result: result.content,
+463:             ...(result.isError === undefined ? {} : { isError: result.isError }),
+464:           };
+465:         }
+466:       }
+467:       yield { type: "error", error: new Error(`Stopped after ${maxIterations} iterations.`) };
+468:     } catch (error) {
+469:       yield { type: "error", error: error instanceof Error ? error : new Error(String(error)) };
+470:     } finally {

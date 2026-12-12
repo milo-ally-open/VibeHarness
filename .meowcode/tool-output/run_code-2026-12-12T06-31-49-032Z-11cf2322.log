@@ -1,0 +1,5 @@
+glob("kernel/tool/src/**/*.ts") -> 2 paths
+glob("examples/vibe-coder-agent/tools/**/*.ts") -> 8 paths
+glob("kernel/runtime/src/**/*.ts") -> 5 paths
+glob("kernel/loop/src/**/*.ts") -> 2 paths
+glob("kernel/model/src/**/*.ts") -> 2 paths

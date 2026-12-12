@@ -1,13 +1,11 @@
-import { definePlugin, WorkspaceProcessSandboxToken, type WorkspaceProcessSandbox } from "@vibeharness/system";
-import { ToolCatalogToken, type ToolCatalog } from "@vibeharness/tool";
-import { defineTool } from "@vibeharness/sdk";
+import { definePlugin, ToolCatalogToken, WorkspaceProcessSandboxToken, defineTool, type ToolCatalog, type WorkspaceProcessSandbox } from "@vibeharness/sdk";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1), protectedRoot: z.string().min(1) });
 
-export const execPlugin = definePlugin({
+export const exec = definePlugin({
   name: "@vibeharness/vibe-coder-agent.exec",
   version: "0.1.0",
   configSchema,

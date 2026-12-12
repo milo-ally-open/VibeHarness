@@ -1,0 +1,49 @@
+Read 4 files://n=== package.json ===
+1: {
+2:   "name": "vibeharness",
+3:   "version": "0.1.0",
+4:   "private": true,
+5:   "type": "module",
+6:   "description": "A small kernel for building programmable Agent runtimes.",
+7:   "packageManager": "bun@1.4.3",
+8:   "engines": {
+9:     "bun": ">=1.4.0"
+10:   },
+11:   "workspaces": [
+12:     "packages/*",
+13:     "examples/vibe-coder-agent"
+14:   ],
+15:   "scripts": {
+16:     "build": "bun ./node_modules/typescript/bin/tsc -b",
+17:     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
+18:     "test": "bun run check:types && bun test packages/system/test packages/runtime/test",
+19:     "test:watch": "bun test --watch packages/system/test packages/runtime/test",
+20:     "example": "bun examples/vibe-coder-agent/main.ts",
+21:     "dev": "bun examples/vibe-coder-agent/main.ts --watch"
+22:   },
+23:   "devDependencies": {
+24:     "@types/bun": "^1.4.0",
+25:     "@types/node": "^24.0.0",
+26:     "typescript": "^5.9.0"
+27:   },
+28:   "dependencies": {
+29:     "zod": "^4.1.0",
+30:     "@vibeharness/system": "workspace:*",
+31:     "@vibeharness/model": "workspace:*",
+32:     "@vibeharness/tool": "workspace:*",
+33:     "@vibeharness/context": "workspace:*",
+34:     "@vibeharness/loop": "workspace:*",
+35:     "@vibeharness/runtime": "workspace:*",
+36:     "@vibeharness/sdk": "workspace:*"
+37:   }
+38: }
+39: 
+
+=== tsconfig.base.json ===
+[already read in full earlier this session and unchanged — reuse that result]
+
+=== packages/system/src/errors.ts ===
+[already read in full earlier this session and unchanged — reuse that result]
+
+=== packages/runtime/src/index.ts ===
+[already read in full earlier this session and unchanged — reuse that result]

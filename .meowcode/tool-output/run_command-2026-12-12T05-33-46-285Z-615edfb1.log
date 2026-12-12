@@ -1,0 +1,18 @@
+examples/deepseek-mini-agent/main.ts(481,25): error TS2554: Expected 2 arguments, but got 1.
+examples/deepseek-mini-agent/main.ts(485,11): error TS7006: Parameter 'context' implicitly has an 'any' type.
+examples/deepseek-mini-agent/main.ts(490,26): error TS2554: Expected 2 arguments, but got 1.
+examples/deepseek-mini-agent/main.ts(494,11): error TS7006: Parameter 'context' implicitly has an 'any' type.
+examples/deepseek-mini-agent/main.ts(499,25): error TS2554: Expected 2 arguments, but got 1.
+examples/deepseek-mini-agent/main.ts(503,11): error TS7006: Parameter 'context' implicitly has an 'any' type.
+examples/deepseek-mini-agent/main.ts(508,26): error TS2554: Expected 2 arguments, but got 1.
+examples/deepseek-mini-agent/main.ts(512,11): error TS7006: Parameter 'context' implicitly has an 'any' type.
+
+--- stderr ---
+bun.exe : $ bun ./node_modules/typescript/bin/tsc -b
+所在位置 E:\NodeJS\npm-global\bun.ps1:14 字符: 3
++   & "$basedir/node_modules/bun/bin/bun.exe"   $args
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ($ bun ./node_mo...ript/bin/tsc -b:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+error: script "build" exited with code 1

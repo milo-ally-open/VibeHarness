@@ -1,0 +1,66 @@
+read(kernel/context/src/context.ts) -> 2644 chars
+console: === kernel/context/src/context.ts ===
+console: import type { ServiceToken } from "@vibeharness/system";
+import { createServiceToken } from "@vibeharness/system";
+import type { ConversationMessage, ModelToolSpec } from "@vibeharness/model";
+
+export interface Session {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly messages: readonly ConversationMessage[];
+}
+
+export interface SessionStore {
+  get(sessionId: string): Promise<Session | undefined>;
+  getOrCreate(sessionId: string): Promise<Session>;
+  ap
+read(kernel/tool/src/tool.ts) -> 4878 chars
+console: === kernel/tool/src/tool.ts ===
+console: import type { ZodType } from "zod";
+import type { ServiceToken } from "@vibeharness/system";
+import { createServiceToken } from "@vibeharness/system";
+
+export interface ToolDefinition<Args = unknown> {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: ZodType<Args>;
+  readonly timeoutMs?: number;
+  readonly permissions?: readonly string[];
+  readonly surface?: ToolSurface;
+  readonly taskWorkspace?: boolean;
+  /**
+   * Declares that execution never mutates host sta
+read(kernel/model/src/model.ts) -> 7623 chars
+console: === kernel/model/src/model.ts ===
+console: import type { ServiceToken } from "@vibeharness/system";
+import { createServiceToken } from "@vibeharness/system";
+
+export type MessageRole = "system" | "developer" | "user" | "assistant" | "tool";
+
+export interface ModelToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: unknown;
+}
+
+export interface ConversationMessage {
+  readonly role: MessageRole;
+  readonly content: string;
+  readonly name?: string;
+  readonly toolCallId?: string;
+  readonly tool
+read(kernel/loop/src/agent-loop.ts) -> 4448 chars
+console: === kernel/loop/src/agent-loop.ts ===
+console: import type { ServiceToken } from "@vibeharness/system";
+import { createServiceToken } from "@vibeharness/system";
+import type { ModelProvider, Usage } from "@vibeharness/model";
+import type { ToolApprovalPolicy, ToolCatalog } from "@vibeharness/tool";
+import type { CompactionPolicy, ContextManager, SessionStore } from "@vibeharness/context";
+
+export interface AgentInput {
+  readonly sessionId: string;
+  readonly message: string;
+  readonly runId?: string;
+  readonly model?: string;
+  readonly i

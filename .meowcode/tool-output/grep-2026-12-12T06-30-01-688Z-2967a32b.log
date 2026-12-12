@@ -1,0 +1,271 @@
+kernel\runtime\test\provider-error.test.ts:14:     const error = new ProviderError("rate_limit", "slow down", { status: 429 });
+kernel\runtime\test\provider-error.test.ts:15:     expect(classifyProviderError(error)).toBe("rate_limit");
+kernel\runtime\test\provider-error.test.ts:16:     expect(error.status).toBe(429);
+kernel\runtime\test\provider-error.test.ts:17:     expect(error.retryable).toBe(true);
+kernel\runtime\test\provider-error.test.ts:18:   });
+kernel\runtime\test\provider-error.test.ts:19: 
+kernel\runtime\test\provider-error.test.ts:20:   it("maps HTTP statuses a generic fetch layer would expose", () => {
+kernel\runtime\test\provider-error.test.ts:27:     expect(classifyProviderError(withStatus(422))).toBe("invalid_request");
+kernel\runtime\test\provider-error.test.ts:28:   });
+kernel\runtime\test\provider-error.test.ts:29: 
+kernel\runtime\test\provider-error.test.ts:30:   it("treats a context-length 400 as overflow, not as a bad request", () => {
+kernel\runtime\test\provider-error.test.ts:31:     const error = withStatus(400, "This model's maximum context length is 128000 tokens");
+kernel\runtime\test\provider-error.test.ts:32:     expect(isContextOverflowError(error)).toBe(true);
+kernel\runtime\test\provider-error.test.ts:33:     expect(classifyProviderError(error)).toBe("overflow");
+kernel\runtime\test\provider-error.test.ts:34:     expect(isContextOverflowError("prompt is too long: 200000 tokens")).toBe(true);
+kernel\runtime\test\provider-error.test.ts:35:     expect(isContextOverflowError(new Error("invalid api key"))).toBe(false);
+kernel\runtime\test\provider-error.test.ts:36:   });
+kernel\runtime\test\provider-error.test.ts:53:     const cause = new Error("root");
+kernel\runtime\test\provider-error.test.ts:54:     const error = new ProviderError("network", "wrapped", { cause });
+kernel\runtime\test\provider-error.test.ts:55:     expect(error.cause).toBe(cause);
+kernel\runtime\test\provider-error.test.ts:56:     expect(error.retryable).toBe(true);
+kernel\runtime\test\provider-error.test.ts:57:     expect(new ProviderError("auth", "nope").retryable).toBe(false);
+kernel\runtime\test\provider-error.test.ts:58:     expect(new ProviderError("invalid_request", "nope").retryable).toBe(false);
+kernel\runtime\test\provider-error.test.ts:59:   });
+kernel\runtime\test\provider-error.test.ts:60: });
+kernel\runtime\test\policies.test.ts:33:   return events;
+kernel\runtime\test\policies.test.ts:34: }
+kernel\runtime\test\policies.test.ts:35: 
+kernel\runtime\test\policies.test.ts:36: describe("tool approval policy", () => {
+kernel\runtime\test\policies.test.ts:37:   it("denies a tool call before it reaches the catalog", async () => {
+kernel\runtime\test\policies.test.ts:38:     const catalog = new FakeCatalog();
+kernel\runtime\test\policies.test.ts:39:     const runtime = await runtimeWithLoop(toolLoop(), { approval: { decide: () => "deny" }, catalog });
+kernel\runtime\test\policies.test.ts:40:     try {
+kernel\runtime\test\policies.test.ts:41:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-deny" }));
+kernel\runtime\test\policies.test.ts:42:       const result = events.find((event) => event.type === "tool_result");
+kernel\runtime\test\policies.test.ts:49:   });
+kernel\runtime\test\policies.test.ts:50: 
+kernel\runtime\test\policies.test.ts:51:   it("lets an allowed call through", async () => {
+kernel\runtime\test\policies.test.ts:52:     const runtime = await runtimeWithLoop(toolLoop(), { approval: { decide: () => "allow" } });
+kernel\runtime\test\policies.test.ts:53:     try {
+kernel\runtime\test\policies.test.ts:54:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-allow" }));
+kernel\runtime\test\policies.test.ts:55:       const result = events.find((event) => event.type === "tool_result");
+kernel\runtime\test\policies.test.ts:62: 
+kernel\runtime\test\policies.test.ts:63:   it("treats an unresolved ask as a host-side block", async () => {
+kernel\runtime\test\policies.test.ts:64:     const catalog = new FakeCatalog();
+kernel\runtime\test\policies.test.ts:65:     const runtime = await runtimeWithLoop(toolLoop(), { approval: { decide: () => "ask" }, catalog });
+kernel\runtime\test\policies.test.ts:66:     try {
+kernel\runtime\test\policies.test.ts:67:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-ask" }));
+kernel\runtime\test\policies.test.ts:68:       const result = events.find((event) => event.type === "tool_result");
+kernel\runtime\test\policies.test.ts:69:       expect(result).toMatchObject({ isError: true });
+kernel\runtime\test\policies.test.ts:70:       expect(result?.type === "tool_result" ? result.result : "").toContain("requires host approval");
+kernel\runtime\test\policies.test.ts:71:       expect(catalog.executed).toEqual([]);
+kernel\runtime\test\policies.test.ts:72:     } finally {
+kernel\runtime\test\policies.test.ts:73:       await runtime.dispose();
+kernel\runtime\test\policies.test.ts:77:   it("does not spend the tool-call budget on a denied call", async () => {
+kernel\runtime\test\policies.test.ts:78:     const catalog = new FakeCatalog();
+kernel\runtime\test\policies.test.ts:79:     let decisions = 0;
+kernel\runtime\test\policies.test.ts:80:     const approval: ToolApprovalPolicy = { decide: () => (++decisions === 1 ? "deny" : "allow") };
+kernel\runtime\test\policies.test.ts:81:     const loop: AgentLoop = {
+kernel\runtime\test\policies.test.ts:82:       id: "twice-loop",
+kernel\runtime\test\policies.test.ts:83:       async *run(input, capabilities) {
+kernel\runtime\test\policies.test.ts:92:       async cancel() {},
+kernel\runtime\test\policies.test.ts:93:       async dispose() {},
+kernel\runtime\test\policies.test.ts:94:     };
+kernel\runtime\test\policies.test.ts:95:     const runtime = await runtimeWithLoop(loop, { approval, catalog });
+kernel\runtime\test\policies.test.ts:96:     try {
+kernel\runtime\test\policies.test.ts:97:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-gated-budget", budget: { maxToolCalls: 1 } }));
+kernel\runtime\test\policies.test.ts:98:       const result = events.find((event) => event.type === "tool_result");
+kernel\runtime\test\policies.test.ts:107:     }
+kernel\runtime\test\policies.test.ts:108:   });
+kernel\runtime\test\policies.test.ts:109: 
+kernel\runtime\test\policies.test.ts:110:   it("validates arguments before asking the approval policy", async () => {
+kernel\runtime\test\policies.test.ts:111:     const catalog = new FakeCatalog();
+kernel\runtime\test\policies.test.ts:112:     catalog.register(makeStrictTool("strict"));
+kernel\runtime\test\policies.test.ts:113:     const seen: unknown[] = [];
+kernel\runtime\test\policies.test.ts:114:     const approval: ToolApprovalPolicy = {
+kernel\runtime\test\policies.test.ts:115:       decide: ({ arguments: args }) => {
+kernel\runtime\test\policies.test.ts:116:         seen.push(args);
+kernel\runtime\test\policies.test.ts:117:         return "allow";
+kernel\runtime\test\policies.test.ts:130:       async cancel() {},
+kernel\runtime\test\policies.test.ts:131:       async dispose() {},
+kernel\runtime\test\policies.test.ts:132:     };
+kernel\runtime\test\policies.test.ts:133:     const runtime = await runtimeWithLoop(loop, { approval, catalog });
+kernel\runtime\test\policies.test.ts:134:     try {
+kernel\runtime\test\policies.test.ts:135:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-validate" }));
+kernel\runtime\test\policies.test.ts:136:       const results = events.filter((event) => event.type === "tool_result");
+kernel\runtime\test\policies.test.ts:147:   });
+kernel\runtime\test\policies.test.ts:148: });
+kernel\runtime\test\policies.test.ts:149: 
+kernel\runtime\test\policies.test.ts:150: describe("provider retry policy", () => {
+kernel\runtime\test\policies.test.ts:151:   it("retries a clean transient failure before any output", async () => {
+kernel\runtime\test\policies.test.ts:152:     let calls = 0;
+kernel\runtime\test\policies.test.ts:153:     const model: ModelProvider = {
+kernel\runtime\test\policies.test.ts:171:         for await (const event of capabilities.model.generate({ messages: [] })) {
+kernel\runtime\test\policies.test.ts:172:           if (event.type === "text_delta") yield { type: "text_delta", text: event.text };
+kernel\runtime\test\policies.test.ts:173:         }
+kernel\runtime\test\policies.test.ts:174:         yield { type: "done", runId: "run-retry" };
+kernel\runtime\test\policies.test.ts:175:       },
+kernel\runtime\test\policies.test.ts:176:       async cancel() {},
+kernel\runtime\test\policies.test.ts:177:       async dispose() {},
+kernel\runtime\test\policies.test.ts:178:     };
+kernel\runtime\test\policies.test.ts:179:     const runtime = await runtimeWithLoop(loop, {
+kernel\runtime\test\policies.test.ts:180:       model,
+kernel\runtime\test\policies.test.ts:181:       providerPolicy: { retry: { attempts: 2, delaysMs: [] } },
+kernel\runtime\test\policies.test.ts:182:     });
+kernel\runtime\test\policies.test.ts:183:     try {
+kernel\runtime\test\policies.test.ts:184:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-retry" }));
+kernel\runtime\test\policies.test.ts:185:       expect(events.some((event) => event.type === "text_delta" && event.text === "ok")).toBe(true);
+kernel\runtime\test\policies.test.ts:186:       expect(calls).toBe(2);
+kernel\runtime\test\policies.test.ts:187:     } finally {
+kernel\runtime\test\policies.test.ts:189:     }
+kernel\runtime\test\policies.test.ts:190:   });
+kernel\runtime\test\policies.test.ts:191: 
+kernel\runtime\test\policies.test.ts:192:   it("does not retry non-retryable failures", async () => {
+kernel\runtime\test\policies.test.ts:193:     let calls = 0;
+kernel\runtime\test\policies.test.ts:194:     const model: ModelProvider = {
+kernel\runtime\test\policies.test.ts:195:       id: "broken",
+kernel\runtime\test\policies.test.ts:217:     };
+kernel\runtime\test\policies.test.ts:218:     const runtime = await runtimeWithLoop(loop, {
+kernel\runtime\test\policies.test.ts:219:       model,
+kernel\runtime\test\policies.test.ts:220:       providerPolicy: { retry: { attempts: 3, delaysMs: [] } },
+kernel\runtime\test\policies.test.ts:221:     });
+kernel\runtime\test\policies.test.ts:222:     try {
+kernel\runtime\test\policies.test.ts:223:       await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-auth" }))).rejects.toThrow("invalid key");
+kernel\runtime\test\policies.test.ts:227:     }
+kernel\runtime\test\policies.test.ts:228:   });
+kernel\runtime\test\policies.test.ts:229: 
+kernel\runtime\test\policies.test.ts:230:   it("does not retry once the attempt already streamed output", async () => {
+kernel\runtime\test\policies.test.ts:231:     let calls = 0;
+kernel\runtime\test\policies.test.ts:232:     const model: ModelProvider = {
+kernel\runtime\test\policies.test.ts:233:       id: "partial",
+kernel\runtime\test\policies.test.ts:254:       async cancel() {},
+kernel\runtime\test\policies.test.ts:255:       async dispose() {},
+kernel\runtime\test\policies.test.ts:256:     };
+kernel\runtime\test\policies.test.ts:257:     const runtime = await runtimeWithLoop(loop, { model, providerPolicy: { retry: { attempts: 3, delaysMs: [] } } });
+kernel\runtime\test\policies.test.ts:258:     try {
+kernel\runtime\test\policies.test.ts:259:       await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-partial" }))).rejects.toThrow("provider timed out");
+kernel\runtime\test\policies.test.ts:260:       expect(calls).toBe(1);
+kernel\runtime\test\policies.test.ts:263:     }
+kernel\runtime\test\policies.test.ts:264:   });
+kernel\runtime\test\policies.test.ts:265: 
+kernel\runtime\test\policies.test.ts:266:   it("checks the budget again before each retry attempt", async () => {
+kernel\runtime\test\policies.test.ts:267:     let calls = 0;
+kernel\runtime\test\policies.test.ts:268:     const model: ModelProvider = {
+kernel\runtime\test\policies.test.ts:269:       id: "slow-failure",
+kernel\runtime\test\policies.test.ts:275:       },
+kernel\runtime\test\policies.test.ts:276:       async *generate(): AsyncIterable<ModelEvent> {
+kernel\runtime\test\policies.test.ts:277:         calls += 1;
+kernel\runtime\test\policies.test.ts:278:         // The first attempt outlives the deadline, so only the retry path can notice it.
+kernel\runtime\test\policies.test.ts:279:         await new Promise((resolve) => setTimeout(resolve, 200));
+kernel\runtime\test\policies.test.ts:280:         throw new ProviderError("rate_limit", "429", { status: 429 });
+kernel\runtime\test\policies.test.ts:281:       },
+kernel\runtime\test\policies.test.ts:282:     };
+kernel\runtime\test\policies.test.ts:283:     const loop: AgentLoop = {
+kernel\runtime\test\policies.test.ts:284:       id: "retry-budget-loop",
+kernel\runtime\test\policies.test.ts:285:       async *run(_input, capabilities) {
+kernel\runtime\test\policies.test.ts:286:         for await (const _event of capabilities.model.generate({ messages: [] })) {
+kernel\runtime\test\policies.test.ts:287:           // Drain.
+kernel\runtime\test\policies.test.ts:288:         }
+kernel\runtime\test\policies.test.ts:289:         yield { type: "done", runId: "run-retry-budget" };
+kernel\runtime\test\policies.test.ts:290:       },
+kernel\runtime\test\policies.test.ts:291:       async cancel() {},
+kernel\runtime\test\policies.test.ts:292:       async dispose() {},
+kernel\runtime\test\policies.test.ts:293:     };
+kernel\runtime\test\policies.test.ts:294:     const runtime = await runtimeWithLoop(loop, { model, providerPolicy: { retry: { attempts: 3, delaysMs: [] } } });
+kernel\runtime\test\policies.test.ts:295:     try {
+kernel\runtime\test\policies.test.ts:296:       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-retry-budget", budget: { deadlineMs: 100 } }));
+kernel\runtime\test\policies.test.ts:297:       expect(calls).toBe(1);
+kernel\runtime\test\policies.test.ts:298:       expect(events.at(-1)).toMatchObject({ type: "budget_exhausted", reason: "deadline", limit: 100 });
+kernel\runtime\test\policies.test.ts:299:     } finally {
+kernel\runtime\test\policies.test.ts:302:   });
+kernel\runtime\test\policies.test.ts:303: });
+kernel\runtime\test\policies.test.ts:304: 
+kernel\runtime\test\policies.test.ts:305: /** Records every request the provider received and overflows the first `failures` calls. */
+kernel\runtime\test\policies.test.ts:306: function overflowingProvider(seen: ModelRequest[], failures = Number.POSITIVE_INFINITY, text = "recovered"): ModelProvider {
+kernel\runtime\test\policies.test.ts:307:   let remaining = failures;
+kernel\runtime\test\policies.test.ts:308:   return {
+kernel\runtime\test\policies.test.ts:309:     id: "overflowing",
+kernel\runtime\test\policies.test.ts:310:     async listModels() {
+kernel\runtime\test\policies.test.ts:311:       return [];
+kernel\runtime\test\policies.test.ts:312:     },
+kernel\runtime\test\policies.test.ts:313:     async resolveModel(modelId) {
+kernel\runtime\test\policies.test.ts:314:       return { id: modelId, displayName: modelId, provider: "overflowing" };
+kernel\runtime\test\policies.test.ts:315:     },
+kernel\runtime\test\policies.test.ts:316:     async *generate(request): AsyncIterable<ModelEvent> {
+kernel\runtime\test\policies.test.ts:317:       seen.push(request);
+kernel\runtime\test\policies.test.ts:318:       if (remaining > 0) {
+kernel\runtime\test\policies.test.ts:319:         remaining -= 1;
+kernel\runtime\test\policies.test.ts:320:         throw new ProviderError("overflow", "maximum context length exceeded");
+kernel\runtime\test\policies.test.ts:321:       }
+kernel\runtime\test\policies.test.ts:322:       yield { type: "text_delta", text };
+kernel\runtime\test\policies.test.ts:323:       yield { type: "done" };
+kernel\runtime\test\policies.test.ts:346: ];
+kernel\runtime\test\policies.test.ts:347: const summary: readonly ConversationMessage[] = [{ role: "user", content: "summary" }];
+kernel\runtime\test\policies.test.ts:348: 
+kernel\runtime\test\policies.test.ts:349: describe("provider overflow policy", () => {
+kernel\runtime\test\policies.test.ts:350:   it("compacts once on overflow and retries the model call with the compacted messages", async () => {
+kernel\runtime\test\policies.test.ts:351:     const seen: ModelRequest[] = [];
+kernel\runtime\test\policies.test.ts:352:     const requests: CompactionRequest[] = [];
+kernel\runtime\test\policies.test.ts:353:     let estimates = 0;
+kernel\runtime\test\policies.test.ts:354:     const compaction: CompactionPolicy = {
+kernel\runtime\test\policies.test.ts:355:       shouldCompact: () => {
+kernel\runtime\test\policies.test.ts:356:         estimates += 1;
+kernel\runtime\test\policies.test.ts:357:         return false;
+kernel\runtime\test\policies.test.ts:376:       },
+kernel\runtime\test\policies.test.ts:377:     };
+kernel\runtime\test\policies.test.ts:378:     const runtime = await runtimeWithLoop(modelCallLoop(conversation, callSignal), {
+kernel\runtime\test\policies.test.ts:379:       model: overflowingProvider(seen, 1),
+kernel\runtime\test\policies.test.ts:380:       compaction,
+kernel\runtime\test\policies.test.ts:381:       providerPolicy: { overflow: "compact" },
+kernel\runtime\test\policies.test.ts:382:       sessions,
+kernel\runtime\test\policies.test.ts:383:     });
+kernel\runtime\test\policies.test.ts:384:     try {
+kernel\runtime\test\policies.test.ts:385:       const events = await collect(runtime.run({ sessionId: "s9", message: "hi", runId: "run-overflow" }));
+kernel\runtime\test\policies.test.ts:386:       expect(events.some((event) => event.type === "text_delta" && event.text === "recovered")).toBe(true);
+kernel\runtime\test\policies.test.ts:387:       expect(seen.map((request) => request.messages)).toEqual([conversation, summary]);
+kernel\runtime\test\policies.test.ts:388:       // The provider already proved the prompt does not fit, so the policy's estimate is not asked.
+kernel\runtime\test\policies.test.ts:397:     }
+kernel\runtime\test\policies.test.ts:398:   });
+kernel\runtime\test\policies.test.ts:399: 
+kernel\runtime\test\policies.test.ts:400:   it("surfaces the overflow unchanged when the policy keeps the default error mode", async () => {
+kernel\runtime\test\policies.test.ts:401:     const seen: ModelRequest[] = [];
+kernel\runtime\test\policies.test.ts:402:     let compactions = 0;
+kernel\runtime\test\policies.test.ts:403:     const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+kernel\runtime\test\policies.test.ts:404:       model: overflowingProvider(seen, 1),
+kernel\runtime\test\policies.test.ts:405:       compaction: {
+kernel\runtime\test\policies.test.ts:406:         shouldCompact: () => true,
+kernel\runtime\test\policies.test.ts:407:         compact: async () => {
+kernel\runtime\test\policies.test.ts:408:           compactions += 1;
+kernel\runtime\test\policies.test.ts:409:           return summary;
+kernel\runtime\test\policies.test.ts:410:         },
+kernel\runtime\test\policies.test.ts:411:       },
+kernel\runtime\test\policies.test.ts:412:       providerPolicy: { overflow: "error" },
+kernel\runtime\test\policies.test.ts:413:     });
+kernel\runtime\test\policies.test.ts:414:     try {
+kernel\runtime\test\policies.test.ts:415:       await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-error" }))).rejects.toThrow("maximum context length");
+kernel\runtime\test\policies.test.ts:416:       expect(seen).toHaveLength(1);
+kernel\runtime\test\policies.test.ts:417:       expect(compactions).toBe(0);
+kernel\runtime\test\policies.test.ts:418:     } finally {
+kernel\runtime\test\policies.test.ts:419:       await runtime.dispose();
+kernel\runtime\test\policies.test.ts:420:     }
+kernel\runtime\test\policies.test.ts:421:   });
+kernel\runtime\test\policies.test.ts:422: 
+kernel\runtime\test\policies.test.ts:423:   it("surfaces the overflow when no compaction policy is registered", async () => {
+kernel\runtime\test\policies.test.ts:424:     const seen: ModelRequest[] = [];
+kernel\runtime\test\policies.test.ts:425:     const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+kernel\runtime\test\policies.test.ts:426:       model: overflowingProvider(seen, 1),
+kernel\runtime\test\policies.test.ts:427:       providerPolicy: { overflow: "compact" },
+kernel\runtime\test\policies.test.ts:428:     });
+kernel\runtime\test\policies.test.ts:429:     try {
+kernel\runtime\test\policies.test.ts:430:       await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-unwired" }))).rejects.toThrow("maximum context length");
+kernel\runtime\test\policies.test.ts:431:       expect(seen).toHaveLength(1);
+kernel\runtime\test\policies.test.ts:432:     } finally {
+kernel\runtime\test\policies.test.ts:433:       await runtime.dispose();
+kernel\runtime\test\policies.test.ts:434:     }
+kernel\runtime\test\policies.test.ts:435:   });
+kernel\runtime\test\policies.test.ts:436: 
+kernel\runtime\test\policies.test.ts:437:   it("does not compact twice when the retry overflows again", async () => {
+kernel\runtime\test\policies.test.ts:438:     const seen: ModelRequest[] = [];
+kernel\runtime\test\policies.test.ts:439:     let compactions = 0;
+kernel\runtime\test\policies.test.ts:440:     const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+kernel\runtime\test\policies.test.ts:441:       model: overflowingProvider(seen),
+kernel\runtime\test\policies.test.ts:442:       compaction: {
+kernel\runtime\test\policies.test.ts:443:         shouldCompact: () => false,
+kernel\runtime\test\policies.test.ts:444:         compact: async () => {
+kernel\runtime\test\policies.test.ts:445:           compactions += 1;
+kernel\runtime\test\policies.test.ts:446:           return summary;
+kernel\runtime\test\policies.test.ts:447:         },
+kernel\runtime\test\policies.test.ts:448:       },
+kernel\runtime\test\policies.test.ts:449:       // The retry ladder must not turn a repeated overflow into more attempts either.
+... [truncated: showing first 60 matches; narrow the pattern or raise maxResults (max 500)]

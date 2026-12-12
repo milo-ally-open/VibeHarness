@@ -1,0 +1,3 @@
+glob("kernel/*/dist/**/*.d.ts") -> 0 paths
+glob("**/*.tsbuildinfo") -> 8 paths
+grep("runtime\\.(approval|compaction|subagents)|capabilities\\.") -> 4 matches

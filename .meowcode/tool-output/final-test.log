@@ -1,0 +1,70 @@
+bun test v1.4.3 (c6da4a4d3)
+
+kernel\runtime\test\budget.test.ts:
+(pass) run usage accounting > counts provider usage even without a budget [14.18ms]
+(pass) run usage accounting > stamps usage events with the kernel envelope [0.71ms]
+(pass) run usage accounting > stops before the next model call once the token budget is spent [2.51ms]
+(pass) run usage accounting > counts tool calls against the budget [1.21ms]
+(pass) run usage accounting > honours a deadline [1.36ms]
+(pass) run usage accounting > turns a budget rejection thrown into the loop into an event [2.00ms]
+(pass) usage helpers > sums entries and keeps unreported cache fields absent [0.13ms]
+(pass) usage helpers > computes the cache hit rate over prompt tokens [0.05ms]
+(pass) usage helpers > estimates cost from caller-supplied prices [0.59ms]
+
+kernel\runtime\test\composition.test.ts:
+(pass) composition and dependency injection > activates a waiting plugin when a required service is added and deactivates it when removed [2.54ms]
+(pass) composition and dependency injection > supports optional injection without blocking activation [0.37ms]
+(pass) composition and dependency injection > detects dependency cycles before activating plugins [0.91ms]
+(pass) composition and dependency injection > loads a declarative manifest and honors named dependencies and disabled entries [1.36ms]
+
+kernel\runtime\test\events.test.ts:
+(pass) agent event envelope > stamps runId, monotonic seq, and non-decreasing timestamps [0.84ms]
+(pass) agent event envelope > keeps failed runs consistent [0.89ms]
+(pass) agent event envelope > replays the stamped log after the run finished [0.53ms]
+(pass) agent event envelope > generates a run id when the caller omits one and restarts seq per run [1.81ms]
+
+kernel\runtime\test\provider-error.test.ts:
+(pass) provider error classification > prefers the adapter's own classification [0.15ms]
+(pass) provider error classification > maps HTTP statuses a generic fetch layer would expose [1.89ms]
+(pass) provider error classification > treats a context-length 400 as overflow, not as a bad request [0.04ms]
+(pass) provider error classification > recognizes aborts, timeouts, and transport failures [0.24ms]
+(pass) provider error classification > falls back to unknown rather than guessing [0.02ms]
+(pass) provider error classification > keeps the original cause attached [0.04ms]
+
+kernel\runtime\test\session-lock.test.ts:
+(pass) session turn lock > rejects an overlapping run on the same session and recovers afterwards [1.16ms]
+(pass) session turn lock > releases the lock when the loop throws [0.31ms]
+(pass) session turn lock > does not serialize different sessions [0.45ms]
+
+kernel\runtime\test\tool-surface.test.ts:
+(pass) tool surface separation > gives the loop separate task and meta authorities [1.63ms]
+
+kernel\system\test\deps.test.ts:
+(pass) package dependency shape > declares every kernel package as a deliberate dependency decision [9.41ms]
+(pass) package dependency shape > only depends on the packages its row allows [2.31ms]
+(pass) package dependency shape > stays acyclic [1.12ms]
+(pass) package dependency shape > keeps the system kernel free of workspace dependencies [0.88ms]
+
+kernel\system\test\events.test.ts:
+(pass) typed event dispatch > dispatches serial, parallel, waterfall, and bail handlers in deterministic order [3.09ms]
+
+kernel\system\test\lifecycle.test.ts:
+(pass) plugin lifecycle > cleans effects and mounted children in reverse acquisition order [0.60ms]
+(pass) plugin lifecycle > rolls back services, listeners, and effects when initialization fails [0.33ms]
+(pass) plugin lifecycle > resolves child scope services before parent and global providers [0.39ms]
+(pass) plugin lifecycle > waits for active operations to settle before quiescing [0.36ms]
+(pass) plugin lifecycle > awaits asynchronous cleanup and aggregates errors without skipping later disposers [0.41ms]
+
+kernel\system\test\hmr\reload.test.ts:
+(pass) transactional plugin reload > keeps the old plugin and unrelated fibers when a candidate fails, then supports repeated replacement [2.68ms]
+(pass) transactional plugin reload > waits for an in-flight operation before swapping service bindings [2.50ms]
+(pass) transactional plugin reload > restarts active dependents so they inject the replacement service [0.49ms]
+(pass) transactional plugin reload > does not leak staged services or duplicate event handlers across failed and repeated reloads [0.68ms]
+
+kernel\system\test\hmr\watcher.test.ts:
+(pass) source watcher HMR integration > detects a source file change and commits the loaded candidate [93.95ms]
+
+ 42 pass
+ 0 fail
+ 173 expect() calls
+Ran 42 tests across 11 files. [339.00ms]

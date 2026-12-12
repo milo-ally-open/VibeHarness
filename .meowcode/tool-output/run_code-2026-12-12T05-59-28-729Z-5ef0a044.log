@@ -1,0 +1,5 @@
+glob("kernel/model/**/*") -> 13 paths
+glob("kernel/loop/**/*") -> 21 paths
+glob("kernel/tool/**/*") -> 17 paths
+glob("kernel/context/**/*") -> 13 paths
+glob("*") -> 100 paths

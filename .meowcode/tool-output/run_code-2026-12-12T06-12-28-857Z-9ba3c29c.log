@@ -1,0 +1,1 @@
+glob("kernel/**/src/**/*.ts") -> 37 paths

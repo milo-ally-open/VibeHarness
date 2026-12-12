@@ -1,0 +1,4 @@
+read(kernel/tool/src/tool.ts) -> 4878 chars
+read(kernel/loop/src/agent-loop.ts) -> 4448 chars
+read(kernel/context/src/context.ts) -> 2644 chars
+read(kernel/model/src/model.ts) -> 7623 chars

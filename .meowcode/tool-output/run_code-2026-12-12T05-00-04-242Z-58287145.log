@@ -1,0 +1,2 @@
+grep("broadcast|class AgentRuntime|export type AgentLoopHost|maxConcurrent|sessionLock|perSession") -> 1 matches
+grep("class AgentRuntime|constructor\\(|approval|subagent") -> 18 matches

@@ -1,0 +1,3 @@
+read(kernel/sdk/src/defaults/sessions.ts) -> 1768 chars
+read(kernel/sdk/src/defaults/catalog.ts) -> 8060 chars
+grep("interface ModelRequest|interface ModelToolSpec|type ModelEvent|interface Usage|interface ModelInfo") -> 6 matches

@@ -1,0 +1,3 @@
+read(E:/workspace/VibeHarness/package.json) -> 1212 chars
+grep("ToolExecutionMiddleware|ToolApprovalDecision") -> 3 matches
+grep("CompactionPolicy|maxOutputBytes|approval|compaction") -> 19 matches

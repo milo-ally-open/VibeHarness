@@ -1,0 +1,4 @@
+glob("**/*.md") -> 3 paths
+read(docs\tutorial1.md) -> 11588 chars
+read(examples\vibe-coder-agent\README.md) -> 909 chars
+read(README.md) -> 2396 chars

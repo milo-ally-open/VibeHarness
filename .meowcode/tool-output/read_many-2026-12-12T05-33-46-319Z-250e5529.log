@@ -1,0 +1,157 @@
+Read 5 files://n=== packages/runtime/src/runtime.ts ===
+1: import {
+2:   createPluginRuntime as createSystemRuntime,
+3:   createPluginRuntimeFromManifest as createSystemRuntimeFromManifest,
+4:   PluginRuntime,
+5:   type PluginEntry,
+6:   type PluginManifest,
+7:   type PluginManifestEntry,
+8:   type RuntimeOptions,
+9:   type ReloadResult,
+10:   type PluginReplacementTransaction,
+11: } from "@vibeharness/system";
+12: import type { PluginDefinition, PluginFiber, ReloadablePluginRuntime, ServiceToken } from "@vibeharness/system";
+13: import { AgentLoopToken, type AgentCapabilities, type AgentEvent, type AgentInput } from "@vibeharness/loop";
+14: import { ModelProviderToken } from "@vibeharness/model";
+15: import { ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
+16: import {
+17:   ToolCatalogToken,
+18:   type Tool,
+19:   type ToolCatalog,
+20:   type ToolExecutionContext,
+21:   type ToolObservation,
+22:   type ToolResult,
+23:   type ToolSurface,
+24: } from "@vibeharness/tool";
+25: 
+26: export type { PluginEntry, PluginManifest, PluginManifestEntry, ReloadResult, PluginReplacementTransaction, RuntimeOptions };
+27: 
+28: /**
+29:  * Read-only catalog view locked to a single tool surface. The task and meta surfaces are
+30:  * separate authorities: neither can discover or execute the other's tools, whatever the
+31:  * underlying catalog does. Mutations stay on {@link ToolCatalogToken}.
+32:  */
+33: export class SurfaceScopedToolCatalog implements ToolCatalog {
+34:   readonly #inner: ToolCatalog;
+35:   readonly #surface: ToolSurface;
+36: 
+37:   constructor(inner: ToolCatalog, surface: ToolSurface) {
+38:     this.#inner = inner;
+39:     this.#surface = surface;
+40:   }
+41: 
+42:   get surface(): ToolSurface {
+43:     return this.#surface;
+44:   }
+45: 
+46:   register<Args>(_tool: Tool<Args>): never {
+47:     throw new TypeError("A surface-scoped catalog is read-only; register tools through ToolCatalogToken.");
+48:   }
+49: 
+50:   async replace<Args>(): Promise<never> {
+51:     throw new TypeError("A surface-scoped catalog is read-only; replace tools through ToolCatalogToken.");
+52:   }
+53: 
+54:   list(surface: ToolSurface = this.#surface): readonly Tool<unknown>[] {
+55:     this.#assertSurface(surface);
+56:     return this.#inner.list(this.#surface);
+57:   }
+58: 
+59:   async execute(name: string, args: unknown, context: ToolExecutionContext, surface: ToolSurface = this.#surface): Promise<ToolResult> {
+60:     this.#assertSurface(surface);
+61:     if (!this.list().some((tool) => tool.definition.name === name)) {
+62:       return { content: `Tool '${name}' is not available on the ${this.#surface} surface.`, isError: true };
+63:     }
+64:     return this.#inner.execute(name, args, context, this.#surface);
+65:   }
+66: 
+... [93 more lines; use offset=67]
+... [93 more lines; use read_file packages/runtime/src/runtime.ts offset=67]
+
+=== packages/system/package.json ===
+1: {
+2:   "name": "@vibeharness/system",
+3:   "version": "0.1.0",
+4:   "type": "module",
+5:   "private": true,
+6:   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+7:   "scripts": { "build": "bun ../../node_modules/typescript/bin/tsc -b" },
+8:   "dependencies": { "zod": "^4.1.0" }
+9: }
+10: 
+
+=== packages/runtime/test/tool-surface.test.ts ===
+1: import { describe, expect, it } from "bun:test";
+2: import { type PluginDefinition } from "@vibeharness/system";
+3: import { AgentLoopToken, type AgentCapabilities, type AgentLoop } from "@vibeharness/loop";
+4: import { ModelProviderToken, type ModelProvider } from "@vibeharness/model";
+5: import { ContextManagerToken, SessionStoreToken, type ContextManager, type Session, type SessionStore } from "@vibeharness/context";
+6: import {
+7:   ToolCatalogToken,
+8:   type Tool,
+9:   type ToolCatalog,
+10:   type ToolExecutionContext,
+11:   type ToolObservation,
+12:   type ToolResult,
+13:   type ToolSurface,
+14: } from "@vibeharness/tool";
+15: import { createRuntime } from "../src/index.js";
+16: 
+17: const passthroughSchema = {
+18:   safeParse: (value: unknown) => ({ success: true as const, data: value }),
+19: } as unknown as Tool["definition"]["inputSchema"];
+20: 
+21: function makeTool(name: string, surface: ToolSurface): Tool<unknown> {
+22:   return {
+23:     id: name,
+24:     definition: { name, description: name, inputSchema: passthroughSchema, surface },
+25:     program: {
+26:       describe: () => ({ toolId: name, version: "1", capabilities: [], constraints: [] }),
+27:       inspect: () => ({}),
+28:       propose: () => { throw new Error("Not programmable."); },
+29:       validate: () => ({ valid: false, issues: [] }),
+30:     },
+31:     execute: async () => ({ content: `ran ${name}` }),
+32:   };
+33: }
+34: 
+35: /** Ignores the requested surface on purpose: only the scoped view can enforce the boundary. */
+36: class PermissiveCatalog implements ToolCatalog {
+37:   readonly #tools = new Map<string, Tool<unknown>>();
+38: 
+39:   register<Args>(tool: Tool<Args>): { dispose(): void } {
+40:     const stored = tool as unknown as Tool<unknown>;
+41:     this.#tools.set(tool.definition.name, stored);
+42:     return { dispose: () => { this.#tools.delete(tool.definition.name); } };
+43:   }
+44: 
+45:   list(surface: ToolSurface = "task"): readonly Tool<unknown>[] {
+46:     return [...this.#tools.values()].filter((tool) => (tool.definition.surface ?? "task") === surface);
+47:   }
+48: 
+49:   async replace<Args>(): Promise<void> {
+50:     throw new Error("Not supported in this test catalog.");
+51:   }
+52: 
+53:   async execute(name: string, args: unknown, context: ToolExecutionContext): Promise<ToolResult> {
+54:     const tool = this.#tools.get(name);
+55:     if (!tool) return { content: `unknown tool ${name}`, isError: true };
+56:     return tool.execute(args, context);
+57:   }
+58: 
+59:   observations(): readonly ToolObservation[] {
+60:     return [...this.#tools.keys()].map((toolId) => ({ toolId, runId: "seed", succeeded: true, summary: toolId, at: new Date(0) }));
+61:   }
+62: }
+63: 
+64: describe("tool surface separation", () => {
+... [71 more lines; use offset=65]
+... [71 more lines; use read_file packages/runtime/test/tool-surface.test.ts offset=65]
+
+=== packages/loop/src/index.ts ===
+1: export * from "./agent-loop.js";
+2: 
+
+=== packages/model/src/index.ts ===
+1: export * from "./model.js";
+2: 

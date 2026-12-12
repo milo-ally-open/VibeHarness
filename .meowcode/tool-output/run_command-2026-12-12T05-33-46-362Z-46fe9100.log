@@ -1,0 +1,20 @@
+Plugins: mini.tool-catalog@1:active, mini.sessions@1:active, mini.context@1:active, mini.deepseek@1:active, mini.tools@1:active, mini.react-loop@1:active
+Tools: get_time
+Models: deepseek-flash, deepseek-v4-pro
+Loop: iteration -> tool_start:get_time -> tool_result:2026-12-12T05:28:04.372Z -> iteration -> text:ok -> done
+Tools: calculate, edit, enhance, exec, read, spec, write
+Candidate validation, activation, and rejection checks passed.
+
+--- stderr ---
+(pass) transactional plugin reload > keeps the old plugin and unrelated fibers when a candidate fails, then supports re
+peated replacement [2.33ms]
+(pass) transactional plugin reload > waits for an in-flight operation before swapping service bindings [2.07ms]
+(pass) transactional plugin reload > restarts active dependents so they inject the replacement service [0.50ms]
+(pass) transactional plugin reload > does not leak staged services or duplicate event handlers across failed and repeat
+ed reloads [0.65ms]
+packages\system\test\hmr\watcher.test.ts:
+(pass) source watcher HMR integration > detects a source file change and commits the loaded candidate [83.66ms]
+ 42 pass
+ 0 fail
+ 173 expect() calls
+Ran 42 tests across 11 files. [151.00ms]

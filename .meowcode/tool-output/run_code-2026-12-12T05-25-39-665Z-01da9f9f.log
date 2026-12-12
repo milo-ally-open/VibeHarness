@@ -1,0 +1,2 @@
+grep("usage|Usage|cacheRead|TokenCounter|cache") -> 31 matches
+grep("usage|Usage") -> 17 matches

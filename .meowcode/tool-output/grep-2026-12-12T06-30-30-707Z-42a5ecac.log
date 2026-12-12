@@ -1,0 +1,120 @@
+kernel\runtime\src\budget.ts:2: import type { BudgetReason, RunBudget as RunBudgetView, TurnBudgetLimits } from "@vibeharness/loop";
+kernel\runtime\src\budget.ts:3: import { classifyProviderError } from "@vibeharness/model";
+kernel\runtime\src\budget.ts:4: import type { ModelEvent, ModelInfo, ModelProvider, ModelRequest, ModelRequestOptions, ProviderPolicy, Usage } from "@vibeharness/model";
+kernel\runtime\src\budget.ts:5: import type { OverflowCompactor } from "./policies.js";
+kernel\runtime\src\budget.ts:6: 
+kernel\runtime\src\budget.ts:7: /** Accumulates provider-reported usage for one run. Cache fields keep "not reported" distinct from zero. */
+kernel\runtime\src\budget.ts:8: export class UsageMeter {
+kernel\runtime\src\budget.ts:9:   #inputTokens = 0;
+kernel\runtime\src\budget.ts:10:   #outputTokens = 0;
+kernel\runtime\src\budget.ts:11:   #cacheReadTokens = 0;
+kernel\runtime\src\budget.ts:52:  */
+kernel\runtime\src\budget.ts:53: export class RunBudget implements RunBudgetView {
+kernel\runtime\src\budget.ts:54:   readonly limits: TurnBudgetLimits;
+kernel\runtime\src\budget.ts:55:   readonly #meter: UsageMeter;
+kernel\runtime\src\budget.ts:56:   readonly #startedAt = Date.now();
+kernel\runtime\src\budget.ts:57:   #toolCalls = 0;
+kernel\runtime\src\budget.ts:58: 
+kernel\runtime\src\budget.ts:59:   constructor(limits: TurnBudgetLimits, meter: UsageMeter) {
+kernel\runtime\src\budget.ts:60:     this.limits = limits;
+kernel\runtime\src\budget.ts:61:     this.#meter = meter;
+kernel\runtime\src\budget.ts:62:   }
+kernel\runtime\src\budget.ts:132:  * the call. Both paths refuse to retry after output was streamed, because the loop has already
+kernel\runtime\src\budget.ts:133:  * seen it and a second attempt would duplicate the content.
+kernel\runtime\src\budget.ts:134:  */
+kernel\runtime\src\budget.ts:135: export class MeteredModelProvider implements ModelProvider {
+kernel\runtime\src\budget.ts:136:   readonly id: string;
+kernel\runtime\src\budget.ts:137:   readonly #inner: ModelProvider;
+kernel\runtime\src\budget.ts:138:   readonly #meter: UsageMeter;
+kernel\runtime\src\budget.ts:139:   readonly #budget: RunBudget | undefined;
+kernel\runtime\src\budget.ts:140:   readonly #policy: ProviderPolicy | undefined;
+kernel\runtime\src\budget.ts:141:   readonly #overflow: OverflowCompactor | undefined;
+kernel\runtime\src\budget.ts:142: 
+kernel\runtime\src\budget.ts:143:   constructor(inner: ModelProvider, meter: UsageMeter, budget?: RunBudget, policy?: ProviderPolicy, overflow?: OverflowCompactor) {
+kernel\runtime\src\budget.ts:144:     this.id = inner.id;
+kernel\runtime\src\budget.ts:145:     this.#inner = inner;
+kernel\runtime\src\budget.ts:146:     this.#meter = meter;
+kernel\runtime\src\policies.ts:8:  * Compaction may call a model, so it needs the run's cancellation: a signal the loop attached to
+kernel\runtime\src\policies.ts:9:  * the prepared context wins, otherwise the run-level signal passed by the runtime is forwarded.
+kernel\runtime\src\policies.ts:10:  */
+kernel\runtime\src\policies.ts:11: export class CompactingContextManager implements ContextManager {
+kernel\runtime\src\policies.ts:12:   readonly #inner: ContextManager;
+kernel\runtime\src\policies.ts:13:   readonly #policy: CompactionPolicy;
+kernel\runtime\src\policies.ts:14:   readonly #signal: AbortSignal | undefined;
+kernel\runtime\src\policies.ts:37: /**
+kernel\runtime\src\policies.ts:38:  * What a single retry should send after the provider reported a context overflow, or `undefined`
+kernel\runtime\src\policies.ts:39:  * when the conversation cannot be made to fit and the provider error must surface unchanged.
+kernel\runtime\src\policies.ts:40:  * `MeteredModelProvider` calls this at most once per model call, and the replacement applies to
+kernel\runtime\src\policies.ts:41:  * that call only: the loop keeps its own message list, so a later turn may overflow and compact
+kernel\runtime\src\policies.ts:42:  * again.
+kernel\runtime\src\policies.ts:43:  */
+kernel\runtime\src\policies.ts:44: export interface OverflowCompactor {
+kernel\runtime\src\policies.ts:45:   compact(request: ModelRequest, signal?: AbortSignal): Promise<readonly ConversationMessage[] | undefined>;
+kernel\runtime\src\policies.ts:46: }
+kernel\runtime\src\policies.ts:47: 
+kernel\runtime\src\policies.ts:48: /**
+kernel\runtime\src\policies.ts:49:  * Turns a {@link CompactionPolicy} into an {@link OverflowCompactor}.
+kernel\runtime\src\policies.ts:50:  *
+kernel\runtime\src\policies.ts:51:  * `shouldCompact` is deliberately not consulted: the provider already proved the prompt does not
+kernel\runtime\src\policies.ts:52:  * fit, so the policy's own estimate cannot override a real failure. The session is resolved
+kernel\runtime\src\policies.ts:53:  * lazily because a run only pays for that lookup when an overflow actually happens.
+kernel\runtime\src\policies.ts:54:  */
+kernel\runtime\src\policies.ts:55: export class PolicyOverflowCompactor implements OverflowCompactor {
+kernel\runtime\src\policies.ts:56:   readonly #policy: CompactionPolicy;
+kernel\runtime\src\policies.ts:57:   readonly #session: () => Promise<Session>;
+kernel\runtime\src\policies.ts:58: 
+kernel\runtime\src\runtime.ts:14: import type { PluginDefinition, PluginFiber, ReloadablePluginRuntime, ServiceToken } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:15: import { AgentLoopToken, SubagentRunnerToken, type AgentCapabilities, type AgentEvent, type AgentEventPayload, type AgentInput, type AgentLoop } from "@vibeharness/loop";
+kernel\runtime\src\runtime.ts:16: import { ModelProviderToken, ProviderPolicyToken, type Usage } from "@vibeharness/model";
+kernel\runtime\src\runtime.ts:17: import { MeteredModelProvider, RunBudget, UsageMeter } from "./budget.js";
+kernel\runtime\src\runtime.ts:18: import { CompactingContextManager, PolicyOverflowCompactor } from "./policies.js";
+kernel\runtime\src\runtime.ts:19: import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
+kernel\runtime\src\runtime.ts:20: import {
+kernel\runtime\src\runtime.ts:21:   ToolApprovalPolicyToken,
+kernel\runtime\src\runtime.ts:38: 
+kernel\runtime\src\runtime.ts:39: interface RunRecord {
+kernel\runtime\src\runtime.ts:40:   readonly events: AgentEvent[];
+kernel\runtime\src\runtime.ts:41:   readonly meter: UsageMeter;
+kernel\runtime\src\runtime.ts:42: }
+kernel\runtime\src\runtime.ts:43: 
+kernel\runtime\src\runtime.ts:44: /**
+kernel\runtime\src\runtime.ts:50:  * arguments and before the budget is charged or the tool runs: `deny` and `ask` end as error
+kernel\runtime\src\runtime.ts:51:  * results, so an unresolved verdict can never reach execution.
+kernel\runtime\src\runtime.ts:52:  */
+kernel\runtime\src\runtime.ts:53: export class SurfaceScopedToolCatalog implements ToolCatalog {
+kernel\runtime\src\runtime.ts:54:   readonly #inner: ToolCatalog;
+kernel\runtime\src\runtime.ts:55:   readonly #surface: ToolSurface;
+kernel\runtime\src\runtime.ts:56:   readonly #onExecute: (() => void) | undefined;
+kernel\runtime\src\runtime.ts:145:     const loop = this.get(AgentLoopToken);
+kernel\runtime\src\runtime.ts:146:     const catalog = this.get(ToolCatalogToken);
+kernel\runtime\src\runtime.ts:147:     const sessions = this.get(SessionStoreToken);
+kernel\runtime\src\runtime.ts:148:     const meter = new UsageMeter();
+kernel\runtime\src\runtime.ts:149:     const budget = input.budget === undefined ? undefined : new RunBudget(input.budget, meter);
+kernel\runtime\src\runtime.ts:150:     const providerPolicy = this.has(ProviderPolicyToken) ? this.get(ProviderPolicyToken) : undefined;
+kernel\runtime\src\runtime.ts:151:     const approval = this.has(ToolApprovalPolicyToken) ? this.get(ToolApprovalPolicyToken) : undefined;
+kernel\runtime\src\runtime.ts:152:     const compaction = this.has(CompactionPolicyToken) ? this.get(CompactionPolicyToken) : undefined;
+kernel\runtime\src\runtime.ts:155:     // Without one the compactor stays undefined and the classified overflow error surfaces as-is.
+kernel\runtime\src\runtime.ts:156:     const overflow = compaction === undefined
+kernel\runtime\src\runtime.ts:157:       ? undefined
+kernel\runtime\src\runtime.ts:158:       : new PolicyOverflowCompactor(compaction, () => sessions.getOrCreate(input.sessionId));
+kernel\runtime\src\runtime.ts:159:     const model = new MeteredModelProvider(this.get(ModelProviderToken), meter, budget, providerPolicy, overflow);
+kernel\runtime\src\runtime.ts:160:     const baseContext = this.get(ContextManagerToken);
+kernel\runtime\src\runtime.ts:161:     const context = compaction === undefined ? baseContext : new CompactingContextManager(baseContext, compaction, input.signal);
+kernel\runtime\src\runtime.ts:162:     const guard = budget === undefined ? undefined : (): void => {
+kernel\runtime\src\runtime.ts:163:       const report = budget.describe();
+kernel\runtime\src\runtime.ts:164:       if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
+kernel\runtime\src\runtime.ts:166:     };
+kernel\runtime\src\runtime.ts:167:     const capabilities: AgentCapabilities = {
+kernel\runtime\src\runtime.ts:168:       model,
+kernel\runtime\src\runtime.ts:169:       tools: new SurfaceScopedToolCatalog(catalog, "task", guard, approval),
+kernel\runtime\src\runtime.ts:170:       metaTools: new SurfaceScopedToolCatalog(catalog, "meta", guard, approval),
+kernel\runtime\src\runtime.ts:171:       sessions,
+kernel\runtime\src\runtime.ts:172:       context,
+kernel\runtime\src\runtime.ts:173:       ...(budget === undefined ? {} : { budget }),
+kernel\runtime\src\runtime.ts:204:     loop: AgentLoop,
+kernel\runtime\src\runtime.ts:205:     input: AgentInput,
+kernel\runtime\src\runtime.ts:206:     capabilities: AgentCapabilities,
+kernel\runtime\src\runtime.ts:207:     meter: UsageMeter,
+kernel\runtime\src\runtime.ts:208:     budget: RunBudget | undefined,
+kernel\runtime\src\runtime.ts:209:   ): AsyncGenerator<AgentEvent> {
+kernel\runtime\src\runtime.ts:210:     const runId = input.runId ?? globalThis.crypto.randomUUID();

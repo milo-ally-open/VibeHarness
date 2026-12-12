@@ -1,0 +1,111 @@
+kernel\tool\src\tool.ts:20:    * one parallel wave when `readOnly` and `parallelSafe` are both true; omission means serial.
+kernel\tool\src\tool.ts:21:    */
+kernel\tool\src\tool.ts:22:   readonly parallelSafe?: boolean;
+kernel\tool\src\tool.ts:23:   /** Per-call output cap in UTF-8 bytes. Omission means the runtime default applies. */
+kernel\tool\src\tool.ts:24:   readonly maxOutputBytes?: number;
+kernel\tool\src\tool.ts:25: }
+kernel\tool\src\tool.ts:26: 
+kernel\tool\src\tool.ts:27: export interface ToolResult {
+kernel\tool\src\tool.ts:28:   readonly content: string;
+kernel\tool\src\tool.ts:85:  */
+kernel\tool\src\tool.ts:86: export type ToolExecutionMiddleware = (call: ToolCallContext, next: () => Promise<ToolResult>) => Promise<ToolResult>;
+kernel\tool\src\tool.ts:87: 
+kernel\tool\src\tool.ts:88: /** Three-state verdict: `ask` defers to the host's interactive approval channel. */
+kernel\tool\src\tool.ts:89: export type ToolApprovalDecision = "allow" | "deny" | "ask";
+kernel\tool\src\tool.ts:90: 
+kernel\tool\src\tool.ts:91: /** Everything an approval policy may inspect. Arguments are already schema-validated here. */
+kernel\tool\src\tool.ts:92: export interface ToolApprovalRequest {
+kernel\tool\src\tool.ts:93:   readonly tool: string;
+kernel\tool\src\tool.ts:99:  * Host-supplied gate for sensitive tools. The kernel asks before execution and never caches
+kernel\tool\src\tool.ts:100:  * verdicts; persistence and "remember this choice" rules stay on the host side.
+kernel\tool\src\tool.ts:101:  */
+kernel\tool\src\tool.ts:102: export interface ToolApprovalPolicy {
+kernel\tool\src\tool.ts:103:   decide(request: ToolApprovalRequest): ToolApprovalDecision | Promise<ToolApprovalDecision>;
+kernel\tool\src\tool.ts:104: }
+kernel\tool\src\tool.ts:105: 
+kernel\tool\src\tool.ts:106: export interface ToolCatalog {
+kernel\tool\src\tool.ts:107:   register<Args>(tool: Tool<Args>, owner?: ToolRegistrationOwner): { dispose(): void };
+kernel\runtime\src\runtime.ts:11:   type ReloadResult,
+kernel\runtime\src\runtime.ts:12:   type PluginReplacementTransaction,
+kernel\runtime\src\runtime.ts:13: } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:14: import type { PluginDefinition, PluginFiber, ReloadablePluginRuntime, ServiceToken } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:15: import { AgentLoopToken, type AgentCapabilities, type AgentEvent, type AgentEventPayload, type AgentInput, type AgentLoop } from "@vibeharness/loop";
+kernel\runtime\src\runtime.ts:16: import { ModelProviderToken, type Usage } from "@vibeharness/model";
+kernel\runtime\src\runtime.ts:17: import { MeteredModelProvider, RunBudget, UsageMeter } from "./budget.js";
+kernel\runtime\src\runtime.ts:18: import { ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
+kernel\runtime\src\runtime.ts:19: import {
+kernel\runtime\src\runtime.ts:121:       const report = budget.describe();
+kernel\runtime\src\runtime.ts:122:       if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
+kernel\runtime\src\runtime.ts:123:       budget.countToolCall();
+kernel\runtime\src\runtime.ts:124:     };
+kernel\runtime\src\runtime.ts:125:     const capabilities: AgentCapabilities = {
+kernel\runtime\src\runtime.ts:126:       model,
+kernel\runtime\src\runtime.ts:127:       tools: new SurfaceScopedToolCatalog(catalog, "task", guard),
+kernel\runtime\src\runtime.ts:128:       metaTools: new SurfaceScopedToolCatalog(catalog, "meta", guard),
+kernel\runtime\src\runtime.ts:129:       sessions: this.get(SessionStoreToken),
+kernel\runtime\src\runtime.ts:157:    */
+kernel\runtime\src\runtime.ts:158:   async *#stamp(
+kernel\runtime\src\runtime.ts:159:     loop: AgentLoop,
+kernel\runtime\src\runtime.ts:160:     input: AgentInput,
+kernel\runtime\src\runtime.ts:161:     capabilities: AgentCapabilities,
+kernel\runtime\src\runtime.ts:162:     meter: UsageMeter,
+kernel\runtime\src\runtime.ts:163:     budget: RunBudget | undefined,
+kernel\runtime\src\runtime.ts:164:   ): AsyncGenerator<AgentEvent> {
+kernel\runtime\src\runtime.ts:165:     const runId = input.runId ?? globalThis.crypto.randomUUID();
+kernel\context\src\context.ts:65: }
+kernel\context\src\context.ts:66: 
+kernel\context\src\context.ts:67: export const SessionStoreToken: ServiceToken<SessionStore> = createServiceToken("context.session-store");
+kernel\context\src\context.ts:68: export const ContextManagerToken: ServiceToken<ContextManager> = createServiceToken("context.manager");
+kernel\context\src\context.ts:69: export const CompactionPolicyToken: ServiceToken<CompactionPolicy> = createServiceToken("context.compaction-policy");
+kernel\model\src\model.ts:99: /**
+kernel\model\src\model.ts:100:  * Retry ladder for transient provider failures (`timeout`, `rate_limit`, `network`).
+kernel\model\src\model.ts:101:  * Permanent kinds (auth, invalid_request, overflow) are never retried by the kernel.
+kernel\model\src\model.ts:102:  */
+kernel\model\src\model.ts:103: export interface ProviderRetryPolicy {
+kernel\model\src\model.ts:104:   /** Total provider calls, including the first attempt. `1` disables retrying. */
+kernel\model\src\model.ts:105:   readonly attempts: number;
+kernel\model\src\model.ts:106:   /**
+kernel\model\src\model.ts:107:    * Delay before each retry in milliseconds: index 0 precedes retry 1, and the last entry
+kernel\model\src\model.ts:116:  * `overflow: "compact"` hands the conversation to a `CompactionPolicy` instead of failing the run;
+kernel\model\src\model.ts:117:  * `overflow: "error"` (the default when omitted) surfaces the classified provider error unchanged.
+kernel\model\src\model.ts:118:  */
+kernel\model\src\model.ts:119: export interface ProviderPolicy {
+kernel\model\src\model.ts:120:   readonly retry?: ProviderRetryPolicy;
+kernel\model\src\model.ts:121:   readonly overflow?: "error" | "compact";
+kernel\model\src\model.ts:122: }
+kernel\model\src\model.ts:123: 
+kernel\model\src\model.ts:124: export const ProviderPolicyToken: ServiceToken<ProviderPolicy> = createServiceToken("model.provider-policy");
+kernel\loop\src\agent-loop.ts:31:   readonly usedToolCalls: number;
+kernel\loop\src\agent-loop.ts:32:   exhausted(): BudgetReason | undefined;
+kernel\loop\src\agent-loop.ts:33: }
+kernel\loop\src\agent-loop.ts:34: 
+kernel\loop\src\agent-loop.ts:35: export interface AgentCapabilities {
+kernel\loop\src\agent-loop.ts:36:   readonly model: ModelProvider;
+kernel\loop\src\agent-loop.ts:37:   /** User workspace tools; never includes meta tools. */
+kernel\loop\src\agent-loop.ts:38:   readonly tools: ToolCatalog;
+kernel\loop\src\agent-loop.ts:39:   /** Separately authorized meta-cognition/evolution surface. */
+kernel\loop\src\agent-loop.ts:99: export type AgentEvent = AgentEventPayload & AgentEventEnvelope;
+kernel\loop\src\agent-loop.ts:100: 
+kernel\loop\src\agent-loop.ts:101: export interface AgentLoop {
+kernel\loop\src\agent-loop.ts:102:   readonly id: string;
+kernel\loop\src\agent-loop.ts:103:   run(input: AgentInput, runtime: AgentCapabilities): AsyncIterable<AgentEventPayload>;
+kernel\loop\src\agent-loop.ts:104:   cancel(runId: string): Promise<void>;
+kernel\loop\src\agent-loop.ts:105:   dispose(): Promise<void>;
+kernel\loop\src\agent-loop.ts:106: }
+kernel\loop\src\agent-loop.ts:107: 
+kernel\runtime\test\tool-surface.test.ts:1: import { describe, expect, it } from "bun:test";
+kernel\runtime\test\tool-surface.test.ts:2: import { type PluginDefinition } from "@vibeharness/system";
+kernel\runtime\test\tool-surface.test.ts:3: import { AgentLoopToken, type AgentCapabilities, type AgentLoop } from "@vibeharness/loop";
+kernel\runtime\test\tool-surface.test.ts:4: import { ModelProviderToken, type ModelProvider } from "@vibeharness/model";
+kernel\runtime\test\tool-surface.test.ts:5: import { ContextManagerToken, SessionStoreToken, type ContextManager, type Session, type SessionStore } from "@vibeharness/context";
+kernel\runtime\test\tool-surface.test.ts:6: import {
+kernel\runtime\test\tool-surface.test.ts:7:   ToolCatalogToken,
+kernel\runtime\test\tool-surface.test.ts:76:       async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: "fake" }; },
+kernel\runtime\test\tool-surface.test.ts:77:       async *generate() { yield { type: "done" as const }; },
+kernel\runtime\test\tool-surface.test.ts:78:     };
+kernel\runtime\test\tool-surface.test.ts:79: 
+kernel\runtime\test\tool-surface.test.ts:80:     let captured: AgentCapabilities | undefined;
+kernel\runtime\test\tool-surface.test.ts:81:     const loop: AgentLoop = {
+kernel\runtime\test\tool-surface.test.ts:82:       id: "capture",
+kernel\runtime\test\tool-surface.test.ts:83:       run(_input, capabilities) {
+kernel\runtime\test\tool-surface.test.ts:84:         captured = capabilities;

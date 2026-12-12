@@ -1,0 +1,51 @@
+[run_code] 1 internal call(s) in 0.0s; internal outputs stayed out of context; log: .meowcode/tool-output/run_code-2026-12-12T05-27-54-216Z-be8b97ac.log
+606: }
+607: 
+608: async function chat(apiKey: string): Promise<void> {
+609:   const runtime = await createMiniAgent({ apiKey, model });
+610:   const sessionId = "cli";
+611:   const readline = createInterface({ input: process.stdin, output: process.stdout });
+612:   console.log(`DeepSeek mini agent · ${model} · /exit to quit`);
+613:   try {
+614:     for (;;) {
+615:       const line = (await readline.question("You> ")).trim();
+616:       if (line === "") continue;
+617:       if (line === "/exit" || line === "/quit") break;
+618:       process.stdout.write("Agent> ");
+619:       for await (const event of runtime.run({ sessionId, message: line, model })) {
+620:         switch (event.type) {
+621:           case "text_delta":
+622:             process.stdout.write(event.text);
+623:             break;
+624:           case "tool_start":
+625:             process.stdout.write(`\n  [tool] ${event.tool}`);
+626:             break;
+627:           case "tool_result":
+628:             process.stdout.write(`\n  [${event.isError ? "error" : "result"}] ${event.result.slice(0, 200)}`);
+629:             break;
+630:           case "error":
+631:             process.stdout.write(`\n  [error] ${event.error.message}`);
+632:             break;
+633:           default:
+634:             break;
+635:         }
+636:       }
+637:       process.stdout.write("\n");
+638:     }
+639:   } finally {
+640:     readline.close();
+641:     await runtime.dispose();
+642:   }
+643: }
+644: 
+645: if (selfCheck) {
+646:   await runSelfCheck();
+647: } else {
+648:   const apiKey = process.env.DEEPSEEK_API_KEY;
+649:   if (!apiKey) {
+650:     console.error("Set DEEPSEEK_API_KEY first, e.g. $env:DEEPSEEK_API_KEY = \"sk-...\"");
+651:     process.exitCode = 1;
+652:   } else {
+653:     await chat(apiKey);
+654:   }
+655: }

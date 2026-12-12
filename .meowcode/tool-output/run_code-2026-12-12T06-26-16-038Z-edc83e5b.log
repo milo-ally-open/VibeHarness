@@ -1,0 +1,2 @@
+glob("src/**/*.ts") -> 0 paths
+glob("kernel/sdk/src/*.ts") -> 3 paths

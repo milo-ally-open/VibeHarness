@@ -1,0 +1,3 @@
+read(package.json) -> 1222 chars
+read(tsconfig.tests.json) -> 519 chars
+read(tsconfig.json) -> 390 chars

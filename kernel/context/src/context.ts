@@ -1,0 +1,79 @@
+import type { ServiceToken } from "@vibeharness/system";
+import { createServiceToken } from "@vibeharness/system";
+import type { ConversationMessage, ModelToolSpec } from "@vibeharness/model";
+
+export interface Session {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly messages: readonly ConversationMessage[];
+}
+
+export interface SessionStore {
+  get(sessionId: string): Promise<Session | undefined>;
+  getOrCreate(sessionId: string): Promise<Session>;
+  append(sessionId: string, message: ConversationMessage): Promise<Session>;
+}
+
+export interface TokenCounter {
+  count(messages: readonly ConversationMessage[]): number;
+}
+
+/**
+ * @deprecated Legacy fixed-target compaction signature, kept for backwards compatibility.
+ * Use `CompactionPolicy` instead: register it under `CompactionPolicyToken` and let the loop
+ * decide via `shouldCompact` before calling `compact`.
+ */
+export interface ContextCompactor {
+  compact(messages: readonly ConversationMessage[], targetTokens: number): Promise<readonly ConversationMessage[]>;
+}
+
+export interface AgentContext {
+  readonly session: Session;
+  readonly messages: readonly ConversationMessage[];
+  readonly instructions: string;
+  readonly tools: readonly ModelToolSpec[];
+  readonly model?: string;
+  readonly signal?: AbortSignal;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Everything a compaction policy may look at. `instructions` and `tools` mirror what the
+ * upcoming model request would carry, so a policy can estimate the real prompt size.
+ */
+export interface CompactionRequest {
+  readonly session: Session;
+  readonly messages: readonly ConversationMessage[];
+  readonly instructions?: string;
+  readonly tools?: readonly ModelToolSpec[];
+  /**
+   * Cancellation for the run. Compaction may call a model, so a policy should forward this
+   * signal to that call; absent means the policy is not expected to observe cancellation.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * Conversation compaction as a policy, not a fixed algorithm. The loop asks `shouldCompact`
+ * before a model call (or when a provider reports context overflow) and replaces the message
+ * list with whatever `compact` returns. The returned list must already be sendable to the
+ * provider and should keep the recent turns the loop still needs.
+ */
+export interface CompactionPolicy {
+  shouldCompact(input: CompactionRequest): boolean | Promise<boolean>;
+  compact(input: CompactionRequest): Promise<readonly ConversationMessage[]>;
+}
+
+export interface ContextManager {
+  prepare(context: AgentContext): AgentContext | Promise<AgentContext>;
+}
+
+export interface MemoryStore {
+  search(query: string, limit?: number): Promise<readonly string[]>;
+  remember(value: string): Promise<void>;
+}
+
+export const SessionStoreToken: ServiceToken<SessionStore> = createServiceToken("context.session-store");
+export const ContextManagerToken: ServiceToken<ContextManager> = createServiceToken("context.manager");
+export const CompactionPolicyToken: ServiceToken<CompactionPolicy> = createServiceToken("context.compaction-policy");

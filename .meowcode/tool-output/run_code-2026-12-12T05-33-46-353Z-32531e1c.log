@@ -1,0 +1,321 @@
+[run_code] 1 internal call(s) in 0.0s; internal outputs stayed out of context; log: .meowcode/tool-output/run_code-2026-12-12T05-27-48-270Z-b86840fd.log
+/**
+ * The smallest useful VibeHarness agent, wired to the DeepSeek chat API.
+ *
+ * Everything the kernel asks for lives in this one file:
+ *   ToolCatalog → SessionStore → ContextManager → ModelProvider → AgentLoop
+ *
+ * Run it:
+ *   $env:DEEPSEEK_API_KEY = "sk-..."   # PowerShell
+ *   bun examples/deepseek-mini-agent/main.ts
+ *
+ * Wiring only, no network:
+ *   bun examples/deepseek-mini-agent/main.ts --self-check
+ */
+import { createInterface } from "node:readline/promises";
+import { z } from "zod";
+import {
+  AgentLoopToken,
+  ContextManagerToken,
+  ModelProviderToken,
+  SessionStoreToken,
+  ToolCatalogToken,
+  createRuntime,
+  definePlugin,
+  defineTool,
+  defineToolPlugin,
+  type AgentCapabilities,
+  type AgentContext,
+  type AgentEventPayload,
+  type AgentInput,
+  type AgentLoop,
+  type AgentRuntime,
+  type ConversationMessage,
+  type ContextManager,
+  type ModelEvent,
+  type ModelInfo,
+  type ModelProvider,
+  type ModelToolCall,
+  type ModelToolSpec,
+  type Session,
+  type SessionStore,
+  type Tool,
+  type ToolCatalog,
+  type ToolExecutionContext,
+  type ToolObservation,
+  type ToolRegistrationOwner,
+  type ToolResult,
+  type ToolSurface,
+} from "@vibeharness/sdk";
+
+const INSTRUCTIONS = [
+  "You are a tiny terminal assistant.",
+  "Call get_time when the user asks about the current date or time.",
+  "Answer in the user's language and keep replies short.",
+].join("\n");
+
+// ---------------------------------------------------------------------------
+// 1. ToolCatalog — the kernel ships the contract, not an implementation.
+// ---------------------------------------------------------------------------
+class MemoryToolCatalog implements ToolCatalog {
+  readonly #entries = new Map<string, { tool: Tool<unknown>; owner?: ToolRegistrationOwner }>();
+
+  register<Args>(tool: Tool<Args>, owner?: ToolRegistrationOwner): { dispose(): void } {
+    const name = tool.definition.name;
+    if (this.#entries.has(name)) throw new Error(`Tool '${name}' is already registered.`);
+    const entry = { tool: tool as Tool<unknown>, ...(owner === undefined ? {} : { owner }) };
+    this.#entries.set(name, entry);
+    return {
+      dispose: () => {
+        if (this.#entries.get(name) === entry) this.#entries.delete(name);
+      },
+    };
+  }
+
+  list(surface: ToolSurface = "task"): readonly Tool<unknown>[] {
+    return [...this.#entries.values()]
+      .filter((entry) => (entry.owner?.isActive() ?? true) && (entry.tool.definition.surface ?? "task") === surface)
+      .map((entry) => entry.tool);
+  }
+
+  async replace<Args>(name: string, candidate: Tool<Args>): Promise<void> {
+    const entry = this.#entries.get(name);
+    if (!entry) throw new Error(`Tool '${name}' is not registered.`);
+    if (candidate.definition.name !== name) throw new Error("A replacement must keep the tool name.");
+    entry.tool = candidate as unknown as Tool<unknown>;
+  }
+
+  async execute(
+    name: string,
+    args: unknown,
+    context: ToolExecutionContext,
+    surface: ToolSurface = "task",
+  ): Promise<ToolResult> {
+    const tool = this.list(surface).find((candidate) => candidate.definition.name === name);
+    if (!tool) return { content: `Tool '${name}' is not registered.`, isError: true };
+    const parsed = tool.definition.inputSchema.safeParse(args);
+    if (!parsed.success) return { content: `Invalid arguments for '${name}': ${parsed.error.message}`, isError: true };
+    try {
+      return await tool.execute(parsed.data, context);
+    } catch (error) {
+      return { content: error instanceof Error ? error.message : String(error), isError: true };
+    }
+  }
+
+  observations(): readonly ToolObservation[] {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. SessionStore — a Map is enough for a single-process demo.
+// ---------------------------------------------------------------------------
+class MemorySessionStore implements SessionStore {
+  readonly #sessions = new Map<string, Session>();
+
+  async get(sessionId: string): Promise<Session | undefined> {
+    return this.#sessions.get(sessionId);
+  }
+
+  async getOrCreate(sessionId: string): Promise<Session> {
+    const existing = this.#sessions.get(sessionId);
+    if (existing) return existing;
+    const now = new Date();
+    const created: Session = { id: sessionId, createdAt: now, updatedAt: now, messages: [] };
+    this.#sessions.set(sessionId, created);
+    return created;
+  }
+
+  async append(sessionId: string, message: ConversationMessage): Promise<Session> {
+    const session = await this.getOrCreate(sessionId);
+    const next: Session = { ...session, updatedAt: new Date(), messages: [...session.messages, message] };
+    this.#sessions.set(sessionId, next);
+    return next;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. ContextManager — trim history without splitting a tool call from its result.
+// ---------------------------------------------------------------------------
+function trimHistory(messages: readonly ConversationMessage[], keep = 40): readonly ConversationMessage[] {
+  if (messages.length <= keep) return messages;
+  const tail = messages.slice(-keep);
+  const firstUser = tail.findIndex((message) => message.role === "user");
+  return firstUser > 0 ? tail.slice(firstUser) : tail;
+}
+
+const contextManager: ContextManager = {
+  prepare: (context: AgentContext) => ({ ...context, messages: trimHistory(context.messages) }),
+};
+
+// ---------------------------------------------------------------------------
+// 4. ModelProvider — DeepSeek's OpenAI-compatible /chat/completions stream.
+// ---------------------------------------------------------------------------
+interface DeepSeekChunk {
+  readonly choices?: readonly {
+    readonly delta?: {
+      readonly content?: string | null;
+      readonly reasoning_content?: string | null;
+      readonly tool_calls?: readonly {
+        readonly index: number;
+        readonly id?: string;
+        readonly function?: { readonly name?: string; readonly arguments?: string };
+      }[];
+    };
+  }[];
+  readonly usage?: { readonly prompt_tokens?: number; readonly completion_tokens?: number };
+}
+
+interface DeepSeekOptions {
+  readonly apiKey: string;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly thinking: boolean;
+}
+
+function toApiMessages(request: { messages: readonly ConversationMessage[]; instructions?: string }): unknown[] {
+  const messages: unknown[] = [];
+  if (request.instructions) messages.push({ role: "system", content: request.instructions });
+  for (const message of request.messages) {
+    switch (message.role) {
+      case "system":
+      case "developer":
+        messages.push({ role: "system", content: message.content });
+        break;
+      case "user":
+        messages.push({ role: "user", content: message.content });
+        break;
+      case "assistant":
+        messages.push({
+          role: "assistant",
+          content: message.content === "" ? null : message.content,
+          ...(message.toolCalls?.length
+            ? {
+              tool_calls: message.toolCalls.map((call) => ({
+                id: call.id,
+                type: "function",
+                function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+              })),
+            }
+            : {}),
+        });
+        break;
+      case "tool":
+        messages.push({ role: "tool", tool_call_id: message.toolCallId ?? "", content: message.content });
+        break;
+    }
+  }
+  return messages;
+}
+
+class DeepSeekProvider implements ModelProvider {
+  readonly id = "deepseek";
+  readonly #options: DeepSeekOptions;
+
+  constructor(options: DeepSeekOptions) {
+    this.#options = options;
+  }
+
+  async listModels(): Promise<readonly ModelInfo[]> {
+    return [
+      { id: "deepseek-flash", displayName: "DeepSeek Flash", provider: this.id },
+      { id: "deepseek-v4-pro", displayName: "DeepSeek V4 Pro", provider: this.id },
+    ];
+  }
+
+  async resolveModel(modelId: string): Promise<ModelInfo> {
+    const known = (await this.listModels()).find((model) => model.id === modelId);
+    return known ?? { id: modelId, displayName: modelId, provider: this.id };
+  }
+
+  async *generate(
+    request: { model?: string; instructions?: string; messages: readonly ConversationMessage[]; tools?: readonly ModelToolSpec[] },
+    options: { signal?: AbortSignal } = {},
+  ): AsyncIterable<ModelEvent> {
+    const body = {
+      model: request.model ?? this.#options.model,
+      messages: toApiMessages(request),
+      stream: true,
+      stream_options: { include_usage: true },
+      // Thinking mode requires echoing reasoning_content back to the API on every
+      // tool-loop request, which the ConversationMessage contract does not carry yet.
+      thinking: { type: this.#options.thinking ? "enabled" : "disabled" },
+      ...(request.tools?.length
+        ? {
+          tools: request.tools.map((tool) => ({
+            type: "function",
+            function: { name: tool.name, description: tool.description, parameters: tool.jsonSchema },
+          })),
+        }
+        : {}),
+    };
+
+    const response = await fetch(`${this.#options.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.#options.apiKey}` },
+      body: JSON.stringify(body),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    if (!response.ok || !response.body) {
+      const detail = await response.text().catch(() => "");
+      yield { type: "error", error: new Error(`DeepSeek ${response.status} ${response.statusText}: ${detail.slice(0, 500)}`) };
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const calls = new Map<number, { id: string; name: string; arguments: string }>();
+    let buffer = "";
+    let finished = false;
+    while (!finished) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice("data:".length).trim();
+        if (payload === "[DONE]") {
+          finished = true;
+          break;
+        }
+        const chunk = JSON.parse(payload) as DeepSeekChunk;
+        const delta = chunk.choices?.[0]?.delta;
+        if (delta?.reasoning_content) yield { type: "reasoning_delta", text: delta.reasoning_content };
+        if (delta?.content) yield { type: "text_delta", text: delta.content };
+        for (const call of delta?.tool_calls ?? []) {
+          const slot = calls.get(call.index) ?? { id: "", name: "", arguments: "" };
+          if (call.id) slot.id = call.id;
+          if (call.function?.name) slot.name += call.function.name;
+          if (call.function?.arguments) slot.arguments += call.function.arguments;
+          calls.set(call.index, slot);
+        }
+        if (chunk.usage) {
+          yield { type: "usage", inputTokens: chunk.usage.prompt_tokens ?? 0, outputTokens: chunk.usage.completion_tokens ?? 0 };
+        }
+      }
+    }
+
+    for (const [index, call] of [...calls.entries()].sort(([left], [right]) => left - right)) {
+      let args: unknown = {};
+      const raw = call.arguments.trim();
+      if (raw !== "") {
+        try {
+          args = JSON.parse(raw);
+        } catch {
+          yield { type: "error", error: new Error(`Model produced invalid JSON for tool '${call.name}': ${raw.slice(0, 200)}`) };
+          return;
+        }
+      }
+      yield { type: "tool_call", id: call.id || `call_${index}`, name: call.name, arguments: args };
+    }
+    yield { type: "done" };
+  }
+}
+
+/** Deterministic provider used by `--self-check`: one tool turn, then a final answer. */
+class ScriptedProvider implements
+... [returned value truncated at 12000 chars; full log: .meowcode/tool-output/run_code-2026-12-12T05-27-48-270Z-b86840fd.log]

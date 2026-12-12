@@ -1,0 +1,2 @@
+read(examples/vibe-coder-agent/vibeharness.agent.json) -> 1969 chars
+read(examples/vibe-coder-agent/package.json) -> 729 chars

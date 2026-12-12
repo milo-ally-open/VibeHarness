@@ -1,0 +1,5 @@
+glob("kernel/context/dist/*") -> 0 paths
+glob("kernel/tool/dist/*") -> 0 paths
+grep("utputBytes|truncat") -> 1 matches
+read(E:/workspace/VibeHarness/tsconfig.base.json) -> 426 chars
+read(E:/workspace/VibeHarness/examples/vibe-coder-agent/loop/react.ts) -> 6620 chars

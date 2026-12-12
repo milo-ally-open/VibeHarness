@@ -1,0 +1,43 @@
+117:     return this.plugins.addPlugin(definition, config);
+118:   }
+119: 
+120:   setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+121:     return this.plugins.setPluginEnabled(name, enabled);
+122:   }
+123: 
+124:   updatePluginConfig(name: string, config: unknown): Promise<ReloadResult | undefined> {
+125:     return this.plugins.updatePluginConfig(name, config);
+126:   }
+127: 
+128:   removePlugin(name: string): Promise<void> {
+129:     return this.plugins.removePlugin(name);
+130:   }
+131: 
+132:   replacePlugin<Config>(name: string, definition: PluginDefinition<Config>, config?: unknown, options: { readonly quiesceTimeoutMs?: number } = {}): Promise<ReloadResult> {
+133:     return this.plugins.replacePlugin(name, definition, config, options);
+134:   }
+135: 
+136:   createPluginReplacementTransaction<Config>(name: string, definition: PluginDefinition<Config>, config?: unknown, options: { readonly quiesceTimeoutMs?: number } = {}): PluginReplacementTransaction {
+137:     return this.plugins.createPluginReplacementTransaction(name, definition, config, options);
+138:   }
+139: 
+140:   dispose(): Promise<void> {
+141:     return this.plugins.dispose();
+142:   }
+143: }
+144: 
+145: export async function createRuntime(options: RuntimeOptions = {}): Promise<AgentRuntime> {
+146:   return new AgentRuntime(await createSystemRuntime(options));
+147: }
+148: 
+149: export async function createRuntimeFromManifest(
+150:   manifest: PluginManifest,
+151:   registry: ReadonlyMap<string, PluginDefinition<unknown>> | Record<string, PluginDefinition<unknown>>,
+152: ): Promise<AgentRuntime> {
+153:   return new AgentRuntime(await createSystemRuntimeFromManifest(manifest, registry));
+154: }
+155: 
+156: export function getToolCatalog(runtime: AgentRuntime): ToolCatalog {
+157:   return runtime.get(ToolCatalogToken);
+158: }
+159: 

@@ -1,0 +1,117 @@
+kernel\runtime\src\bundle-loader.ts:5: import { definePlugin, type PluginDefinition } from "@vibeharness/system";
+kernel\runtime\src\bundle-loader.ts:6: import { PluginRuntime } from "@vibeharness/system";
+kernel\runtime\src\bundle-loader.ts:7: import { ReloadManager, ReloadManagerToken, DevelopmentModuleLoader, type PluginModuleReference, type ReloadManagerOptions } from "@vibeharness/system/hmr";
+kernel\runtime\src\bundle-loader.ts:8: import { AgentRuntime, type RuntimeOptions } from "./runtime.js";
+kernel\runtime\src\bundle-loader.ts:9: 
+kernel\runtime\src\bundle-loader.ts:106:     name: `${name}.system.reload-manager`,
+kernel\runtime\src\bundle-loader.ts:107:     version,
+kernel\runtime\src\bundle-loader.ts:108:     provides: [ReloadManagerToken],
+kernel\runtime\src\bundle-loader.ts:109:   }, (context) => {
+kernel\runtime\src\bundle-loader.ts:110:     context.provide(ReloadManagerToken, manager);
+kernel\runtime\src\bundle-loader.ts:111:     return () => manager.dispose();
+kernel\runtime\src\bundle-loader.ts:112:   });
+kernel\runtime\src\budget.ts:5: /** Accumulates provider-reported usage for one run. Cache fields keep "not reported" distinct from zero. */
+kernel\runtime\src\budget.ts:6: export class UsageMeter {
+kernel\runtime\src\budget.ts:7:   #inputTokens = 0;
+kernel\runtime\src\budget.ts:8:   #outputTokens = 0;
+kernel\runtime\src\budget.ts:9:   #cacheReadTokens = 0;
+kernel\runtime\src\budget.ts:10:   #cacheWriteTokens = 0;
+kernel\runtime\src\budget.ts:11:   #sawCacheRead = false;
+kernel\runtime\src\budget.ts:12:   #sawCacheWrite = false;
+kernel\runtime\src\budget.ts:13: 
+kernel\runtime\src\budget.ts:14:   add(usage: Usage): void {
+kernel\runtime\src\budget.ts:15:     this.#inputTokens += usage.inputTokens;
+kernel\runtime\src\budget.ts:16:     this.#outputTokens += usage.outputTokens;
+kernel\runtime\src\budget.ts:17:     if (usage.cacheReadTokens !== undefined) {
+kernel\runtime\src\budget.ts:18:       this.#cacheReadTokens += usage.cacheReadTokens;
+kernel\runtime\src\budget.ts:19:       this.#sawCacheRead = true;
+kernel\runtime\src\budget.ts:20:     }
+kernel\runtime\src\budget.ts:21:     if (usage.cacheWriteTokens !== undefined) {
+kernel\runtime\src\budget.ts:22:       this.#cacheWriteTokens += usage.cacheWriteTokens;
+kernel\runtime\src\budget.ts:23:       this.#sawCacheWrite = true;
+kernel\runtime\src\budget.ts:24:     }
+kernel\runtime\src\budget.ts:25:   }
+kernel\runtime\src\budget.ts:26: 
+kernel\runtime\src\budget.ts:27:   get totalTokens(): number {
+kernel\runtime\src\budget.ts:28:     return this.#inputTokens + this.#outputTokens;
+kernel\runtime\src\budget.ts:29:   }
+kernel\runtime\src\budget.ts:30: 
+kernel\runtime\src\budget.ts:31:   snapshot(): Usage {
+kernel\runtime\src\budget.ts:32:     return {
+kernel\runtime\src\budget.ts:33:       inputTokens: this.#inputTokens,
+kernel\runtime\src\budget.ts:34:       outputTokens: this.#outputTokens,
+kernel\runtime\src\budget.ts:35:       ...(this.#sawCacheRead ? { cacheReadTokens: this.#cacheReadTokens } : {}),
+kernel\runtime\src\budget.ts:36:       ...(this.#sawCacheWrite ? { cacheWriteTokens: this.#cacheWriteTokens } : {}),
+kernel\runtime\src\budget.ts:37:     };
+kernel\runtime\src\budget.ts:38:   }
+kernel\runtime\src\budget.ts:60:   }
+kernel\runtime\src\budget.ts:61: 
+kernel\runtime\src\budget.ts:62:   get usedTokens(): number {
+kernel\runtime\src\budget.ts:63:     return this.#meter.totalTokens;
+kernel\runtime\src\budget.ts:64:   }
+kernel\runtime\src\budget.ts:65: 
+kernel\runtime\src\budget.ts:77: 
+kernel\runtime\src\budget.ts:78:   describe(): BudgetReport | undefined {
+kernel\runtime\src\budget.ts:79:     const { maxTokens, maxToolCalls, deadlineMs } = this.limits;
+kernel\runtime\src\budget.ts:80:     if (maxTokens !== undefined && this.usedTokens >= maxTokens) {
+kernel\runtime\src\budget.ts:81:       return { reason: "tokens", used: this.usedTokens, limit: maxTokens };
+kernel\runtime\src\budget.ts:82:     }
+kernel\runtime\src\budget.ts:83:     if (maxToolCalls !== undefined && this.#toolCalls >= maxToolCalls) {
+kernel\runtime\src\runtime.ts:12:   type PluginReplacementTransaction,
+kernel\runtime\src\runtime.ts:13: } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:14: import type { PluginDefinition, PluginFiber, ReloadablePluginRuntime, ServiceToken } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:15: import { AgentLoopToken, type AgentCapabilities, type AgentEvent, type AgentEventPayload, type AgentInput, type AgentLoop } from "@vibeharness/loop";
+kernel\runtime\src\runtime.ts:16: import { ModelProviderToken, type Usage } from "@vibeharness/model";
+kernel\runtime\src\runtime.ts:17: import { MeteredModelProvider, RunBudget, UsageMeter } from "./budget.js";
+kernel\runtime\src\runtime.ts:18: import { ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
+kernel\runtime\src\runtime.ts:19: import {
+kernel\runtime\src\runtime.ts:20:   ToolCatalogToken,
+kernel\runtime\src\runtime.ts:21:   type Tool,
+kernel\runtime\src\runtime.ts:22:   type ToolCatalog,
+kernel\runtime\src\runtime.ts:42:  * Read-only catalog view locked to a single tool surface. The task and meta surfaces are
+kernel\runtime\src\runtime.ts:43:  * separate authorities: neither can discover or execute the other's tools, whatever the
+kernel\runtime\src\runtime.ts:44:  * underlying catalog does. Mutations stay on {@link ToolCatalogToken}.
+kernel\runtime\src\runtime.ts:45:  */
+kernel\runtime\src\runtime.ts:46: export class SurfaceScopedToolCatalog implements ToolCatalog {
+kernel\runtime\src\runtime.ts:60: 
+kernel\runtime\src\runtime.ts:61:   register<Args>(_tool: Tool<Args>): never {
+kernel\runtime\src\runtime.ts:62:     throw new TypeError("A surface-scoped catalog is read-only; register tools through ToolCatalogToken.");
+kernel\runtime\src\runtime.ts:63:   }
+kernel\runtime\src\runtime.ts:64: 
+kernel\runtime\src\runtime.ts:65:   async replace<Args>(): Promise<never> {
+kernel\runtime\src\runtime.ts:66:     throw new TypeError("A surface-scoped catalog is read-only; replace tools through ToolCatalogToken.");
+kernel\runtime\src\runtime.ts:67:   }
+kernel\runtime\src\runtime.ts:68: 
+kernel\runtime\src\runtime.ts:104:   }
+kernel\runtime\src\runtime.ts:105: 
+kernel\runtime\src\runtime.ts:106:   get<T>(token: ServiceToken<T>): T {
+kernel\runtime\src\runtime.ts:107:     return this.plugins.get(token);
+kernel\runtime\src\runtime.ts:108:   }
+kernel\runtime\src\runtime.ts:109: 
+kernel\runtime\src\runtime.ts:110:   has<T>(token: ServiceToken<T>): boolean {
+kernel\runtime\src\runtime.ts:111:     return this.plugins.has(token);
+kernel\runtime\src\runtime.ts:112:   }
+kernel\runtime\src\runtime.ts:113: 
+kernel\runtime\src\runtime.ts:114:   run(input: AgentInput): AsyncIterable<AgentEvent> {
+kernel\runtime\src\runtime.ts:115:     const loop = this.get(AgentLoopToken);
+kernel\runtime\src\runtime.ts:116:     const catalog = this.get(ToolCatalogToken);
+kernel\runtime\src\runtime.ts:117:     const meter = new UsageMeter();
+kernel\runtime\src\runtime.ts:118:     const budget = input.budget === undefined ? undefined : new RunBudget(input.budget, meter);
+kernel\runtime\src\runtime.ts:119:     const model = new MeteredModelProvider(this.get(ModelProviderToken), meter, budget);
+kernel\runtime\src\runtime.ts:120:     const guard = budget === undefined ? undefined : (): void => {
+kernel\runtime\src\runtime.ts:121:       const report = budget.describe();
+kernel\runtime\src\runtime.ts:127:       tools: new SurfaceScopedToolCatalog(catalog, "task", guard),
+kernel\runtime\src\runtime.ts:128:       metaTools: new SurfaceScopedToolCatalog(catalog, "meta", guard),
+kernel\runtime\src\runtime.ts:129:       sessions: this.get(SessionStoreToken),
+kernel\runtime\src\runtime.ts:130:       context: this.get(ContextManagerToken),
+kernel\runtime\src\runtime.ts:131:       ...(budget === undefined ? {} : { budget }),
+kernel\runtime\src\runtime.ts:132:     };
+kernel\runtime\src\runtime.ts:137:   usage(runId: string): Usage {
+kernel\runtime\src\runtime.ts:138:     const record = this.#runs.get(runId);
+kernel\runtime\src\runtime.ts:139:     return record === undefined ? { inputTokens: 0, outputTokens: 0 } : record.meter.snapshot();
+kernel\runtime\src\runtime.ts:140:   }
+kernel\runtime\src\runtime.ts:141: 
+kernel\runtime\src\runtime.ts:255: 
+kernel\runtime\src\runtime.ts:256: export function getToolCatalog(runtime: AgentRuntime): ToolCatalog {
+kernel\runtime\src\runtime.ts:257:   return runtime.get(ToolCatalogToken);
+kernel\runtime\src\runtime.ts:258: }

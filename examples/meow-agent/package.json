@@ -1,0 +1,13 @@
+{
+  "name": "@vibeharness/example-meow-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "self-check": "bun main.ts --self-check"
+  },
+  "dependencies": {
+    "@vibeharness/sdk": "workspace:*",
+    "zod": "^4.1.0"
+  }
+}

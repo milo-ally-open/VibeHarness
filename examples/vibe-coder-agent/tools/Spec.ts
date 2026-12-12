@@ -1,9 +1,7 @@
-import { definePlugin, EvolutionManagerToken } from "@vibeharness/system";
-import { ToolCatalogToken, type Tool, type ToolCatalog } from "@vibeharness/tool";
-import { defineTool } from "@vibeharness/sdk";
+import { definePlugin, EvolutionManagerToken, ToolCatalogToken, defineTool, type Tool, type ToolCatalog } from "@vibeharness/sdk";
 import { z } from "zod";
 
-export const specPlugin = definePlugin({
+export const spec = definePlugin({
   name: "@vibeharness/vibe-coder-agent.spec",
   version: "0.1.0",
   inject: [ToolCatalogToken, EvolutionManagerToken],

@@ -1,0 +1,12 @@
+readMany -> kernel/loop/src/index.ts: 33 chars
+readMany -> kernel/tool/src/index.ts: 27 chars
+readMany -> kernel/system/src/service-token.ts: 724 chars
+readMany -> kernel/sdk/src/defaults/catalog.ts: 8060 chars
+console: === 0 ===
+[object Object]
+console: === 1 ===
+[object Object]
+console: === 2 ===
+[object Object]
+console: === 3 ===
+[object Object]

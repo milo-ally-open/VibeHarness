@@ -1,0 +1,2 @@
+read(examples/meow-agent/main.ts) -> 23334 chars
+glob("out.txt") -> 0 paths

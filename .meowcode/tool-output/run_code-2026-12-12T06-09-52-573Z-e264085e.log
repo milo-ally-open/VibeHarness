@@ -1,0 +1,3 @@
+grep("approval:|compaction:|subagents:|runtime\\.approval|runtime\\.compaction|runtime\\.subagents") -> 0 matches
+grep("\\.has\\(") -> 34 matches
+read(E:/workspace/VibeHarness/.meowcode/memory/kernel-parity-with-meowcode.md) -> 601 chars

@@ -1,0 +1,2 @@
+listDir(.) -> 14 entries
+listDir(kernel) -> 7 entries

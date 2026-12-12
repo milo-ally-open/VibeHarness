@@ -1,0 +1,3 @@
+read(.references/MeowCode/src/agent/agent-loop.ts) -> 27351 chars
+read(.references/MeowCode/src/agent/tool-contract.ts) -> 4635 chars
+read(.references/MeowCode/src/agent/provider-error.ts) -> 2130 chars

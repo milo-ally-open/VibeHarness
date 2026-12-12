@@ -1,0 +1,4 @@
+read(kernel/tool/src/tool.ts) -> 5421 chars
+read(kernel/context/src/context.ts) -> 3121 chars
+read(kernel/sdk/src/defaults/context.ts) -> 1273 chars
+read(kernel/sdk/src/defaults/sessions.ts) -> 1768 chars

@@ -1,0 +1,7 @@
+read(packages/system/package.json) -> 295 chars
+read(packages/model/package.json) -> 315 chars
+read(packages/tool/package.json) -> 331 chars
+read(packages/context/package.json) -> 354 chars
+read(packages/loop/package.json) -> 444 chars
+read(packages/runtime/package.json) -> 487 chars
+read(packages/sdk/package.json) -> 526 chars

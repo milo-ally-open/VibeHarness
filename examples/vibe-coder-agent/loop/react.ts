@@ -1,8 +1,18 @@
-import { definePlugin } from "@vibeharness/system";
-import { AgentLoopToken, type AgentCapabilities, type AgentEvent, type AgentInput, type AgentLoop } from "@vibeharness/loop";
-import { ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
-import { ModelProviderToken, type ConversationMessage, type ModelEvent, type ModelToolCall } from "@vibeharness/model";
-import { ToolCatalogToken } from "@vibeharness/tool";
+import {
+  AgentLoopToken,
+  ContextManagerToken,
+  ModelProviderToken,
+  SessionStoreToken,
+  ToolCatalogToken,
+  definePlugin,
+  type AgentCapabilities,
+  type AgentEventPayload,
+  type AgentInput,
+  type AgentLoop,
+  type ConversationMessage,
+  type ModelEvent,
+  type ModelToolCall,
+} from "@vibeharness/sdk";
 import { z } from "zod";
 
 const configSchema = z.object({
@@ -19,7 +29,7 @@ function toolsForModel(runtime: AgentCapabilities) {
   }));
 }
 
-export const reactLoopPlugin = definePlugin<ReactLoopConfig>({
+export const reactLoop = definePlugin<ReactLoopConfig>({
   name: "@vibeharness/vibe-coder-agent.react-loop",
   version: "0.1.0",
   configSchema,
@@ -41,7 +51,7 @@ export const reactLoopPlugin = definePlugin<ReactLoopConfig>({
     },
   };
 
-  async function* execute(input: AgentInput, runtime: AgentCapabilities): AsyncIterable<AgentEvent> {
+  async function* execute(input: AgentInput, runtime: AgentCapabilities): AsyncIterable<AgentEventPayload> {
     const release = context.acquireOperation();
     const runId = input.runId ?? crypto.randomUUID();
     const controller = new AbortController();
@@ -115,12 +125,14 @@ export const reactLoopPlugin = definePlugin<ReactLoopConfig>({
         for (const call of toolCalls) {
           if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException("Run cancelled.", "AbortError");
           yield { type: "tool_start", tool: call.name, callId: call.id };
-          const surface = runtime.metaTools.list("meta").some((tool) => tool.definition.name === call.name) ? "meta" : "task";
-          const result = await runtime.tools.execute(call.name, call.arguments, {
+          const catalog = runtime.metaTools.list("meta").some((tool) => tool.definition.name === call.name)
+            ? runtime.metaTools
+            : runtime.tools;
+          const result = await catalog.execute(call.name, call.arguments, {
             runId,
             sessionId: input.sessionId,
             signal: controller.signal,
-          }, surface);
+          });
           await runtime.sessions.append(input.sessionId, {
             role: "tool",
             name: call.name,

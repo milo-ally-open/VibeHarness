@@ -1,0 +1,71 @@
+65:   it("gives the loop separate task and meta authorities", async () => {
+66:     const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+67:     const sessions: SessionStore = {
+68:       async get() { return session; },
+69:       async getOrCreate() { return session; },
+70:       async append() { return session; },
+71:     };
+72:     const contextManager: ContextManager = { prepare: (context) => context };
+73:     const model: ModelProvider = {
+74:       id: "fake",
+75:       async listModels() { return []; },
+76:       async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: "fake" }; },
+77:       async *generate() { yield { type: "done" as const }; },
+78:     };
+79: 
+80:     let captured: AgentCapabilities | undefined;
+81:     const loop: AgentLoop = {
+82:       id: "capture",
+83:       run(_input, capabilities) {
+84:         captured = capabilities;
+85:         return (async function* () { yield { type: "done" as const, runId: "run-1" }; })();
+86:       },
+87:       async cancel() {},
+88:       async dispose() {},
+89:     };
+90: 
+91:     const plugin: PluginDefinition = {
+92:       name: "surface.test",
+93:       version: "1",
+94:       provides: [ModelProviderToken, ToolCatalogToken, SessionStoreToken, ContextManagerToken, AgentLoopToken],
+95:       apply(context) {
+96:         const catalog = new PermissiveCatalog();
+97:         catalog.register(makeTool("read", "task"));
+98:         catalog.register(makeTool("enhance", "meta"));
+99:         context.provide(ModelProviderToken, model);
+100:         context.provide(ToolCatalogToken, catalog);
+101:         context.provide(SessionStoreToken, sessions);
+102:         context.provide(ContextManagerToken, contextManager);
+103:         context.provide(AgentLoopToken, loop);
+104:       },
+105:     };
+106: 
+107:     const runtime = await createRuntime({ plugins: [{ plugin }] });
+108:     for await (const _event of runtime.run({ sessionId: "s1", message: "hello" })) {
+109:       // Drain the loop.
+110:     }
+111:     if (!captured) throw new Error("The loop never received agent capabilities.");
+112: 
+113:     expect(captured.tools).not.toBe(captured.metaTools);
+114:     expect(captured.tools.list().map((tool) => tool.definition.name)).toEqual(["read"]);
+115:     expect(captured.metaTools.list().map((tool) => tool.definition.name)).toEqual(["enhance"]);
+116:     expect(() => captured?.tools.list("meta")).toThrow("task surface cannot access 'meta' tools");
+117:     expect(() => captured?.tools.register(makeTool("injected", "task"))).toThrow("read-only");
+118:     expect(captured.tools.observations().map((observation) => observation.toolId)).toEqual(["read"]);
+119: 
+120:     const executionContext: ToolExecutionContext = { runId: "run-1", sessionId: "s1" };
+121:     await expect(captured.tools.execute("enhance", {}, executionContext)).resolves.toEqual({
+122:       content: "Tool 'enhance' is not available on the task surface.",
+123:       isError: true,
+124:     });
+125:     await expect(captured.metaTools.execute("read", {}, executionContext)).resolves.toEqual({
+126:       content: "Tool 'read' is not available on the meta surface.",
+127:       isError: true,
+128:     });
+129:     await expect(captured.tools.execute("read", {}, executionContext)).resolves.toEqual({ content: "ran read" });
+130:     await expect(captured.metaTools.execute("enhance", {}, executionContext)).resolves.toEqual({ content: "ran enhance" });
+131: 
+132:     await runtime.dispose();
+133:   });
+134: });
+135: 

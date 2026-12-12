@@ -1,0 +1,3 @@
+grep("CompactionRequest|ContextCompactor|ProviderRetryPolicy|AgentCapabilities") -> 16 matches
+grep("CompactionRequest|ContextCompactor|ProviderRetryPolicy|AgentCapabilities|ToolApprovalDecision") -> 18 matches
+grep("CompactionRequest|ContextCompactor|ProviderRetryPolicy|ToolApprovalDecision") -> 8 matches

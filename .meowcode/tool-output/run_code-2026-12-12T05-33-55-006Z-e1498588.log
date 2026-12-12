@@ -1,0 +1,3 @@
+read(.gitignore) -> 122 chars
+glob("{bun.lock,bun.lockb,.gitattributes,scripts/**}") -> 1 paths
+read(bun.lock) -> 4699 chars

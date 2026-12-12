@@ -1,0 +1,20 @@
+.references\MeowCode\src\agent\agent-loop.test.ts:9: runAgentLoop,
+.references\MeowCode\src\agent\agent-loop.test.ts:10: type AgentLoopHost,
+.references\MeowCode\src\agent\agent-loop.test.ts:77: }): AgentLoopHost & { trace: LoopTrace } {
+.references\MeowCode\src\agent\agent-loop.test.ts:97: const host: AgentLoopHost & { trace: LoopTrace } = {
+.references\MeowCode\src\agent\agent-loop.test.ts:199: describe("runAgentLoop 薄循环", () => {
+.references\MeowCode\src\agent\agent-loop.test.ts:202: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:216: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:233: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:252: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:269: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:291: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:311: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:328: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:341: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:354: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:375: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:389: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:401: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:417: await runAgentLoop(host);
+.references\MeowCode\src\agent\agent-loop.test.ts:434: await runAgentLoop(host);

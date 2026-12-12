@@ -2,12 +2,7 @@ import { access } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { EvolutionManagerToken } from "@vibeharness/system";
-import { ToolCatalogToken } from "@vibeharness/tool";
-import {
-  loadRuntimeBundle,
-  type LoadRuntimeBundleOptions,
-} from "@vibeharness/runtime";
+import { EvolutionManagerToken, ToolCatalogToken, loadRuntimeBundle, type LoadRuntimeBundleOptions } from "@vibeharness/sdk";
 import { ChatGPTPlanModelToken } from "./models/chatgpt-plan.js";
 
 const args = Bun.argv.slice(2).filter((arg) => arg !== "--");

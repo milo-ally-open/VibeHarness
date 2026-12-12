@@ -1,0 +1,164 @@
+kernel\tool\src\tool.ts:127: 
+kernel\tool\src\tool.ts:128: export const ToolCatalogToken: ServiceToken<ToolCatalog> = createServiceToken("tool.catalog");
+kernel\tool\src\tool.ts:129: export const ToolApprovalPolicyToken: ServiceToken<ToolApprovalPolicy> = createServiceToken("tool.approval-policy");
+kernel\model\src\model.ts:146: 
+kernel\model\src\model.ts:147:   get retryable(): boolean {
+kernel\model\src\model.ts:148:     return RETRYABLE_KINDS.has(this.kind);
+kernel\model\src\model.ts:149:   }
+kernel\model\src\model.ts:150: }
+kernel\system\test\deps.test.ts:38:   const done = new Set<string>();
+kernel\system\test\deps.test.ts:39:   const walk = (node: string, path: string[]): string[] | undefined => {
+kernel\system\test\deps.test.ts:40:     if (done.has(node)) return undefined;
+kernel\system\test\deps.test.ts:41:     const seenAt = path.indexOf(node);
+kernel\system\test\deps.test.ts:42:     if (seenAt >= 0) return [...path.slice(seenAt), node];
+kernel\system\test\deps.test.ts:43:     if (visiting.has(node)) return [...path, node];
+kernel\system\test\deps.test.ts:44:     visiting.add(node);
+kernel\system\test\deps.test.ts:45:     for (const dependency of graph.get(node) ?? []) {
+kernel\loop\src\agent-loop.ts:107: 
+kernel\loop\src\agent-loop.ts:108: export const AgentLoopToken: ServiceToken<AgentLoop> = createServiceToken("agent.loop");
+kernel\loop\src\agent-loop.ts:109: export const SubagentRunnerToken: ServiceToken<SubagentRunner> = createServiceToken("agent.subagent-runner");
+kernel\runtime\src\runtime.ts:83:   observations(limit?: number): readonly ToolObservation[] {
+kernel\runtime\src\runtime.ts:84:     const ids = new Set(this.list().map((tool) => tool.id));
+kernel\runtime\src\runtime.ts:85:     const scoped = this.#inner.observations().filter((observation) => ids.has(observation.toolId));
+kernel\runtime\src\runtime.ts:86:     return limit === undefined ? scoped : scoped.slice(0, limit);
+kernel\runtime\src\runtime.ts:87:   }
+kernel\runtime\src\runtime.ts:109: 
+kernel\runtime\src\runtime.ts:110:   has<T>(token: ServiceToken<T>): boolean {
+kernel\runtime\src\runtime.ts:111:     return this.plugins.has(token);
+kernel\runtime\src\runtime.ts:112:   }
+kernel\runtime\src\runtime.ts:113: 
+kernel\runtime\test\composition.test.ts:52:       optionalInject: [optionalToken],
+kernel\runtime\test\composition.test.ts:53:       provides: [resultToken],
+kernel\runtime\test\composition.test.ts:54:       apply(context) { context.provide(resultToken, context.has(optionalToken)); },
+kernel\runtime\test\composition.test.ts:55:     };
+kernel\runtime\test\composition.test.ts:56:     const runtime = await createRuntime({ plugins: [{ plugin: optionalPlugin }] });
+kernel\system\test\lifecycle.test.ts:54:     };
+kernel\system\test\lifecycle.test.ts:55:     await expect(kernel.mount(broken)).rejects.toThrow("failed during activation");
+kernel\system\test\lifecycle.test.ts:56:     expect(kernel.services.has(service)).toBe(false);
+kernel\system\test\lifecycle.test.ts:57:     expect(cleaned).toBe(1);
+kernel\system\test\lifecycle.test.ts:58:     await kernel.events.dispatch(event, { value: 1 });
+kernel\system\test\lifecycle.test.ts:86:     expect(observed).toBe("child");
+kernel\system\test\lifecycle.test.ts:87:     await fiber.dispose();
+kernel\system\test\lifecycle.test.ts:88:     expect(kernel.services.has(token)).toBe(false);
+kernel\system\test\lifecycle.test.ts:89:     expect(event.id).toBe("scope.event");
+kernel\system\test\lifecycle.test.ts:90:   });
+kernel\context\src\context.ts:67: export const SessionStoreToken: ServiceToken<SessionStore> = createServiceToken("context.session-store");
+kernel\context\src\context.ts:68: export const ContextManagerToken: ServiceToken<ContextManager> = createServiceToken("context.manager");
+kernel\context\src\context.ts:69: export const CompactionPolicyToken: ServiceToken<CompactionPolicy> = createServiceToken("context.compaction-policy");
+kernel\system\src\evolution.ts:44: 
+kernel\system\src\evolution.ts:45:   register(toolId: string, program: ProgrammableTarget, commit: (candidate: EvolutionCandidate) => Promise<void> | void): { dispose(): void } {
+kernel\system\src\evolution.ts:46:     if (this.#targets.has(toolId)) throw new Error(`Evolution target '${toolId}' is already registered.`);
+kernel\system\src\evolution.ts:47:     const entry = { program, commit };
+kernel\system\src\evolution.ts:48:     this.#targets.set(toolId, entry);
+kernel\system\src\evolution.ts:59: 
+kernel\system\src\evolution.ts:60:   async evolve(toolId: string, change: unknown): Promise<{ readonly toolId: string; readonly version: string; readonly committed: true }> {
+kernel\system\src\evolution.ts:61:     if (this.#locks.has(toolId)) throw new Error(`Evolution of '${toolId}' is already in progress.`);
+kernel\system\src\evolution.ts:62:     const target = this.#target(toolId);
+kernel\system\src\evolution.ts:63:     this.#locks.add(toolId);
+kernel\runtime\test\session-lock.test.ts:16:       async *run(input) {
+kernel\runtime\test\session-lock.test.ts:17:         yield { type: "iteration", index: 0 };
+kernel\runtime\test\session-lock.test.ts:18:         if (gated.has(input.sessionId)) await gate;
+kernel\runtime\test\session-lock.test.ts:19:         yield { type: "done", runId: input.runId ?? "gated" };
+kernel\runtime\test\session-lock.test.ts:20:       },
+kernel\system\src\kernel.ts:48:     if (new Set(required.map((token) => token.key)).size !== required.length) throw new VibeHarnessError("INVALID_PLUGIN", `Plugin '${plugin.name}' declares a dependency more than once.`, { plugin: plugin.name });
+kernel\system\src\kernel.ts:49:     const optionalKeys = new Set((plugin.optionalInject ?? []).map((token) => token.key));
+kernel\system\src\kernel.ts:50:     if (required.some((token) => optionalKeys.has(token.key))) throw new VibeHarnessError("INVALID_PLUGIN", `Plugin '${plugin.name}' marks a service as both required and optional.`, { plugin: plugin.name });
+kernel\system\src\kernel.ts:51:   }
+kernel\system\src\kernel.ts:52: }
+kernel\system\src\plugin-context.ts:53: 
+kernel\system\src\plugin-context.ts:54:   has<T>(token: ServiceToken<T>): boolean {
+kernel\system\src\plugin-context.ts:55:     return this.#findLocal(token as ServiceToken<unknown>).found || this.#fiber.kernel.services.has(token as ServiceToken<unknown>);
+kernel\system\src\plugin-context.ts:56:   }
+kernel\system\src\plugin-context.ts:57: 
+kernel\system\src\plugin-context.ts:62:     }
+kernel\system\src\plugin-context.ts:63:     const key = token.key;
+kernel\system\src\plugin-context.ts:64:     if (this.#localServices.has(key)) throw new VibeHarnessError("DUPLICATE_SERVICE", `Plugin '${this.plugin.name}' registered service '${token.id}' twice.`, { plugin: this.plugin.name });
+kernel\system\src\plugin-context.ts:65:     const binding: { token: ServiceToken<unknown>; value: unknown; version?: string } = { token: token as ServiceToken<unknown>, value: implementation };
+kernel\system\src\plugin-context.ts:66:     if (metadata.version !== undefined) binding.version = metadata.version;
+kernel\system\src\plugin-fiber.ts:177:   /** @internal */
+kernel\system\src\plugin-fiber.ts:178:   attachChild(child: PluginFiber): void {
+kernel\system\src\plugin-fiber.ts:179:     if (this.#children.has(child)) return;
+kernel\system\src\plugin-fiber.ts:180:     this.#children.add(child);
+kernel\system\src\plugin-fiber.ts:181:     this.#cleanups.push(async () => {
+kernel\system\src\plugin-fiber.ts:189:     try {
+kernel\system\src\plugin-fiber.ts:190:       for (const token of this.definition.inject ?? []) {
+kernel\system\src\plugin-fiber.ts:191:         if (!this.context.has(token)) throw new MissingServiceError(token.id, this.identity.name);
+kernel\system\src\plugin-fiber.ts:192:       }
+kernel\system\src\plugin-fiber.ts:193:       if (this.definition.dispose) this.#cleanups.push(() => this.definition.dispose?.());
+kernel\system\src\plugin-fiber.ts:200:       const declared = this.definition.provides ?? [];
+kernel\system\src\plugin-fiber.ts:201:       const provided = new Set(this.context._localBindings().map((entry) => entry.token.key));
+kernel\system\src\plugin-fiber.ts:202:       const missing = declared.find((token) => !provided.has(token.key));
+kernel\system\src\plugin-fiber.ts:203:       if (missing) throw new VibeHarnessError("INVALID_PLUGIN", `Plugin '${this.identity.name}' declared '${missing.id}' but did not provide it.`, { plugin: this.identity.name });
+kernel\system\src\plugin-fiber.ts:204:     } catch (error) {
+kernel\system\src\service-registry.ts:20:   }
+kernel\system\src\service-registry.ts:21: 
+kernel\system\src\service-registry.ts:22:   has(token: ServiceToken<unknown>): boolean {
+kernel\system\src\service-registry.ts:23:     return this.#bindings.has(token.key);
+kernel\system\src\service-registry.ts:24:   }
+kernel\system\src\service-registry.ts:25: 
+kernel\system\src\hmr\reload-manager.ts:71:       const tracked = this.#references.get(name);
+kernel\system\src\hmr\reload-manager.ts:72:       const affected = tracked
+kernel\system\src\hmr\reload-manager.ts:73:         ? tracked.dependencies.has(resolve(changedPath))
+kernel\system\src\hmr\reload-manager.ts:74:         : resolve(changedPath) === resolve(managedReference.modulePath);
+kernel\system\src\hmr\reload-manager.ts:75:       if (!affected) return;
+kernel\system\src\hmr\reload-manager.ts:110:     const changedPath = resolve(filePath);
+kernel\system\src\hmr\reload-manager.ts:111:     const names = [...this.#references.entries()]
+kernel\system\src\hmr\reload-manager.ts:112:       .filter(([, entry]) => entry.dependencies.has(changedPath))
+kernel\system\src\hmr\reload-manager.ts:113:       .map(([name]) => name);
+kernel\system\src\hmr\reload-manager.ts:114:     for (const name of names) await this.reload(name);
+kernel\system\src\hmr\reload-manager.ts:119:     return this.#runtime.listPlugins().map((plugin) => {
+kernel\system\src\hmr\reload-manager.ts:120:       const source = this.#references.get(plugin.name)?.reference.modulePath;
+kernel\system\src\hmr\reload-manager.ts:121:       return { ...plugin, ...(source === undefined ? {} : { source }), watched: this.#watchers.has(plugin.name) };
+kernel\system\src\hmr\reload-manager.ts:122:     });
+kernel\system\src\hmr\reload-manager.ts:123:   }
+kernel\system\src\plugin-runtime.ts:73: 
+kernel\system\src\plugin-runtime.ts:74:   has<T>(token: ServiceToken<T>): boolean {
+kernel\system\src\plugin-runtime.ts:75:     return this.kernel.services.has(token as ServiceToken<unknown>);
+kernel\system\src\plugin-runtime.ts:76:   }
+kernel\system\src\plugin-runtime.ts:77: 
+kernel\system\src\plugin-runtime.ts:167:       prepare: async () => {
+kernel\system\src\plugin-runtime.ts:168:         if (phase !== "new") throw new VibeHarnessError("INVALID_LIFECYCLE", `Reload transaction for '${name}' is already ${phase}.`);
+kernel\system\src\plugin-runtime.ts:169:         if (this.#reloadLocks.has(name)) throw new VibeHarnessError("RELOAD_FAILED", `A reload of '${name}' is already in progress.`, { plugin: name });
+kernel\system\src\plugin-runtime.ts:170:         const currentRecord = this.#plugins.get(name);
+kernel\system\src\plugin-runtime.ts:171:         const active = currentRecord?.fiber;
+kernel\system\src\plugin-runtime.ts:173:         const previousProvides = new Set((currentRecord.definition.provides ?? []).map((token) => token.key));
+kernel\system\src\plugin-runtime.ts:174:         const nextProvides = new Set((definition.provides ?? []).map((token) => token.key));
+kernel\system\src\plugin-runtime.ts:175:         if (previousProvides.size !== nextProvides.size || [...previousProvides].some((key) => !nextProvides.has(key))) {
+kernel\system\src\plugin-runtime.ts:176:           throw new VibeHarnessError("RELOAD_FAILED", `Plugin '${name}' changed its provided service contract; update the composition separately.`, { plugin: name });
+kernel\system\src\plugin-runtime.ts:177:         }
+kernel\system\src\plugin-runtime.ts:182:         const affected = this.#dependentClosure(name);
+kernel\system\src\plugin-runtime.ts:183:         affected.delete(name);
+kernel\system\src\plugin-runtime.ts:184:         dependentNames = this.#activationOrder.filter((pluginName) => affected.has(pluginName)).reverse();
+kernel\system\src\plugin-runtime.ts:185:         candidate = this.kernel.createFiber(definition, config === undefined ? currentRecord.config : config);
+kernel\system\src\plugin-runtime.ts:186:         try {
+kernel\system\src\plugin-runtime.ts:296:         if (!record || !record.enabled || record.fiber) continue;
+kernel\system\src\plugin-runtime.ts:297:         const requirements = record.definition.inject ?? [];
+kernel\system\src\plugin-runtime.ts:298:         if (requirements.some((token) => !this.kernel.services.has(token as ServiceToken<unknown>))) continue;
+kernel\system\src\plugin-runtime.ts:299:         if (record.dependsOn.some((dependency) => this.#plugins.get(dependency)?.fiber?.state !== "active")) continue;
+kernel\system\src\plugin-runtime.ts:300:         const fiber = this.kernel.createFiber(record.definition, record.config);
+kernel\system\src\plugin-runtime.ts:315:   #addRecord<Config>(plugin: PluginDefinition<Config>, config: unknown, enabled: boolean, dependsOn: readonly string[] = []): void {
+kernel\system\src\plugin-runtime.ts:316:     this.kernel.validateDefinition(plugin);
+kernel\system\src\plugin-runtime.ts:317:     if (this.#plugins.has(plugin.name)) throw new VibeHarnessError("INVALID_PLUGIN", `Plugin '${plugin.name}' is already present in the composition.`, { plugin: plugin.name });
+kernel\system\src\plugin-runtime.ts:318:     this.#plugins.set(plugin.name, { definition: plugin as PluginDefinition<unknown>, config, enabled, fiber: undefined, dependsOn: [...dependsOn] });
+kernel\system\src\plugin-runtime.ts:319:   }
+kernel\system\src\plugin-runtime.ts:342:     const order: string[] = [];
+kernel\system\src\plugin-runtime.ts:343:     const visit = (name: string): void => {
+kernel\system\src\plugin-runtime.ts:344:       if (visited.has(name)) return;
+kernel\system\src\plugin-runtime.ts:345:       const cycleAt = visiting.indexOf(name);
+kernel\system\src\plugin-runtime.ts:346:       if (cycleAt >= 0) {
+kernel\system\src\plugin-runtime.ts:372:       changed = false;
+kernel\system\src\plugin-runtime.ts:373:       for (const [candidateName, record] of this.#plugins) {
+kernel\system\src\plugin-runtime.ts:374:         if (affected.has(candidateName) || !record.enabled) continue;
+kernel\system\src\plugin-runtime.ts:375:         if (record.dependsOn.includes(name) || [...(record.definition.inject ?? []), ...(record.definition.optionalInject ?? [])].some((token) => tokens.has(token.key))) {
+kernel\system\src\plugin-runtime.ts:376:           affected.add(candidateName);
+kernel\system\src\plugin-runtime.ts:377:           for (const provided of record.definition.provides ?? []) tokens.add(provided.key);
+kernel\system\src\plugin-runtime.ts:384: 
+kernel\system\src\plugin-runtime.ts:385:   async #disposeAffected(affected: ReadonlySet<string>): Promise<void> {
+kernel\system\src\plugin-runtime.ts:386:     const orderedNames = [...this.#activationOrder].reverse().filter((pluginName) => affected.has(pluginName));
+kernel\system\src\plugin-runtime.ts:387:     const quiesced: PluginFiber[] = [];
+kernel\system\src\plugin-runtime.ts:388:     try {
+kernel\system\src\plugin-runtime.ts:429:   for (const entry of manifest.plugins) {
+kernel\system\src\plugin-runtime.ts:430:     if (entry.enabled === false) continue;
+kernel\system\src\plugin-runtime.ts:431:     const missingDependency = entry.dependsOn?.find((dependency) => !names.has(dependency) || manifest.plugins.find((candidate) => candidate.name === dependency)?.enabled === false);
+kernel\system\src\plugin-runtime.ts:432:     if (missingDependency) throw new VibeHarnessError("INVALID_PLUGIN", `Manifest plugin '${entry.name}' depends on missing plugin '${missingDependency}'.`);
+kernel\system\src\plugin-runtime.ts:433:   }

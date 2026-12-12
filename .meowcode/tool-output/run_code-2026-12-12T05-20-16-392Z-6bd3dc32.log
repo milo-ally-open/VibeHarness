@@ -1,0 +1,5 @@
+read(packages/runtime/src/bundle-loader.ts) -> 7322 chars
+read(tsconfig.tests.json) -> 624 chars
+read(packages/system/src/index.ts) -> 480 chars
+read(packages/system/test/hmr/reload.test.ts) -> 7573 chars
+read(packages/system/test/hmr/watcher.test.ts) -> 2713 chars

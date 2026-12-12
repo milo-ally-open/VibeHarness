@@ -1,0 +1,2 @@
+glob("*.md") -> 3 paths
+glob("**/*.md") -> 3 paths

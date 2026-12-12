@@ -1,0 +1,4 @@
+read(README.md) -> 2396 chars
+read(docs/tutorial1.md) -> 11588 chars
+read(examples/vibe-coder-agent/README.md) -> 909 chars
+grep("catalogPlugin|sessionStorePlugin|contextWindowPlugin|defineToolPlugin|readPlugin|reactLoopPlugin") -> 0 matches

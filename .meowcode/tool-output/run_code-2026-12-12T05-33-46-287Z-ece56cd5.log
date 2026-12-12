@@ -1,0 +1,51 @@
+[run_code] 1 internal call(s) in 0.0s; internal outputs stayed out of context; log: .meowcode/tool-output/run_code-2026-12-12T04-58-28-830Z-27800166.log
+471: async function createMiniAgent(options: MiniAgentOptions): Promise<AgentRuntime> {
+472:   const catalog = new MemoryToolCatalog();
+473:   const sessions = new MemorySessionStore();
+474:   const provider = new DeepSeekProvider({
+475:     apiKey: options.apiKey,
+476:     baseUrl: options.baseUrl ?? "https://api.deepseek.com",
+477:     model: options.model,
+478:     thinking: options.thinking ?? false,
+479:   });
+480: 
+481:   const catalogPlugin = definePlugin({
+482:     name: "mini.tool-catalog",
+483:     version: "1",
+484:     provides: [ToolCatalogToken],
+485:     apply(context) {
+486:       context.provide(ToolCatalogToken, catalog);
+487:     },
+488:   });
+489: 
+490:   const sessionsPlugin = definePlugin({
+491:     name: "mini.sessions",
+492:     version: "1",
+493:     provides: [SessionStoreToken],
+494:     apply(context) {
+495:       context.provide(SessionStoreToken, sessions);
+496:     },
+497:   });
+498: 
+499:   const contextPlugin = definePlugin({
+500:     name: "mini.context",
+501:     version: "1",
+502:     provides: [ContextManagerToken],
+503:     apply(context) {
+504:       context.provide(ContextManagerToken, contextManager);
+505:     },
+506:   });
+507: 
+508:   const providerPlugin = definePlugin({
+509:     name: "mini.deepseek",
+510:     version: "1",
+511:     provides: [ModelProviderToken],
+512:     apply(context) {
+513:       context.provide(ModelProviderToken, provider);
+514:     },
+515:   });
+516: 
+517:   const timePlugin = defineToolPlugin({
+518:     name: "mini.tools",
+519:     version: "1",
+520:     tools: [

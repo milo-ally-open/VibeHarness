@@ -1,0 +1,6 @@
+grep("ToolApprovalPolicyToken") -> 1 matches
+grep("interface ToolExecutionMiddleware|type ToolExecutionMiddleware|interface ToolCallContext") -> 2 matches
+grep("readOnly\\?|parallelSafe\\?|maxOutputBytes\\?") -> 3 matches
+grep("ProviderPolicyToken|interface ProviderRetryPolicy|interface ProviderPolicy") -> 3 matches
+grep("CompactionPolicyToken|interface CompactionPolicy|interface CompactionRequest") -> 3 matches
+grep("SubagentRunnerToken|interface SubagentRunner|interface SubagentRequest|interface SubagentResult") -> 4 matches

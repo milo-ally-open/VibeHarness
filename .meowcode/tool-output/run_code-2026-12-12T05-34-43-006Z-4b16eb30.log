@@ -1,0 +1,4 @@
+read(kernel/model/src/model.ts) -> 1933 chars
+read(kernel/system/package.json) -> 304 chars
+read(kernel/system/src/index.ts) -> 494 chars
+read(kernel/system/test/hmr/watcher.test.ts) -> 2740 chars

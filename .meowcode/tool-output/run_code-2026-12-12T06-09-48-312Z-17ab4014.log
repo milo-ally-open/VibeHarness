@@ -1,0 +1,2 @@
+glob("kernel/sdk/src/**/*.ts") -> 6 paths
+grep("execute\\(") -> 27 matches

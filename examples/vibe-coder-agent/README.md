@@ -1,10 +1,10 @@
 # Vibe Coder Agent
 
-A complete teaching Agent bundle built on VibeHarness. This example supplies its own ReAct loop, ChatGPT plan model provider, session and context policy, task Tools, and controlled Tool evolution flow.
+基于 VibeHarness 的完整教学 Agent bundle。它自带 ReAct 循环、ChatGPT 模型适配、会话与上下文策略、任务工具集，以及受控的工具演化流程。
 
-## Run
+## 运行
 
-From the repository root:
+在仓库根目录：
 
 ```sh
 bun install
@@ -12,39 +12,39 @@ bun run build
 bun run example
 ```
 
-The same command works from this Agent directory:
+在示例目录里也可以直接运行：
 
 ```sh
 cd examples/vibe-coder-agent
 bun run example
 ```
 
-The host starts an interactive terminal conversation. Enter messages at `You>` and type `/exit` to quit. On first use, it opens a browser for Sign in with ChatGPT.
+宿主会启动交互式终端对话。在 `You>` 提示符输入消息，输入 `/exit` 退出。首次使用会打开浏览器完成 ChatGPT 登录。
 
-The default model is `gpt-6-luna`. Override it with `--model=<slug>` if that model is not available to the connected account.
+默认模型是 `gpt-6-luna`；如果当前账户不可用，用 `--model=<slug>` 换成账户里可见的模型。
 
-For plugin source watching during development:
+开发时监听插件源码：
 
 ```sh
 bun run dev
 ```
 
-From this Agent directory, `bun run dev` starts the same host with source watching enabled.
+在本目录下，`bun run dev` 会以同样的宿主入口启动并开启源码监听。
 
-To check the local composition without signing in:
+不登录、只检查本地组合是否正确：
 
 ```sh
 bun examples/vibe-coder-agent/main.ts --self-check
 ```
 
-## Layout
+## 目录结构
 
-- `main.ts` is the only host entry point.
-- `loop/react.ts` implements the Agent loop.
-- `models/chatgpt-plan.ts` connects the model contract to the ChatGPT plan API.
-- `context/` contains session storage and the context-window policy.
-- `tools/` contains the catalog and one PascalCase file per Tool.
-- `vibeharness.agent.json` composes the plugins.
-- Compiled bundle output goes to `build/`.
+- `main.ts`：唯一的宿主入口。
+- `loop/react.ts`：Agent 循环实现。
+- `models/chatgpt-plan.ts`：把模型契约接到 ChatGPT plan API。
+- `context/`：会话存储与上下文窗口策略（都通过 SDK 工厂创建）。
+- `tools/`：工具目录（SDK 工厂）与每个工具一个 PascalCase 文件。
+- `vibeharness.agent.json`：插件组合清单。
+- 编译产物输出到 `build/`。
 
-[`docs/tutorial1.md`](../../docs/tutorial1.md) builds the example from the kernel contracts up and explains the model integration, Tools and ToolPrograms, context management, runtime composition, terminal host, and system-managed hot reload.
+[`docs/tutorial1.md`](../../docs/tutorial1.md) 从内核契约开始逐步搭建这个示例，并解释模型接入、工具与 `ToolProgram`、上下文管理、运行时组合、终端宿主与系统管理的热更新。

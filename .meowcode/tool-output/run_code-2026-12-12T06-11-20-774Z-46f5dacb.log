@@ -1,0 +1,4 @@
+readMany -> kernel/tool/dist/tool.d.ts: 5180 chars
+readMany -> kernel/model/dist/model.d.ts: 5540 chars
+readMany -> kernel/context/dist/context.d.ts: 3038 chars
+readMany -> kernel/loop/dist/agent-loop.d.ts: 4898 chars

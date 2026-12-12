@@ -1,0 +1,2 @@
+read(kernel/system/test/deps.test.ts) -> 3204 chars
+glob(".references/MeowCode/src/agent/*") -> 0 paths

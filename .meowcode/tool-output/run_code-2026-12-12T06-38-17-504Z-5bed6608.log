@@ -1,0 +1,2 @@
+listDir(src) -> 0 entries
+glob("{AGENTS.md,CLAUDE.md,.meowcode/AGENTS.md,docs/*.md}") -> 1 paths

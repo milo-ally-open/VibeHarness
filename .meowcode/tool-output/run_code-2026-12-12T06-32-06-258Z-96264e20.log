@@ -1,0 +1,5 @@
+glob("kernel/context/src/**/*.ts") -> 2 paths
+glob("examples/meow-agent/*") -> 3 paths
+read(tsconfig.base.json) -> 426 chars
+read(tsconfig.json) -> 367 chars
+read(examples/meow-agent/tsconfig.json) -> 462 chars

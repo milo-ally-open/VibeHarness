@@ -1,0 +1,756 @@
+import { describe, expect, it } from "bun:test";
+import type { AgentEvent, AgentEventPayload, AgentLoop } from "@vibeharness/loop";
+import type { ModelEvent, ModelProvider, ModelRequest } from "@vibeharness/model";
+import { ProviderError } from "@vibeharness/model";
+import type { CompactionPolicy, CompactionRequest, ContextManager, Session, SessionStore } from "@vibeharness/context";
+import type { ConversationMessage } from "@vibeharness/model";
+import type { ToolApprovalPolicy } from "@vibeharness/tool";
+import { FakeCatalog, makeStrictTool, runtimeWithLoop } from "./fakes.js";
+
+function toolLoop(toolName = "read"): AgentLoop {
+  return {
+    id: "tool-loop",
+    async *run(input, capabilities) {
+      yield { type: "iteration", index: 0 };
+      const result = await capabilities.tools.execute(toolName, {}, { runId: input.runId ?? "local", sessionId: input.sessionId }, "task");
+      yield {
+        type: "tool_result",
+        tool: toolName,
+        callId: "c1",
+        result: result.content,
+        ...(result.isError === true ? { isError: true } : {}),
+      };
+      yield { type: "done", runId: input.runId ?? "local" };
+    },
+    async cancel() {},
+    async dispose() {},
+  };
+}
+
+async function collect(iterable: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
+  const events: AgentEvent[] = [];
+  for await (const event of iterable) events.push(event);
+  return events;
+}
+
+describe("tool approval policy", () => {
+  it("denies a tool call before it reaches the catalog", async () => {
+    const catalog = new FakeCatalog();
+    const runtime = await runtimeWithLoop(toolLoop(), { approval: { decide: () => "deny" }, catalog });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-deny" }));
+      const result = events.find((event) => event.type === "tool_result");
+      expect(result).toMatchObject({ isError: true });
+      expect(result?.type === "tool_result" ? result.result : "").toContain("denied");
+      expect(catalog.executed).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("lets an allowed call through", async () => {
+    const runtime = await runtimeWithLoop(toolLoop(), { approval: { decide: () => "allow" } });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-allow" }));
+      const result = events.find((event) => event.type === "tool_result");
+      expect(result?.type === "tool_result" ? result.result : "").toBe("ran read");
+      expect(result?.type === "tool_result" ? result.isError : true).toBeUndefined();
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("treats an unresolved ask as a host-side block", async () => {
+    const catalog = new FakeCatalog();
+    const runtime = await runtimeWithLoop(toolLoop(), { approval: { decide: () => "ask" }, catalog });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-ask" }));
+      const result = events.find((event) => event.type === "tool_result");
+      expect(result).toMatchObject({ isError: true });
+      expect(result?.type === "tool_result" ? result.result : "").toContain("requires host approval");
+      expect(catalog.executed).toEqual([]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not spend the tool-call budget on a denied call", async () => {
+    const catalog = new FakeCatalog();
+    let decisions = 0;
+    const approval: ToolApprovalPolicy = { decide: () => (++decisions === 1 ? "deny" : "allow") };
+    const loop: AgentLoop = {
+      id: "twice-loop",
+      async *run(input, capabilities) {
+        const contents: string[] = [];
+        for (let call = 0; call < 2; call += 1) {
+          const result = await capabilities.tools.execute("read", {}, { runId: "run-gated-budget", sessionId: input.sessionId }, "task");
+          contents.push(result.content);
+        }
+        yield { type: "tool_result", tool: "read", callId: "c1", result: contents.join(" | ") };
+        yield { type: "done", runId: "run-gated-budget" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, { approval, catalog });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-gated-budget", budget: { maxToolCalls: 1 } }));
+      const result = events.find((event) => event.type === "tool_result");
+      const reported = result?.type === "tool_result" ? result.result : "";
+      // The denied call must not consume the single allowed tool call: the second call still runs.
+      expect(reported).toContain("denied");
+      expect(reported).toContain("ran read");
+      expect(catalog.executed).toEqual(["read"]);
+      expect(events.at(-1)).toMatchObject({ type: "budget_exhausted", reason: "tool_calls", used: 1, limit: 1 });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("validates arguments before asking the approval policy", async () => {
+    const catalog = new FakeCatalog();
+    catalog.register(makeStrictTool("strict"));
+    const seen: unknown[] = [];
+    const approval: ToolApprovalPolicy = {
+      decide: ({ arguments: args }) => {
+        seen.push(args);
+        return "allow";
+      },
+    };
+    const loop: AgentLoop = {
+      id: "strict-loop",
+      async *run(input, capabilities) {
+        const executionContext = { runId: "run-validate", sessionId: input.sessionId };
+        const rejected = await capabilities.tools.execute("strict", {}, executionContext, "task");
+        const accepted = await capabilities.tools.execute("strict", { path: "notes.txt" }, executionContext, "task");
+        yield { type: "tool_result", tool: "strict", callId: "c1", result: rejected.content, isError: true };
+        yield { type: "tool_result", tool: "strict", callId: "c2", result: accepted.content };
+        yield { type: "done", runId: "run-validate" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, { approval, catalog });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-validate" }));
+      const results = events.filter((event) => event.type === "tool_result");
+      const rejected = results[0];
+      const accepted = results[1];
+      expect(rejected?.type === "tool_result" ? rejected.result : "").toContain("Invalid arguments");
+      expect(rejected?.type === "tool_result" ? rejected.isError : false).toBe(true);
+      expect(accepted?.type === "tool_result" ? accepted.result : "").toBe("ran strict");
+      expect(seen).toEqual([{ path: "notes.txt" }]);
+      expect(catalog.executed).toEqual(["strict"]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
+describe("provider retry policy", () => {
+  it("retries a clean transient failure before any output", async () => {
+    let calls = 0;
+    const model: ModelProvider = {
+      id: "flaky",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "flaky" };
+      },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        if (calls === 1) throw new ProviderError("rate_limit", "429", { status: 429 });
+        yield { type: "text_delta", text: "ok" };
+        yield { type: "done" };
+      },
+    };
+    const loop: AgentLoop = {
+      id: "model-loop",
+      async *run(_input, capabilities) {
+        for await (const event of capabilities.model.generate({ messages: [] })) {
+          if (event.type === "text_delta") yield { type: "text_delta", text: event.text };
+        }
+        yield { type: "done", runId: "run-retry" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      model,
+      providerPolicy: { retry: { attempts: 2, delaysMs: [] } },
+    });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-retry" }));
+      expect(events.some((event) => event.type === "text_delta" && event.text === "ok")).toBe(true);
+      expect(calls).toBe(2);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not retry non-retryable failures", async () => {
+    let calls = 0;
+    const model: ModelProvider = {
+      id: "broken",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "broken" };
+      },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        throw new ProviderError("auth", "invalid key", { status: 401 });
+      },
+    };
+    const loop: AgentLoop = {
+      id: "failing",
+      async *run(_input, capabilities) {
+        for await (const _event of capabilities.model.generate({ messages: [] })) {
+          // Drain.
+        }
+        yield { type: "done", runId: "run-auth" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      model,
+      providerPolicy: { retry: { attempts: 3, delaysMs: [] } },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-auth" }))).rejects.toThrow("invalid key");
+      expect(calls).toBe(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not retry once the attempt already streamed output", async () => {
+    let calls = 0;
+    const model: ModelProvider = {
+      id: "partial",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "partial" };
+      },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        yield { type: "text_delta", text: "partial" };
+        throw new ProviderError("timeout", "provider timed out", { status: 504 });
+      },
+    };
+    const loop: AgentLoop = {
+      id: "partial-loop",
+      async *run(_input, capabilities) {
+        for await (const event of capabilities.model.generate({ messages: [] })) {
+          if (event.type === "text_delta") yield { type: "text_delta", text: event.text };
+        }
+        yield { type: "done", runId: "run-partial" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, { model, providerPolicy: { retry: { attempts: 3, delaysMs: [] } } });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-partial" }))).rejects.toThrow("provider timed out");
+      expect(calls).toBe(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("checks the budget again before each retry attempt", async () => {
+    let calls = 0;
+    const model: ModelProvider = {
+      id: "slow-failure",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "slow-failure" };
+      },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        // The first attempt outlives the deadline, so only the retry path can notice it.
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        throw new ProviderError("rate_limit", "429", { status: 429 });
+      },
+    };
+    const loop: AgentLoop = {
+      id: "retry-budget-loop",
+      async *run(_input, capabilities) {
+        for await (const _event of capabilities.model.generate({ messages: [] })) {
+          // Drain.
+        }
+        yield { type: "done", runId: "run-retry-budget" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, { model, providerPolicy: { retry: { attempts: 3, delaysMs: [] } } });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-retry-budget", budget: { deadlineMs: 100 } }));
+      expect(calls).toBe(1);
+      expect(events.at(-1)).toMatchObject({ type: "budget_exhausted", reason: "deadline", limit: 100 });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
+/** Records every request the provider received and overflows the first `failures` calls. */
+function overflowingProvider(seen: ModelRequest[], failures = Number.POSITIVE_INFINITY, text = "recovered"): ModelProvider {
+  let remaining = failures;
+  return {
+    id: "overflowing",
+    async listModels() {
+      return [];
+    },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: "overflowing" };
+    },
+    async *generate(request): AsyncIterable<ModelEvent> {
+      seen.push(request);
+      if (remaining > 0) {
+        remaining -= 1;
+        throw new ProviderError("overflow", "maximum context length exceeded");
+      }
+      yield { type: "text_delta", text };
+      yield { type: "done" };
+    },
+  };
+}
+
+/** Loop that makes one model call from `messages` and forwards streamed text upward. */
+function modelCallLoop(messages: readonly ConversationMessage[], signal?: AbortSignal): AgentLoop {
+  return {
+    id: "model-call-loop",
+    async *run(_input, capabilities) {
+      for await (const event of capabilities.model.generate({ messages, instructions: "be brief" }, signal === undefined ? undefined : { signal })) {
+        if (event.type === "text_delta") yield { type: "text_delta", text: event.text };
+      }
+      yield { type: "done", runId: "run-model-call" };
+    },
+    async cancel() {},
+    async dispose() {},
+  };
+}
+
+const conversation: readonly ConversationMessage[] = [
+  { role: "user", content: "one" },
+  { role: "assistant", content: "two" },
+];
+const summary: readonly ConversationMessage[] = [{ role: "user", content: "summary" }];
+
+describe("provider overflow policy", () => {
+  it("compacts once on overflow and retries the model call with the compacted messages", async () => {
+    const seen: ModelRequest[] = [];
+    const requests: CompactionRequest[] = [];
+    let estimates = 0;
+    const compaction: CompactionPolicy = {
+      shouldCompact: () => {
+        estimates += 1;
+        return false;
+      },
+      compact: async (request) => {
+        requests.push(request);
+        return summary;
+      },
+    };
+    const callSignal = new AbortController().signal;
+    const resolved: string[] = [];
+    const sessions: SessionStore = {
+      async get() {
+        return undefined;
+      },
+      async getOrCreate(sessionId) {
+        resolved.push(sessionId);
+        return { id: sessionId, createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+      },
+      async append(_sessionId, message) {
+        return { id: "s9", createdAt: new Date(0), updatedAt: new Date(0), messages: [message] };
+      },
+    };
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation, callSignal), {
+      model: overflowingProvider(seen, 1),
+      compaction,
+      providerPolicy: { overflow: "compact" },
+      sessions,
+    });
+    try {
+      const events = await collect(runtime.run({ sessionId: "s9", message: "hi", runId: "run-overflow" }));
+      expect(events.some((event) => event.type === "text_delta" && event.text === "recovered")).toBe(true);
+      expect(seen.map((request) => request.messages)).toEqual([conversation, summary]);
+      // The provider already proved the prompt does not fit, so the policy's estimate is not asked.
+      expect(estimates).toBe(0);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.session.id).toBe("s9");
+      expect(requests[0]?.instructions).toBe("be brief");
+      expect(requests[0]?.signal).toBe(callSignal);
+      expect(resolved).toEqual(["s9"]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("surfaces the overflow unchanged when the policy keeps the default error mode", async () => {
+    const seen: ModelRequest[] = [];
+    let compactions = 0;
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+      model: overflowingProvider(seen, 1),
+      compaction: {
+        shouldCompact: () => true,
+        compact: async () => {
+          compactions += 1;
+          return summary;
+        },
+      },
+      providerPolicy: { overflow: "error" },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-error" }))).rejects.toThrow("maximum context length");
+      expect(seen).toHaveLength(1);
+      expect(compactions).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("surfaces the overflow when no compaction policy is registered", async () => {
+    const seen: ModelRequest[] = [];
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+      model: overflowingProvider(seen, 1),
+      providerPolicy: { overflow: "compact" },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-unwired" }))).rejects.toThrow("maximum context length");
+      expect(seen).toHaveLength(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("does not compact twice when the retry overflows again", async () => {
+    const seen: ModelRequest[] = [];
+    let compactions = 0;
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+      model: overflowingProvider(seen),
+      compaction: {
+        shouldCompact: () => false,
+        compact: async () => {
+          compactions += 1;
+          return summary;
+        },
+      },
+      // The retry ladder must not turn a repeated overflow into more attempts either.
+      providerPolicy: { overflow: "compact", retry: { attempts: 3, delaysMs: [] } },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-twice" }))).rejects.toThrow("maximum context length");
+      expect(seen).toHaveLength(2);
+      expect(compactions).toBe(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("never compacts after the attempt streamed output", async () => {
+    const seen: ModelRequest[] = [];
+    let compactions = 0;
+    const partial: ModelProvider = {
+      id: "partial-overflow",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "partial-overflow" };
+      },
+      async *generate(request): AsyncIterable<ModelEvent> {
+        seen.push(request);
+        yield { type: "text_delta", text: "partial" };
+        throw new ProviderError("overflow", "maximum context length exceeded");
+      },
+    };
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+      model: partial,
+      compaction: {
+        shouldCompact: () => false,
+        compact: async () => {
+          compactions += 1;
+          return summary;
+        },
+      },
+      providerPolicy: { overflow: "compact" },
+    });
+    try {
+      const collected: AgentEvent[] = [];
+      const stream = runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-partial" });
+      await expect((async () => { for await (const event of stream) collected.push(event); })()).rejects.toThrow("maximum context length");
+      expect(collected.filter((event) => event.type === "text_delta" && event.text === "partial")).toHaveLength(1);
+      expect(seen).toHaveLength(1);
+      expect(compactions).toBe(0);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("skips the retry when compaction cannot shrink the request", async () => {
+    const seen: ModelRequest[] = [];
+    let compactions = 0;
+    const runtime = await runtimeWithLoop(modelCallLoop(conversation), {
+      model: overflowingProvider(seen, 1),
+      compaction: {
+        shouldCompact: () => false,
+        compact: async (request) => {
+          compactions += 1;
+          return request.messages;
+        },
+      },
+      providerPolicy: { overflow: "compact" },
+    });
+    try {
+      await expect(collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-noop" }))).rejects.toThrow("maximum context length");
+      expect(seen).toHaveLength(1);
+      expect(compactions).toBe(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
+describe("compaction policy", () => {
+  it("compacts after the base context manager prepared the turn", async () => {
+    const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+    const compacted: readonly ConversationMessage[] = [{ role: "user", content: "summary" }];
+    let calls = 0;
+    let seen: readonly ConversationMessage[] = [];
+    const messages: ConversationMessage[] = [
+      { role: "user", content: "one" },
+      { role: "assistant", content: "two" },
+      { role: "user", content: "three" },
+    ];
+    const loop: AgentLoop = {
+      id: "context-loop",
+      async *run(_input, capabilities) {
+        const prepared = await capabilities.context.prepare({
+          session,
+          messages,
+          instructions: "be brief",
+          tools: [],
+        });
+        seen = prepared.messages;
+        yield { type: "done", runId: "run-compact" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      compaction: {
+        shouldCompact: () => {
+          calls += 1;
+          return true;
+        },
+        compact: async () => compacted,
+      },
+    });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compact" }));
+      expect(calls).toBe(1);
+      expect(seen).toEqual(compacted);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("leaves the prepared context untouched when the policy declines", async () => {
+    const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+    const messages: readonly ConversationMessage[] = [{ role: "user", content: "one" }];
+    let seen: readonly ConversationMessage[] = [];
+    const loop: AgentLoop = {
+      id: "context-loop",
+      async *run(_input, capabilities) {
+        const prepared = await capabilities.context.prepare({ session, messages, instructions: "", tools: [] });
+        seen = prepared.messages;
+        yield { type: "done", runId: "run-no-compact" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      compaction: { shouldCompact: () => false, compact: async () => [] },
+    });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-no-compact" }));
+      expect(seen).toEqual(messages);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("sends the compacted messages to the model request", async () => {
+    const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+    const history: readonly ConversationMessage[] = [
+      { role: "user", content: "one" },
+      { role: "assistant", content: "two" },
+      { role: "user", content: "three" },
+    ];
+    const compacted: readonly ConversationMessage[] = [{ role: "user", content: "summary of one and two" }, history[2]!];
+    let received: readonly ConversationMessage[] = [];
+    const model: ModelProvider = {
+      id: "recording",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "recording" };
+      },
+      async *generate(request): AsyncIterable<ModelEvent> {
+        received = request.messages;
+        yield { type: "done" };
+      },
+    };
+    const loop: AgentLoop = {
+      id: "compaction-request-loop",
+      async *run(_input, capabilities) {
+        const prepared = await capabilities.context.prepare({ session, messages: history, instructions: "be brief", tools: [] });
+        for await (const event of capabilities.model.generate({ messages: prepared.messages, instructions: prepared.instructions, tools: prepared.tools })) {
+          if (event.type === "done") yield { type: "done", runId: "run-compaction-request" };
+        }
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      model,
+      compaction: { shouldCompact: () => true, compact: async () => compacted },
+    });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compaction-request" }));
+      expect(received).toEqual(compacted);
+      expect(received).not.toEqual(history);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("runs compaction after the base context manager", async () => {
+    const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+    const history: readonly ConversationMessage[] = [
+      { role: "user", content: "one" },
+      { role: "assistant", content: "two" },
+      { role: "user", content: "three" },
+    ];
+    const order: string[] = [];
+    let policySaw: readonly ConversationMessage[] = [];
+    let loopSaw: readonly ConversationMessage[] = [];
+    const base: ContextManager = {
+      prepare(context) {
+        order.push("base");
+        return { ...context, messages: context.messages.slice(-2) };
+      },
+    };
+    const compaction: CompactionPolicy = {
+      shouldCompact: (request) => {
+        order.push("shouldCompact");
+        policySaw = request.messages;
+        return true;
+      },
+      compact: async (request) => {
+        order.push("compact");
+        return request.messages.slice(-1);
+      },
+    };
+    const loop: AgentLoop = {
+      id: "compaction-order-loop",
+      async *run(_input, capabilities) {
+        const prepared = await capabilities.context.prepare({ session, messages: history, instructions: "", tools: [] });
+        loopSaw = prepared.messages;
+        yield { type: "done", runId: "run-compaction-order" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, { contextManager: base, compaction });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compaction-order" }));
+      expect(order).toEqual(["base", "shouldCompact", "compact"]);
+      expect(policySaw).toEqual(history.slice(-2));
+      expect(loopSaw).toEqual(history.slice(-1));
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("forwards a signal to compaction requests", async () => {
+    const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+    const runSignal = new AbortController().signal;
+    const loopSignal = new AbortController().signal;
+    const observed: (AbortSignal | undefined)[] = [];
+    let attached = false;
+    const loop: AgentLoop = {
+      id: "compaction-signal-loop",
+      async *run(_input, capabilities) {
+        await capabilities.context.prepare({
+          session,
+          messages: [],
+          instructions: "",
+          tools: [],
+          ...(attached ? { signal: loopSignal } : {}),
+        });
+        yield { type: "done", runId: "run-compaction-signal" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      compaction: {
+        shouldCompact: (request) => {
+          observed.push(request.signal);
+          return false;
+        },
+        compact: async () => [],
+      },
+    });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compaction-signal-1", signal: runSignal }));
+      attached = true;
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-compaction-signal-2", signal: runSignal }));
+      expect(observed).toEqual([runSignal, loopSignal]);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
+describe("policy token population", () => {
+  it("exposes registered policies on AgentCapabilities", async () => {
+    const observed: Record<string, boolean> = {};
+    const loop: AgentLoop = {
+      id: "capability-loop",
+      async *run(_input, capabilities): AsyncIterable<AgentEventPayload> {
+        observed.approval = capabilities.approval !== undefined;
+        observed.compaction = capabilities.compaction !== undefined;
+        observed.subagents = capabilities.subagents !== undefined;
+        observed.budget = capabilities.budget !== undefined;
+        yield { type: "done", runId: "run-caps" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      approval: { decide: () => "allow" },
+      compaction: { shouldCompact: () => false, compact: async () => [] },
+      subagents: { run: async () => ({ summary: "done" }) },
+    });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-caps", budget: { maxTokens: 100 } }));
+      expect(observed).toEqual({ approval: true, compaction: true, subagents: true, budget: true });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+});

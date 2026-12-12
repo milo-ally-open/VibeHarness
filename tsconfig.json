@@ -1,13 +1,14 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/system" },
-    { "path": "./packages/model" },
-    { "path": "./packages/tool" },
-    { "path": "./packages/context" },
-    { "path": "./packages/loop" },
-    { "path": "./packages/runtime" },
-    { "path": "./packages/sdk" },
-    { "path": "./examples/vibe-coder-agent" }
+    { "path": "./kernel/system" },
+    { "path": "./kernel/model" },
+    { "path": "./kernel/tool" },
+    { "path": "./kernel/context" },
+    { "path": "./kernel/loop" },
+    { "path": "./kernel/runtime" },
+    { "path": "./kernel/sdk" },
+    { "path": "./examples/vibe-coder-agent" },
+    { "path": "./examples/meow-agent" }
   ]
 }

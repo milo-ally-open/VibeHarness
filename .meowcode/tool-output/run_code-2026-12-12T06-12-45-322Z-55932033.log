@@ -1,0 +1,2 @@
+grep("createServiceToken") -> 41 matches
+grep("ServiceToken\\b") -> 87 matches

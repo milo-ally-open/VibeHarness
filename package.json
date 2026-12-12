@@ -9,14 +9,15 @@
     "bun": ">=1.4.0"
   },
   "workspaces": [
-    "packages/*",
-    "examples/vibe-coder-agent"
+    "kernel/*",
+    "examples/vibe-coder-agent",
+    "examples/meow-agent"
   ],
   "scripts": {
     "build": "bun ./node_modules/typescript/bin/tsc -b",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
-    "test": "bun run check:types && bun test packages/system/test packages/runtime/test/composition.test.ts",
-    "test:watch": "bun test --watch packages/system/test packages/runtime/test/composition.test.ts",
+    "test": "bun run check:types && bun test kernel/system/test kernel/runtime/test",
+    "test:watch": "bun test --watch kernel/system/test kernel/runtime/test",
     "example": "bun examples/vibe-coder-agent/main.ts",
     "dev": "bun examples/vibe-coder-agent/main.ts --watch"
   },

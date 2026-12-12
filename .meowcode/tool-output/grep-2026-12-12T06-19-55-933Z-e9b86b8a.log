@@ -1,0 +1,166 @@
+kernel\model\src\model.ts:114: /**
+kernel\model\src\model.ts:115:  * Host-supplied policy applied around `ModelProvider.generate`. It stays protocol-neutral:
+kernel\model\src\model.ts:116:  * it decides *whether* to retry or compact, never how a wire format looks.
+kernel\model\src\model.ts:117:  * `overflow: "compact"` hands the conversation to a `CompactionPolicy` instead of failing the run;
+kernel\model\src\model.ts:118:  * `overflow: "error"` (the default when omitted) surfaces the classified provider error unchanged.
+kernel\model\src\model.ts:119:  */
+kernel\model\src\model.ts:120: export interface ProviderPolicy {
+kernel\model\src\model.ts:121:   readonly retry?: ProviderRetryPolicy;
+kernel\model\src\model.ts:122:   readonly overflow?: "error" | "compact";
+kernel\model\src\model.ts:123: }
+kernel\model\src\model.ts:124: 
+kernel\model\src\model.ts:125: export const ProviderPolicyToken: ServiceToken<ProviderPolicy> = createServiceToken("model.provider-policy");
+kernel\model\src\model.ts:126: 
+kernel\model\src\model.ts:127: const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set(["timeout", "rate_limit", "network"]);
+kernel\model\src\model.ts:128: 
+kernel\context\src\context.ts:21: 
+kernel\context\src\context.ts:22: /**
+kernel\context\src\context.ts:23:  * @deprecated Legacy fixed-target compaction signature, kept for backwards compatibility.
+kernel\context\src\context.ts:24:  * Use `CompactionPolicy` instead: register it under `CompactionPolicyToken` and let the loop
+kernel\context\src\context.ts:25:  * decide via `shouldCompact` before calling `compact`.
+kernel\context\src\context.ts:26:  */
+kernel\context\src\context.ts:27: export interface ContextCompactor {
+kernel\context\src\context.ts:60:  * list with whatever `compact` returns. The returned list must already be sendable to the
+kernel\context\src\context.ts:61:  * provider and should keep the recent turns the loop still needs.
+kernel\context\src\context.ts:62:  */
+kernel\context\src\context.ts:63: export interface CompactionPolicy {
+kernel\context\src\context.ts:64:   shouldCompact(input: CompactionRequest): boolean | Promise<boolean>;
+kernel\context\src\context.ts:65:   compact(input: CompactionRequest): Promise<readonly ConversationMessage[]>;
+kernel\context\src\context.ts:66: }
+kernel\context\src\context.ts:76: 
+kernel\context\src\context.ts:77: export const SessionStoreToken: ServiceToken<SessionStore> = createServiceToken("context.session-store");
+kernel\context\src\context.ts:78: export const ContextManagerToken: ServiceToken<ContextManager> = createServiceToken("context.manager");
+kernel\context\src\context.ts:79: export const CompactionPolicyToken: ServiceToken<CompactionPolicy> = createServiceToken("context.compaction-policy");
+examples\meow-agent\main.ts:18: import { z } from "zod";
+examples\meow-agent\main.ts:19: import {
+examples\meow-agent\main.ts:20:   AgentLoopToken,
+examples\meow-agent\main.ts:21:   CompactionPolicyToken,
+examples\meow-agent\main.ts:22:   ContextManagerToken,
+examples\meow-agent\main.ts:23:   ModelProviderToken,
+examples\meow-agent\main.ts:24:   SessionStoreToken,
+examples\meow-agent\main.ts:34:   type AgentEventPayload,
+examples\meow-agent\main.ts:35:   type AgentInput,
+examples\meow-agent\main.ts:36:   type AgentLoop,
+examples\meow-agent\main.ts:37:   type CompactionPolicy,
+examples\meow-agent\main.ts:38:   type ConversationMessage,
+examples\meow-agent\main.ts:39:   type ModelEvent,
+examples\meow-agent\main.ts:40:   type ModelProvider,
+examples\meow-agent\main.ts:97:   },
+examples\meow-agent\main.ts:98: };
+examples\meow-agent\main.ts:99: 
+examples\meow-agent\main.ts:100: const compaction: CompactionPolicy = {
+examples\meow-agent\main.ts:101:   shouldCompact: ({ messages }) => messages.length > 20,
+examples\meow-agent\main.ts:102:   compact: async ({ messages }) => messages.slice(-10),
+examples\meow-agent\main.ts:103: };
+examples\meow-agent\main.ts:230:       plugin: definePlugin({
+examples\meow-agent\main.ts:231:         name: "meow.policies",
+examples\meow-agent\main.ts:232:         version: "0.1.0",
+examples\meow-agent\main.ts:233:         provides: [ToolApprovalPolicyToken, CompactionPolicyToken],
+examples\meow-agent\main.ts:234:       }, (context) => {
+examples\meow-agent\main.ts:235:         context.provide(ToolApprovalPolicyToken, approval);
+examples\meow-agent\main.ts:236:         context.provide(CompactionPolicyToken, compaction);
+examples\meow-agent\main.ts:237:       }),
+examples\meow-agent\main.ts:238:     },
+examples\meow-agent\main.ts:239:     {
+kernel\runtime\test\fakes.ts:1: import type { Session, SessionStore, CompactionPolicy } from "@vibeharness/context";
+kernel\runtime\test\fakes.ts:2: import type { ContextManager } from "@vibeharness/context";
+kernel\runtime\test\fakes.ts:3: import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
+kernel\runtime\test\fakes.ts:4: import { AgentLoopToken, SubagentRunnerToken, type AgentLoop, type SubagentRunner } from "@vibeharness/loop";
+kernel\runtime\test\fakes.ts:5: import { ModelProviderToken, ProviderPolicyToken, type ModelProvider, type ProviderPolicy } from "@vibeharness/model";
+kernel\runtime\test\fakes.ts:6: import { ToolApprovalPolicyToken, ToolCatalogToken, type Tool, type ToolApprovalPolicy, type ToolCatalog, type ToolExecutionContext, type ToolObservation, type ToolResult, type ToolSurface } from "@vibeharness/tool";
+kernel\runtime\test\fakes.ts:7: import { createRuntime, type AgentRuntime } from "../src/index.js";
+kernel\runtime\test\fakes.ts:8: 
+kernel\runtime\test\fakes.ts:93: export interface TestServices {
+kernel\runtime\test\fakes.ts:94:   readonly model?: ModelProvider;
+kernel\runtime\test\fakes.ts:95:   readonly approval?: ToolApprovalPolicy;
+kernel\runtime\test\fakes.ts:96:   readonly compaction?: CompactionPolicy;
+kernel\runtime\test\fakes.ts:97:   readonly providerPolicy?: ProviderPolicy;
+kernel\runtime\test\fakes.ts:98:   readonly subagents?: SubagentRunner;
+kernel\runtime\test\fakes.ts:99: }
+kernel\runtime\test\fakes.ts:100: 
+kernel\runtime\test\fakes.ts:117:             ContextManagerToken,
+kernel\runtime\test\fakes.ts:118:             AgentLoopToken,
+kernel\runtime\test\fakes.ts:119:             ...(services.approval === undefined ? [] : [ToolApprovalPolicyToken]),
+kernel\runtime\test\fakes.ts:120:             ...(services.compaction === undefined ? [] : [CompactionPolicyToken]),
+kernel\runtime\test\fakes.ts:121:             ...(services.providerPolicy === undefined ? [] : [ProviderPolicyToken]),
+kernel\runtime\test\fakes.ts:122:             ...(services.subagents === undefined ? [] : [SubagentRunnerToken]),
+kernel\runtime\test\fakes.ts:123:           ],
+kernel\runtime\test\fakes.ts:124:           apply(context) {
+kernel\runtime\test\fakes.ts:128:             context.provide(ContextManagerToken, passthroughContext);
+kernel\runtime\test\fakes.ts:129:             context.provide(AgentLoopToken, loop);
+kernel\runtime\test\fakes.ts:130:             if (services.approval !== undefined) context.provide(ToolApprovalPolicyToken, services.approval);
+kernel\runtime\test\fakes.ts:131:             if (services.compaction !== undefined) context.provide(CompactionPolicyToken, services.compaction);
+kernel\runtime\test\fakes.ts:132:             if (services.providerPolicy !== undefined) context.provide(ProviderPolicyToken, services.providerPolicy);
+kernel\runtime\test\fakes.ts:133:             if (services.subagents !== undefined) context.provide(SubagentRunnerToken, services.subagents);
+kernel\runtime\test\fakes.ts:134:           },
+kernel\runtime\test\fakes.ts:135:         },
+kernel\loop\src\agent-loop.ts:2: import { createServiceToken } from "@vibeharness/system";
+kernel\loop\src\agent-loop.ts:3: import type { ModelProvider, Usage } from "@vibeharness/model";
+kernel\loop\src\agent-loop.ts:4: import type { ToolApprovalPolicy, ToolCatalog } from "@vibeharness/tool";
+kernel\loop\src\agent-loop.ts:5: import type { CompactionPolicy, ContextManager, SessionStore } from "@vibeharness/context";
+kernel\loop\src\agent-loop.ts:6: 
+kernel\loop\src\agent-loop.ts:7: export interface AgentInput {
+kernel\loop\src\agent-loop.ts:8:   readonly sessionId: string;
+kernel\loop\src\agent-loop.ts:37:  *
+kernel\loop\src\agent-loop.ts:38:  * `approval`, `compaction`, and `subagents` follow one precedence rule: a field that is present
+kernel\loop\src\agent-loop.ts:39:  * is authoritative for the run. A runtime that supports this field reads the matching service
+kernel\loop\src\agent-loop.ts:40:  * token (`ToolApprovalPolicyToken`, `CompactionPolicyToken`, `SubagentRunnerToken`) and exposes
+kernel\loop\src\agent-loop.ts:41:  * it here; when the field is absent the capability is unavailable for the run.
+kernel\loop\src\agent-loop.ts:42:  */
+kernel\loop\src\agent-loop.ts:43: export interface AgentCapabilities {
+kernel\loop\src\agent-loop.ts:52:   /** Present when the host wants gated execution; absent means the loop may call every tool. */
+kernel\loop\src\agent-loop.ts:53:   readonly approval?: ToolApprovalPolicy;
+kernel\loop\src\agent-loop.ts:54:   /** Present when overflow may be recovered by summarizing; absent means overflow ends the run. */
+kernel\loop\src\agent-loop.ts:55:   readonly compaction?: CompactionPolicy;
+kernel\loop\src\agent-loop.ts:56:   /** Present when the loop may delegate to child agents; absent means delegation is unavailable. */
+kernel\loop\src\agent-loop.ts:57:   readonly subagents?: SubagentRunner;
+kernel\loop\src\agent-loop.ts:58: }
+kernel\runtime\src\budget.ts:1: import { BudgetExceededError } from "@vibeharness/system";
+kernel\runtime\src\budget.ts:2: import type { BudgetReason, RunBudget as RunBudgetView, TurnBudgetLimits } from "@vibeharness/loop";
+kernel\runtime\src\budget.ts:3: import { classifyProviderError } from "@vibeharness/model";
+kernel\runtime\src\budget.ts:4: import type { ModelEvent, ModelInfo, ModelProvider, ModelRequest, ModelRequestOptions, ProviderPolicy, Usage } from "@vibeharness/model";
+kernel\runtime\src\budget.ts:5: 
+kernel\runtime\src\budget.ts:6: /** Accumulates provider-reported usage for one run. Cache fields keep "not reported" distinct from zero. */
+kernel\runtime\src\budget.ts:7: export class UsageMeter {
+kernel\runtime\src\budget.ts:101:   readonly #inner: ModelProvider;
+kernel\runtime\src\budget.ts:102:   readonly #meter: UsageMeter;
+kernel\runtime\src\budget.ts:103:   readonly #budget: RunBudget | undefined;
+kernel\runtime\src\budget.ts:104:   readonly #policy: ProviderPolicy | undefined;
+kernel\runtime\src\budget.ts:105: 
+kernel\runtime\src\budget.ts:106:   constructor(inner: ModelProvider, meter: UsageMeter, budget?: RunBudget, policy?: ProviderPolicy) {
+kernel\runtime\src\budget.ts:107:     this.id = inner.id;
+kernel\runtime\src\budget.ts:108:     this.#inner = inner;
+kernel\runtime\src\budget.ts:109:     this.#meter = meter;
+kernel\runtime\src\runtime.ts:13: } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:14: import type { PluginDefinition, PluginFiber, ReloadablePluginRuntime, ServiceToken } from "@vibeharness/system";
+kernel\runtime\src\runtime.ts:15: import { AgentLoopToken, SubagentRunnerToken, type AgentCapabilities, type AgentEvent, type AgentEventPayload, type AgentInput, type AgentLoop } from "@vibeharness/loop";
+kernel\runtime\src\runtime.ts:16: import { ModelProviderToken, ProviderPolicyToken, type ProviderPolicy, type Usage } from "@vibeharness/model";
+kernel\runtime\src\runtime.ts:17: import { MeteredModelProvider, RunBudget, UsageMeter } from "./budget.js";
+kernel\runtime\src\runtime.ts:18: import { CompactingContextManager } from "./policies.js";
+kernel\runtime\src\runtime.ts:19: import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
+kernel\runtime\src\runtime.ts:20: import {
+kernel\runtime\src\runtime.ts:21:   ToolApprovalPolicyToken,
+kernel\runtime\src\runtime.ts:22:   ToolCatalogToken,
+kernel\runtime\src\runtime.ts:128:     const catalog = this.get(ToolCatalogToken);
+kernel\runtime\src\runtime.ts:129:     const meter = new UsageMeter();
+kernel\runtime\src\runtime.ts:130:     const budget = input.budget === undefined ? undefined : new RunBudget(input.budget, meter);
+kernel\runtime\src\runtime.ts:131:     const providerPolicy = this.has(ProviderPolicyToken) ? this.get(ProviderPolicyToken) : undefined;
+kernel\runtime\src\runtime.ts:132:     const model = new MeteredModelProvider(this.get(ModelProviderToken), meter, budget, providerPolicy);
+kernel\runtime\src\runtime.ts:133:     const approval = this.has(ToolApprovalPolicyToken) ? this.get(ToolApprovalPolicyToken) : undefined;
+kernel\runtime\src\runtime.ts:134:     const compaction = this.has(CompactionPolicyToken) ? this.get(CompactionPolicyToken) : undefined;
+kernel\runtime\src\runtime.ts:135:     const subagents = this.has(SubagentRunnerToken) ? this.get(SubagentRunnerToken) : undefined;
+kernel\runtime\src\runtime.ts:136:     const baseContext = this.get(ContextManagerToken);
+kernel\runtime\src\runtime.ts:137:     const context = compaction === undefined ? baseContext : new CompactingContextManager(baseContext, compaction);
+kernel\runtime\src\policies.ts:1: import type { AgentContext, CompactionPolicy, ContextManager } from "@vibeharness/context";
+kernel\runtime\src\policies.ts:2: 
+kernel\runtime\src\policies.ts:3: /**
+kernel\runtime\src\policies.ts:4:  * Applies a compaction policy after the base context manager prepared the turn.
+kernel\runtime\src\policies.ts:6:  */
+kernel\runtime\src\policies.ts:7: export class CompactingContextManager implements ContextManager {
+kernel\runtime\src\policies.ts:8:   readonly #inner: ContextManager;
+kernel\runtime\src\policies.ts:9:   readonly #policy: CompactionPolicy;
+kernel\runtime\src\policies.ts:10: 
+kernel\runtime\src\policies.ts:11:   constructor(inner: ContextManager, policy: CompactionPolicy) {
+kernel\runtime\src\policies.ts:12:     this.#inner = inner;
+kernel\runtime\src\policies.ts:13:     this.#policy = policy;
+kernel\runtime\src\policies.ts:14:   }

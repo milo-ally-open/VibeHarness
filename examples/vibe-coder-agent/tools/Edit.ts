@@ -1,6 +1,4 @@
-import { definePlugin } from "@vibeharness/system";
-import { ToolCatalogToken, type ToolCatalog } from "@vibeharness/tool";
-import { defineTool } from "@vibeharness/sdk";
+import { definePlugin, ToolCatalogToken, defineTool, type ToolCatalog } from "@vibeharness/sdk";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -21,7 +19,7 @@ async function editablePath(root: string, protectedRoot: string, path: string): 
   return actual;
 }
 
-export const editPlugin = definePlugin({
+export const edit = definePlugin({
   name: "@vibeharness/vibe-coder-agent.edit",
   version: "0.1.0",
   configSchema,

@@ -1,0 +1,155 @@
+Read 3 files://n=== packages/model/src/model.ts ===
+1: import type { ServiceToken } from "@vibeharness/system";
+2: import { createServiceToken } from "@vibeharness/system";
+3: 
+4: export type MessageRole = "system" | "developer" | "user" | "assistant" | "tool";
+5: 
+6: export interface ModelToolCall {
+7:   readonly id: string;
+8:   readonly name: string;
+9:   readonly arguments: unknown;
+10: }
+11: 
+12: export interface ConversationMessage {
+13:   readonly role: MessageRole;
+14:   readonly content: string;
+15:   readonly name?: string;
+16:   readonly toolCallId?: string;
+17:   readonly toolCalls?: readonly ModelToolCall[];
+18:   readonly isError?: boolean;
+19: }
+20: 
+21: export interface ModelInfo {
+22:   readonly id: string;
+23:   readonly displayName: string;
+24:   readonly provider: string;
+25: }
+26: 
+27: export interface ModelToolSpec {
+28:   readonly name: string;
+29:   readonly description: string;
+30:   readonly jsonSchema: Readonly<Record<string, unknown>>;
+31: }
+32: 
+33: export interface ModelRequest {
+34:   readonly model?: string;
+35:   readonly instructions?: string;
+36:   readonly messages: readonly ConversationMessage[];
+37:   readonly tools?: readonly ModelToolSpec[];
+38: }
+39: 
+40: export interface ModelRequestOptions {
+41:   readonly signal?: AbortSignal;
+42: }
+43: 
+44: export type ModelEvent =
+45:   | { readonly type: "text_delta"; readonly text: string }
+46:   | { readonly type: "reasoning_delta"; readonly text: string }
+47:   | { readonly type: "tool_call"; readonly id: string; readonly name: string; readonly arguments: unknown }
+48:   | { readonly type: "usage"; readonly inputTokens: number; readonly outputTokens: number }
+49:   | { readonly type: "done" }
+50:   | { readonly type: "error"; readonly error: Error };
+51: 
+52: export interface ModelProvider {
+53:   readonly id: string;
+54:   listModels(): Promise<readonly ModelInfo[]>;
+55:   resolveModel(modelId: string): Promise<ModelInfo>;
+56:   generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent>;
+57: }
+58: 
+59: export const ModelProviderToken: ServiceToken<ModelProvider> = createServiceToken("model.provider");
+60: 
+
+=== packages/loop/src/agent-loop.ts ===
+1: import type { ServiceToken } from "@vibeharness/system";
+2: import { createServiceToken } from "@vibeharness/system";
+3: import type { ModelProvider } from "@vibeharness/model";
+4: import type { ToolCatalog } from "@vibeharness/tool";
+5: import type { ContextManager, SessionStore } from "@vibeharness/context";
+6: 
+7: export interface AgentInput {
+8:   readonly sessionId: string;
+9:   readonly message: string;
+10:   readonly runId?: string;
+11:   readonly model?: string;
+12:   readonly instructions?: string;
+13:   readonly maxIterations?: number;
+14:   readonly signal?: AbortSignal;
+15: }
+16: 
+17: export interface AgentCapabilities {
+18:   readonly model: ModelProvider;
+19:   /** User workspace tools; never includes meta tools. */
+20:   readonly tools: ToolCatalog;
+21:   /** Separately authorized meta-cognition/evolution surface. */
+22:   readonly metaTools: ToolCatalog;
+23:   readonly sessions: SessionStore;
+24:   readonly context: ContextManager;
+25: }
+26: 
+27: export type AgentEvent =
+28:   | { readonly type: "text_delta"; readonly text: string }
+29:   | { readonly type: "tool_start"; readonly tool: string; readonly callId: string }
+30:   | { readonly type: "tool_result"; readonly tool: string; readonly callId: string; readonly result: string; readonly isError?: boolean }
+31:   | { readonly type: "iteration"; readonly index: number }
+32:   | { readonly type: "done"; readonly runId: string }
+33:   | { readonly type: "error"; readonly error: Error };
+34: 
+35: export interface AgentLoop {
+36:   readonly id: string;
+37:   run(input: AgentInput, runtime: AgentCapabilities): AsyncIterable<AgentEvent>;
+38:   cancel(runId: string): Promise<void>;
+39:   dispose(): Promise<void>;
+40: }
+41: 
+42: export const AgentLoopToken: ServiceToken<AgentLoop> = createServiceToken("agent.loop");
+43: 
+
+=== packages/context/src/context.ts ===
+1: import type { ServiceToken } from "@vibeharness/system";
+2: import { createServiceToken } from "@vibeharness/system";
+3: import type { ConversationMessage, ModelToolSpec } from "@vibeharness/model";
+4: 
+5: export interface Session {
+6:   readonly id: string;
+7:   readonly createdAt: Date;
+8:   readonly updatedAt: Date;
+9:   readonly messages: readonly ConversationMessage[];
+10: }
+11: 
+12: export interface SessionStore {
+13:   get(sessionId: string): Promise<Session | undefined>;
+14:   getOrCreate(sessionId: string): Promise<Session>;
+15:   append(sessionId: string, message: ConversationMessage): Promise<Session>;
+16: }
+17: 
+18: export interface TokenCounter {
+19:   count(messages: readonly ConversationMessage[]): number;
+20: }
+21: 
+22: export interface ContextCompactor {
+23:   compact(messages: readonly ConversationMessage[], targetTokens: number): Promise<readonly ConversationMessage[]>;
+24: }
+25: 
+26: export interface AgentContext {
+27:   readonly session: Session;
+28:   readonly messages: readonly ConversationMessage[];
+29:   readonly instructions: string;
+30:   readonly tools: readonly ModelToolSpec[];
+31:   readonly model?: string;
+32:   readonly signal?: AbortSignal;
+33:   readonly metadata?: Readonly<Record<string, unknown>>;
+34: }
+35: 
+36: export interface ContextManager {
+37:   prepare(context: AgentContext): AgentContext | Promise<AgentContext>;
+38: }
+39: 
+40: export interface MemoryStore {
+41:   search(query: string, limit?: number): Promise<readonly string[]>;
+42:   remember(value: string): Promise<void>;
+43: }
+44: 
+45: export const SessionStoreToken: ServiceToken<SessionStore> = createServiceToken("context.session-store");
+46: export const ContextManagerToken: ServiceToken<ContextManager> = createServiceToken("context.manager");
+47: 

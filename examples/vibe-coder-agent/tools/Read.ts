@@ -1,6 +1,4 @@
-import { definePlugin } from "@vibeharness/system";
-import { ToolCatalogToken, type ToolCatalog } from "@vibeharness/tool";
-import { defineTool } from "@vibeharness/sdk";
+import { definePlugin, ToolCatalogToken, defineTool, type ToolCatalog } from "@vibeharness/sdk";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -21,7 +19,7 @@ async function readPath(root: string, protectedRoot: string, path: string): Prom
   return actual;
 }
 
-export const readPlugin = definePlugin({
+export const read = definePlugin({
   name: "@vibeharness/vibe-coder-agent.read",
   version: "0.1.0",
   configSchema,

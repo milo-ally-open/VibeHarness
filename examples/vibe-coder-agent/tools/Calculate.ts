@@ -1,5 +1,4 @@
-import { defineTool, defineToolPlugin } from "@vibeharness/sdk";
-import type { ToolProgramCandidate } from "@vibeharness/tool";
+import { defineTool, defineTools, type ToolProgramCandidate } from "@vibeharness/sdk";
 import { z } from "zod";
 
 interface CalculatorState {
@@ -155,7 +154,7 @@ const calculatorTool = defineTool({
   },
 });
 
-export const calculatePlugin = defineToolPlugin({
+export const calculator = defineTools({
   name: "@vibeharness/vibe-coder-agent.calculate",
   version: "0.1.0",
   tools: [calculatorTool],

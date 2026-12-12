@@ -1,0 +1,25 @@
+    Type '{ type: "error"; error: Error; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(398,15): error TS2322: Type '{ type: "iteration"; index: number; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "iteration"; index: number; }' is not assignable to type '{ readonly type: "iteration"; readonly index: number; } & AgentEventEnvelope'.
+    Type '{ type: "iteration"; index: number; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(420,21): error TS2322: Type '{ type: "text_delta"; text: string; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "text_delta"; text: string; }' is not assignable to type '{ readonly type: "text_delta"; readonly text: string; } & AgentEventEnvelope'.
+    Type '{ type: "text_delta"; text: string; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(426,21): error TS2322: Type '{ type: "error"; error: Error; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "error"; error: Error; }' is not assignable to type '{ readonly type: "error"; readonly error: Error; } & AgentEventEnvelope'.
+    Type '{ type: "error"; error: Error; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(438,17): error TS2322: Type '{ type: "done"; runId: string; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "done"; runId: string; }' is not assignable to type '{ readonly type: "done"; readonly runId: string; } & AgentEventEnvelope'.
+    Type '{ type: "done"; runId: string; }' is missing the following properties from type 'AgentEventEnvelope': seq, ts
+examples/deepseek-mini-agent/main.ts(444,17): error TS2322: Type '{ type: "tool_start"; tool: string; callId: string; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "tool_start"; tool: string; callId: string; }' is not assignable to type '{ readonly type: "tool_start"; readonly tool: string; readonly callId: string; } & AgentEventEnvelope'.
+    Type '{ type: "tool_start"; tool: string; callId: string; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(458,17): error TS2322: Type '{ isError?: boolean; type: "tool_result"; tool: string; callId: string; result: string; }' is not assignable to type 'AgentEvent'.
+  Type '{ isError?: boolean; type: "tool_result"; tool: string; callId: string; result: string; }' is not assignable to type '{ readonly type: "tool_result"; readonly tool: string; readonly callId: string; readonly result: string; readonly isError?: boolean; } & AgentEventEnvelope' with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the types of the target's properties.
+    Type '{ isError?: boolean; type: "tool_result"; tool: string; callId: string; result: string; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(467,13): error TS2322: Type '{ type: "error"; error: Error; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "error"; error: Error; }' is not assignable to type '{ readonly type: "error"; readonly error: Error; } & AgentEventEnvelope'.
+    Type '{ type: "error"; error: Error; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts
+examples/deepseek-mini-agent/main.ts(469,13): error TS2322: Type '{ type: "error"; error: Error; }' is not assignable to type 'AgentEvent'.
+  Type '{ type: "error"; error: Error; }' is not assignable to type '{ readonly type: "error"; readonly error: Error; } & AgentEventEnvelope'.
+    Type '{ type: "error"; error: Error; }' is missing the following properties from type 'AgentEventEnvelope': runId, seq, ts

@@ -1,0 +1,6 @@
+listDir(E:/workspace/VibeHarness/kernel/context) -> 4 entries
+read(E:/workspace/VibeHarness/kernel/context/src/index.ts) -> 30 chars
+read(E:/workspace/VibeHarness/kernel/context/package.json) -> 354 chars
+read(E:/workspace/VibeHarness/kernel/context/tsconfig.json) -> 221 chars
+read(E:/workspace/VibeHarness/kernel/tool/src/index.ts) -> 27 chars
+grep("approval") -> 6 matches

@@ -1,0 +1,1 @@
+grep("\\.(list|execute)\\(") -> 31 matches

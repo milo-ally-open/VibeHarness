@@ -1,0 +1,6 @@
+---
+description: Design goal: mirror MeowCode's kernel capabilities as overridable tokens/contracts while keeping the kernel programmable
+type: project
+created: 2026-12-12
+---
+Parity strategy (established 2026-12-12): borrow MeowCode's kernel *behavior*, not its structure. MeowCode is 'thin loop + thick host', but its host is a ~5500-line AgentRuntime class, so replaceability is lost; mirroring it would be the wrong target. Instead the six kernel responsibilities (agent loop, host capabilities, context compaction, provider fallback, approval, tool/cache policy) should each become an overridable contract/token, with state held in strategy objects rather than in the loop. Protocol adapters (OpenAI chat / anthropic / responses) stay outside the kernel. Hard constraint from the user: every structural change must preserve the existing programmability assets — fiber lifecycle, service replacement, transactional hot update, evolution commit gate — none may be dropped. As of 2026-12-12 the W2 step (strategy tokens for approval / compaction / fallback / budget) is deferred; W0 (hmr subpath isolation) and W1 (model/loop contracts: ModelInfo, StopReason, Usage, ProviderError, AgentEvent envelope, eventsSince replay, per-session run lock) are done.

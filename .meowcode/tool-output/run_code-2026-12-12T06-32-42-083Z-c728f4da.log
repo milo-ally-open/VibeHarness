@@ -1,0 +1,2 @@
+read(README.md) -> 2396 chars
+glob("docs/*") -> 1 paths

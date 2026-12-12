@@ -1,0 +1,302 @@
+ M README.md
+ M docs/tutorial1.md
+ M examples/vibe-coder-agent/README.md
+ M examples/vibe-coder-agent/context/sessions.ts
+ M examples/vibe-coder-agent/context/window.ts
+ M examples/vibe-coder-agent/loop/react.ts
+ M examples/vibe-coder-agent/main.ts
+ M examples/vibe-coder-agent/models/chatgpt-plan.ts
+ M examples/vibe-coder-agent/tools/Calculate.ts
+ M examples/vibe-coder-agent/tools/Edit.ts
+ M examples/vibe-coder-agent/tools/Enhance.ts
+ M examples/vibe-coder-agent/tools/Exec.ts
+ M examples/vibe-coder-agent/tools/Read.ts
+ M examples/vibe-coder-agent/tools/Spec.ts
+ M examples/vibe-coder-agent/tools/Write.ts
+ M examples/vibe-coder-agent/tools/catalog.ts
+ M examples/vibe-coder-agent/tsconfig.json
+ M examples/vibe-coder-agent/vibeharness.agent.json
+ M package.json
+ D packages/context/package.json
+ D packages/context/src/context.ts
+ D packages/context/src/index.ts
+ D packages/context/tsconfig.json
+ D packages/loop/package.json
+ D packages/loop/src/agent-loop.ts
+ D packages/loop/src/index.ts
+ D packages/loop/tsconfig.json
+ D packages/model/package.json
+ D packages/model/src/index.ts
+ D packages/model/src/model.ts
+ D packages/model/tsconfig.json
+ D packages/runtime/package.json
+ D packages/runtime/src/bundle-loader.ts
+ D packages/runtime/src/index.ts
+ D packages/runtime/src/runtime.ts
+ D packages/runtime/test/composition.test.ts
+ D packages/runtime/tsconfig.json
+ D packages/sdk/package.json
+ D packages/sdk/src/define-tool.ts
+ D packages/sdk/src/index.ts
+ D packages/sdk/tsconfig.json
+ D packages/system/package.json
+ D packages/system/src/errors.ts
+ D packages/system/src/event-bus.ts
+ D packages/system/src/event-token.ts
+ D packages/system/src/evolution.ts
+ D packages/system/src/hmr/index.ts
+ D packages/system/src/hmr/module-loader.ts
+ D packages/system/src/hmr/reload-manager.ts
+ D packages/system/src/hmr/transaction.ts
+ D packages/system/src/hmr/watcher.ts
+ D packages/system/src/index.ts
+ D packages/system/src/kernel.ts
+ D packages/system/src/plugin-context.ts
+ D packages/system/src/plugin-fiber.ts
+ D packages/system/src/plugin-manifest.ts
+ D packages/system/src/plugin-replacement.ts
+ D packages/system/src/plugin-runtime.ts
+ D packages/system/src/plugin.ts
+ D packages/system/src/service-registry.ts
+ D packages/system/src/service-token.ts
+ D packages/system/test/events.test.ts
+ D packages/system/test/hmr/reload.test.ts
+ D packages/system/test/hmr/watcher.test.ts
+ D packages/system/test/lifecycle.test.ts
+ D packages/system/tsconfig.json
+ D packages/tool/package.json
+ D packages/tool/src/index.ts
+ D packages/tool/src/tool.ts
+ D packages/tool/tsconfig.json
+ M tsconfig.json
+ M tsconfig.tests.json
+?? .meowcode/memory/MEMORY.md
+?? .meowcode/memory/deepseek-api-docs.md
+?? .meowcode/memory/deepseek-mini-agent-thinking-disabled.md
+?? .meowcode/memory/hmr-cache-in-node-modules.md
+?? .meowcode/memory/hmr-stays-in-system-subpath.md
+?? .meowcode/memory/kernel-capabilities-as-tokens.md
+?? .meowcode/memory/kernel-parity-with-meowcode.md
+?? .meowcode/memory/meowcode-reference-kernel.md
+?? .meowcode/memory/package-boundary-principle.md
+?? .meowcode/memory/plugin-suffix-naming-convention.md
+?? .meowcode/memory/sdk-is-the-dx-layer.md
+?? .meowcode/memory/target-package-layout.md
+?? .meowcode/memory/tool-surface-kernel-isolation.md
+?? .meowcode/memory/usage-accounting-in-kernel-analytics-out.md
+?? .meowcode/tool-output/final-test.log
+?? .meowcode/tool-output/grep-2026-12-12T06-08-45-709Z-5788b11c.log
+?? .meowcode/tool-output/grep-2026-12-12T06-08-47-768Z-77a5017c.log
+?? .meowcode/tool-output/read_file-2026-12-12T04-49-25-740Z-e46b9b86.log
+?? .meowcode/tool-output/read_file-2026-12-12T04-49-31-354Z-c42a4fab.log
+?? .meowcode/tool-output/read_file-2026-12-12T04-49-31-354Z-d03b4d0c.log
+?? .meowcode/tool-output/read_file-2026-12-12T04-49-33-138Z-980bcedf.log
+?? .meowcode/tool-output/read_file-2026-12-12T04-50-20-958Z-7ff90e7e.log
+?? .meowcode/tool-output/read_file-2026-12-12T04-50-23-737Z-7dd4d54d.log
+?? .meowcode/tool-output/read_file-2026-12-12T05-33-46-324Z-b995fae7.log
+?? .meowcode/tool-output/read_file-2026-12-12T05-33-46-330Z-26f4ac42.log
+?? .meowcode/tool-output/read_file-2026-12-12T05-52-27-824Z-1e7630af.log
+?? .meowcode/tool-output/read_file-2026-12-12T05-52-28-689Z-ec9be4b8.log
+?? .meowcode/tool-output/read_file-2026-12-12T05-59-30-836Z-d264efc6.log
+?? .meowcode/tool-output/read_file-2026-12-12T05-59-34-006Z-09a856bf.log
+?? .meowcode/tool-output/read_file-2026-12-12T06-01-25-716Z-9dea4831.log
+?? .meowcode/tool-output/read_file-2026-12-12T06-08-47-737Z-66f2ed9f.log
+?? .meowcode/tool-output/read_file-2026-12-12T06-09-34-725Z-479698fe.log
+?? .meowcode/tool-output/read_file-2026-12-12T06-09-49-890Z-2c055b95.log
+?? .meowcode/tool-output/read_many-2026-12-12T04-49-29-803Z-f45c872f.log
+?? .meowcode/tool-output/read_many-2026-12-12T05-33-46-309Z-2e253f96.log
+?? .meowcode/tool-output/read_many-2026-12-12T05-33-46-319Z-250e5529.log
+?? .meowcode/tool-output/read_many-2026-12-12T05-33-46-322Z-cb382872.log
+?? .meowcode/tool-output/read_many-2026-12-12T05-33-46-327Z-f0d4f87a.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-21-443Z-e5372354.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-21-524Z-8b2df41b.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-22-989Z-70e707ae.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-24-522Z-8992f9ad.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-25-755Z-301663ce.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-46-672Z-ef8fe3b2.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-46-713Z-e02e885c.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-49-57-986Z-30cbf279.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-50-01-554Z-467195c7.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-50-03-354Z-0a0a8681.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-50-17-133Z-a8d51996.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-51-48-732Z-c19425f7.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-52-41-467Z-f5506bb7.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-57-40-829Z-16342861.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-58-28-830Z-27800166.log
+?? .meowcode/tool-output/run_code-2026-12-12T04-58-41-316Z-b7d11738.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-00-04-162Z-c0ca27ce.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-00-04-242Z-58287145.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-00-09-873Z-774ef444.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-09-31-432Z-c14aa305.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-09-33-800Z-ea9f10de.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-09-39-963Z-ca97493a.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-09-43-529Z-3e6051da.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-14-09-393Z-b42cf23d.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-14-50-160Z-1012a877.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-17-08-288Z-9b5836ce.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-17-12-120Z-aec56162.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-19-00-891Z-d2317cf0.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-19-59-267Z-ed58d4a2.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-20-08-614Z-4b3eda13.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-20-16-392Z-6bd3dc32.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-21-46-169Z-cec38245.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-23-44-342Z-b067e6a1.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-23-45-898Z-813bfa29.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-25-39-665Z-01da9f9f.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-27-48-270Z-b86840fd.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-27-49-886Z-8f9aa560.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-27-52-039Z-84b2a320.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-27-54-216Z-be8b97ac.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-287Z-ece56cd5.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-289Z-cd5b7727.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-291Z-316b9d34.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-293Z-0dfe4445.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-298Z-dcdf7fcf.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-304Z-c45210f7.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-306Z-ed93710a.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-311Z-b9b07c55.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-314Z-78751f7a.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-317Z-a5f8ffc8.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-333Z-81f851e2.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-335Z-0cec4cd6.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-338Z-b501299a.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-342Z-0f23392d.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-345Z-20fbfca4.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-347Z-1b856063.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-349Z-7f549042.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-353Z-32531e1c.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-355Z-d40550a2.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-357Z-70ac9e20.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-46-359Z-3fc2579a.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-51-938Z-cce11976.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-33-55-006Z-e1498588.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-34-35-976Z-7c5f8a17.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-34-43-006Z-4b16eb30.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-34-55-854Z-7cacd62b.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-35-11-977Z-7ba3a9b7.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-40-19-729Z-ed164488.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-44-49-946Z-695897a7.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-44-56-092Z-c5120e58.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-50-50-427Z-a2147e4e.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-51-11-667Z-0fb5c86b.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-51-27-168Z-ce981cd9.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-52-26-744Z-275a076e.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-52-32-960Z-13bd4265.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-53-18-339Z-e3ae205e.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-58-39-820Z-8662c186.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-59-28-729Z-5ef0a044.log
+?? .meowcode/tool-output/run_code-2026-12-12T05-59-32-368Z-30abe9d8.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-00-16-936Z-c8a2ee0f.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-00-56-319Z-cd3a60c1.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-01-948Z-cd962146.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-07-099Z-ea24bc97.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-14-735Z-b09a9615.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-17-660Z-d883861a.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-20-942Z-e1da8f9a.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-28-852Z-538fba81.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-43-008Z-2f0cbe8e.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-52-047Z-cac65edd.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-01-59-720Z-7a57c3b5.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-02-06-570Z-a35a999a.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-02-08-878Z-26e2753b.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-02-18-460Z-3379b4be.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-02-20-230Z-040010ba.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-02-52-045Z-bb9270fd.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-08-23-139Z-70139d30.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-08-26-376Z-01186d56.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-08-44-144Z-86d91ae2.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-24-338Z-d39f4a28.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-26-435Z-e1a0df48.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-29-474Z-c5b8526f.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-32-756Z-123a469c.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-38-465Z-d6ef4468.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-41-642Z-4a35b382.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-43-431Z-9dac4214.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-48-312Z-17ab4014.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-52-573Z-e264085e.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-09-53-530Z-c0c6a701.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-10-00-747Z-49a6b35d.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-10-03-113Z-d3c5b429.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-10-39-006Z-32dc8d9f.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-10-40-892Z-bf423a2d.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-11-19-066Z-03f7d33f.log
+?? .meowcode/tool-output/run_code-2026-12-12T06-11-20-774Z-46f5dacb.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-285Z-615edfb1.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-295Z-3feea866.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-301Z-28eb2196.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-340Z-96e08a9c.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-343Z-be99d27a.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-350Z-b20490aa.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-33-46-362Z-46fe9100.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-41-31-675Z-5f2c7d6a.log
+?? .meowcode/tool-output/run_command-2026-12-12T05-46-10-607Z-e27fb419.log
+?? .meowcode/tool-output/run_command-2026-12-12T06-03-19-933Z-b2200248.log
+?? .meowcode/tool-output/web_fetch-2026-12-12T04-57-36-777Z-01e48696.log
+?? .meowcode/tool-output/web_fetch-2026-12-12T04-57-44-112Z-61bfc011.log
+?? .meowcode/tool-output/web_search-2026-12-12T04-57-33-422Z-67def355.log
+?? kernel/context/package.json
+?? kernel/context/src/context.ts
+?? kernel/context/src/index.ts
+?? kernel/context/tsconfig.json
+?? kernel/loop/package.json
+?? kernel/loop/src/agent-loop.ts
+?? kernel/loop/src/index.ts
+?? kernel/loop/tsconfig.json
+?? kernel/model/package.json
+?? kernel/model/src/index.ts
+?? kernel/model/src/model.ts
+?? kernel/model/tsconfig.json
+?? kernel/runtime/package.json
+?? kernel/runtime/src/budget.ts
+?? kernel/runtime/src/bundle-loader.ts
+?? kernel/runtime/src/index.ts
+?? kernel/runtime/src/runtime.ts
+?? kernel/runtime/test/budget.test.ts
+?? kernel/runtime/test/composition.test.ts
+?? kernel/runtime/test/events.test.ts
+?? kernel/runtime/test/fakes.ts
+?? kernel/runtime/test/provider-error.test.ts
+?? kernel/runtime/test/session-lock.test.ts
+?? kernel/runtime/test/tool-surface.test.ts
+?? kernel/runtime/test/tsconfig.json
+?? kernel/runtime/tsconfig.json
+?? kernel/sdk/package.json
+?? kernel/sdk/src/defaults/catalog.ts
+?? kernel/sdk/src/defaults/context.ts
+?? kernel/sdk/src/defaults/sessions.ts
+?? kernel/sdk/src/define-tool.ts
+?? kernel/sdk/src/index.ts
+?? kernel/sdk/src/telemetry.ts
+?? kernel/sdk/tsconfig.json
+?? kernel/system/package.json
+?? kernel/system/src/errors.ts
+?? kernel/system/src/event-bus.ts
+?? kernel/system/src/event-token.ts
+?? kernel/system/src/evolution.ts
+?? kernel/system/src/hmr/index.ts
+?? kernel/system/src/hmr/module-loader.ts
+?? kernel/system/src/hmr/reload-manager.ts
+?? kernel/system/src/hmr/transaction.ts
+?? kernel/system/src/hmr/watcher.ts
+?? kernel/system/src/index.ts
+?? kernel/system/src/kernel.ts
+?? kernel/system/src/plugin-context.ts
+?? kernel/system/src/plugin-fiber.ts
+?? kernel/system/src/plugin-manifest.ts
+?? kernel/system/src/plugin-replacement.ts
+?? kernel/system/src/plugin-runtime.ts
+?? kernel/system/src/plugin.ts
+?? kernel/system/src/service-registry.ts
+?? kernel/system/src/service-token.ts
+?? kernel/system/test/deps.test.ts
+?? kernel/system/test/events.test.ts
+?? kernel/system/test/hmr/reload.test.ts
+?? kernel/system/test/hmr/watcher.test.ts
+?? kernel/system/test/lifecycle.test.ts
+?? kernel/system/test/tsconfig.json
+?? kernel/system/tsconfig.json
+?? kernel/tool/package.json
+?? kernel/tool/src/index.ts
+?? kernel/tool/src/tool.ts
+?? kernel/tool/tsconfig.json
+EXIT:0

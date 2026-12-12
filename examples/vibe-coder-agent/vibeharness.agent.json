@@ -2,17 +2,17 @@
   "name": "@vibeharness/vibe-coder-agent",
   "version": "0.1.0",
   "plugins": [
-    { "name": "@vibeharness/vibe-coder-agent.tool-catalog", "entry": "./tools/catalog.ts", "exportName": "toolCatalogPlugin" },
-    { "name": "@vibeharness/vibe-coder-agent.sessions", "entry": "./context/sessions.ts", "exportName": "sessionStorePlugin" },
-    { "name": "@vibeharness/vibe-coder-agent.context-window", "entry": "./context/window.ts", "exportName": "contextWindowPlugin", "config": { "maxMessages": 80 } },
-    { "name": "@vibeharness/vibe-coder-agent.chatgpt-plan", "entry": "./models/chatgpt-plan.ts", "exportName": "chatGPTPlanPlugin", "config": { "appName": "VibeHarness", "credentialsPath": "$localData/VibeHarness/chatgpt-plan.enc" } },
-    { "name": "@vibeharness/vibe-coder-agent.calculate", "entry": "./tools/Calculate.ts", "exportName": "calculatePlugin" },
-    { "name": "@vibeharness/vibe-coder-agent.read", "entry": "./tools/Read.ts", "exportName": "readPlugin", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
-    { "name": "@vibeharness/vibe-coder-agent.write", "entry": "./tools/Write.ts", "exportName": "writePlugin", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
-    { "name": "@vibeharness/vibe-coder-agent.edit", "entry": "./tools/Edit.ts", "exportName": "editPlugin", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
-    { "name": "@vibeharness/vibe-coder-agent.exec", "entry": "./tools/Exec.ts", "exportName": "execPlugin", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
-    { "name": "@vibeharness/vibe-coder-agent.spec", "entry": "./tools/Spec.ts", "exportName": "specPlugin" },
-    { "name": "@vibeharness/vibe-coder-agent.enhance", "entry": "./tools/Enhance.ts", "exportName": "enhancePlugin" },
-    { "name": "@vibeharness/vibe-coder-agent.react-loop", "entry": "./loop/react.ts", "exportName": "reactLoopPlugin", "config": {} }
+    { "name": "@vibeharness/vibe-coder-agent.tool-catalog", "entry": "./tools/catalog.ts", "exportName": "toolCatalog" },
+    { "name": "@vibeharness/vibe-coder-agent.sessions", "entry": "./context/sessions.ts", "exportName": "sessionStore" },
+    { "name": "@vibeharness/vibe-coder-agent.context-window", "entry": "./context/window.ts", "exportName": "contextWindow", "config": { "maxMessages": 80 } },
+    { "name": "@vibeharness/vibe-coder-agent.chatgpt-plan", "entry": "./models/chatgpt-plan.ts", "exportName": "chatGPTPlan", "config": { "appName": "VibeHarness", "credentialsPath": "$localData/VibeHarness/chatgpt-plan.enc" } },
+    { "name": "@vibeharness/vibe-coder-agent.calculate", "entry": "./tools/Calculate.ts", "exportName": "calculator" },
+    { "name": "@vibeharness/vibe-coder-agent.read", "entry": "./tools/Read.ts", "exportName": "read", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/vibe-coder-agent.write", "entry": "./tools/Write.ts", "exportName": "write", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/vibe-coder-agent.edit", "entry": "./tools/Edit.ts", "exportName": "edit", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/vibe-coder-agent.exec", "entry": "./tools/Exec.ts", "exportName": "exec", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/vibe-coder-agent.spec", "entry": "./tools/Spec.ts", "exportName": "spec" },
+    { "name": "@vibeharness/vibe-coder-agent.enhance", "entry": "./tools/Enhance.ts", "exportName": "enhance" },
+    { "name": "@vibeharness/vibe-coder-agent.react-loop", "entry": "./loop/react.ts", "exportName": "reactLoop", "config": {} }
   ]
 }

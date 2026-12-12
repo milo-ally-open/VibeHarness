@@ -1,0 +1,2 @@
+grep("for await \\(const event of") -> 10 matches
+read(examples/deepseek-mini-agent/main.ts) -> 24307 chars

@@ -1,0 +1,3 @@
+grep("Plugin") -> 100 matches
+grep("Plugin") -> 100 matches
+read(examples/vibe-coder-agent/vibeharness.agent.json) -> 1969 chars
