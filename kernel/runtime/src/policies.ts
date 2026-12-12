@@ -1,5 +1,6 @@
 import type { AgentContext, CompactionPolicy, CompactionRequest, ContextManager, Session } from "@vibeharness/context";
 import type { ConversationMessage, ModelRequest } from "@vibeharness/model";
+import type { ModelProvider } from "@vibeharness/model";
 
 /**
  * Applies a compaction policy after the base context manager prepared the turn.
@@ -12,11 +13,13 @@ export class CompactingContextManager implements ContextManager {
   readonly #inner: ContextManager;
   readonly #policy: CompactionPolicy;
   readonly #signal: AbortSignal | undefined;
+  readonly #provider: ModelProvider | undefined;
 
-  constructor(inner: ContextManager, policy: CompactionPolicy, signal?: AbortSignal) {
+  constructor(inner: ContextManager, policy: CompactionPolicy, signal?: AbortSignal, provider?: ModelProvider) {
     this.#inner = inner;
     this.#policy = policy;
     this.#signal = signal;
+    this.#provider = provider;
   }
 
   async prepare(input: AgentContext): Promise<AgentContext> {
@@ -27,6 +30,8 @@ export class CompactingContextManager implements ContextManager {
       messages: prepared.messages,
       instructions: prepared.instructions,
       tools: prepared.tools,
+      ...(prepared.model === undefined ? {} : { model: prepared.model }),
+      ...(this.#provider === undefined ? {} : { provider: this.#provider }),
       ...(signal === undefined ? {} : { signal }),
     };
     if (!(await this.#policy.shouldCompact(request))) return prepared;
@@ -55,10 +60,12 @@ export interface OverflowCompactor {
 export class PolicyOverflowCompactor implements OverflowCompactor {
   readonly #policy: CompactionPolicy;
   readonly #session: () => Promise<Session>;
+  readonly #provider: (() => ModelProvider) | undefined;
 
-  constructor(policy: CompactionPolicy, session: () => Promise<Session>) {
+  constructor(policy: CompactionPolicy, session: () => Promise<Session>, provider?: () => ModelProvider) {
     this.#policy = policy;
     this.#session = session;
+    this.#provider = provider;
   }
 
   async compact(request: ModelRequest, signal?: AbortSignal): Promise<readonly ConversationMessage[] | undefined> {
@@ -68,6 +75,8 @@ export class PolicyOverflowCompactor implements OverflowCompactor {
       messages: request.messages,
       ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
       ...(request.tools === undefined ? {} : { tools: request.tools }),
+      ...(request.model === undefined ? {} : { model: request.model }),
+      ...(this.#provider === undefined ? {} : { provider: this.#provider() }),
       ...(signal === undefined ? {} : { signal }),
     };
     return this.#policy.compact(compaction);

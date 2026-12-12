@@ -153,12 +153,15 @@ export class AgentRuntime implements ReloadablePluginRuntime {
     const subagents = this.has(SubagentRunnerToken) ? this.get(SubagentRunnerToken) : undefined;
     // `ProviderPolicy.overflow: "compact"` is only actionable with a registered compaction policy.
     // Without one the compactor stays undefined and the classified overflow error surfaces as-is.
+    let model: MeteredModelProvider;
     const overflow = compaction === undefined
       ? undefined
-      : new PolicyOverflowCompactor(compaction, () => sessions.getOrCreate(input.sessionId));
-    const model = new MeteredModelProvider(this.get(ModelProviderToken), meter, budget, providerPolicy, overflow);
+      : new PolicyOverflowCompactor(compaction, () => sessions.getOrCreate(input.sessionId), () => model);
+    model = new MeteredModelProvider(this.get(ModelProviderToken), meter, budget, providerPolicy, overflow);
     const baseContext = this.get(ContextManagerToken);
-    const context = compaction === undefined ? baseContext : new CompactingContextManager(baseContext, compaction, input.signal);
+    const context = compaction === undefined
+      ? baseContext
+      : new CompactingContextManager(baseContext, compaction, input.signal, model);
     const guard = budget === undefined ? undefined : (): void => {
       const report = budget.describe();
       if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);

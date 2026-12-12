@@ -6,7 +6,8 @@ import { openExternal } from "../../platform/module.js";
 import {
   createServiceToken,
   definePlugin,
-  type ConversationMessage,
+  CompactionUnavailableError,
+  type ModelCompactionResult,
   type ModelEvent,
   type ModelInfo,
   type ModelProvider,
@@ -15,12 +16,14 @@ import {
   type ServiceToken,
 } from "@vibeharness/sdk";
 import { z } from "zod";
+import { toResponsesInput } from "./openAIResponses.js";
 
 const configSchema = z.object({
   appName: z.string().min(1).default("VibeHarness"),
   credentialsPath: z.string().min(1).optional(),
 });
 type ChatGPTPlanConfig = z.infer<typeof configSchema>;
+type OpenAIFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 const authorizeEndpoint = "https://auth.openai.com/api/accounts/authorize";
 const tokenEndpoint = "https://auth.openai.com/api/accounts/oauth/token";
@@ -162,13 +165,15 @@ class ProtectedCredentialStore {
   }
 }
 
-class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
+export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   readonly id = "openai-chatgpt-plan";
   readonly #store: ProtectedCredentialStore;
   readonly #hostIdPath: string;
+  readonly #fetch: OpenAIFetch;
   #refreshInFlight: Promise<StoredProfile> | undefined;
 
-  constructor(readonly appName: string, credentialsPath?: string) {
+  constructor(readonly appName: string, credentialsPath?: string, fetcher: OpenAIFetch = fetch) {
+    this.#fetch = fetcher;
     const localData = Bun.env.LOCALAPPDATA ?? resolve(homedir(), ".local", "share");
     this.#store = new ProtectedCredentialStore(resolve(credentialsPath ?? resolve(localData, "VibeHarness", "chatgpt-plan.enc")));
     this.#hostIdPath = `${this.#store.filePath}.host-id`;
@@ -245,7 +250,7 @@ class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
 
   async listModels(): Promise<readonly ModelInfo[]> {
     const profile = await this.#validProfile();
-    const response = await fetch(`${apiBaseUrl}/models`, { headers: { authorization: `Bearer ${profile.accessToken}` } });
+    const response = await this.#fetch(`${apiBaseUrl}/models`, { headers: { authorization: `Bearer ${profile.accessToken}` } });
     const payload = await this.#readApiResponse<ModelCatalogPayload>(response);
     return (payload.models ?? [])
       .filter((model) => model.visibility === "list" && typeof model.slug === "string")
@@ -260,9 +265,16 @@ class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
 
   async *generate(request: ModelRequest, options: ModelRequestOptions = {}): AsyncIterable<ModelEvent> {
     const profile = await this.#validProfile();
-    const input = request.messages.flatMap((message) => toResponsesInput(message));
+    const model = request.model;
+    if (!model) throw new Error("Select a model from the connected ChatGPT account before generating a response.");
+    const endpoint = `${apiBaseUrl}/responses`;
+    const input = request.messages.flatMap((message) => toResponsesInput(message, {
+      model,
+      providerId: this.id,
+      endpoint,
+    }));
     const body: Record<string, unknown> = {
-      model: request.model,
+      model,
       input,
       store: false,
       stream: true,
@@ -271,8 +283,7 @@ class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
         tools: request.tools.map((tool) => ({ type: "function", name: tool.name, description: tool.description, parameters: tool.jsonSchema })),
       } : {}),
     };
-    if (!body.model) throw new Error("Select a model from the connected ChatGPT account before generating a response.");
-    const response = await fetch(`${apiBaseUrl}/responses`, {
+    const response = await this.#fetch(endpoint, {
       method: "POST",
       headers: { authorization: `Bearer ${profile.accessToken}`, "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify(body),
@@ -319,7 +330,22 @@ class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
         if (usage && typeof usage.input_tokens === "number" && typeof usage.output_tokens === "number") {
           events.push({ type: "usage", inputTokens: usage.input_tokens, outputTokens: usage.output_tokens });
         }
-        events.push({ type: "done" });
+          const output = isRecord(event.response) && Array.isArray(event.response.output)
+            ? event.response.output.filter(isRecord)
+            : undefined;
+          events.push({
+            type: "done",
+            ...(output === undefined ? {} : {
+              metadata: {
+                vibeharnessOpenAIResponses: {
+                  model,
+                  providerId: this.id,
+                  endpoint,
+                  items: output,
+                },
+              },
+            }),
+          });
         return events;
       }
       if (type === "response.failed" || type === "response.incomplete" || type === "response.error" || type === "error") {
@@ -352,6 +378,84 @@ class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
+  }
+
+  async compact(request: ModelRequest, options: ModelRequestOptions = {}): Promise<ModelCompactionResult> {
+    const model = request.model;
+    if (!model) throw new CompactionUnavailableError("Native compaction needs a selected OpenAI model.");
+    const profile = await this.#validProfile();
+    const responsesEndpoint = `${apiBaseUrl}/responses`;
+    const body = {
+      model,
+      input: request.messages.flatMap((message) => toResponsesInput(message, {
+        model,
+        providerId: this.id,
+        endpoint: responsesEndpoint,
+      })),
+      ...(request.instructions ? { instructions: request.instructions } : {}),
+      ...(request.tools?.length ? {
+        tools: request.tools.map((tool) => ({
+          type: "function",
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.jsonSchema,
+        })),
+      } : {}),
+    };
+    const response = await this.#fetch(`${apiBaseUrl}/responses/compact`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${profile.accessToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      if ([400, 404, 405, 501].includes(response.status)) {
+        throw new CompactionUnavailableError(
+          `OpenAI compact endpoint is unavailable (${response.status}): ${detail.slice(0, 500)}`,
+        );
+      }
+      throw new Error(`OpenAI compaction failed (${response.status}): ${detail.slice(0, 1_000)}`);
+    }
+    const result = await response.json() as {
+      output?: Array<Record<string, unknown>>;
+      usage?: {
+        input_tokens?: number;
+        output_tokens?: number;
+        input_tokens_details?: { cached_tokens?: number };
+      };
+    };
+    const output = result.output ?? [];
+    if (!output.some((item) => item.type === "compaction")) {
+      throw new CompactionUnavailableError("OpenAI compact endpoint returned no compaction item.");
+    }
+    const usage = result.usage;
+    return {
+      messages: [{
+        role: "assistant",
+        content: "Earlier conversation context was compacted by OpenAI.",
+        metadata: {
+          vibeharnessOpenAICompaction: {
+            model,
+            providerId: this.id,
+            endpoint: responsesEndpoint,
+            items: output,
+          },
+        },
+      }],
+      ...(usage?.input_tokens === undefined && usage?.output_tokens === undefined ? {} : {
+        usage: {
+          inputTokens: usage.input_tokens ?? 0,
+          outputTokens: usage.output_tokens ?? 0,
+          ...(usage.input_tokens_details?.cached_tokens === undefined
+            ? {}
+            : { cacheReadTokens: usage.input_tokens_details.cached_tokens }),
+        },
+      }),
+    };
   }
 
   async #authorize(options: { state: string; nonce: string; challenge: string; hostId: string; clientId: string; idTokenHint?: string }): Promise<URL> {
@@ -504,20 +608,6 @@ function isFunctionCall(value: unknown): value is { readonly id: string; readonl
   return isRecord(value) && value.type === "function_call" && typeof value.id === "string" && typeof value.name === "string";
 }
 
-function toResponsesInput(message: ConversationMessage): Record<string, unknown>[] {
-  if (message.role === "tool") {
-    if (!message.toolCallId) throw new Error("Tool result messages need a toolCallId for the Responses API.");
-    return [{ type: "function_call_output", call_id: message.toolCallId, output: message.content }];
-  }
-  const role = message.role === "system" ? "developer" : message.role;
-  const items: Record<string, unknown>[] = [];
-  if (message.content || !message.toolCalls?.length) items.push({ role, content: message.content });
-  for (const call of message.toolCalls ?? []) {
-    items.push({ type: "function_call", call_id: call.id, name: call.name, arguments: JSON.stringify(call.arguments) });
-  }
-  return items;
-}
-
 export const openAISubscription = definePlugin<ChatGPTPlanConfig>({
   name: "@vibeharness/agent.openai-subscription",
   version: "0.1.0",
@@ -532,6 +622,7 @@ export const openAISubscription = definePlugin<ChatGPTPlanConfig>({
     signOut: () => withOperation(() => implementation.signOut()),
     listModels: () => withOperation(() => implementation.listModels()),
     resolveModel: (modelId) => withOperation(() => implementation.resolveModel(modelId)),
+    compact: (request, options) => withOperation(() => implementation.compact(request, options)),
     async *generate(request, options) {
       const release = context.acquireOperation();
       try {

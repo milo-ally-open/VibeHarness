@@ -1,9 +1,11 @@
 import { BudgetExceededError } from "@vibeharness/system";
 import type { BudgetReason, RunBudget as RunBudgetView, TurnBudgetLimits } from "@vibeharness/loop";
 import { classifyProviderError, RETRYABLE_KINDS } from "@vibeharness/model";
+import { CompactionUnavailableError } from "@vibeharness/model";
 import type {
   ConversationMessage,
   ModelEvent,
+  ModelCompactionResult,
   ModelInfo,
   ModelProvider,
   ModelRequest,
@@ -181,6 +183,21 @@ export class MeteredModelProvider implements ModelProvider {
 
   resolveModel(modelId: string): Promise<ModelInfo> {
     return this.#inner.resolveModel(modelId);
+  }
+
+  async compact(request: ModelRequest, options?: ModelRequestOptions): Promise<ModelCompactionResult> {
+    if (!this.#inner.compact) {
+      throw new CompactionUnavailableError();
+    }
+    const report = this.#budget?.describe();
+    if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
+    const result = await this.#inner.compact(request, options);
+    if (result.usage) this.#meter.add(result.usage);
+    const exhausted = this.#budget?.describe();
+    if (exhausted) {
+      throw new BudgetExceededError(exhausted.reason, exhausted.used, exhausted.limit);
+    }
+    return result;
   }
 
   async *generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent> {

@@ -29,24 +29,25 @@ import {
   stageGitPaths,
   switchGitBranch,
   unstageGitPaths,
-  discoverOpenAICompatibleModels,
+  discoverOpenAIResponsesModels,
   exportSessionMarkdown,
   listPersistentSessions,
   readPersistentSessionTitle,
   searchPersistentSessions,
   SessionDirectoryToken,
+  SteeringQueueToken,
   parseConfiguredProvider,
   readProviderSettings,
   saveProviderSettings,
   writePersistentSessionTitle,
   saveAgentArchitecture,
 } from "@vibeharness/vibe-coder-agent";
-import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
-import { ActiveRuns } from "./ActiveRuns.js";
+import { ApprovalBroker, type ApprovalRequestEvent } from "./approvalBroker.js";
+import { ActiveRuns } from "./activeRuns.js";
 import { z } from "zod";
 
 const require = createRequire(import.meta.url);
-const { createScheduler } = require("./AutomationScheduler.cjs") as {
+const { createScheduler } = require("./automationScheduler.cjs") as {
   createScheduler(options: Record<string, unknown>): AutomationScheduler;
 };
 
@@ -131,6 +132,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
     onSubagentProgress: (event) => broadcast("subagent", event),
   });
   const runtime = harness.runtime;
+  const steeringQueue = runtime.get(SteeringQueueToken);
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
@@ -423,7 +425,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           sendJson(response, 400, { error: "baseUrl and an optional apiKey are required." });
           return;
         }
-        const models = await discoverOpenAICompatibleModels(
+        const models = await discoverOpenAIResponsesModels(
           body.baseUrl,
           typeof body.apiKey === "string" ? body.apiKey : undefined,
         );
@@ -510,6 +512,30 @@ export async function startServer(options: { readonly port?: number; readonly ho
         return;
       }
       const abortMatch = /^\/api\/sessions\/([^/]+)\/abort$/.exec(url.pathname);
+      const steerMatch = /^\/api\/sessions\/([^/]+)\/steer$/.exec(url.pathname);
+      if (request.method === "POST" && steerMatch) {
+        const sessionId = decodeURIComponent(steerMatch[1]!);
+        const body = await readJson(request);
+        if (typeof body.message !== "string" || !body.message.trim()) {
+          sendJson(response, 400, { error: "A non-empty message is required." });
+          return;
+        }
+        if (body.message.length > 20_000) {
+          sendJson(response, 413, { error: "Steer messages are limited to 20,000 characters." });
+          return;
+        }
+        const result = steeringQueue.enqueue(sessionId, body.message.trim());
+        if (result === "inactive") {
+          sendJson(response, 409, { error: "This session has no active run to steer." });
+          return;
+        }
+        if (result === "full") {
+          sendJson(response, 429, { error: "The steer queue is full." });
+          return;
+        }
+        sendJson(response, 202, { queued: true });
+        return;
+      }
       if (request.method === "POST" && abortMatch) {
         const sessionId = decodeURIComponent(abortMatch[1]!);
         const aborted = activeRuns.abort(sessionId, "Run cancelled by the user.");
@@ -657,6 +683,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           sendJson(response, 409, { error: "This session already has an active run." });
           return;
         }
+        steeringQueue.begin(sessionId);
         response.once("close", () => {
           if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
         });
@@ -681,6 +708,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
             sse(response, "agent", event);
           }
         } finally {
+          steeringQueue.finish(sessionId);
           activeRuns.finish(sessionId, controller);
           if (!response.writableEnded) response.end();
         }

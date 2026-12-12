@@ -1,4 +1,5 @@
 import {
+  CompactionUnavailableError,
   definePlugin,
   ModelProviderToken,
   type ModelEvent,
@@ -9,7 +10,7 @@ import {
 } from "@vibeharness/sdk";
 import { DeepSeekModelToken } from "./DeepSeek/deepSeek.js";
 import { OpenAISubscriptionModelToken } from "./OpenAI/openAISubscription.js";
-import { OpenAICompatibleProvider } from "./OpenAI/openAICompatible.js";
+import { OpenAIResponsesProvider } from "./OpenAI/openAIResponses.js";
 import { readProviderSettings } from "./OpenAI/providerSettings.js";
 
 type ProviderName = "deepseek" | "openai";
@@ -65,7 +66,7 @@ class ModelRouter implements ModelProvider {
     });
 
     const custom = readProviderSettings().then((profiles) => profiles.flatMap((profile) => {
-      const provider = new OpenAICompatibleProvider(profile);
+      const provider = new OpenAIResponsesProvider(profile);
       return profile.models
         .filter((model) => model.enabled)
         .map((model) => ({
@@ -86,7 +87,7 @@ class ModelRouter implements ModelProvider {
       const profile = (await readProviderSettings())
         .find((candidate) => candidate.id === selection.profileId);
       if (!profile) throw new Error(`Custom model provider '${selection.profileId}' was not found.`);
-      const resolved = await new OpenAICompatibleProvider(profile).resolveModel(selection.model);
+      const resolved = await new OpenAIResponsesProvider(profile).resolveModel(selection.model);
       return {
         ...resolved,
         id: modelId,
@@ -106,7 +107,7 @@ class ModelRouter implements ModelProvider {
       const profile = (await readProviderSettings())
         .find((candidate) => candidate.id === selection.profileId);
       if (!profile) throw new Error(`Custom model provider '${selection.profileId}' was not found.`);
-      yield* new OpenAICompatibleProvider(profile).generate({
+      yield* new OpenAIResponsesProvider(profile).generate({
         ...request,
         model: selection.model,
       }, options);
@@ -120,6 +121,28 @@ class ModelRouter implements ModelProvider {
       ...(selection ? { model: selection.model } : {}),
     };
     yield* provider.generate(routedRequest, options);
+  }
+
+  async compact(request: ModelRequest, options?: ModelRequestOptions) {
+    const selection = request.model === undefined ? undefined : parseSelection(request.model);
+    if (selection?.provider === "custom") {
+      const profile = (await readProviderSettings())
+        .find((candidate) => candidate.id === selection.profileId);
+      if (!profile) throw new CompactionUnavailableError(`Custom provider '${selection.profileId}' was not found.`);
+      return new OpenAIResponsesProvider(profile).compact({
+        ...request,
+        model: selection.model,
+      }, options);
+    }
+    const providerName = selection?.provider ?? this.#defaultProvider;
+    const provider = this.#requireProvider(providerName);
+    if (!provider.compact) {
+      throw new CompactionUnavailableError(`${providerName} does not expose native compaction.`);
+    }
+    return provider.compact({
+      ...request,
+      ...(selection === undefined ? {} : { model: selection.model }),
+    }, options);
   }
 
   #requireProvider(name: ProviderName): ModelProvider {

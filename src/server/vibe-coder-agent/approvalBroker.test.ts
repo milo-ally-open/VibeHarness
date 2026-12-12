@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { ApprovalBroker } from "./ApprovalBroker.js";
+import { ApprovalBroker } from "./approvalBroker.js";
 
 describe("ApprovalBroker subagent routing", () => {
   it("routes child tool approvals back to the owning parent session", async () => {
@@ -25,6 +25,17 @@ describe("ApprovalBroker subagent routing", () => {
 
     unsubscribe();
     unlink();
+    broker.close();
+  });
+
+  it("denies unanswered approval requests when the host timeout expires", async () => {
+    const broker = new ApprovalBroker(5);
+    const decision = broker.request({
+      tool: "write",
+      arguments: { path: "report.txt" },
+      context: { runId: "timed-run", sessionId: "timed-session" },
+    });
+    expect(await decision).toBe(false);
     broker.close();
   });
 });

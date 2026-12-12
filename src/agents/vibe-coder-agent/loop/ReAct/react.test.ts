@@ -1,6 +1,7 @@
 import { expect, it } from "bun:test";
 import {
   ModelProviderToken,
+  SessionStoreToken,
   ToolCatalogToken,
   createContextWindow,
   createRuntime,
@@ -14,12 +15,14 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { reactLoop } from "../module.js";
+import { SteeringQueueToken, steeringQueue } from "../Steering/steeringQueue.js";
 
 type ToolRun = (name: string) => Promise<void>;
 
 async function createLoopRuntime(
   calls: readonly ModelToolCall[],
   runTool: ToolRun,
+  firstResponseGate?: Promise<void>,
 ): Promise<AgentRuntime> {
   let generatedFinalAnswer = false;
   const model: ModelProvider = {
@@ -41,6 +44,13 @@ async function createLoopRuntime(
       };
     },
     async *generate() {
+      if (calls.length === 0 && !generatedFinalAnswer) {
+        generatedFinalAnswer = true;
+        yield { type: "text_delta", text: "Initial response." };
+        await firstResponseGate;
+        yield { type: "done", stopReason: "end_turn" };
+        return;
+      }
       if (generatedFinalAnswer) {
         yield { type: "text_delta", text: "Finished." };
         yield { type: "done", stopReason: "end_turn" };
@@ -106,6 +116,7 @@ async function createLoopRuntime(
         }),
       },
       { plugin: toolsPlugin },
+      { plugin: steeringQueue },
       { plugin: reactLoop, config: {} },
     ],
   });
@@ -173,6 +184,42 @@ it("keeps a mixed read and write batch serial", async () => {
     expect(started).toEqual(["read-one", "write", "read-two"]);
     expect(peakConcurrency).toBe(1);
   } finally {
+    await runtime.dispose();
+  }
+});
+
+it("delivers queued steering as a new user message before the turn ends", async () => {
+  let releaseFirstResponse!: () => void;
+  const firstResponseGate = new Promise<void>((resolve) => {
+    releaseFirstResponse = resolve;
+  });
+  const runtime = await createLoopRuntime([], async () => {}, firstResponseGate);
+  const queue = runtime.get(SteeringQueueToken);
+  const sessionId = "react-loop-steer-test";
+  queue.begin(sessionId);
+
+  try {
+    const events = [];
+    let queued = false;
+    const stream = runtime.run({ sessionId, message: "Start a task." });
+    for await (const event of stream) {
+      events.push(event);
+      if (event.type === "text_delta" && !queued) {
+        queued = true;
+        expect(queue.enqueue(sessionId, "Also inspect the failing test.")).toBe("accepted");
+        releaseFirstResponse();
+      }
+    }
+
+    const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
+    expect(session.messages).toContainEqual({
+      role: "user",
+      content: "Also inspect the failing test.",
+    });
+    expect(events.filter((event) => event.type === "iteration")).toHaveLength(2);
+    expect(events.some((event) => event.type === "done")).toBe(true);
+  } finally {
+    queue.finish(sessionId);
     await runtime.dispose();
   }
 });

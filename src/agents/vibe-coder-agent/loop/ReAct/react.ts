@@ -14,6 +14,7 @@ import {
   type ModelToolCall,
 } from "@vibeharness/sdk";
 import { z } from "zod";
+import { SteeringQueueToken } from "../Steering/steeringQueue.js";
 
 const configSchema = z.object({
   maxIterations: z.number().int().min(1).max(64).default(10),
@@ -55,7 +56,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
   name: "@vibeharness/agent.react-loop",
   version: "0.1.0",
   configSchema,
-  inject: [ModelProviderToken, ToolCatalogToken, SessionStoreToken, ContextManagerToken],
+  inject: [ModelProviderToken, ToolCatalogToken, SessionStoreToken, ContextManagerToken, SteeringQueueToken],
   provides: [AgentLoopToken],
 }, (context) => {
   const activeRuns = new Map<string, AbortController>();
@@ -110,6 +111,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         });
         const text: string[] = [];
         const toolCalls: ModelToolCall[] = [];
+        let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
         let sawDone = false;
         const request = {
           messages: prepared.messages,
@@ -128,6 +130,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             throw event.error;
           } else if (event.type === "done") {
             sawDone = true;
+            assistantMetadata = event.metadata;
           }
         }
         if (!sawDone) throw new Error("Model stream ended before its completion event.");
@@ -136,9 +139,18 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           role: "assistant",
           content: assistantText,
           ...(toolCalls.length === 0 ? {} : { toolCalls }),
+          ...(assistantMetadata === undefined ? {} : { metadata: assistantMetadata }),
         });
 
         if (toolCalls.length === 0) {
+          const steer = context.get(SteeringQueueToken).takeNext(input.sessionId);
+          if (steer !== undefined) {
+            await runtime.sessions.append(input.sessionId, {
+              role: "user",
+              content: steer,
+            });
+            continue;
+          }
           completed = true;
           yield { type: "done", runId };
           return;
@@ -217,6 +229,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       input.signal?.removeEventListener("abort", forwardAbort);
       activeRuns.delete(runId);
       activeSessions.delete(input.sessionId);
+      context.get(SteeringQueueToken).finish(input.sessionId);
       release();
     }
   }

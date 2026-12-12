@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { createScheduler, computeNextRun } = require("./AutomationScheduler.cjs") as {
+const { createScheduler, computeNextRun } = require("./automationScheduler.cjs") as {
   createScheduler(options: Record<string, unknown>): TestScheduler;
   computeNextRun(automation: Record<string, unknown>, from: number): number | null;
 };

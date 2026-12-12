@@ -39,6 +39,15 @@ test("session routes delete a chat and replace the active chat", async () => {
     const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
     expect(created.status).toBe(201);
     const { session } = await created.json() as { session: { id: string } };
+    const steerWithoutActiveRun = await fetch(
+      `${baseUrl}/api/sessions/${session.id}/steer`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Add a follow-up." }),
+      },
+    );
+    expect(steerWithoutActiveRun.status).toBe(409);
     const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT!);
     const workspaceIdentity = process.platform === "win32"
       ? workspace.toLocaleLowerCase()

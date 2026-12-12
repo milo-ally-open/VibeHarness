@@ -1,4 +1,4 @@
-export * from "./Harness.js";
+export * from "./harness.js";
 export * from "./architecture/module.js";
 export * from "./context/module.js";
 export * from "./git/module.js";

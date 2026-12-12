@@ -4,7 +4,7 @@
 
 ## 入口与组成
 
-- `Harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
+- `harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
 - `loop/module.ts` 暴露 ReAct loop，实现放在 `loop/ReAct/`；`loop/PlanExecute/` 留作后续实现。
 - `context/module.ts` 汇总 `Sessions/` 与 `Window/` 两个上下文实现。
 - `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/` 与 `git/Git/`。
@@ -12,6 +12,14 @@
 - `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。
 - `platform/module.ts` 按当前操作系统选择 `platform/Win/`、`platform/Mac/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
 - `vibeharness.agent.json` 声明此 Agent 使用的插件和配置。
+
+## 模型、压缩与审批
+
+- DeepSeek 通过 Anthropic Messages 协议调用：`POST /anthropic/v1/messages`。历史中的 assistant 工具调用与后续工具结果会按 Messages 的 `tool_use` / `tool_result` 结构往返。
+- OpenAI 订阅与自定义 Responses Provider 通过 Responses API 调用。启用压缩时先请求 `/responses/compact`，把厂商返回的 opaque compaction item 原样带回同一模型请求；模型或端点不支持时，按 Agent 的上下文策略生成摘要并保留最近消息。DeepSeek Messages 当前走摘要回退。
+- Agent 在上下文接近窗口阈值时压缩；provider 明确报告上下文溢出时，runtime 也会进行一次压缩后重试。压缩请求经过 runtime 的用量计量与预算。
+- 宿主对 `read`、`calculate`、`spec` 和 Git 只读操作应用 allowlist；其他工具先进入审批回路。桌面端通过 SSE 显示审批卡片，批准一次才执行；拒绝、取消或等待超时都会拒绝本次调用。
+- 对话运行中可以继续输入 steer 指令。BFF 将它排入该 session 的运行队列，ReAct loop 在模型完成当前输出后将其作为新的 user 消息继续执行。
 
 目录表示职责边界；文件按实际用途命名。模块测试与实现相邻，领域接入文件只负责对外组装。
 

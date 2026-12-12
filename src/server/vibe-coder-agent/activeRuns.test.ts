@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ActiveRuns } from "./ActiveRuns.js";
+import { ActiveRuns } from "./activeRuns.js";
 
 test("active Agent runs can be aborted by session and released after completion", () => {
   const runs = new ActiveRuns();

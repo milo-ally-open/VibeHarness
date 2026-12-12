@@ -20,6 +20,12 @@
       "config": { "maxMessages": 80 }
     },
     {
+      "name": "@vibeharness/agent.compaction-policy",
+      "entry": "./context/module.ts",
+      "exportName": "compactionPolicy",
+      "config": {}
+    },
+    {
       "name": "@vibeharness/agent.deepseek",
       "entry": "./providers/module.ts",
       "exportName": "deepSeek",
@@ -91,6 +97,11 @@
       "name": "@vibeharness/agent.task-tool",
       "entry": "./tools/module.ts",
       "exportName": "taskTool"
+    },
+    {
+      "name": "@vibeharness/agent.steering-queue",
+      "entry": "./loop/module.ts",
+      "exportName": "steeringQueue"
     },
     {
       "name": "@vibeharness/agent.react-loop",

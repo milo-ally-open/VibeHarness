@@ -175,7 +175,7 @@ function ModelSettings(props: SettingsViewProps) {
       <div className="mc-settings__toolbar">
         <strong>已配置 {props.models.length} 个模型</strong>
         <button className="mc-settings__button" onClick={() => setEditing(null)}>
-          添加兼容 Provider
+          添加 Responses Provider
         </button>
       </div>
       {props.providers.map((provider) => (
@@ -282,7 +282,7 @@ function ProviderEditor({
   }
 
   return <section className="mc-provider-editor">
-    <header><h3>{profile ? "编辑 Provider" : "添加 OpenAI 兼容 Provider"}</h3></header>
+    <header><h3>{profile ? "编辑 Provider" : "添加 Responses Provider"}</h3></header>
     <label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：本地模型服务" /></label>
     <label>API Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label>
     <label>API Key<input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile?.hasApiKey ? "留空以保留已保存的 Key" : "API Key（可选）"} /></label>

@@ -59,6 +59,20 @@ export interface ModelRequestOptions {
   readonly signal?: AbortSignal;
 }
 
+/** Provider-native context compaction output, already formatted for that provider. */
+export interface ModelCompactionResult {
+  readonly messages: readonly ConversationMessage[];
+  readonly usage?: Usage;
+}
+
+/** The selected provider does not expose native compaction for this request. */
+export class CompactionUnavailableError extends Error {
+  constructor(message = "Provider-native compaction is unavailable.") {
+    super(message);
+    this.name = "CompactionUnavailableError";
+  }
+}
+
 /** Tokens billed for one model response. Cache fields stay optional: absence means "provider does not report it". */
 export interface Usage {
   readonly inputTokens: number;
@@ -84,7 +98,12 @@ export type ModelEvent =
   | { readonly type: "reasoning_delta"; readonly text: string }
   | { readonly type: "tool_call"; readonly id: string; readonly name: string; readonly arguments: unknown }
   | ({ readonly type: "usage" } & Usage)
-  | { readonly type: "done"; readonly stopReason?: StopReason }
+  | {
+      readonly type: "done";
+      readonly stopReason?: StopReason;
+      /** Opaque provider output retained on the assistant message for future protocol round-trips. */
+      readonly metadata?: Readonly<Record<string, unknown>>;
+    }
   | { readonly type: "error"; readonly error: Error; readonly kind?: ProviderErrorKind };
 
 export interface ModelProvider {
@@ -92,6 +111,7 @@ export interface ModelProvider {
   listModels(): Promise<readonly ModelInfo[]>;
   resolveModel(modelId: string): Promise<ModelInfo>;
   generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent>;
+  compact?(request: ModelRequest, options?: ModelRequestOptions): Promise<ModelCompactionResult>;
 }
 
 export const ModelProviderToken: ServiceToken<ModelProvider> = createServiceToken("model.provider");
@@ -131,7 +151,12 @@ export const ProviderPolicyToken: ServiceToken<ProviderPolicy> = createServiceTo
 /** Provider failures safe for a runtime to retry before it has streamed output. */
 export const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set(["timeout", "rate_limit", "network"]);
 
-const OVERFLOW_PATTERN = /context length|context window|maximum context|too many tokens|prompt is too long|input is too long|reduce the length|exceeds the maximum/i;
+const OVERFLOW_PATTERNS = [
+  /context length|context window|maximum context|model_context_window_exceeded/i,
+  /too many tokens|prompt(?: is)? too long|input(?: is)? too long/i,
+  /reduce the length|exceeds the maximum|exceeds.*context/i,
+  /maximum prompt length|input token count.*exceed|token limit exceeded/i,
+];
 
 /**
  * An adapter-classified provider failure. Adapters throw it; a runtime reads `kind` (usually via
@@ -159,7 +184,7 @@ export class ProviderError extends Error {
 /** Message-level overflow detection, so an adapter does not have to classify before throwing. */
 export function isContextOverflowError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  return OVERFLOW_PATTERN.test(message);
+  return OVERFLOW_PATTERNS.some((pattern) => pattern.test(message));
 }
 
 function statusOf(error: unknown): number | undefined {

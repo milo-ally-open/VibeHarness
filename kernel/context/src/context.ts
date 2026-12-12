@@ -1,6 +1,6 @@
 import type { ServiceToken } from "@vibeharness/system";
 import { createServiceToken } from "@vibeharness/system";
-import type { ConversationMessage, ModelToolSpec } from "@vibeharness/model";
+import type { ConversationMessage, ModelProvider, ModelToolSpec } from "@vibeharness/model";
 
 export interface Session {
   readonly id: string;
@@ -47,6 +47,9 @@ export interface CompactionRequest {
   readonly messages: readonly ConversationMessage[];
   readonly instructions?: string;
   readonly tools?: readonly ModelToolSpec[];
+  readonly model?: string;
+  /** Runtime-metered provider used by compaction to account for usage and budgets. */
+  readonly provider?: ModelProvider;
   /**
    * Cancellation for the run. Compaction may call a model, so a policy should forward this
    * signal to that call; absent means the policy is not expected to observe cancellation.

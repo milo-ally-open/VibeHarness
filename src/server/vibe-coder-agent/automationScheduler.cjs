@@ -12,7 +12,7 @@
 
 const crypto = require("node:crypto");
 const { parseExpression } = require("cron-parser");
-const { readJsonWithBackup, writeJsonAtomic } = require("./Persist.cjs");
+const { readJsonWithBackup, writeJsonAtomic } = require("./persist.cjs");
 
 const TICK_MS = 30_000;
 /** 超过这个间隔的到期视为「错过」而不是「到点」：覆盖重启/休眠，容忍慢 tick */

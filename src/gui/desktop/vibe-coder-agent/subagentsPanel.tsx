@@ -4,8 +4,8 @@ import {
   LuLoaderCircle,
   LuWorkflow,
 } from "react-icons/lu";
-import { Markdown } from "./Markdown";
-import "./SubagentsPanel.css";
+import { Markdown } from "./markdown";
+import "./subagentsPanel.css";
 
 export interface SubagentActivity {
   readonly parentSessionId: string;

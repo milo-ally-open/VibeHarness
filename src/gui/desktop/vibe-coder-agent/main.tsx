@@ -32,13 +32,13 @@ import {
   SettingsNavigation,
   type SettingsSection,
   type ThemePreference,
-} from "./SettingsView";
-import { PluginNavigation, PluginView } from "./PluginView";
-import { AutomationNavigation, AutomationView } from "./AutomationView";
-import { ArchitectureNavigation, ArchitectureView } from "./ArchitectureView";
-import { Markdown } from "./Markdown";
-import { WorkspacePanel } from "./WorkspacePanel";
-import { SubagentsPanel, type SubagentActivity } from "./SubagentsPanel";
+} from "./settingsView";
+import { PluginNavigation, PluginView } from "./pluginView";
+import { AutomationNavigation, AutomationView } from "./automationView";
+import { ArchitectureNavigation, ArchitectureView } from "./architectureView";
+import { Markdown } from "./markdown";
+import { WorkspacePanel } from "./workspacePanel";
+import { SubagentsPanel, type SubagentActivity } from "./subagentsPanel";
 import type { SubagentProgressEvent } from "@vibeharness/vibe-coder-agent";
 import "./styles.css";
 import "./renderer/renderer.css";
@@ -520,7 +520,20 @@ function App() {
 
   async function send() {
     const text = draft.trim();
-    if (!session || !text || busy) return;
+    if (!session || !text) return;
+    if (busy) {
+      try {
+        await api(`/api/sessions/${encodeURIComponent(session.id)}/steer`, {
+          method: "POST",
+          body: JSON.stringify({ message: text }),
+        });
+        setDraft("");
+        setStatus("已加入当前回合，Agent 将在合适的步骤处理");
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error));
+      }
+      return;
+    }
     setDraft("");
     setBusy(true);
     setStatus("Agent 正在思考…");
@@ -959,25 +972,23 @@ function App() {
                     </span>
                   </div>
                   <div className="mc-composer__right">
-                    {busy ? (
-                      <button
-                        className="mc-sendbtn"
-                        aria-label="停止本轮"
-                        title="停止本轮"
-                        onClick={() => void stopRun()}
-                      >
-                        <LuSquare size={13} />
-                      </button>
-                    ) : (
-                      <button
-                        className="mc-sendbtn"
-                        disabled={!draft.trim()}
-                        onClick={() => void send()}
-                        title="发送"
-                      >
-                        <LuArrowUp size={17} />
-                      </button>
-                    )}
+                    {busy && <button
+                      className="mc-sendbtn"
+                      aria-label="停止本轮"
+                      title="停止本轮"
+                      onClick={() => void stopRun()}
+                    >
+                      <LuSquare size={13} />
+                    </button>}
+                    <button
+                      className="mc-sendbtn"
+                      disabled={!draft.trim()}
+                      onClick={() => void send()}
+                      title={busy ? "加入当前回合" : "发送"}
+                      aria-label={busy ? "加入当前回合" : "发送"}
+                    >
+                      <LuArrowUp size={17} />
+                    </button>
                   </div>
                 </div>
               </div></div><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>

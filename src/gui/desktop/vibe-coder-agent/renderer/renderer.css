@@ -1,9 +1,9 @@
 /* Renderer components shared by the VibeHarness desktop and web hosts. */
-@import "./AppShell.css";
-@import "./TitleBar.css";
-@import "./Rail.css";
-@import "./ChatHeader.css";
-@import "./ConversationPanel.css";
-@import "./Composer.css";
-@import "./MessageList.css";
-@import "./SessionSearchDialog.css";
+@import "./appShell.css";
+@import "./titleBar.css";
+@import "./rail.css";
+@import "./chatHeader.css";
+@import "./conversationPanel.css";
+@import "./composer.css";
+@import "./messageList.css";
+@import "./sessionSearchDialog.css";

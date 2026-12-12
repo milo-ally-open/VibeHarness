@@ -14,7 +14,7 @@ import {
   type ModelProvider,
   type AgentRuntime,
 } from "@vibeharness/sdk";
-import { reactLoop } from "../../loop/module.js";
+import { reactLoop, steeringQueue } from "../../loop/module.js";
 import {
   subagentRunnerPlugin,
   type SubagentProgressEvent,
@@ -120,6 +120,7 @@ describe("subagent delegation", () => {
             context.provide(ModelProviderToken, model);
           }),
         },
+        { plugin: steeringQueue },
         { plugin: reactLoop, config: {} },
       ],
     });

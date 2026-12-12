@@ -57,6 +57,49 @@ describe("run usage accounting", () => {
     }
   });
 
+  it("meters provider-native compaction and enforces the token budget before generation", async () => {
+    const model: ModelProvider = {
+      id: "native-compaction-metered",
+      async listModels() { return []; },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: this.id };
+      },
+      async *generate() {
+        throw new Error("Generation should not run after compaction exhausts the budget.");
+      },
+      async compact() {
+        return {
+          messages: [{ role: "user", content: "Compacted." }],
+          usage: { inputTokens: 8, outputTokens: 4 },
+        };
+      },
+    };
+    const loop: AgentLoop = {
+      id: "native-compaction-loop",
+      async *run(_input, capabilities) {
+        await capabilities.model.compact?.({ messages: [] });
+        yield { type: "done", runId: "native-compaction" };
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, { model });
+    try {
+      const events = await collect(runtime.run({
+        sessionId: "s1",
+        message: "hi",
+        runId: "run-native-compaction",
+        budget: { maxTokens: 10 },
+      }));
+      expect(events).toMatchObject([
+        { type: "budget_exhausted", reason: "tokens", used: 12, limit: 10 },
+      ]);
+      expect(runtime.usage("run-native-compaction")).toEqual({ inputTokens: 8, outputTokens: 4 });
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("stamps usage events with the kernel envelope", async () => {
     const runtime = await runtimeWithLoop(twoRounds, { model: usageProvider() });
     try {

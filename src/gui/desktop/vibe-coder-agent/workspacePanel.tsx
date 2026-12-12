@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { LuChevronRight, LuFileText, LuFolder, LuRefreshCw } from "react-icons/lu";
 import type { WorkspaceEntry } from "@vibeharness/vibe-coder-agent";
-import "./WorkspacePanel.css";
+import "./workspacePanel.css";
 
 type WorkspacePreview = {
   path: string;
