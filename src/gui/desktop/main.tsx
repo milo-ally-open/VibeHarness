@@ -33,6 +33,7 @@ import {
 import { PluginNavigation, PluginView } from "./PluginView";
 import { AutomationNavigation, AutomationView } from "./AutomationView";
 import { ArchitectureNavigation, ArchitectureView } from "./ArchitectureView";
+import { Markdown } from "./Markdown";
 import "./styles.css";
 import "./renderer/renderer.css";
 
@@ -652,7 +653,11 @@ function App() {
                       {session?.messages.map((message, index) => <div className="mc-turn" key={`${index}-${message.role}`}>
                         <div className="mc-turn__body"><article className={`message message--${message.role}`}>
                           <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
-                          <div className="message-content">{message.content}</div>
+                          <div className="message-content">
+                            {message.role === "assistant"
+                              ? <Markdown content={message.content} />
+                              : message.content}
+                          </div>
                         </article></div>
                       </div>)}
                       {events.map((event, index) => <EventCard key={`${index}-${String(event.type)}`} event={event} />)}
