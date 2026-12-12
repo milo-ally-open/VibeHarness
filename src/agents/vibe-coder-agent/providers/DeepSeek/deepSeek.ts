@@ -5,7 +5,7 @@ import {
   type ServiceToken,
 } from "@vibeharness/sdk";
 import { z } from "zod";
-import { OpenAICompatibleProvider } from "../OpenAICompatible.js";
+import { OpenAICompatibleProvider } from "../OpenAI/openAICompatible.js";
 
 const configSchema = z.object({
   apiKey: z.string().min(1).optional(),

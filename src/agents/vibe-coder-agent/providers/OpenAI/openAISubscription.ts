@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { openExternal } from "../../platform/OpenExternal.js";
+import { openExternal } from "../../platform/module.js";
 import {
   createServiceToken,
   definePlugin,

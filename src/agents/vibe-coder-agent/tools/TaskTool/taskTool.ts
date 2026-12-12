@@ -6,7 +6,7 @@ import {
 } from "@vibeharness/sdk";
 import type { Tool, ToolCatalog } from "@vibeharness/sdk";
 import { z } from "zod";
-import { findAgentRole, readAgentArchitecture } from "../../architecture/AgentArchitecture.js";
+import { findAgentRole, readAgentArchitecture } from "../../architecture/module.js";
 
 const inputSchema = z.object({
   task: z.string().trim().min(1).max(8_000),

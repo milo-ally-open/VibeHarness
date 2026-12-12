@@ -13,7 +13,7 @@ import {
   type ModelToolCall,
 } from "@vibeharness/sdk";
 import { z } from "zod";
-import { reactLoop } from "../ReAct.js";
+import { reactLoop } from "../module.js";
 
 type ToolRun = (name: string) => Promise<void>;
 

@@ -4,30 +4,30 @@
   "plugins": [
     {
       "name": "@vibeharness/agent.tool-catalog",
-      "entry": "./tools/catalog.ts",
+      "entry": "./tools/module.ts",
       "exportName": "toolCatalog"
     },
     {
       "name": "@vibeharness/agent.sessions",
-      "entry": "./context/Sessions.ts",
+      "entry": "./context/module.ts",
       "exportName": "persistentSessions",
       "config": {}
     },
     {
       "name": "@vibeharness/agent.context-window",
-      "entry": "./context/Window.ts",
+      "entry": "./context/module.ts",
       "exportName": "contextWindow",
       "config": { "maxMessages": 80 }
     },
     {
       "name": "@vibeharness/agent.deepseek",
-      "entry": "./providers/DeepSeek.ts",
+      "entry": "./providers/module.ts",
       "exportName": "deepSeek",
       "config": {}
     },
     {
       "name": "@vibeharness/agent.openai-subscription",
-      "entry": "./providers/OpenAISubscription.ts",
+      "entry": "./providers/module.ts",
       "exportName": "openAISubscription",
       "config": {
         "appName": "VibeHarness",
@@ -36,65 +36,65 @@
     },
     {
       "name": "@vibeharness/agent.model-router",
-      "entry": "./providers/ModelRouter.ts",
+      "entry": "./providers/module.ts",
       "exportName": "modelRouter"
     },
     {
       "name": "@vibeharness/agent.calculate",
-      "entry": "./tools/Calculate.ts",
+      "entry": "./tools/module.ts",
       "exportName": "calculator",
       "config": {}
     },
     {
       "name": "@vibeharness/agent.read",
-      "entry": "./tools/Read.ts",
+      "entry": "./tools/module.ts",
       "exportName": "read",
       "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
     },
     {
       "name": "@vibeharness/agent.write",
-      "entry": "./tools/Write.ts",
+      "entry": "./tools/module.ts",
       "exportName": "write",
       "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
     },
     {
       "name": "@vibeharness/agent.edit",
-      "entry": "./tools/Edit.ts",
+      "entry": "./tools/module.ts",
       "exportName": "edit",
       "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
     },
     {
       "name": "@vibeharness/agent.git",
-      "entry": "./tools/Git.ts",
+      "entry": "./tools/module.ts",
       "exportName": "git",
       "config": { "workspaceRoot": "$workspace" }
     },
     {
       "name": "@vibeharness/agent.exec",
-      "entry": "./tools/Exec.ts",
+      "entry": "./tools/module.ts",
       "exportName": "exec",
       "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" }
     },
     {
       "name": "@vibeharness/agent.spec",
-      "entry": "./tools/Spec.ts",
+      "entry": "./tools/module.ts",
       "exportName": "spec",
       "config": {}
     },
     {
       "name": "@vibeharness/agent.enhance",
-      "entry": "./tools/Enhance.ts",
+      "entry": "./tools/module.ts",
       "exportName": "enhance",
       "config": {}
     },
     {
       "name": "@vibeharness/agent.task-tool",
-      "entry": "./tools/Task.ts",
+      "entry": "./tools/module.ts",
       "exportName": "taskTool"
     },
     {
       "name": "@vibeharness/agent.react-loop",
-      "entry": "./loop/ReAct.ts",
+      "entry": "./loop/module.ts",
       "exportName": "reactLoop",
       "config": {}
     }

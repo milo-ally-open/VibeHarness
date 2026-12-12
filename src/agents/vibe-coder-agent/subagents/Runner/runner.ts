@@ -7,7 +7,7 @@ import {
   type SubagentResult,
 } from "@vibeharness/sdk";
 import { randomUUID } from "node:crypto";
-import { findAgentRole, readAgentArchitecture } from "../../architecture/AgentArchitecture.js";
+import { findAgentRole, readAgentArchitecture } from "../../architecture/module.js";
 
 const MAX_TRACKED_PARENTS = 2_000;
 const TRACKING_TTL_MS = 30 * 60_000;

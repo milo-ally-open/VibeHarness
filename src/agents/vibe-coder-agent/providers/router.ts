@@ -7,10 +7,10 @@ import {
   type ModelRequest,
   type ModelRequestOptions,
 } from "@vibeharness/sdk";
-import { DeepSeekModelToken } from "./DeepSeek.js";
-import { OpenAISubscriptionModelToken } from "./OpenAISubscription.js";
-import { OpenAICompatibleProvider } from "./OpenAICompatible.js";
-import { readProviderSettings } from "./ProviderSettings.js";
+import { DeepSeekModelToken } from "./DeepSeek/deepSeek.js";
+import { OpenAISubscriptionModelToken } from "./OpenAI/openAISubscription.js";
+import { OpenAICompatibleProvider } from "./OpenAI/openAICompatible.js";
+import { readProviderSettings } from "./OpenAI/providerSettings.js";
 
 type ProviderName = "deepseek" | "openai";
 

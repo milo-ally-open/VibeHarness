@@ -21,7 +21,7 @@ import {
   stageGitPaths,
   switchGitBranch,
   unstageGitPaths,
-} from "../../git/Git.js";
+} from "../../git/module.js";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1) });
 const actionSchema = z.enum([
