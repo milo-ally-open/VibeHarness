@@ -4,7 +4,17 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { getGitDiff, getGitStatus, GitUnavailableError } from "./Git.js";
+import {
+  commitGitChanges,
+  createGitBranch,
+  getGitDiff,
+  getGitStatus,
+  GitUnavailableError,
+  listGitBranches,
+  listGitCommits,
+  stageGitPaths,
+  unstageGitPaths,
+} from "./Git.js";
 
 const execFileAsync = promisify(execFile);
 let repository = "";
@@ -44,4 +54,33 @@ test("Git status and diff stay scoped to changed workspace files", async () => {
   });
   expect(await getGitDiff(repository, "tracked.txt")).toContain("+after");
   await expect(getGitDiff(repository, "../outside.txt")).rejects.toBeInstanceOf(GitUnavailableError);
+});
+
+test("Git staging, commit history, and branch operations use workspace-scoped arguments", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-git-write-"));
+  try {
+    await execFileAsync("git", ["init", root]);
+    await execFileAsync("git", ["-C", root, "config", "user.name", "VibeHarness Test"]);
+    await execFileAsync("git", ["-C", root, "config", "user.email", "test@example.invalid"]);
+    await writeFile(join(root, "--safe path.txt"), "new content\n", "utf8");
+
+    await stageGitPaths(root, ["--safe path.txt"]);
+    let status = await getGitStatus(root);
+    expect(status.files[0]?.index).toBe("A");
+    await unstageGitPaths(root, ["--safe path.txt"]);
+    status = await getGitStatus(root);
+    expect(status.files[0]?.untracked).toBe(true);
+    await stageGitPaths(root, ["--safe path.txt"]);
+
+    const commit = await commitGitChanges(root, "Add safe path file");
+    expect(commit.subject).toBe("Add safe path file");
+    expect((await listGitCommits(root, 5))[0]?.hash).toBe(commit.hash);
+
+    await createGitBranch(root, "feature/preview");
+    const branches = await listGitBranches(root);
+    expect(branches.find((branch) => branch.current)?.name).toBe("feature/preview");
+    await expect(stageGitPaths(root, ["../outside.txt"])).rejects.toThrow("escapes the workspace");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

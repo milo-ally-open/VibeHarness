@@ -1,0 +1,232 @@
+import { execFile } from "node:child_process";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
+export type GitFileStatus = {
+  readonly path: string;
+  readonly index: string;
+  readonly worktree: string;
+  readonly untracked: boolean;
+};
+
+export type GitStatus = {
+  readonly root: string;
+  readonly branch: string;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly files: readonly GitFileStatus[];
+};
+
+export type GitCommit = {
+  readonly hash: string;
+  readonly shortHash: string;
+  readonly author: string;
+  readonly timestamp: number;
+  readonly subject: string;
+};
+
+export type GitBranch = {
+  readonly name: string;
+  readonly hash: string;
+  readonly upstream: string;
+  readonly current: boolean;
+};
+
+export class GitUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GitUnavailableError";
+  }
+}
+
+export async function getGitStatus(workspace: string): Promise<GitStatus> {
+  const rootResult = await runGit(workspace, ["rev-parse", "--show-toplevel"]);
+  const root = resolve(rootResult.stdout.trim());
+  const statusResult = await runGit(root, ["status", "--porcelain=v1", "-z", "--branch"]);
+  const entries = statusResult.stdout.split("\0");
+  const branchHeader = entries.find((entry) => entry.startsWith("## ")) ?? "## HEAD";
+  const branch = branchHeader.slice(3).split("...")[0] || "HEAD";
+  const ahead = Number(/ahead (\d+)/.exec(branchHeader)?.[1] ?? 0);
+  const behind = Number(/behind (\d+)/.exec(branchHeader)?.[1] ?? 0);
+  const files: GitFileStatus[] = [];
+
+  for (const entry of entries) {
+    if (entry.length < 4 || entry.startsWith("## ")) continue;
+    const index = entry[0] ?? " ";
+    const worktree = entry[1] ?? " ";
+    files.push({
+      path: entry.slice(3),
+      index,
+      worktree,
+      untracked: index === "?" && worktree === "?",
+    });
+  }
+
+  return { root, branch, ahead, behind, files };
+}
+
+export async function getGitDiff(
+  workspace: string,
+  filePath: string,
+  staged = false,
+): Promise<string> {
+  if (!filePath || filePath.includes("\0")) {
+    throw new TypeError("A valid Git file path is required.");
+  }
+
+  const status = await getGitStatus(workspace);
+  if (!status.files.some((file) => file.path === filePath)) {
+    throw new GitUnavailableError("The requested path is not a changed file in this workspace.");
+  }
+
+  const entry = status.files.find((file) => file.path === filePath);
+  if (entry?.untracked && !staged) {
+    const root = await realpath(status.root);
+    const target = resolve(root, filePath);
+    const resolvedTarget = await realpath(target);
+    if (!isInside(root, resolvedTarget)) {
+      throw new GitUnavailableError("The requested file resolves outside the workspace.");
+    }
+    const metadata = await stat(resolvedTarget);
+    if (!metadata.isFile()) return "[untracked path is not a regular file]";
+    if (metadata.size > 512 * 1024) return "[untracked file exceeds the 512 KiB diff limit]";
+    const content = await readFile(resolvedTarget, "utf8");
+    if (content.includes("\0")) return "[binary untracked file]";
+    const lines = content.split(/\r?\n/);
+    const added = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
+    const patch = [
+      `diff --git a/${filePath} b/${filePath}`,
+      "new file mode 100644",
+      "--- /dev/null",
+      `+++ b/${filePath}`,
+      `@@ -0,0 +1,${added.length} @@`,
+      ...added.map((line) => `+${line}`),
+    ];
+    return patch.join("\n");
+  }
+
+  const args = ["diff", "--no-ext-diff", "--no-textconv"];
+  if (staged) args.push("--cached");
+  args.push("--", filePath);
+  const result = await runGit(status.root, args);
+  return result.stdout;
+}
+
+export async function stageGitPaths(workspace: string, paths: unknown): Promise<void> {
+  const safePaths = await validatePaths(workspace, paths);
+  if (safePaths.length === 0) throw new TypeError("At least one workspace path is required.");
+  await runGit(workspace, ["add", "--", ...safePaths]);
+}
+
+export async function unstageGitPaths(workspace: string, paths: unknown): Promise<void> {
+  const safePaths = await validatePaths(workspace, paths);
+  if (safePaths.length === 0) throw new TypeError("At least one workspace path is required.");
+  const root = await resolveGitRoot(workspace);
+  const hasHead = await runGit(root, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
+  if (hasHead) await runGit(root, ["restore", "--staged", "--", ...safePaths]);
+  else await runGit(root, ["rm", "--cached", "-r", "--", ...safePaths]);
+}
+
+export async function stageAllGitChanges(workspace: string): Promise<void> {
+  await runGit(await resolveGitRoot(workspace), ["add", "-A", "--", "."]);
+}
+
+export async function commitGitChanges(workspace: string, message: string): Promise<GitCommit> {
+  const text = message.trim();
+  if (!text || text.length > 8_000) throw new TypeError("Commit message must contain 1–8000 characters.");
+  const root = await resolveGitRoot(workspace);
+  await runGit(root, ["commit", "-m", text]);
+  const result = await runGit(root, ["log", "-1", "--format=%H%x00%h%x00%an%x00%at%x00%s"]);
+  const [hash = "", shortHash = "", author = "", timestamp = "0", subject = text] = result.stdout.trim().split("\0");
+  return { hash, shortHash, author, timestamp: Number(timestamp), subject };
+}
+
+export async function listGitCommits(workspace: string, limit = 30): Promise<GitCommit[]> {
+  const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
+  const root = await resolveGitRoot(workspace);
+  const result = await runGit(root, [
+    "log",
+    `-${safeLimit}`,
+    "--format=%H%x00%h%x00%an%x00%at%x00%s",
+  ]).catch((error: unknown) => {
+    if (error instanceof GitUnavailableError && /does not have any commits yet|unknown revision or path/i.test(error.message)) {
+      return { stdout: "", stderr: "" };
+    }
+    throw error;
+  });
+  return result.stdout.split(/\r?\n/).filter(Boolean).map((line) => {
+    const [hash = "", shortHash = "", author = "", timestamp = "0", subject = ""] = line.split("\0");
+    return { hash, shortHash, author, timestamp: Number(timestamp), subject };
+  });
+}
+
+export async function listGitBranches(workspace: string): Promise<GitBranch[]> {
+  const root = await resolveGitRoot(workspace);
+  const current = (await runGit(root, ["branch", "--show-current"])).stdout.trim();
+  const result = await runGit(root, ["for-each-ref", "--format=%(refname:short)%09%(objectname)%09%(upstream:short)", "refs/heads"]);
+  return result.stdout.split(/\r?\n/).filter(Boolean).map((line) => {
+    const [name = "", hash = "", upstream = ""] = line.split("\t");
+    return { name, hash, upstream, current: name === current };
+  });
+}
+
+export async function createGitBranch(workspace: string, name: string): Promise<void> {
+  const branch = name.trim();
+  if (!branch || branch.length > 200) throw new TypeError("A valid branch name is required.");
+  const root = await resolveGitRoot(workspace);
+  await runGit(root, ["check-ref-format", "--branch", branch]);
+  await runGit(root, ["switch", "-c", branch]);
+}
+
+export async function switchGitBranch(workspace: string, name: string): Promise<void> {
+  const branch = name.trim();
+  if (!branch || branch.length > 200) throw new TypeError("A valid branch name is required.");
+  await runGit(await resolveGitRoot(workspace), ["switch", branch]);
+}
+
+async function validatePaths(workspace: string, value: unknown): Promise<string[]> {
+  if (!Array.isArray(value) || value.length > 200) throw new TypeError("paths must contain at most 200 entries.");
+  const root = await resolveGitRoot(workspace);
+  const validated: string[] = [];
+  for (const candidate of value) {
+    if (typeof candidate !== "string" || !candidate || candidate.includes("\0") || isAbsolute(candidate)) {
+      throw new TypeError("Git paths must be non-empty workspace-relative paths.");
+    }
+    const target = resolve(root, candidate);
+    const rel = relative(root, target);
+    if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) {
+      throw new TypeError("Git path escapes the workspace.");
+    }
+    validated.push(candidate);
+  }
+  return validated;
+}
+
+async function resolveGitRoot(workspace: string): Promise<string> {
+  return resolve((await runGit(workspace, ["rev-parse", "--show-toplevel"])).stdout.trim());
+}
+
+function isInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+async function runGit(
+  cwd: string,
+  args: readonly string[],
+): Promise<{ readonly stdout: string; readonly stderr: string }> {
+  try {
+    return await execFileAsync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      timeout: 10_000,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new GitUnavailableError(message);
+  }
+}

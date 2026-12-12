@@ -11,7 +11,17 @@ import {
   createAgentHarness,
   createProviderId,
   deleteProviderSettings,
+  commitGitChanges,
+  createGitBranch,
+  getGitDiff,
+  getGitStatus,
+  listGitBranches,
+  listGitCommits,
   readAgentArchitecture,
+  stageAllGitChanges,
+  stageGitPaths,
+  switchGitBranch,
+  unstageGitPaths,
   discoverOpenAICompatibleModels,
   listPersistentSessions,
   SessionDirectoryToken,
@@ -21,7 +31,6 @@ import {
   saveAgentArchitecture,
 } from "@vibeharness/vibe-coder-agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./ApprovalBroker.js";
-import { getGitDiff, getGitStatus } from "./Git.js";
 import { z } from "zod";
 
 const require = createRequire(import.meta.url);
@@ -195,11 +204,68 @@ export async function startServer(options: { readonly port?: number; readonly ho
         sendJson(response, 200, await getGitStatus(workspace));
         return;
       }
+      if (request.method === "GET" && url.pathname === "/api/git/log") {
+        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
+        const requestedLimit = Number(url.searchParams.get("limit") ?? 30);
+        sendJson(response, 200, { commits: await listGitCommits(workspace, requestedLimit) });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/git/branches") {
+        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
+        sendJson(response, 200, { branches: await listGitBranches(workspace) });
+        return;
+      }
       if (request.method === "GET" && url.pathname === "/api/git/diff") {
         const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
         const filePath = url.searchParams.get("path") ?? "";
         const staged = url.searchParams.get("staged") === "true";
         sendJson(response, 200, { diff: await getGitDiff(workspace, filePath, staged) });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/stage") {
+        const body = await readJson(request);
+        await stageGitPaths(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(), body.paths);
+        sendJson(response, 200, { staged: true });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/unstage") {
+        const body = await readJson(request);
+        await unstageGitPaths(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(), body.paths);
+        sendJson(response, 200, { unstaged: true });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/stage-all") {
+        await stageAllGitChanges(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
+        sendJson(response, 200, { staged: true });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/commit") {
+        const body = await readJson(request);
+        if (typeof body.message !== "string") {
+          sendJson(response, 400, { error: "Commit message is required." });
+          return;
+        }
+        const commit = await commitGitChanges(
+          process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
+          body.message,
+        );
+        sendJson(response, 200, { commit });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/branch") {
+        const body = await readJson(request);
+        if (typeof body.name !== "string" || typeof body.action !== "string") {
+          sendJson(response, 400, { error: "Branch action and name are required." });
+          return;
+        }
+        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
+        if (body.action === "create") await createGitBranch(workspace, body.name);
+        else if (body.action === "switch") await switchGitBranch(workspace, body.name);
+        else {
+          sendJson(response, 400, { error: "Branch action must be 'create' or 'switch'." });
+          return;
+        }
+        sendJson(response, 200, { switched: true });
         return;
       }
       if (request.method === "GET" && url.pathname === "/") {
@@ -422,7 +488,7 @@ export async function startServer(options: { readonly port?: number; readonly ho
           response.end();
         }
       } else {
-        sendJson(response, error instanceof RangeError ? 413 : error instanceof z.ZodError ? 400 : 500, {
+        sendJson(response, error instanceof RangeError ? 413 : error instanceof z.ZodError || error instanceof TypeError ? 400 : 500, {
           error: isError(error) ? error.message : String(error),
         });
       }

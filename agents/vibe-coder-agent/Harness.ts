@@ -7,6 +7,7 @@ import {
   type ToolApprovalRequest,
 } from "@vibeharness/sdk";
 import { subagentRunnerPlugin } from "./Subagents.js";
+import { access } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -38,6 +39,10 @@ function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
     context.provide(ToolApprovalPolicyToken, {
       async decide(request) {
         if (["read", "calculate", "spec"].includes(request.tool)) return "allow";
+        if (request.tool === "git") {
+          const action = (request.arguments as { action?: unknown } | undefined)?.action;
+          if (["status", "diff", "log", "branches"].includes(String(action))) return "allow";
+        }
         if (!approveTool) return "deny";
         return (await approveTool(request)) ? "allow" : "deny";
       },
@@ -46,10 +51,9 @@ function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
 }
 
 export async function createAgentHarness(options: AgentHarnessOptions = {}): Promise<AgentHarness> {
-  const manifestPath = resolve(
-    options.manifestPath
-      ?? resolve(dirname(fileURLToPath(import.meta.url)), "../vibeharness.agent.json"),
-  );
+  const manifestPath = options.manifestPath === undefined
+    ? await findManifestPath(dirname(fileURLToPath(import.meta.url)))
+    : resolve(options.manifestPath);
   const bundle = await loadRuntimeBundle(manifestPath, {
     ...(options.watch === undefined ? {} : { watch: options.watch }),
     ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
@@ -64,5 +68,23 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
     openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
     dispose: () => bundle.dispose(),
   };
+}
+
+async function findManifestPath(moduleDirectory: string): Promise<string> {
+  const candidates = [
+    resolve(moduleDirectory, "vibeharness.agent.json"),
+    resolve(moduleDirectory, "../vibeharness.agent.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      return candidate;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+        throw error;
+      }
+    }
+  }
+  throw new Error(`Could not find vibeharness.agent.json from ${moduleDirectory}.`);
 }
 

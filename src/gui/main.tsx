@@ -64,6 +64,14 @@ type GitStatus = {
     untracked: boolean;
   }>;
 };
+type GitCommit = {
+  hash: string;
+  shortHash: string;
+  author: string;
+  timestamp: number;
+  subject: string;
+};
+type GitBranch = { name: string; hash: string; upstream: string; current: boolean };
 
 const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
   const response = await fetch(path, {
@@ -108,6 +116,10 @@ function App() {
   const [gitFile, setGitFile] = useState("");
   const [gitError, setGitError] = useState("");
   const [gitLoading, setGitLoading] = useState(false);
+  const [gitCommits, setGitCommits] = useState<GitCommit[]>([]);
+  const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
+  const [gitTab, setGitTab] = useState<"changes" | "history">("changes");
+  const [commitMessage, setCommitMessage] = useState("");
   const streamRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -371,11 +383,20 @@ function App() {
     try {
       const result = await api<GitStatus>("/api/git/status");
       setGitStatus(result);
+      const [history, branches] = await Promise.all([
+        api<{ commits: GitCommit[] }>("/api/git/log?limit=30"),
+        api<{ branches: GitBranch[] }>("/api/git/branches"),
+      ]);
+      setGitCommits(history.commits);
+      setGitBranches(branches.branches);
       const selectedPath = result.files.some((file) => file.path === gitFile)
         ? gitFile
         : result.files[0]?.path ?? "";
       setGitFile(selectedPath);
-      if (selectedPath) await loadGitDiff(selectedPath);
+      if (selectedPath) {
+        const selected = result.files.find((file) => file.path === selectedPath);
+        await loadGitDiff(selectedPath, Boolean(selected?.index.trim() && !selected.worktree.trim()));
+      }
       else setGitDiff("");
     } catch (error) {
       setGitStatus(null);
@@ -385,16 +406,63 @@ function App() {
     }
   }
 
-  async function loadGitDiff(filePath: string) {
+  async function loadGitDiff(filePath: string, staged = false) {
     setGitFile(filePath);
     setGitError("");
     try {
       const result = await api<{ diff: string }>(
-        `/api/git/diff?path=${encodeURIComponent(filePath)}`,
+        `/api/git/diff?path=${encodeURIComponent(filePath)}&staged=${staged}`,
       );
       setGitDiff(result.diff);
     } catch (error) {
       setGitDiff("");
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function updateGitStage(filePath: string, staged: boolean) {
+    try {
+      await api(`/api/git/${staged ? "stage" : "unstage"}`, {
+        method: "POST",
+        body: JSON.stringify({ paths: [filePath] }),
+      });
+      await refreshGit();
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function stageAllGit() {
+    try {
+      await api("/api/git/stage-all", { method: "POST", body: "{}" });
+      await refreshGit();
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function createGitCommit() {
+    if (!commitMessage.trim()) return;
+    try {
+      await api("/api/git/commit", {
+        method: "POST",
+        body: JSON.stringify({ message: commitMessage }),
+      });
+      setCommitMessage("");
+      await refreshGit();
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function changeGitBranch(action: "create" | "switch", name: string) {
+    try {
+      await api("/api/git/branch", {
+        method: "POST",
+        body: JSON.stringify({ action, name }),
+      });
+      await refreshGit();
+    } catch (error) {
       setGitError(error instanceof Error ? error.message : String(error));
     }
   }
@@ -575,32 +643,65 @@ function App() {
             {gitError && <div className="git-error">{gitError}</div>}
             {gitStatus && <>
               <div className="git-summary">
-                <div><span>分支</span><strong><LuGitBranch size={14} />{gitStatus.branch}</strong></div>
+                <div><span>当前分支</span><strong><LuGitBranch size={14} />{gitStatus.branch}</strong></div>
                 <div><span>更改</span><strong>{gitStatus.files.length}</strong></div>
                 <div><span>领先 / 落后</span><strong>{gitStatus.ahead} / {gitStatus.behind}</strong></div>
               </div>
-              <div className="git-browser">
-                <section className="git-files">
-                  <h2>更改文件</h2>
-                  {gitStatus.files.length === 0
-                    ? <p className="muted-note">工作区干净，没有待查看的更改。</p>
-                    : gitStatus.files.map((file) => <button
-                      key={file.path}
-                      className="git-file"
-                      data-active={gitFile === file.path}
-                      onClick={() => void loadGitDiff(file.path)}
-                    >
-                      <span>{file.path}</span>
-                      <small>{file.untracked ? "未跟踪" : `${file.index}${file.worktree}`.trim()}</small>
-                    </button>)}
-                </section>
-                <section className="git-diff">
-                  <h2>{gitFile || "差异预览"}</h2>
-                  <pre>{gitFile
-                    ? gitDiff || "此文件暂无可显示的文本差异（可能是未跟踪或二进制文件）。"
-                    : "选择一个更改文件以查看差异。"}</pre>
-                </section>
+              <div className="git-toolbar">
+                <div className="git-tabs" role="tablist" aria-label="Git 视图">
+                  <button data-active={gitTab === "changes"} onClick={() => setGitTab("changes")}>更改</button>
+                  <button data-active={gitTab === "history"} onClick={() => setGitTab("history")}>历史</button>
+                </div>
+                <label className="git-branch-select"><LuGitBranch size={13} />
+                  <select aria-label="切换分支" value={gitStatus.branch}
+                    onChange={(event) => void changeGitBranch("switch", event.target.value)}>
+                    {gitBranches.map((branch) => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
+                  </select>
+                </label>
+                <button className="btn-quiet" onClick={() => {
+                  const name = window.prompt("新分支名称");
+                  if (name?.trim()) void changeGitBranch("create", name);
+                }}>新建分支</button>
               </div>
+              {gitTab === "history" ? <div className="git-history">
+                {gitCommits.length === 0 ? <p className="muted-note">还没有提交记录。</p> : gitCommits.map((commit) => <article className="git-history__item" key={commit.hash}>
+                  <code>{commit.shortHash}</code>
+                  <div><strong>{commit.subject}</strong><small>{commit.author} · {new Date(commit.timestamp * 1000).toLocaleString()}</small></div>
+                </article>)}
+              </div> : <>
+                <section className="git-commitbox">
+                  <input aria-label="提交说明" value={commitMessage} maxLength={8_000}
+                    onChange={(event) => setCommitMessage(event.target.value)} placeholder="提交说明" />
+                  <button className="btn-primary" disabled={!commitMessage.trim() || !gitStatus.files.some((file) => file.index.trim())}
+                    onClick={() => void createGitCommit()}>提交暂存更改</button>
+                </section>
+                <div className="git-browser">
+                  <section className="git-files">
+                    <div className="git-files__heading"><h2>更改文件</h2>
+                      <button className="btn-quiet" disabled={!gitStatus.files.length} onClick={() => void stageAllGit()}>暂存全部</button>
+                    </div>
+                    {gitStatus.files.length === 0
+                      ? <p className="muted-note">工作区干净，没有待查看的更改。</p>
+                      : gitStatus.files.map((file) => <div className="git-file-row" key={file.path}>
+                        <button className="git-file" data-active={gitFile === file.path}
+                          onClick={() => void loadGitDiff(file.path, Boolean(file.index.trim() && !file.worktree.trim()))}>
+                          <span>{file.path}</span>
+                          <small>{file.untracked ? "未跟踪" : `${file.index}${file.worktree}`.trim()}</small>
+                        </button>
+                        {file.worktree.trim() || file.untracked ? <button className="git-file-action" title="暂存文件"
+                          onClick={() => void updateGitStage(file.path, true)}>暂存</button> : null}
+                        {file.index.trim() ? <button className="git-file-action" title="取消暂存"
+                          onClick={() => void updateGitStage(file.path, false)}>撤销</button> : null}
+                      </div>)}
+                  </section>
+                  <section className="git-diff">
+                    <h2>{gitFile || "差异预览"}</h2>
+                    <pre>{gitFile
+                      ? gitDiff || "此文件暂无可显示的文本差异（可能是二进制文件）。"
+                      : "选择一个更改文件以查看差异。"}</pre>
+                  </section>
+                </div>
+              </>}
             </>}
           </section> : view === "settings" ? <SettingsContent
             section={settingsSection}

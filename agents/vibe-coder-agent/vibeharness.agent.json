@@ -12,6 +12,7 @@
     { "name": "@vibeharness/agent.read", "entry": "./tools/Read.ts", "exportName": "read", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
     { "name": "@vibeharness/agent.write", "entry": "./tools/Write.ts", "exportName": "write", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
     { "name": "@vibeharness/agent.edit", "entry": "./tools/Edit.ts", "exportName": "edit", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
+    { "name": "@vibeharness/agent.git", "entry": "./tools/Git.ts", "exportName": "git", "config": { "workspaceRoot": "$workspace" } },
     { "name": "@vibeharness/agent.exec", "entry": "./tools/Exec.ts", "exportName": "exec", "config": { "workspaceRoot": "$workspace", "protectedRoot": "$bundle" } },
     { "name": "@vibeharness/agent.spec", "entry": "./tools/Spec.ts", "exportName": "spec", "config": {} },
     { "name": "@vibeharness/agent.enhance", "entry": "./tools/Enhance.ts", "exportName": "enhance", "config": {} },

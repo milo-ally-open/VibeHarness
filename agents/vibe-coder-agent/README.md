@@ -8,7 +8,7 @@
 - `loop/ReAct.ts` 实现这个 Agent 的对话循环。
 - `context/` 管理持久会话和模型上下文窗口。
 - `providers/` 接入 ChatGPT 订阅、DeepSeek 与可配置的 OpenAI 兼容服务。
-- `tools/` 定义任务工具和受控的 `spec` / `enhance` 工具。
+- `tools/` 定义文件、命令、Git、任务委派和受控的 `spec` / `enhance` 工具。
 - `vibeharness.agent.json` 声明此 Agent 使用的插件和配置。
 
 ## 子 Agent 编排
@@ -25,6 +25,8 @@
 ```
 
 省略 `role` 时使用 `general`。每个角色独立定义指令、Token 上限和工具调用上限；所有角色目前共享同一个 Agent Runtime 和工具面。
+
+Agent 的 `git` 工具与桌面 Git 页面共用 [git/Git.ts](./git/Git.ts) 中的工作区操作。状态、差异、日志和分支查询可直接读取；暂存、提交、创建和切换分支由宿主审批策略拦截后执行。
 
 ## 使用
 
