@@ -35,6 +35,8 @@ import { AutomationNavigation, AutomationView } from "./AutomationView";
 import { ArchitectureNavigation, ArchitectureView } from "./ArchitectureView";
 import { Markdown } from "./Markdown";
 import { WorkspacePanel } from "./WorkspacePanel";
+import { SubagentsPanel, type SubagentActivity } from "./SubagentsPanel";
+import type { SubagentProgressEvent } from "@vibeharness/vibe-coder-agent";
 import "./styles.css";
 import "./renderer/renderer.css";
 
@@ -106,8 +108,9 @@ function App() {
   const [status, setStatus] = useState("正在连接 Agent…");
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [subagentRuns, setSubagentRuns] = useState<SubagentActivity[]>([]);
   const [inspector, setInspector] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace">("session");
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents">("session");
   const [view, setView] = useState("chat");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [openAI, setOpenAI] = useState(false);
@@ -155,6 +158,60 @@ function App() {
         : [...items, approval]);
       setView("chat");
       setStatus(`等待批准：${approval.tool}`);
+    });
+    source.addEventListener("subagent", (event) => {
+      const progress = JSON.parse((event as MessageEvent<string>).data) as SubagentProgressEvent;
+      setSubagentRuns((current) => {
+        const existing = current.find((run) => run.childSessionId === progress.childSessionId);
+        const base: SubagentActivity = existing ?? {
+          parentSessionId: progress.parentSessionId,
+          childSessionId: progress.childSessionId,
+          runId: progress.runId,
+          role: "子 Agent",
+          task: "",
+          status: "running",
+          startedAt: new Date().toISOString(),
+          output: "",
+          toolCalls: 0,
+        };
+        let next: SubagentActivity = base;
+
+        if (progress.phase === "started") {
+          next = {
+            ...base,
+            role: progress.role,
+            task: progress.task,
+            startedAt: progress.startedAt,
+          };
+        } else if (progress.phase === "event") {
+          const childEvent = progress.event;
+          next = {
+            ...base,
+            toolCalls: base.toolCalls + (childEvent.type === "tool_start" ? 1 : 0),
+            output: childEvent.type === "text_delta"
+              ? `${base.output}${childEvent.text}`.slice(-12_000)
+              : base.output,
+          };
+        } else if (progress.phase === "completed") {
+          next = {
+            ...base,
+            status: "completed",
+            output: progress.summary,
+            toolCalls: progress.toolCalls,
+            durationMs: progress.durationMs,
+          };
+        } else if (progress.phase === "failed") {
+          next = {
+            ...base,
+            status: "failed",
+            error: progress.error.message,
+          };
+        }
+
+        return existing
+          ? current.map((run) => run.childSessionId === progress.childSessionId ? next : run)
+          : [...current, next];
+      });
     });
     source.addEventListener("automation-session-complete", () => {
       void refreshSessions();
@@ -545,6 +602,9 @@ function App() {
   }
 
   const empty = !session?.messages.length;
+  const activeSubagentCount = subagentRuns.filter(
+    (run) => run.parentSessionId === session?.id && run.status === "running",
+  ).length;
   const openSearch = () => {
     setSearchQuery("");
     setSearchIndex(0);
@@ -871,12 +931,27 @@ function App() {
               >
                 工作区
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "subagents"}
+                onClick={() => setInspectorTab("subagents")}
+              >
+                子 Agent
+                {activeSubagentCount > 0 && (
+                  <span className="inspector-tabs__count">
+                    {activeSubagentCount}
+                  </span>
+                )}
+              </button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "workspace" ? <WorkspacePanel /> : <div className="inspector-session-content">
+          {inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+            <SubagentsPanel runs={subagentRuns.filter((run) => run.parentSessionId === session?.id)} />
+          ) : <div className="inspector-session-content">
             <section className="inspector-section"><h3>模型</h3><div className="inspector-row"><span>Provider</span><strong>{model.split("/")[0] || "未选择"}</strong></div><div className="inspector-row"><span>Model</span><strong>{models.find((item) => item.id === model)?.displayName ?? model ?? "—"}</strong></div></section>
             <section className="inspector-section"><h3>执行轨迹</h3>{events.length ? events.map((event, index) => <EventCard compact key={index} event={event} />) : <p className="muted-note">发送消息后，这里会显示工具调用和运行事件。</p>}</section>
             <section className="inspector-section"><h3>安全策略</h3><div className="policy-row"><LuShieldAlert size={15} /><span>写入与执行操作需要宿主批准</span></div></section>

@@ -211,6 +211,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .inspector-tabs button { padding: 4px 10px; border: 0; border-radius: var(--radius-full); background: transparent; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .inspector-tabs button[aria-selected="true"] { background: var(--surface-hover); color: var(--fg); }
 .inspector-tabs button:hover { color: var(--fg); }
+.inspector-tabs__count { margin-left: 5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .inspector-session-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-eyebrow { color: var(--fg-subtlest); font-size: 9px; letter-spacing: .12em; }
 .inspector-head h2 { margin: 3px 0 0; font-size: 17px; font-weight: 500; }

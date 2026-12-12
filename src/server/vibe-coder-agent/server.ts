@@ -110,13 +110,6 @@ export interface RunningServer {
 
 export async function startServer(options: { readonly port?: number; readonly host?: string } = {}): Promise<RunningServer> {
   const approvals = new ApprovalBroker();
-  const harness = await createAgentHarness({
-    watch: process.env.VIBEHARNESS_WATCH === "1",
-    approveTool: (request) => approvals.request(request),
-    linkSubagentSession: (child, parent) => approvals.linkSession(child, parent),
-  });
-  const runtime = harness.runtime;
-  const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const eventClients = new Set<ServerResponse>();
   const activeRuns = new ActiveRuns();
   const broadcast = (event: string, value: unknown): void => {
@@ -124,6 +117,14 @@ export async function startServer(options: { readonly port?: number; readonly ho
       if (!client.writableEnded) sse(client, event, value);
     }
   };
+  const harness = await createAgentHarness({
+    watch: process.env.VIBEHARNESS_WATCH === "1",
+    approveTool: (request) => approvals.request(request),
+    linkSubagentSession: (child, parent) => approvals.linkSession(child, parent),
+    onSubagentProgress: (event) => broadcast("subagent", event),
+  });
+  const runtime = harness.runtime;
+  const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
   );

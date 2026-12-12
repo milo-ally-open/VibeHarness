@@ -2,6 +2,7 @@ import {
   SubagentRunnerToken,
   definePlugin,
   type AgentRuntime,
+  type AgentEvent,
   type SubagentRequest,
   type SubagentResult,
 } from "@vibeharness/sdk";
@@ -13,6 +14,53 @@ const TRACKING_TTL_MS = 30 * 60_000;
 
 export interface SubagentHostOptions {
   readonly linkSession?: (childSessionId: string, parentSessionId: string) => () => void;
+  readonly onProgress?: (event: SubagentProgressEvent) => void;
+}
+
+export type SubagentProgressEvent =
+  | {
+      readonly phase: "started";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly role: string;
+      readonly task: string;
+      readonly startedAt: string;
+    }
+  | {
+      readonly phase: "event";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly event: AgentEvent;
+    }
+  | {
+      readonly phase: "completed";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly summary: string;
+      readonly toolCalls: number;
+      readonly usage: SubagentResult["usage"];
+      readonly durationMs: number;
+    }
+  | {
+      readonly phase: "failed";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly error: { readonly name: string; readonly message: string };
+    };
+
+function notify(
+  callback: SubagentHostOptions["onProgress"],
+  event: SubagentProgressEvent,
+): void {
+  try {
+    callback?.(event);
+  } catch {
+    // Host observers must not change the child Agent's result.
+  }
 }
 
 interface ParentActivity {
@@ -55,6 +103,17 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       const summary: string[] = [];
       let toolCalls = 0;
       let budgetNote = "";
+      const startedAt = Date.now();
+
+      notify(options.onProgress, {
+        phase: "started",
+        parentSessionId: request.sessionId,
+        childSessionId: sessionId,
+        runId,
+        role: role.name,
+        task,
+        startedAt: new Date(startedAt).toISOString(),
+      });
 
       try {
         for await (const event of runtime.run({
@@ -70,6 +129,13 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           ...(request.budget === undefined ? {} : { budget: request.budget }),
           ...(runOptions?.signal === undefined ? {} : { signal: runOptions.signal }),
         })) {
+          notify(options.onProgress, {
+            phase: "event",
+            parentSessionId: request.sessionId,
+            childSessionId: sessionId,
+            runId,
+            event,
+          });
           if (event.type === "text_delta") summary.push(event.text);
           if (event.type === "tool_start") toolCalls += 1;
           if (event.type === "budget_exhausted") {
@@ -77,18 +143,41 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           }
           if (event.type === "error") throw event.error;
         }
+      } catch (error) {
+        notify(options.onProgress, {
+          phase: "failed",
+          parentSessionId: request.sessionId,
+          childSessionId: sessionId,
+          runId,
+          error: {
+            name: error instanceof Error ? error.name : "Error",
+            message: error instanceof Error ? error.message : String(error),
+          },
+        });
+        throw error;
       } finally {
         depthByRun.delete(runId);
         unlink?.();
       }
 
       const text = summary.join("").trim();
-      return {
+      const result = {
         summary: [text, budgetNote].filter(Boolean).join("\n\n"),
         sessionId,
         toolCalls,
         usage: runtime.usage(runId),
       };
+      notify(options.onProgress, {
+        phase: "completed",
+        parentSessionId: request.sessionId,
+        childSessionId: sessionId,
+        runId,
+        summary: result.summary,
+        toolCalls,
+        usage: result.usage,
+        durationMs: Date.now() - startedAt,
+      });
+      return result;
     },
   };
 

@@ -15,7 +15,10 @@ import {
   type AgentRuntime,
 } from "@vibeharness/sdk";
 import { reactLoop } from "./loop/ReAct.js";
-import { subagentRunnerPlugin } from "./Subagents.js";
+import {
+  subagentRunnerPlugin,
+  type SubagentProgressEvent,
+} from "./Subagents.js";
 import { taskTool } from "./tools/Task.js";
 import { saveAgentArchitecture } from "./AgentArchitecture.js";
 
@@ -122,7 +125,10 @@ describe("subagent delegation", () => {
     });
 
     try {
-      await runtime.addPlugin(subagentRunnerPlugin(runtime));
+      const progress: SubagentProgressEvent[] = [];
+      await runtime.addPlugin(subagentRunnerPlugin(runtime, {
+        onProgress: (event) => progress.push(event),
+      }));
       await runtime.addPlugin(taskTool);
       const events = [];
       for await (const event of runtime.run({ sessionId: "parent-session", message: "delegate this" })) {
@@ -142,6 +148,15 @@ describe("subagent delegation", () => {
 
       expect(await runtime.get(SessionStoreToken).get("parent-session")).toBeDefined();
       expect(events.some((event) => event.type === "text_delta" && event.text.includes("Parent incorporated"))).toBe(true);
+      expect(progress[0]?.phase).toBe("started");
+      expect(progress.at(-1)?.phase).toBe("completed");
+      expect(progress.some((event) => event.phase === "event" && event.event.type === "text_delta")).toBe(true);
+      const completed = progress.at(-1);
+      expect(completed?.phase).toBe("completed");
+      if (completed?.phase === "completed") {
+        expect(completed.summary).toContain("Child report from an isolated run.");
+        expect(completed.toolCalls).toBe(0);
+      }
     } finally {
       await runtime.dispose();
     }
