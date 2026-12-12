@@ -1,5 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
+const { writeFile } = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
 
@@ -138,6 +139,32 @@ async function selectWorkspace() {
 
 function exposeWindowControls() {
   ipcMain.handle("vibeharness:select-workspace", selectWorkspace);
+  ipcMain.handle("vibeharness:save-session-export", async (event, input) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can export a conversation.");
+    }
+    if (typeof input?.content !== "string" || Buffer.byteLength(input.content, "utf8") > 20_000_000) {
+      throw new Error("Conversation export must be smaller than 20 MB.");
+    }
+
+    const requestedName = typeof input.filename === "string" ? input.filename : "conversation.md";
+    const safeName = requestedName
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+      .replace(/[. ]+$/g, "")
+      .slice(0, 120) || "conversation.md";
+    const filename = safeName.toLowerCase().endsWith(".md")
+      ? safeName
+      : `${safeName}.md`;
+    const selection = await dialog.showSaveDialog(mainWindow, {
+      title: "导出对话",
+      defaultPath: filename,
+      filters: [{ name: "Markdown", extensions: ["md"] }],
+    });
+    if (selection.canceled || !selection.filePath) return { cancelled: true };
+
+    await writeFile(selection.filePath, input.content, "utf8");
+    return { cancelled: false, filePath: selection.filePath };
+  });
   ipcMain.handle("vibeharness:window-state", () => ({
     maximized: mainWindow?.isMaximized() ?? false,
   }));

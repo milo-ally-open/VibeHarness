@@ -8,6 +8,7 @@ import {
   LuCheck,
   LuChevronDown,
   LuCircleHelp,
+  LuDownload,
   LuFileText,
   LuFolder,
   LuGitBranch,
@@ -420,6 +421,36 @@ function App() {
         : current);
       setSessionToRename(null);
       setStatus("会话标题已更新");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function exportSession() {
+    if (!session) return;
+    try {
+      const exported = await api<{ filename: string; content: string }>(
+        `/api/sessions/${encodeURIComponent(session.id)}/export`,
+      );
+      if (window.vibeHarness) {
+        const result = await window.vibeHarness.saveSessionExport(
+          exported.filename,
+          exported.content,
+        );
+        if (!result.cancelled) setStatus(`已导出到 ${result.filePath ?? exported.filename}`);
+        return;
+      }
+
+      const blob = new Blob([exported.content], {
+        type: "text/markdown;charset=utf-8",
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = exported.filename;
+      link.click();
+      URL.revokeObjectURL(objectUrl);
+      setStatus("对话已导出为 Markdown");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -864,6 +895,14 @@ function App() {
                     </select>
                     <LuChevronDown size={13} />
                   </label>
+                  <button
+                    className="icon-btn"
+                    title="导出对话为 Markdown"
+                    aria-label="导出对话为 Markdown"
+                    onClick={() => void exportSession()}
+                  >
+                    <LuDownload size={16} />
+                  </button>
                   <button
                     className="icon-btn"
                     title="搜索对话（Ctrl+K）"

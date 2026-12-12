@@ -30,6 +30,7 @@ import {
   switchGitBranch,
   unstageGitPaths,
   discoverOpenAICompatibleModels,
+  exportSessionMarkdown,
   listPersistentSessions,
   readPersistentSessionTitle,
   searchPersistentSessions,
@@ -480,6 +481,26 @@ export async function startServer(options: { readonly port?: number; readonly ho
           limit,
         );
         sendJson(response, 200, { hits });
+        return;
+      }
+      const exportMatch = /^\/api\/sessions\/([^/]+)\/export$/.exec(url.pathname);
+      if (request.method === "GET" && exportMatch) {
+        const sessionId = decodeURIComponent(exportMatch[1]!);
+        const session = await runtime.get(SessionStoreToken).get(sessionId);
+        if (!session) {
+          sendJson(response, 404, { error: "Session not found." });
+          return;
+        }
+        const title = await readPersistentSessionTitle(
+          runtime.get(SessionDirectoryToken),
+          sessionId,
+        );
+        const fallbackTitle = session.messages.find((message) => message.role === "user")?.content;
+        const filename = `${title ?? fallbackTitle?.slice(0, 60) ?? "conversation"}.md`;
+        sendJson(response, 200, {
+          filename,
+          content: exportSessionMarkdown(session, title),
+        });
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/sessions") {

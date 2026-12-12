@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   selectWorkspace() {
     return ipcRenderer.invoke("vibeharness:select-workspace");
   },
+  saveSessionExport(filename, content) {
+    return ipcRenderer.invoke("vibeharness:save-session-export", { filename, content });
+  },
   onWindowStateChange(listener) {
     listeners.add(listener);
     return () => listeners.delete(listener);

@@ -96,6 +96,13 @@ test("session routes delete a chat and replace the active chat", async () => {
       }),
     ]);
 
+    const exported = await fetch(`${baseUrl}/api/sessions/${session.id}/export`);
+    expect(exported.status).toBe(200);
+    const exportResult = await exported.json() as { filename: string; content: string };
+    expect(exportResult.filename).toBe("Parser implementation.md");
+    expect(exportResult.content).toContain("# Parser implementation");
+    expect(exportResult.content).toContain("Please improve calculator behavior.");
+
     const branched = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
       method: "POST",
       headers: { "content-type": "application/json" },

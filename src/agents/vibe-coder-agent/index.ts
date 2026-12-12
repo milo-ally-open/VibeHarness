@@ -2,6 +2,7 @@ export * from "./Harness.js";
 export * from "./AgentArchitecture.js";
 export * from "./git/Git.js";
 export * from "./Subagents.js";
+export * from "./SessionExport.js";
 export * from "./context/Sessions.js";
 export * from "./workspace/Files.js";
 export * from "./providers/DeepSeek.js";

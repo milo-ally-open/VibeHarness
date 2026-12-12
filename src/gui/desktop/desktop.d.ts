@@ -10,6 +10,10 @@ declare global {
         workspace?: string;
         serverUrl?: string;
       }>;
+      saveSessionExport(
+        filename: string,
+        content: string,
+      ): Promise<{ cancelled: boolean; filePath?: string }>;
       onWindowStateChange(listener: (maximized: boolean) => void): () => void;
     };
   }
