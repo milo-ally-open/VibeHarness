@@ -250,9 +250,11 @@ export const modelRouter = definePlugin({
   const configuredDefault = process.env.VIBEHARNESS_DEFAULT_PROVIDER;
   const defaultProvider = configuredDefault === "openai" ? "openai" : "deepseek";
   const router = new ModelRouter(providers, defaultProvider);
+  let fallbackEnabled = process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true";
   context.provide(ModelProviderToken, router);
   context.provide(ModelFallbackPolicyToken, {
-    enabled: () => process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true",
+    enabled: () => fallbackEnabled,
+    setEnabled: (enabled) => { fallbackEnabled = enabled; },
     candidates: (input) => router.fallbackCandidates(input),
   });
 });

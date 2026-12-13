@@ -6,6 +6,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ModelProviderToken,
+  ModelFallbackPolicyToken,
   SessionStoreToken,
   SubagentRunnerToken,
   ToolCatalogToken,
@@ -93,6 +94,10 @@ import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
 import { ActiveRuns } from "./Runtime/module.js";
 import { generateAndSaveSessionTitle } from "./Sessions/module.js";
 import {
+  readProviderFallbackSetting,
+  writeProviderFallbackSetting,
+} from "./Providers/module.js";
+import {
   createScheduler,
   type AutomationRecord,
   type AutomationScheduler,
@@ -153,6 +158,11 @@ export async function startServer(options: {
     ?? process.env.LOCALAPPDATA
     ?? join(homedir(), ".config");
   const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
+  const providerFallbackSettingsPath = join(
+    configRoot,
+    "VibeHarness",
+    "provider-fallback.json",
+  );
   let learningEnabled = process.env.VIBEHARNESS_SELF_LEARNING === "1";
   try {
     const saved: unknown = JSON.parse(await readFile(learningSettingsPath, "utf8"));
@@ -161,6 +171,11 @@ export async function startServer(options: {
   } catch {
     // First launch and invalid preferences fall back to the environment default.
   }
+  const providerFallbackDefault = process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true";
+  let providerFallbackEnabled = await readProviderFallbackSetting(
+    providerFallbackSettingsPath,
+    providerFallbackDefault,
+  );
   const approvals = new ApprovalBroker();
   const askUsers = new AskUserBroker(options.askUserTimeoutMs);
   const eventClients = new Set<ServerResponse>();
@@ -238,6 +253,8 @@ export async function startServer(options: {
     onSubagentProgress: (event) => broadcast("subagent", event),
   });
   const runtime = harness.runtime;
+  const fallbackPolicy = runtime.get(ModelFallbackPolicyToken);
+  fallbackPolicy.setEnabled?.(providerFallbackEnabled);
   const steeringQueue = runtime.get(SteeringQueueToken);
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const workspaceKey = createHash("sha256").update(workspaceRoot).digest("hex");
@@ -521,6 +538,22 @@ export async function startServer(options: {
       }
       if (request.method === "GET" && url.pathname === "/api/learning") {
         sendJson(response, 200, { enabled: runtime.get(LearningServiceToken).isEnabled() });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/provider-fallback") {
+        sendJson(response, 200, { enabled: fallbackPolicy.enabled() });
+        return;
+      }
+      if (request.method === "PUT" && url.pathname === "/api/provider-fallback") {
+        const body = await readJson(request);
+        if (typeof body.enabled !== "boolean") {
+          sendJson(response, 400, { error: "enabled must be a boolean." });
+          return;
+        }
+        await writeProviderFallbackSetting(providerFallbackSettingsPath, body.enabled);
+        providerFallbackEnabled = body.enabled;
+        fallbackPolicy.setEnabled?.(providerFallbackEnabled);
+        sendJson(response, 200, { enabled: providerFallbackEnabled });
         return;
       }
       if (request.method === "PUT" && url.pathname === "/api/learning") {

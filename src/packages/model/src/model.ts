@@ -182,6 +182,8 @@ export interface ModelFallbackCandidate {
 /** Host-owned fallback order. The runtime controls eligibility, hop count, and time budget. */
 export interface ModelFallbackPolicy {
   enabled(): boolean;
+  /** Hosts may expose a persisted runtime control without rebuilding the provider router. */
+  setEnabled?(enabled: boolean): void;
   candidates(input: {
     readonly request: ModelRequest;
     readonly currentModel: string;

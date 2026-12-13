@@ -13,6 +13,7 @@ import {
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
 import { LearningView } from "../Learning/module.js";
+import { ProviderFallbackView } from "./ProviderFallback/module.js";
 
 type Model = { id: string; provider: string; displayName: string };
 type ProviderProfile = {
@@ -272,6 +273,12 @@ function ModelSettings(props: SettingsViewProps) {
             ))}
           </section>
         ))}
+    </SettingSection>
+    <SettingSection
+      title="模型故障切换"
+      description="开启后，临时供应商故障时可自动尝试兼容模型。每回合最多切换两次，超过 45 秒停止尝试。"
+    >
+      <ProviderFallbackView />
     </SettingSection>
   </div>;
 }
