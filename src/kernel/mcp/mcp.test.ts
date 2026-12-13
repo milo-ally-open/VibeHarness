@@ -136,6 +136,19 @@ test("MCP manager marks unauthenticated HTTP servers as needing authorization", 
   }
 });
 
+test("MCP manager shares one authorization task per server", async () => {
+  const runtime = await createRuntime({
+    plugins: [{ plugin: createToolCatalog({ name: "mcp-auth-lock.catalog", version: "1" }) }],
+  });
+  const manager = new McpManager(runtime.get(ToolCatalogToken), async () => new FakeMcpClient("remote"));
+  const first = manager.authorize("missing");
+  const second = manager.authorize("missing", { force: true });
+  expect(second).toBe(first);
+  await expect(first).rejects.toThrow("Unknown MCP server 'missing'");
+  await manager.dispose();
+  await runtime.dispose();
+});
+
 test("workspace MCP config overrides user config and writes validated JSON", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-config-"));
   roots.push(root);

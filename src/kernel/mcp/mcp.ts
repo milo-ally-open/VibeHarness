@@ -98,6 +98,7 @@ export class McpManager {
   readonly #catalog: ToolCatalog;
   readonly #factory: McpClientFactory;
   readonly #homeDirectory: string;
+  readonly #authorizations = new Map<string, Promise<void>>();
   #disposed = false;
   #lifecycle: Promise<void> = Promise.resolve();
 
@@ -148,7 +149,18 @@ export class McpManager {
     });
   }
 
-  async authorize(name: string, options: { readonly force?: boolean } = {}): Promise<void> {
+  authorize(name: string, options: { readonly force?: boolean } = {}): Promise<void> {
+    const active = this.#authorizations.get(name);
+    if (active) return active;
+    const pending = this.#authorize(name, options);
+    this.#authorizations.set(name, pending);
+    void pending.finally(() => {
+      if (this.#authorizations.get(name) === pending) this.#authorizations.delete(name);
+    }).catch(() => undefined);
+    return pending;
+  }
+
+  async #authorize(name: string, options: { readonly force?: boolean }): Promise<void> {
     const entry = this.#entries.get(name);
     if (!entry) throw new Error(`Unknown MCP server '${name}'.`);
     if (!entry.config.url) throw new Error(`MCP server '${name}' does not use HTTP transport.`);
@@ -169,6 +181,9 @@ export class McpManager {
   }
 
   async revoke(name: string): Promise<void> {
+    if (this.#authorizations.has(name)) {
+      throw new Error(`MCP server '${name}' authorization is still in progress.`);
+    }
     const entry = this.#entries.get(name);
     if (!entry) throw new Error(`Unknown MCP server '${name}'.`);
     if (!entry.config.url) throw new Error(`MCP server '${name}' does not use HTTP transport.`);
