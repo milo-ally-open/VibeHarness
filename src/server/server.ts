@@ -14,9 +14,7 @@ import {
 import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   createAgentHarness,
-  createProviderId,
   branchPersistentSession,
-  deleteProviderSettings,
   deletePersistentSession,
   listWorkspaceFiles,
   readWorkspaceFile,
@@ -37,7 +35,6 @@ import {
   stageGitPaths,
   switchGitBranch,
   unstageGitPaths,
-  discoverOpenAIResponsesModels,
   exportSessionMarkdown,
   listPersistentSessions,
   listWorkspaceCheckpoints,
@@ -63,9 +60,6 @@ import {
   SteeringQueueToken,
   WorkflowSessionToken,
   SubagentToolPolicyToken,
-  parseConfiguredProvider,
-  readProviderSettings,
-  saveProviderSettings,
   writePersistentSessionModel,
   writePersistentSessionTitle,
   saveAgentArchitecture,
@@ -96,6 +90,7 @@ import { generateAndSaveSessionTitle } from "./Sessions/module.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
+  handleProviderRoutes,
 } from "./Providers/module.js";
 import { readJson, sendJson } from "./Http/module.js";
 import {
@@ -813,47 +808,7 @@ export async function startServer(options: {
         sendJson(response, triggered ? 202 : 409, { triggered });
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/providers") {
-        const providers = await readProviderSettings();
-        sendJson(response, 200, {
-          providers: providers.map(({ apiKey, ...provider }) => ({
-            ...provider,
-            hasApiKey: Boolean(apiKey),
-          })),
-        });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/providers/discover") {
-        const body = await readJson(request);
-        if (
-          typeof body.baseUrl !== "string"
-          || (body.apiKey !== undefined && typeof body.apiKey !== "string")
-        ) {
-          sendJson(response, 400, { error: "baseUrl and an optional apiKey are required." });
-          return;
-        }
-        const models = await discoverOpenAIResponsesModels(
-          body.baseUrl,
-          typeof body.apiKey === "string" ? body.apiKey : undefined,
-        );
-        sendJson(response, 200, { models });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/providers") {
-        const body = await readJson(request);
-        const candidate = parseConfiguredProvider({
-          ...body,
-          id: typeof body.id === "string" ? body.id : createProviderId(),
-        });
-        const profile = await saveProviderSettings(candidate);
-        const { apiKey, ...safeProfile } = profile;
-        sendJson(response, 200, { provider: { ...safeProfile, hasApiKey: Boolean(apiKey) } });
-        return;
-      }
-      const customProviderMatch = /^\/api\/providers\/([^/]+)$/.exec(url.pathname);
-      if (request.method === "DELETE" && customProviderMatch) {
-        const deleted = await deleteProviderSettings(decodeURIComponent(customProviderMatch[1]!));
-        sendJson(response, deleted ? 200 : 404, { deleted });
+      if (await handleProviderRoutes({ request, response, pathname: url.pathname })) {
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/sessions") {
