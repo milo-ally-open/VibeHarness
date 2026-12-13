@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  LuBot,
   LuGitBranch,
+  LuLayers,
   LuLink2,
   LuMaximize,
   LuPlus,
+  LuShieldCheck,
   LuSave,
   LuTrash2,
   LuUnlink,
@@ -275,6 +278,23 @@ export function WorkflowEditor({
     const edgeId = selected[0].slice("edge:".length);
     return document.edges.find((edge) => edge.id === edgeId);
   }, [document, selected]);
+  const roleOrdinals = useMemo(() => {
+    const roles = document?.nodes.filter((node) => node.type === "role") ?? [];
+    const counts = new Map<string, number>();
+    for (const node of roles) {
+      const role = node.data.role ?? node.id;
+      counts.set(role, (counts.get(role) ?? 0) + 1);
+    }
+    const ordinals = new Map<string, { index: number; count: number }>();
+    const indices = new Map<string, number>();
+    for (const node of roles) {
+      const role = node.data.role ?? node.id;
+      const index = (indices.get(role) ?? 0) + 1;
+      indices.set(role, index);
+      ordinals.set(node.id, { index, count: counts.get(role) ?? 1 });
+    }
+    return ordinals;
+  }, [document]);
 
   const updateNode = (id: string, patch: Partial<WorkflowNode["data"]>) => {
     setDocument((current) => current && ({
@@ -662,25 +682,72 @@ export function WorkflowEditor({
             })}
             <g ref={ghostEdgesRef} className="mc-workflow-canvas__ghost-edges" />
           </svg>
-          {document.nodes.map((node) => <div
-            key={node.id}
-            className="mc-workflow-node"
-            data-type={node.type}
-            data-selected={selected.includes(node.id)}
-            data-connecting={connectFrom === node.id}
-            style={{ left: node.position?.x ?? 0, top: node.position?.y ?? 0 }}
-            onPointerDown={(event) => startDrag(event, node)}
-            onClick={(event) => {
-              if (suppressNodeClickRef.current) {
-                suppressNodeClickRef.current = false;
-                return;
-              }
-              toggleSelected(node.id, event.shiftKey);
-            }}
-          >
-            <small>{node.type} · {node.id}</small><strong>{node.data.name}</strong>
-            <span>{node.data.description || node.data.invariant || node.data.role || "点击查看设置"}</span>
-          </div>)}
+          {document.nodes.map((node) => {
+            const Icon = node.type === "agent" || node.type === "role"
+              ? LuBot
+              : node.type === "tier"
+                ? LuLayers
+                : LuShieldCheck;
+            const ordinal = node.type === "role"
+              ? roleOrdinals.get(node.id)
+              : undefined;
+            const roleName = node.data.role ?? node.id;
+            const typeLabel = {
+              agent: "Agent",
+              tier: "层级",
+              gate: "门禁",
+              role: "角色",
+            }[node.type];
+            const description = node.data.description
+              || node.data.invariant
+              || (node.type === "role" ? roleName : "");
+            const terminalTier = node.type === "tier"
+              && !document.edges.some((edge) =>
+                edge.type === "tier-gate" && edge.source === node.id,
+              );
+
+            return <div
+              key={node.id}
+              className="mc-workflow-node"
+              data-type={node.type}
+              data-selected={selected.includes(node.id)}
+              data-connecting={connectFrom === node.id}
+              style={{ left: node.position?.x ?? 0, top: node.position?.y ?? 0 }}
+              onPointerDown={(event) => startDrag(event, node)}
+              onClick={(event) => {
+                if (suppressNodeClickRef.current) {
+                  suppressNodeClickRef.current = false;
+                  return;
+                }
+                toggleSelected(node.id, event.shiftKey);
+              }}
+            >
+              <span className="mc-workflow-node__icon"><Icon size={15} /></span>
+              <span className="mc-workflow-node__body">
+                <span className="mc-workflow-node__line">
+                  <strong>{node.data.name}{ordinal && ordinal.count > 1
+                    ? ` ${ordinal.index}`
+                    : ""}</strong>
+                  <small>{node.type === "role"
+                    ? `${roleName}${ordinal && ordinal.count > 1
+                      ? ` · ${ordinal.index}`
+                      : ""}`
+                    : node.id}</small>
+                  <span className="mc-workflow-node__chip" data-kind={node.type}>
+                    {terminalTier ? "直通层级" : typeLabel}
+                  </span>
+                </span>
+                <span className="mc-workflow-node__description">
+                  {description || typeLabel}
+                </span>
+                {node.type === "gate" && node.data.onFail
+                  ? <span className="mc-workflow-node__on-fail">
+                    {node.data.onFail}
+                  </span>
+                  : null}
+              </span>
+            </div>;
+          })}
         </div>}
       </div>
       {(selectedNode || selectedEdge) && <aside

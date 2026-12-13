@@ -476,3 +476,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - The reference node footprint is 288 × 80 px. Edge endpoints and fit-to-nodes calculations use the same dimensions, so the rendered card and geometry constants must change together.
 - VibeHarness retains its existing node/edge editing fields and selection state, but uses a floating inspector on selection and closes it by clearing local and parent selection. The drawer remains absent with no selected node or edge.
 - Verification: `bun run build` passed, including GUI typecheck/build and the source-tree output guard. `bun run test` passed 632 / 0 / 2,499 across 110 files. Pixel comparison in a live desktop window remains necessary; this slice does not complete workflow editor parity.
+
+## Iteration — workflow node card parity (2026-12-13)
+
+- Reference node cards use a 288 × 80 footprint with a leading type icon, name/id line, type chip, description, role ordinal, and optional gate failure behavior. VibeHarness had matching dimensions but rendered three generic text rows.
+- Ported those card information layers using VibeHarness labels, role data, and existing workflow edges. Role instances now show per-role ordinals, terminal tiers are identified from the graph, and gate failure policy is visible on the node.
+- Kept native VibeHarness interaction state and its existing workflow schema; no MeowCode branding or package dependencies were introduced.
+- `bun run build` passed and the source-output guard found no generated files under `src/`. Run the full suite before committing this iteration. Live screenshot comparison remains open, along with more of the editor parity checklist.
