@@ -254,6 +254,28 @@ async function activateWorkspace(event, workspacePath) {
 
 function exposeWindowControls() {
   ipcMain.handle("vibeharness:select-workspace", selectWorkspace);
+  ipcMain.handle("vibeharness:select-extension-source", async (event, kind) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can import an extension.");
+    }
+    if (kind !== "file" && kind !== "directory") {
+      throw new TypeError("Extension source selection must be a file or directory.");
+    }
+    const selection = await dialog.showOpenDialog(mainWindow, kind === "directory"
+      ? {
+        title: "选择插件目录",
+        properties: ["openDirectory"],
+      }
+      : {
+        title: "选择插件入口文件",
+        properties: ["openFile"],
+        filters: [{ name: "Plugin source", extensions: ["ts", "mts", "js", "mjs", "cjs"] }],
+      });
+    return {
+      cancelled: selection.canceled,
+      sourcePath: selection.filePaths[0],
+    };
+  });
   ipcMain.handle("vibeharness:activate-workspace", activateWorkspace);
   ipcMain.handle("vibeharness:list-workspaces", (event) => {
     if (event.sender !== mainWindow?.webContents) {

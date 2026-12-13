@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LuBlocks, LuPuzzle, LuRefreshCw, LuSearch } from "react-icons/lu";
+import { LuBlocks, LuFolderOpen, LuPuzzle, LuRefreshCw, LuSearch, LuUpload } from "react-icons/lu";
 
 type Extension = {
   id: string;
@@ -9,6 +9,7 @@ type Extension = {
   enabled: boolean;
   state: "active" | "disabled" | "failed";
   tools: string[];
+  managed: boolean;
   error?: string;
 };
 
@@ -49,6 +50,7 @@ export function PluginView() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState("");
+  const [importMenuOpen, setImportMenuOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -116,6 +118,47 @@ export function PluginView() {
     }
   };
 
+  const importExtension = async (kind: "file" | "directory") => {
+    setImportMenuOpen(false);
+    if (!window.vibeHarness) {
+      setError("插件导入需要通过桌面应用选择本地文件。");
+      return;
+    }
+    try {
+      const selection = await window.vibeHarness.selectExtensionSource(kind);
+      if (selection.cancelled || !selection.sourcePath) return;
+      const response = await fetch("/api/extensions/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sourcePath: selection.sourcePath }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+      setSource("mine");
+      setError("");
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const uninstallExtension = async (extension: Extension) => {
+    if (!window.confirm(`确定从 VibeHarness 移除插件“${extension.name}”吗？`)) return;
+    setBusyId(extension.id);
+    try {
+      const response = await fetch(`/api/extensions/${encodeURIComponent(extension.id)}`, {
+        method: "DELETE",
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusyId("");
+    }
+  };
+
   return <section className="mc-plugin-view">
     <header className="mc-plugin-view__header">
       <div>
@@ -123,10 +166,30 @@ export function PluginView() {
         <h1>插件市场</h1>
         <p>发现、安装并管理可扩展 Agent 能力的插件。</p>
       </div>
-      <button className="btn-quiet" onClick={() => void refresh()} disabled={loading}>
-        <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
-        刷新
-      </button>
+      <div className="mc-plugin-view__actions">
+        <div className="mc-plugin-import">
+          <button
+            className="btn-quiet"
+            onClick={() => setImportMenuOpen((open) => !open)}
+            aria-expanded={importMenuOpen}
+          >
+            <LuUpload size={14} />
+            导入
+          </button>
+          {importMenuOpen && <div className="mc-plugin-import__menu">
+            <button onClick={() => void importExtension("file")}>
+              <LuUpload size={14} />导入入口文件
+            </button>
+            <button onClick={() => void importExtension("directory")}>
+              <LuFolderOpen size={14} />导入插件目录
+            </button>
+          </div>}
+        </div>
+        <button className="btn-quiet" onClick={() => void refresh()} disabled={loading}>
+          <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
+          刷新
+        </button>
+      </div>
     </header>
 
     <label className="mc-plugin-search">
@@ -179,6 +242,11 @@ export function PluginView() {
               />
               <span />
             </label>
+            {extension.managed && <button
+              className="btn-quiet mc-plugin-remove"
+              disabled={busyId === extension.id}
+              onClick={() => void uninstallExtension(extension)}
+            >移除</button>}
           </article>
         ))}
       </div>

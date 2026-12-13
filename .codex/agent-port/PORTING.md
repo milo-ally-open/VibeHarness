@@ -616,3 +616,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added `/api/extensions`, refresh, and enable/disable routes. The desktop plugin screen lists only discovered user/workspace extensions and requires confirmation before activation. Internal bundle component diagnostics remain under `/api/plugins` and are not shown as marketplace entries.
 - Extension integration checks cover discovery precedence, invalid permissions/escaping entries, lazy module evaluation, task tool registration/disposal/re-enable, and API lifecycle/redaction. `bun run test` passed 675 / 0 across 123 files; build and the source-tree output guard passed.
 - This is not marketplace parity yet: official/community indexes and cards, extension import/install/uninstall ownership markers, persistent state, HMR for extension sources, and the reference's Skills/MCP marketplace categories/detail interactions remain outstanding.
+
+## Manual extension marketplace lifecycle — 2026-12-13
+
+- Added a native Electron file/folder selection bridge and a BFF-owned manual import store. Import copies to a staging area, excludes dependency/git directories, rejects symlinks and invalid manifests, checks runtime ID conflicts, then renames into the user extension root and writes an ownership marker.
+- Added managed plugin removal. The route verifies a marker before changing runtime state, disables the plugin through AgentRuntime lifecycle, and deletes only its managed directory. The UI asks before activation and offers remove only for marked packages.
+- Focused extension tests pass (7 / 0 / 43 expectations); `bun run build` and the source-tree output guard pass. Full `bun run test` passes 677 / 0 / 2,744 expectations across 124 files.
+- Compatibility boundary: imported folders use VibeHarness manifest API v1 and ToolProgram-backed task tools. MeowCode apiVersion 2 plugins are not directly executable; hooks, commands, RPC, storage, prompt/UI permissions, persistence, and extension-source HMR are open work.

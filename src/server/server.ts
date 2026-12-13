@@ -98,6 +98,8 @@ export async function startServer(options: {
     ?? process.env.XDG_CONFIG_HOME
     ?? process.env.LOCALAPPDATA
     ?? join(homedir(), ".config");
+  const userExtensionRoot = join(configRoot, "VibeHarness", "extensions");
+  const extensionMarkerRoot = join(configRoot, "VibeHarness", "marketplace");
   const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
   const providerFallbackSettingsPath = join(
     configRoot,
@@ -161,7 +163,7 @@ export async function startServer(options: {
     learningEnabled,
     extensionRoots: [
       { path: join(workspaceRoot, ".vibeharness", "extensions"), source: "workspace" },
-      { path: join(configRoot, "VibeHarness", "extensions"), source: "user" },
+      { path: userExtensionRoot, source: "user" },
     ],
     ...(options.builtinSkillsDirectory === undefined
       ? {} : { builtinSkillsDirectory: options.builtinSkillsDirectory }),
@@ -406,6 +408,8 @@ export async function startServer(options: {
         request,
         response,
         host: harness.extensions,
+        extensionRoot: userExtensionRoot,
+        markerRoot: extensionMarkerRoot,
       })) return;
       const handledByWorkflow = await handleWorkflowRoutes({
         method: request.method,

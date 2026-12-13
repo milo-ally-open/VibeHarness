@@ -16,7 +16,7 @@ const manifestSchema = z.object({
   permissions: z.tuple([z.literal("tools")]),
   main: z.string().min(1).optional(),
 }).strict();
-const entryExtensions = new Set([".ts", ".mts", ".js", ".mjs"]);
+const entryExtensions = new Set([".ts", ".mts", ".js", ".mjs", ".cjs"]);
 
 export async function discoverExtensions(
   roots: readonly ExtensionRoot[],

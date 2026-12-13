@@ -1,6 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ExtensionHost } from "@vibeharness/agent";
 import { readJson, sendJson } from "../Http/module.js";
+import {
+  importManualPlugin,
+  listManualPlugins,
+  ManualPluginStoreError,
+  uninstallManualPlugin,
+} from "./Marketplace/module.js";
 
 export async function handleExtensionRoutes(input: {
   readonly method: string | undefined;
@@ -8,19 +14,65 @@ export async function handleExtensionRoutes(input: {
   readonly request: IncomingMessage;
   readonly response: ServerResponse;
   readonly host: ExtensionHost;
+  readonly extensionRoot: string;
+  readonly markerRoot: string;
 }): Promise<boolean> {
-  const { method, pathname, request, response, host } = input;
+  const { method, pathname, request, response, host, extensionRoot, markerRoot } = input;
   if (method === "GET" && pathname === "/api/extensions") {
-    sendSnapshot(response, host);
+    await sendSnapshot(response, host, markerRoot);
     return true;
   }
   if (method === "POST" && pathname === "/api/extensions/refresh") {
     await host.discover();
-    sendSnapshot(response, host);
+    await sendSnapshot(response, host, markerRoot);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/extensions/import") {
+    const body = await readJson(request);
+    if (typeof body.sourcePath !== "string" || body.sourcePath.length > 4_096) {
+      sendJson(response, 400, { error: "sourcePath must be a local path shorter than 4096 characters." });
+      return true;
+    }
+    try {
+      const extension = await importManualPlugin({
+        sourcePath: body.sourcePath,
+        extensionRoot,
+        markerRoot,
+        reservedIds: host.list().extensions.map((item) => item.id),
+      });
+      await host.discover();
+      sendJson(response, 201, { extension });
+    } catch (error) {
+      sendJson(response, error instanceof ManualPluginStoreError ? error.statusCode : 400, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
     return true;
   }
 
   const toggleMatch = /^\/api\/extensions\/([^/]+)\/enabled$/.exec(pathname);
+  const removeMatch = /^\/api\/extensions\/([^/]+)$/.exec(pathname);
+  if (method === "DELETE" && removeMatch) {
+    const id = decodeURIComponent(removeMatch[1]!);
+    const isManaged = (await listManualPlugins(markerRoot)).some((plugin) => plugin.id === id);
+    if (!isManaged) {
+      sendJson(response, 404, { error: `Extension '${id}' is not managed by the marketplace.` });
+      return true;
+    }
+    try {
+      const isLoaded = host.list().extensions.some((extension) => extension.id === id);
+      if (isLoaded) await host.setEnabled(id, false);
+      await uninstallManualPlugin({ id, extensionRoot, markerRoot });
+      await host.discover();
+      sendJson(response, 200, { removed: true });
+    } catch (error) {
+      sendJson(response, error instanceof ManualPluginStoreError ? error.statusCode : 404, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return true;
+  }
   if (method !== "POST" || !toggleMatch) return false;
 
   const body = await readJson(request);
@@ -40,12 +92,17 @@ export async function handleExtensionRoutes(input: {
   return true;
 }
 
-function sendSnapshot(response: ServerResponse, host: ExtensionHost): void {
+async function sendSnapshot(
+  response: ServerResponse,
+  host: ExtensionHost,
+  markerRoot: string,
+): Promise<void> {
   const snapshot = host.list();
+  const managedIds = new Set((await listManualPlugins(markerRoot)).map((item) => item.id));
   sendJson(response, 200, {
     extensions: snapshot.extensions.map((extension) => {
       const { path: _path, ...publicExtension } = extension;
-      return publicExtension;
+      return { ...publicExtension, managed: managedIds.has(extension.id) };
     }),
     errors: snapshot.errors,
   });

@@ -64,7 +64,7 @@ test("extension API discovers local packages and controls their runtime lifecycl
     const listedResponse = await fetch(`${baseUrl}/api/extensions/refresh`, { method: "POST" });
     expect(listedResponse.status).toBe(200);
     const listed = await listedResponse.json() as {
-      extensions: Array<{ id: string; enabled: boolean; state: string; path?: string }>;
+      extensions: Array<{ id: string; enabled: boolean; state: string; path?: string; managed?: boolean }>;
     };
     expect(listed.extensions).toContainEqual(expect.objectContaining({
       id: "api-example",
@@ -72,6 +72,14 @@ test("extension API discovers local packages and controls their runtime lifecycl
       state: "disabled",
     }));
     expect(listed.extensions[0]).not.toHaveProperty("path");
+
+    const unmanagedDelete = await fetch(`${baseUrl}/api/extensions/api-example`, {
+      method: "DELETE",
+    });
+    expect(unmanagedDelete.status).toBe(404);
+    expect((await fetch(`${baseUrl}/api/extensions`).then((response) => response.json()) as {
+      extensions: Array<{ id: string }>;
+    }).extensions.some((extension) => extension.id === "api-example")).toBe(true);
 
     const enabledResponse = await fetch(`${baseUrl}/api/extensions/api-example/enabled`, {
       method: "POST",
@@ -90,6 +98,33 @@ test("extension API discovers local packages and controls their runtime lifecycl
     expect(disabledResponse.status).toBe(200);
     expect((await disabledResponse.json() as { extension: { enabled: boolean; state: string } })
       .extension).toMatchObject({ enabled: false, state: "disabled" });
+
+    const importDirectory = join(root, "import-source");
+    await mkdir(importDirectory);
+    const importFile = join(importDirectory, "imported extension.mjs");
+    await writeFile(importFile, "export default () => undefined;");
+    const importedResponse = await fetch(`${baseUrl}/api/extensions/import`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sourcePath: importFile }),
+    });
+    expect(importedResponse.status).toBe(201);
+    const installedList = await fetch(`${baseUrl}/api/extensions`)
+      .then((response) => response.json()) as {
+        extensions: Array<{ id: string; managed: boolean }>;
+      };
+    expect(installedList.extensions).toContainEqual(expect.objectContaining({
+      id: "imported-extension",
+      managed: true,
+    }));
+
+    const removedResponse = await fetch(`${baseUrl}/api/extensions/imported-extension`, {
+      method: "DELETE",
+    });
+    expect(removedResponse.status).toBe(200);
+    const finalList = await fetch(`${baseUrl}/api/extensions`)
+      .then((response) => response.json()) as { extensions: Array<{ id: string }> };
+    expect(finalList.extensions.some((extension) => extension.id === "imported-extension")).toBe(false);
   } finally {
     await server.close();
   }

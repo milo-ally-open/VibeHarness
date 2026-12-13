@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   selectWorkspace() {
     return ipcRenderer.invoke("vibeharness:select-workspace");
   },
+  selectExtensionSource(kind) {
+    return ipcRenderer.invoke("vibeharness:select-extension-source", kind);
+  },
   activateWorkspace(workspace) {
     return ipcRenderer.invoke("vibeharness:activate-workspace", workspace);
   },

@@ -11,6 +11,10 @@ declare global {
         workspaces?: string[];
         serverUrl?: string;
       }>;
+      selectExtensionSource(kind: "file" | "directory"): Promise<{
+        cancelled: boolean;
+        sourcePath?: string;
+      }>;
       activateWorkspace(workspace: string): Promise<{
         cancelled: boolean;
         workspace?: string;
