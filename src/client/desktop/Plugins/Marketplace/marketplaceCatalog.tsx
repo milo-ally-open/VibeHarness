@@ -11,7 +11,8 @@ import {
 import { Markdown } from "../../Chat/module.js";
 
 type CatalogType = "skill" | "mcp";
-type Channel = "official" | "community" | "mine";
+type Channel = "official" | "community" | "thirdparty" | "mine";
+type ThirdPartySource = "clawhub" | "skillhub";
 type CatalogEntry = {
   readonly id: string;
   readonly type: CatalogType | "plugin";
@@ -26,11 +27,20 @@ type CatalogEntry = {
   readonly installable: boolean;
   readonly envReady?: boolean;
   readonly requiresEnv?: readonly string[];
+  readonly upstream?: ThirdPartySource;
+  readonly downloads?: number;
+  readonly updatedAt?: number;
+  readonly author?: string;
+  readonly updateAvailable?: boolean;
 };
+
+type ThirdPartySourceStatus = Partial<Record<ThirdPartySource, "ok" | "failed">>;
+type ThirdPartyCursors = Partial<Record<ThirdPartySource, string>>;
 
 const channelLabels: Record<Channel, string> = {
   official: "官方",
   community: "社区",
+  thirdparty: "第三方",
   mine: "我的",
 };
 
@@ -39,6 +49,11 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   const [icons, setIcons] = useState<Record<string, string>>({});
   const [channel, setChannel] = useState<Channel>("official");
   const [query, setQuery] = useState("");
+  const [remoteQuery, setRemoteQuery] = useState("");
+  const [upstream, setUpstream] = useState<"all" | ThirdPartySource>("all");
+  const [sourceStatus, setSourceStatus] = useState<ThirdPartySourceStatus>({});
+  const [cursors, setCursors] = useState<ThirdPartyCursors>({});
+  const [loadingMore, setLoadingMore] = useState(false);
   const [details, setDetails] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
@@ -47,6 +62,27 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   const refresh = useCallback(async (force = false) => {
     setLoading(true);
     try {
+      if (channel === "thirdparty") {
+        const params = new URLSearchParams();
+        if (remoteQuery) params.set("query", remoteQuery);
+        if (upstream !== "all") params.set("source", upstream);
+        if (force) params.set("refresh", "1");
+        const response = await fetch("/api/marketplace/thirdparty?" + params);
+        const result = await response.json() as {
+          items?: CatalogEntry[];
+          icons?: Record<string, string>;
+          sources?: ThirdPartySourceStatus;
+          nextCursors?: ThirdPartyCursors;
+          error?: string;
+        };
+        if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
+        setEntries((result.items ?? []).filter((entry) => entry.type === "skill"));
+        setIcons(result.icons ?? {});
+        setSourceStatus(result.sources ?? {});
+        setCursors(result.nextCursors ?? {});
+        setError("");
+        return;
+      }
       const params = new URLSearchParams();
       if (channel === "community") params.set("channel", "community");
       if (force && channel === "community") params.set("refresh", "1");
@@ -60,20 +96,33 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
       setEntries((result.entries ?? []).filter((entry) => entry.type === type));
       setIcons(result.icons ?? {});
+      setSourceStatus({});
+      setCursors({});
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setLoading(false);
     }
-  }, [channel, type]);
+  }, [channel, remoteQuery, type, upstream]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  useEffect(() => {
+    if (channel !== "thirdparty") return;
+    const timer = window.setTimeout(() => setRemoteQuery(query.trim()), 800);
+    return () => window.clearTimeout(timer);
+  }, [channel, query]);
+
+  useEffect(() => {
+    if (type === "mcp" && channel === "thirdparty") setChannel("official");
+  }, [channel, type]);
 
   const visibleEntries = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return entries.filter((entry) => {
       if (channel === "mine" && !entry.managed) return false;
+      if (channel === "thirdparty") return true;
       const searchable = [
         entry.name,
         entry.id,
@@ -84,6 +133,45 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       return !normalizedQuery || searchable.includes(normalizedQuery);
     });
   }, [channel, entries, query]);
+
+  const loadMore = async () => {
+    if (!Object.keys(cursors).length || loadingMore || channel !== "thirdparty") return;
+    setLoadingMore(true);
+    try {
+      const params = new URLSearchParams({ cursors: JSON.stringify(cursors) });
+      if (remoteQuery) params.set("query", remoteQuery);
+      if (upstream !== "all") params.set("source", upstream);
+      const response = await fetch("/api/marketplace/thirdparty?" + params);
+      const result = await response.json() as {
+        items?: CatalogEntry[];
+        icons?: Record<string, string>;
+        sources?: ThirdPartySourceStatus;
+        nextCursors?: ThirdPartyCursors;
+        error?: string;
+      };
+      if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
+      setSourceStatus(result.sources ?? {});
+      setCursors(result.nextCursors ?? {});
+      setIcons((current) => ({ ...current, ...(result.icons ?? {}) }));
+      setEntries((current) => {
+        const known = new Set(current.map((entry) => entry.id));
+        const additional = (result.items ?? []).filter((entry) => {
+          if (entry.type !== "skill" || known.has(entry.id)) return false;
+          known.add(entry.id);
+          return true;
+        });
+        return [
+          ...current,
+          ...additional,
+        ];
+      });
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const showDetail = async (entry: CatalogEntry) => {
     if (details[entry.id] !== undefined) {
@@ -96,7 +184,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     }
     try {
       const params = new URLSearchParams({ type: entry.type, id: entry.id, channel });
-      const response = await fetch("/api/marketplace/detail?" + params);
+      const detailUrl = channel === "thirdparty"
+        ? "/api/marketplace/thirdparty/detail?" + new URLSearchParams({ id: entry.id })
+        : "/api/marketplace/detail?" + params;
+      const response = await fetch(detailUrl);
       const result = await response.json() as {
         detail?: string;
         error?: string;
@@ -127,7 +218,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   const mutate = async (entry: CatalogEntry, action: "install" | "uninstall") => {
     setBusyId(entry.id);
     try {
-      const response = await fetch("/api/marketplace/" + action, {
+      const endpoint = channel === "thirdparty" && action === "install"
+        ? "/api/marketplace/thirdparty/install"
+        : "/api/marketplace/" + action;
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: entry.id, type: entry.type, channel }),
@@ -170,7 +264,9 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       />
     </label>
     <nav className="mc-plugin-sources" aria-label={title + " 来源"}>
-      {(Object.keys(channelLabels) as Channel[]).map((item) => (
+      {(Object.keys(channelLabels) as Channel[])
+        .filter((item) => item !== "thirdparty" || type === "skill")
+        .map((item) => (
         <button
           className={channel === item ? "is-active" : ""}
           key={item}
@@ -179,6 +275,27 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
         >{channelLabels[item]}</button>
       ))}
     </nav>
+    {channel === "thirdparty" && <>
+      <nav className="mc-plugin-sources" aria-label="第三方 Skill 来源">
+        {([
+          ["all", "全部来源"],
+          ["clawhub", "ClawHub"],
+          ["skillhub", "SkillHub"],
+        ] as const).map(([id, label]) => <button
+          className={upstream === id ? "is-active" : ""}
+          key={id}
+          aria-pressed={upstream === id}
+          onClick={() => setUpstream(id)}
+        >{label}</button>)}
+      </nav>
+      {Object.entries(sourceStatus).some(([, status]) => status === "failed")
+        && <p className="git-error" role="status">
+          {Object.entries(sourceStatus)
+            .filter(([, status]) => status === "failed")
+            .map(([source]) => `${source} 暂不可用`)
+            .join("；")}
+        </p>}
+    </>}
     {error && <p className="git-error" role="alert">{error}</p>}
 
     {loading ? <div className="mc-plugin-empty">正在读取市场目录…</div>
@@ -186,25 +303,34 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
           {icon}
           <strong>{channel === "mine"
             ? "还没有由市场安装的" + title
-            : channel === "community" ? "社区目录中没有匹配的" + title : "官方目录中没有匹配的" + title}</strong>
+            : channel === "community" ? "社区目录中没有匹配的" + title
+              : channel === "thirdparty" ? "第三方目录中没有匹配的 Skill"
+                : "官方目录中没有匹配的" + title}</strong>
           <span>{channel === "mine"
             ? "从官方目录安装的项目会显示在这里。"
             : channel === "community"
               ? "可调整搜索词，或刷新社区目录。社区条目目前仅支持浏览。"
-              : "可调整搜索词，或切换到“我的”查看已安装项目。"}
+              : channel === "thirdparty"
+                ? "可调整搜索词，或切换 ClawHub、SkillHub 来源。"
+                : "可调整搜索词，或切换到“我的”查看已安装项目。"}
           </span>
         </div>
           : <div className="mc-plugin-view__list">
             {visibleEntries.map((entry) => <article className="mc-plugin-card mc-market-card" key={entry.id}>
               <div className="mc-plugin-card__icon">
-                {icons[entry.type + ":" + entry.id]
-                  ? <img src={icons[entry.type + ":" + entry.id]} alt="" />
+                {(icons[entry.type + ":" + entry.id] ?? icons["skill:" + entry.id])
+                  ? <img src={icons[entry.type + ":" + entry.id] ?? icons["skill:" + entry.id]} alt="" />
                   : icon}
               </div>
               <div className="mc-plugin-card__body">
                 <strong>{entry.name}</strong>
                 <span>{entry.category} · {entry.source} · v{entry.version}</span>
                 <span>{entry.description}</span>
+                {channel === "thirdparty" && <span>
+                  {entry.author ? `作者 ${entry.author} · ` : ""}
+                  {entry.downloads === undefined ? "" : `${entry.downloads.toLocaleString()} 次下载`}
+                </span>}
+                {entry.updateAvailable && <span>有新版本可用</span>}
                 {entry.type === "mcp" && entry.requiresEnv?.length
                   ? <span>{entry.envReady ? "所需环境变量已配置" : "需要配置：" + entry.requiresEnv.join("、")}</span>
                   : null}
@@ -233,5 +359,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
               </div>
             </article>)}
           </div>}
+    {channel === "thirdparty" && Object.keys(cursors).length > 0 && <div className="mc-plugin-empty">
+      <button className="btn-quiet" onClick={() => void loadMore()} disabled={loadingMore}>
+        {loadingMore ? "正在加载…" : "加载更多"}
+      </button>
+    </div>}
   </section>;
 }

@@ -6,6 +6,7 @@ import { type MarketType, MarketplaceStoreError } from "./marketplaceStore.js";
 
 type MarketplaceStore = ReturnType<typeof import("./marketplaceStore.js").createMarketplaceStore>;
 type CommunityCatalog = ReturnType<typeof import("./Community/Catalog/communityCatalog.js").createCommunityCatalog>;
+type ThirdPartyCatalog = ReturnType<typeof import("./ThirdParty/Catalog/thirdPartyCatalog.js").createThirdPartyCatalog>;
 
 export async function handleMarketplaceRoutes(input: {
   readonly request: IncomingMessage;
@@ -14,6 +15,7 @@ export async function handleMarketplaceRoutes(input: {
   readonly searchParams: URLSearchParams;
   readonly store: MarketplaceStore;
   readonly community: CommunityCatalog;
+  readonly thirdParty: ThirdPartyCatalog;
   readonly mcpManager: McpManager;
   readonly homeDirectory: string;
   readonly skillsDirectory: string;
@@ -21,6 +23,65 @@ export async function handleMarketplaceRoutes(input: {
   readonly workspaceRoot: string;
 }): Promise<boolean> {
   const { request, response, pathname, searchParams, store } = input;
+  if (request.method === "GET" && pathname === "/api/marketplace/thirdparty") {
+    try {
+      const cursors = parseCursors(searchParams.get("cursors"));
+      const source = parseThirdPartySource(searchParams.get("source"));
+      const result = await input.thirdParty.list({
+        homeDirectory: input.homeDirectory,
+        skillsDirectory: input.skillsDirectory,
+        markerDirectory: input.markerDirectory,
+      }, {
+        ...(searchParams.get("query") ? { query: searchParams.get("query")! } : {}),
+        ...(source ? { source } : {}),
+        ...(searchParams.get("refresh") === "1" ? { refresh: true } : {}),
+        ...(cursors ? { cursors } : {}),
+      });
+      sendJson(response, 200, {
+        items: result.entries,
+        sources: result.sources,
+        icons: result.icons,
+        nextCursors: result.nextCursors,
+      });
+    } catch (error) {
+      sendError(response, error);
+    }
+    return true;
+  }
+  if (request.method === "GET" && pathname === "/api/marketplace/thirdparty/detail") {
+    const id = searchParams.get("id")?.trim();
+    if (!id) {
+      sendJson(response, 400, { error: "Third-party marketplace detail requires an id." });
+      return true;
+    }
+    try {
+      sendJson(response, 200, await input.thirdParty.detail({
+        id,
+        markerDirectory: input.markerDirectory,
+        skillsDirectory: input.skillsDirectory,
+      }));
+    } catch (error) {
+      sendError(response, error);
+    }
+    return true;
+  }
+  if (request.method === "POST" && pathname === "/api/marketplace/thirdparty/install") {
+    const body = await readJson(request);
+    if (typeof body.id !== "string" || !body.id.trim()) {
+      sendJson(response, 400, { error: "Third-party marketplace install requires an id." });
+      return true;
+    }
+    try {
+      sendJson(response, 200, await input.thirdParty.install({
+        id: body.id.trim(),
+        skillsDirectory: input.skillsDirectory,
+        markerDirectory: input.markerDirectory,
+      }));
+    } catch (error) {
+      sendError(response, error);
+    }
+    return true;
+  }
   if (request.method === "GET" && pathname === "/api/marketplace") {
     if (searchParams.get("channel") === "community") {
       try {
@@ -116,6 +177,28 @@ async function reloadMcp(input: {
 
 function parseType(value: unknown): MarketType | undefined {
   return value === "plugin" || value === "skill" || value === "mcp" ? value : undefined;
+}
+
+function parseThirdPartySource(value: string | null): "clawhub" | "skillhub" | "all" | undefined {
+  if (value === "clawhub" || value === "skillhub" || value === "all") return value;
+  return undefined;
+}
+
+function parseCursors(value: string | null): Partial<Record<"clawhub" | "skillhub", string>> | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new TypeError("cursors must be an object");
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      ...(typeof record.clawhub === "string" ? { clawhub: record.clawhub } : {}),
+      ...(typeof record.skillhub === "string" ? { skillhub: record.skillhub } : {}),
+    };
+  } catch {
+    throw new MarketplaceStoreError("Third-party cursors must be a JSON object.", 400);
+  }
 }
 
 function sendError(response: ServerResponse, error: unknown): void {

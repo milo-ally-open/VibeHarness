@@ -640,3 +640,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Community plugins remain non-installable until the VibeHarness permission and runtime compatibility layer can host them safely.
 - Full validation passed: `bun run test` completed 690 tests, 0 failures, 2,795 assertions across 127 files; build includes GUI typecheck/build and no compiled output under `src`.
 - Next: port “mine” aggregation and third-party SkillHub/ClawHub after rereading their source/tests; continue with community submission/auth and the plugin API migration separately.
+
+## Current iteration — third-party Skill marketplace
+
+- Added native ClawHub and SkillHub catalog providers behind the marketplace BFF, plus the Skills-only third-party channel with server-side search, upstream filters, partial-source health, detail views, and independent cursor paging.
+- Added guarded, checksum-verified, transactional Skill installation and ownership-compatible uninstall. Third-party installation cannot replace unmanaged Skill directories.
+- Verification: focused catalog and marketplace route tests pass 7 / 0; server typecheck passes. `bun run build` passed, including GUI build and the no-compiled-files-under-`src` guard. Full `bun run test` passed 695 / 0 / 2,817 expectations across 128 files, including the pagination regression test.
+- Next: compare catalog UI against reference screenshots/source, then continue the reference audit for plugin install compatibility, third-party update/removal flows, and remaining Skills/MCP “mine” aggregation. Do not report the overall port complete.

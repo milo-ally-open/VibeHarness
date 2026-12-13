@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../server.js";
 import { createCommunityCatalog } from "./Community/Catalog/communityCatalog.js";
+import { createThirdPartyCatalog } from "./ThirdParty/Catalog/thirdPartyCatalog.js";
 
 const roots: string[] = [];
 const environmentKeys = [
@@ -163,6 +164,92 @@ test("marketplace BFF serves the community channel and channel-specific details"
       body: JSON.stringify({ type: "skill", id: "community-skill", channel: "community" }),
     });
     expect(removed.status).toBe(200);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
+test("marketplace BFF serves, installs, and removes a third-party Skill", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-thirdparty-api-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const bundles = join(root, "resources", "marketplace");
+  const home = join(root, "home");
+  await mkdir(workspace, { recursive: true });
+  await mkdir(home, { recursive: true });
+  await mkdir(bundles, { recursive: true });
+  await writeFile(join(bundles, "index.json"), JSON.stringify({ items: [] }));
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const skillBody = "---\nname: Remote Route Skill\n---\nServed by the third-party route.";
+  const thirdPartyCatalog = createThirdPartyCatalog({
+    retries: 0,
+    wait: async () => undefined,
+    clawHubBaseUrl: "https://claw.test",
+    skillHubBaseUrl: "https://skill.test",
+    fetch: async (url) => {
+      if (url.startsWith("https://claw.test/api/v1/skills?")) return Response.json({ items: [] });
+      if (url === "https://skill.test/api/skills?page=1&pageSize=50") {
+        return Response.json({ code: 0, data: {
+          total: 1,
+          skills: [{ slug: "remote-route", name: "Remote Route Skill", version: "1.0.0" }],
+        } });
+      }
+      if (url === "https://skill.test/api/v1/skills/remote-route") {
+        return Response.json({ skill: { slug: "remote-route", name: "Remote Route Skill", version: "1.0.0" } });
+      }
+      if (url === "https://skill.test/api/v1/skills/remote-route/files") {
+        return Response.json({ files: [{ path: "SKILL.md", size: new TextEncoder().encode(skillBody).byteLength }] });
+      }
+      if (url === "https://skill.test/api/v1/skills/remote-route/file?path=SKILL.md") {
+        return new Response(skillBody);
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+  });
+  const server = await startServer({
+    port: 0,
+    marketplaceDirectory: bundles,
+    thirdPartyCatalog,
+    builtinSkillsDirectory: join(root, "empty-builtin-skills"),
+    mcpHomeDirectory: home,
+  });
+  try {
+    const baseUrl = "http://127.0.0.1:" + server.port;
+    const listed = await fetch(baseUrl + "/api/marketplace/thirdparty?source=skillhub")
+      .then((response) => response.json()) as {
+        items: Array<{ id: string; name: string; installable: boolean }>;
+        sources: Record<string, string>;
+      };
+    expect(listed.items).toEqual([expect.objectContaining({
+      id: "skillhub-remote-route",
+      name: "Remote Route Skill",
+      installable: true,
+    })]);
+    expect(listed.sources.skillhub).toBe("ok");
+
+    const detail = await fetch(baseUrl + "/api/marketplace/thirdparty/detail?id=skillhub-remote-route")
+      .then((response) => response.json()) as { detail?: string };
+    expect(detail.detail).toBe("Served by the third-party route.");
+
+    const installed = await fetch(baseUrl + "/api/marketplace/thirdparty/install", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: "skillhub-remote-route" }),
+    });
+    expect(installed.status).toBe(200);
+    expect(await readFile(join(home, ".vibeharness", "skills", "skillhub-remote-route", "SKILL.md"), "utf8"))
+      .toBe(skillBody);
+
+    const removed = await fetch(baseUrl + "/api/marketplace/uninstall", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "skill", id: "skillhub-remote-route" }),
+    });
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toEqual({ removed: true });
   } finally {
     await server.close();
   }
