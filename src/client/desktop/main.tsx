@@ -271,6 +271,8 @@ type ProviderProfile = {
   id: string;
   name: string;
   baseUrl: string;
+  reasoningEffort?: string;
+  reasoningSummary?: "none" | "auto" | "concise" | "detailed";
   models: Array<{ id: string; displayName?: string }>;
   hasApiKey: boolean;
 };
@@ -1041,6 +1043,8 @@ function App() {
     name: string;
     baseUrl: string;
     apiKey?: string;
+    reasoningEffort?: string;
+    reasoningSummary?: "none" | "auto" | "concise" | "detailed";
     models: Array<{ id: string; displayName?: string }>;
   }) {
     await api("/api/providers", {

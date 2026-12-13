@@ -198,6 +198,11 @@ export class OpenAIResponsesProvider implements ModelProvider {
   async *generate(request: ModelRequest, options: ModelRequestOptions = {}): AsyncIterable<ModelEvent> {
     const modelId = request.model ?? this.#config.models.find((model) => model.enabled)?.id;
     if (!modelId) throw new ProviderError("invalid_request", "No enabled model is configured.");
+    const configuredModel = this.#config.models.find(
+      (model) => model.id === modelId && model.enabled,
+    );
+    const reasoningEffort = configuredModel?.reasoningEffort ?? this.#config.reasoningEffort;
+    const reasoningSummary = configuredModel?.reasoningSummary ?? this.#config.reasoningSummary;
     modelInfo(this.#config, modelId);
     const endpoint = responsesUrl(this.#config.baseUrl);
     const cacheKey = new URL(endpoint).hostname === "api.openai.com"
@@ -226,6 +231,16 @@ export class OpenAIResponsesProvider implements ModelProvider {
         ...(request.maxOutputTokens === undefined
           ? {}
           : { max_output_tokens: request.maxOutputTokens }),
+        ...(reasoningEffort
+          ? {
+              reasoning: {
+                effort: reasoningEffort,
+                ...(reasoningSummary && reasoningSummary !== "none"
+                  ? { summary: reasoningSummary }
+                  : {}),
+              },
+            }
+          : {}),
         ...(request.instructions ? { instructions: request.instructions } : {}),
         ...(request.tools?.length ? {
           tools: request.tools.map((tool) => ({

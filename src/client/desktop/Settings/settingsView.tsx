@@ -23,6 +23,8 @@ type ProviderProfile = {
   id: string;
   name: string;
   baseUrl: string;
+  reasoningEffort?: string;
+  reasoningSummary?: "none" | "auto" | "concise" | "detailed";
   models: Array<{ id: string; displayName?: string; vision?: boolean }>;
   hasApiKey: boolean;
 };
@@ -63,6 +65,8 @@ type SettingsViewProps = {
     name: string;
     baseUrl: string;
     apiKey?: string;
+    reasoningEffort?: string;
+    reasoningSummary?: "none" | "auto" | "concise" | "detailed";
     models: Array<{ id: string; displayName?: string; vision?: boolean }>;
   }) => Promise<void>;
   onDeleteProvider: (id: string) => Promise<void>;
@@ -307,6 +311,10 @@ function ProviderEditor({
   const [name, setName] = useState(profile?.name ?? "");
   const [baseUrl, setBaseUrl] = useState(profile?.baseUrl ?? "");
   const [apiKey, setApiKey] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState(profile?.reasoningEffort ?? "");
+  const [reasoningSummary, setReasoningSummary] = useState(
+    profile?.reasoningSummary ?? "none",
+  );
   const [modelIds, setModelIds] = useState(profile?.models.map((model) => model.id).join("\n") ?? "");
   const [visionModelIds, setVisionModelIds] = useState(
     profile?.models.filter((model) => model.vision).map((model) => model.id).join("\n") ?? "",
@@ -332,6 +340,7 @@ function ProviderEditor({
     setError("");
     try {
       const models = modelIds.split(/[\n,]/).map((id) => id.trim()).filter(Boolean);
+      const existingModels = new Map(profile?.models.map((model) => [model.id, model]));
       const visionModels = new Set(
         visionModelIds.split(/[\n,]/).map((id) => id.trim()).filter(Boolean),
       );
@@ -340,7 +349,13 @@ function ProviderEditor({
         name,
         baseUrl,
         ...(apiKey ? { apiKey } : {}),
-        models: models.map((id) => ({ id, vision: visionModels.has(id) })),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
+        reasoningSummary,
+        models: models.map((id) => ({
+          ...existingModels.get(id),
+          id,
+          vision: visionModels.has(id),
+        })),
       });
       onCancel();
     } catch (cause) {
@@ -362,6 +377,26 @@ function ProviderEditor({
       onChange={(event) => setVisionModelIds(event.target.value)}
       placeholder="每行一个支持视觉输入的模型 ID"
     /></label>
+    <label>Responses 推理强度（留空使用服务商默认）
+      <input
+        value={reasoningEffort}
+        onChange={(event) => setReasoningEffort(event.target.value)}
+        placeholder="例如：low、medium、high"
+      />
+    </label>
+    <label>推理摘要（需要配置推理强度才会请求）
+      <select
+        value={reasoningSummary}
+        onChange={(event) => setReasoningSummary(
+          event.target.value as "none" | "auto" | "concise" | "detailed",
+        )}
+      >
+        <option value="none">关闭（默认）</option>
+        <option value="auto">自动</option>
+        <option value="concise">简洁</option>
+        <option value="detailed">详细</option>
+      </select>
+    </label>
     {error && <p className="mc-provider-editor__error">{error}</p>}
     <div className="mc-provider-editor__actions">
       <button className="mc-settings__button" disabled={busy || !baseUrl} onClick={() => void discover()}>

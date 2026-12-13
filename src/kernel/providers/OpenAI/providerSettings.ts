@@ -15,6 +15,8 @@ const modelSchema = z.object({
   contextWindow: z.number().int().positive().max(10_000_000).default(128_000),
   maxOutputTokens: z.number().int().positive().max(10_000_000).optional(),
   vision: z.boolean().optional(),
+  reasoningEffort: z.string().trim().min(1).max(50).optional(),
+  reasoningSummary: z.enum(["none", "auto", "concise", "detailed"]).optional(),
   enabled: z.boolean().default(true),
 });
 
@@ -30,6 +32,8 @@ const profileSchema = z.object({
   name: z.string().trim().min(1).max(100),
   baseUrl: httpUrlSchema,
   apiKey: z.string().max(4_000).optional(),
+  reasoningEffort: z.string().trim().min(1).max(50).optional(),
+  reasoningSummary: z.enum(["none", "auto", "concise", "detailed"]).optional(),
   models: z.array(modelSchema).min(1).max(200),
 });
 

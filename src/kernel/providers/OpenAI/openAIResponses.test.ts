@@ -179,6 +179,60 @@ test("uses the Responses API for custom providers and returns text, tools, and u
   expect(capturedBodies[2]?.max_output_tokens).toBe(96);
 });
 
+test("requests configured Responses reasoning summaries and leaves them disabled by default", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const provider = new OpenAIResponsesProvider({
+    id: "reasoning-provider",
+    name: "Reasoning API",
+    baseUrl: "https://api.example.invalid/v1",
+    reasoningEffort: "high",
+    reasoningSummary: "auto",
+    models: [
+      {
+        id: "reasoning-model",
+        contextWindow: 64_000,
+        reasoningEffort: "medium",
+        reasoningSummary: "concise",
+        enabled: true,
+      },
+      { id: "inherited-model", contextWindow: 64_000, enabled: true },
+    ],
+  }, async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(`data: ${JSON.stringify({
+      type: "response.completed",
+      response: { output: [], usage: { input_tokens: 1, output_tokens: 1 } },
+    })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+
+  for (const model of ["reasoning-model", "inherited-model"]) {
+    for await (const _event of provider.generate({
+      model,
+      messages: [{ role: "user", content: "Explain briefly." }],
+    })) {}
+  }
+  const providerWithoutReasoning = new OpenAIResponsesProvider({
+    id: "plain-provider",
+    name: "Plain API",
+    baseUrl: "https://api.example.invalid/v1",
+    models: [{ id: "plain-model", contextWindow: 64_000, enabled: true }],
+  }, async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(`data: ${JSON.stringify({
+      type: "response.completed",
+      response: { output: [], usage: { input_tokens: 1, output_tokens: 1 } },
+    })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  for await (const _event of providerWithoutReasoning.generate({
+    model: "plain-model",
+    messages: [{ role: "user", content: "Explain briefly." }],
+  })) {}
+
+  expect(bodies[0]?.reasoning).toEqual({ effort: "medium", summary: "concise" });
+  expect(bodies[1]?.reasoning).toEqual({ effort: "high", summary: "auto" });
+  expect(bodies[2]).not.toHaveProperty("reasoning");
+});
+
 test("reports Responses output-limit completion instead of treating it as a transport error", async () => {
   const provider = new OpenAIResponsesProvider({
     id: "custom-test",

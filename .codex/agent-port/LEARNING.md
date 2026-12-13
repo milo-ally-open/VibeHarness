@@ -795,3 +795,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Partial-response checkpoints now include bounded reasoning so an interrupted model stream can recover both the visible answer and the reasoning summary. The old checkpoint format remains readable because the field is optional.
 - Targeted tests: 58 pass / 0 fail / 213 expectations across 7 files. `bun run build` passed; full `bun run test` passed 749 / 0 / 2,971 across 141 files, including GUI build and the source artifact guard. Vite still reports the existing >500 kB JS chunk.
 - Remaining source parity: model-specific reasoning settings and richer reasoning timing/trajectory views are still open; this change does not claim full agent parity.
+
+# Streaming parity note — Responses reasoning
+
+- MeowCode exposes Responses `reasoningEffort` and `reasoningSummary` as explicit provider/model settings; its default summary is `none` because summaries use output tokens.
+- Mapping `response.reasoning_summary_text.delta` is insufficient by itself. The Responses request must send `reasoning: { effort, summary? }` to activate summaries.
+- VibeHarness now accepts these options in encrypted provider settings and exposes provider defaults in the provider editor. The provider API also accepts model-level overrides. Missing effort omits the entire `reasoning` field; summary `none` omits only `summary`.
+- Continue comparing the stream event lifecycle and tool-call progress with `.references/MeowCode/src/agent/responses.ts`; do not expose private `reasoning_text` events as user-facing summaries.

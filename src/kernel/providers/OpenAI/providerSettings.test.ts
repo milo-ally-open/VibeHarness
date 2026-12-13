@@ -90,3 +90,18 @@ test("provider model profiles retain their explicit vision capability", () => {
 
   expect(provider.models[0]?.vision).toBe(true);
 });
+
+test("provider profiles preserve reasoning effort and summary settings", () => {
+  const provider = parseConfiguredProvider({
+    id: "reasoning-provider",
+    name: "Reasoning API",
+    baseUrl: "https://api.example.invalid/v1",
+    reasoningEffort: "high",
+    reasoningSummary: "concise",
+    models: [{ id: "reasoning-model", reasoningEffort: "medium" }],
+  });
+
+  expect(provider.reasoningEffort).toBe("high");
+  expect(provider.reasoningSummary).toBe("concise");
+  expect(provider.models[0]?.reasoningEffort).toBe("medium");
+});
