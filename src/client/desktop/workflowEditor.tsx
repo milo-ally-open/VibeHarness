@@ -131,6 +131,7 @@ export function WorkflowEditor({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [roleToolOptions, setRoleToolOptions] = useState<string[]>([]);
   const [roleDefinitions, setRoleDefinitions] = useState<WorkflowRoleDefinition[]>([]);
   const [zoom, setZoom] = useState(1);
@@ -185,6 +186,7 @@ export function WorkflowEditor({
       setSelected([]);
       setConnectFrom(null);
       onSelectNode?.(null);
+      setDirty(false);
       requestAnimationFrame(() => fitToNodes(result.document.nodes));
       setError("");
       setStatus("");
@@ -304,6 +306,11 @@ export function WorkflowEditor({
         ? { ...node, data: { ...node.data, ...patch } }
         : node),
     }));
+    markDirty();
+  };
+
+  const markDirty = () => {
+    setDirty(true);
     setStatus("");
   };
 
@@ -324,7 +331,7 @@ export function WorkflowEditor({
         }],
       };
     });
-    setStatus("");
+    markDirty();
   };
 
   const add = (type: WorkflowNodeType) => {
@@ -345,7 +352,7 @@ export function WorkflowEditor({
     setDocument({ ...document, nodes: [...document.nodes, node] });
     setSelected([node.id]);
     onSelectNode?.(node.id);
-    setStatus("");
+    markDirty();
   };
 
   const removeSelected = () => {
@@ -357,7 +364,7 @@ export function WorkflowEditor({
     });
     setSelected([]);
     onSelectNode?.(null);
-    setStatus("");
+    markDirty();
   };
 
   const save = async () => {
@@ -374,6 +381,7 @@ export function WorkflowEditor({
       });
       setDocument(result.document);
       setError("");
+      setDirty(false);
       const deferred = result.deferredSessions ?? 0;
       const updated = result.updatedSessions ?? 0;
       setStatus([
@@ -400,6 +408,7 @@ export function WorkflowEditor({
       setSelected([]);
       setConnectFrom(null);
       onSelectNode?.(null);
+      setDirty(true);
       requestAnimationFrame(() => fitToNodes(result.document.nodes));
       setError("");
       setStatus("已恢复内置模板，点击保存后生效。");
@@ -561,7 +570,7 @@ export function WorkflowEditor({
     }));
     setSelected([interaction.nodeId]);
     onSelectNode?.(interaction.nodeId);
-    setStatus("");
+    markDirty();
   };
 
   const toggleSelected = (id: string, multi: boolean) => {
@@ -585,7 +594,7 @@ export function WorkflowEditor({
             } : {}),
           }],
         });
-        setStatus("");
+        markDirty();
       }
       setSelected([id]);
       onSelectNode?.(id);
@@ -605,13 +614,24 @@ export function WorkflowEditor({
         <p>节点定义 Agent、任务层级、门禁和角色；边定义委派、门禁顺序与角色绑定。</p>
       </div>
       <div className="mc-workflow-editor__actions">
-        <button className="btn-primary" onClick={() => void save()} disabled={!document || busy}>
+        <button
+          className="btn-primary"
+          data-dirty={dirty}
+          onClick={() => void save()}
+          disabled={!document || busy}
+        >
           <LuSave size={14} />{busy ? "保存中…" : "保存工作流"}
         </button>
       </div>
     </header>
     {error && <p className="git-error">{error}</p>}
-    {status && <p className="mc-architecture-view__status" role="status">{status}</p>}
+    {(status || dirty) && <p
+      className="mc-architecture-view__status"
+      data-dirty={dirty && !status}
+      role="status"
+    >
+      {status || "工作流有未保存的更改。"}
+    </p>}
     <div className="mc-workflow-editor__toolbar">
       <span>添加节点</span>
       {(["agent", "tier", "gate", "role"] as const).map((type) => <button className="btn-quiet" key={type} onClick={() => add(type)} disabled={!document || busy}>
@@ -1021,7 +1041,7 @@ export function WorkflowEditor({
                     ? { ...edge, order }
                     : edge),
                 }));
-                setStatus("");
+                markDirty();
               }}
             />
           </label>}
@@ -1032,6 +1052,7 @@ export function WorkflowEditor({
               edges: current.edges.filter((edge) => edge.id !== selectedEdge.id),
             }));
             setSelected([]);
+            markDirty();
           }}><LuTrash2 size={13} />删除连接</button>
         </> : null}
       </aside>}

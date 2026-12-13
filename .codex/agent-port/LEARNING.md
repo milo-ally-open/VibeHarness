@@ -490,3 +490,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Added `GET /api/workflow?profile=...&seed=true` for built-in profiles. It returns the canonical Agent seed without reading or overwriting the saved workflow. Custom profiles have no implicit seed and are rejected by this endpoint.
 - Added a toolbar restore action that replaces the local graph, clears selection/connections, refits the canvas, and explains that saving is still required. It is disabled for custom profiles.
 - The BFF integration test verifies seed content, confirms the stored edited profile remains unchanged, and rejects custom-profile seed requests. `bun run test` passed 632 / 0 / 2,505 across 110 files; build and the source-tree output guard also passed. Vite retains the existing >500 kB bundle warning.
+
+## Study — workflow editor save state (2026-12-13)
+
+- MeowCode marks the save action when the graph is dirty and keeps a small unsaved indicator visible until save succeeds. This matters because reset is intentionally a local draft operation and graph edits must not look persisted prematurely.
+- VibeHarness now tracks graph mutations across node edits, gate bindings, edge changes, deletion, and node movement; a successful profile load/save clears the dirty state. Reset marks the canonical seed as dirty and leaves persistence to the explicit Save action.
+- This state is UI-only and does not change the Agent runtime or workflow file until PUT. `bun run test` passed 632 / 0 / 2,505 across 110 files; GUI build and the `src/` output guard passed. The existing Vite chunk-size warning remains.

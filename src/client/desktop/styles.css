@@ -816,6 +816,8 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-workflow-editor__header { justify-content: space-between; gap: 18px; }
 .mc-workflow-editor__header h2 { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 18px; font-weight: 500; }
 .mc-workflow-editor__header p { margin: 0; color: var(--fg-subtle); font-size: var(--fs-sm); }
+.mc-workflow-editor__actions .btn-primary[data-dirty="true"] { border-color: var(--success-strong); color: var(--success-strong); }
+.mc-architecture-view__status[data-dirty="true"] { color: var(--fg-subtle); }
 .mc-workflow-editor__actions select, .mc-workflow-inspector input, .mc-workflow-inspector textarea, .mc-workflow-inspector select { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--fg); font: inherit; }
 .mc-workflow-editor__toolbar { flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-panel); }
 .mc-workflow-editor__toolbar > span { margin-right: 5px; color: var(--fg-subtle); font-size: var(--fs-xs); }
