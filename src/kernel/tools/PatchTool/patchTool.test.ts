@@ -59,6 +59,11 @@ test("applies an approved multi-file patch and restores it from the run checkpoi
     }, { sessionId: "patch-session", runId: "patch-run" });
 
     expect(result.isError).toBeUndefined();
+    expect(result.fileChanges).toEqual([
+      { path: "nested/add.txt", operation: "write_file", added: 1, removed: 0 },
+      { path: "update.txt", operation: "edit_file", added: 1, removed: 1 },
+      { path: "delete.txt", operation: "delete_file", added: 0, removed: 1 },
+    ]);
     expect(result.content).toContain("Patch applied.");
     expect(await readFile(updatePath, "utf8")).toBe("after\r\n");
     expect(await readFile(join(workspaceRoot, "nested", "add.txt"), "utf8")).toBe("created\n");

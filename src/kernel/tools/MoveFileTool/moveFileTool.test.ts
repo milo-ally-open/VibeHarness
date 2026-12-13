@@ -61,6 +61,10 @@ test("moves a file and restores both paths from one checkpoint", async () => {
     }, { sessionId: "move-session", runId: "move-run" });
 
     expect(result.isError).toBeUndefined();
+    expect(result.fileChanges).toEqual([
+      { path: "source.txt", operation: "move_file", added: 0, removed: 1 },
+      { path: "nested/destination.txt", operation: "move_file", added: 1, removed: 0 },
+    ]);
     expect(await readFile(destination, "utf8")).toBe("before\r\n");
     await expect(readFile(source, "utf8")).rejects.toThrow();
     await restoreWorkspaceCheckpoint({

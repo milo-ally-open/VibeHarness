@@ -11,6 +11,7 @@ import { recordWrite } from "../../context/ReadState/readState.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { readTextFile, shapeTextFile } from "../../workspace/Files/textFile.js";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 import { z } from "zod";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1), protectedRoot: z.string().min(1) });
@@ -109,7 +110,19 @@ export const write = definePlugin({
         },
       });
       await recordWrite(target, updatedText);
-      return { content: `Wrote workspace file ${path}.` };
+      const change = countTextChangeStats(
+        existing.ok ? existing.file.originalText : null,
+        updatedText,
+      );
+      const changed = change === undefined || change.added > 0 || change.removed > 0;
+      return {
+        content: `Wrote workspace file ${path}.`,
+        fileChanges: changed ? [{
+          path: relative(root, target).split(sep).join("/"),
+          operation: "write_file",
+          ...(change === undefined ? {} : change),
+        }] : [],
+      };
     },
     program: sizeProgram.program,
     commitCandidate: sizeProgram.commitCandidate,

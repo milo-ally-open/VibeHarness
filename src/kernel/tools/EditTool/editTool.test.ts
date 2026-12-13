@@ -106,6 +106,12 @@ test("edit tool captures a restorable session/run checkpoint", async () => {
       newText: "after",
     }, { sessionId: "session-1", runId: "run-1" });
     expect(result.isError).toBeUndefined();
+    expect(result.fileChanges).toEqual([{
+      path: "note.txt",
+      operation: "edit_file",
+      added: 1,
+      removed: 1,
+    }]);
     expect(result.content).not.toContain("changed on disk");
     expect(await readFile(target, "utf8")).toBe("after value");
 

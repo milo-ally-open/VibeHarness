@@ -18,6 +18,32 @@ test("builds live model and tool rows with elapsed tool time", () => {
   expect(rows[1]?.durationMs).toBe(125);
 });
 
+test("attributes streamed file change statistics to the originating tool call", () => {
+  const [row] = buildTrajectoryRows([
+    { type: "tool_start", callId: "edit-1", tool: "edit", input: { path: "src/main.ts" } },
+    {
+      type: "tool_result",
+      callId: "edit-1",
+      result: "Updated.",
+      fileChanges: [{
+        path: "src/main.ts",
+        operation: "edit_file",
+        added: 2,
+        removed: 1,
+      }],
+    },
+  ]);
+
+  expect(row?.event.callId).toBe("edit-1");
+  expect(row?.summary).toBe("1 个文件 · +2 / -1 行");
+  expect(row?.event.fileChanges).toEqual([{
+    path: "src/main.ts",
+    operation: "edit_file",
+    added: 2,
+    removed: 1,
+  }]);
+});
+
 test("keeps unfinished calls running and marks tool and loop errors", () => {
   const rows = buildTrajectoryRows([
     { type: "tool_start", callId: "write-1", tool: "write", input: {}, receivedAt: 300 },

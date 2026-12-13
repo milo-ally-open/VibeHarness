@@ -13,6 +13,7 @@ import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceMutation } from "../../context/Checkpoints/checkpoints.js";
 import { forgetRead, recordWrite } from "../../context/ReadState/readState.js";
 import { planPatch, type PlannedPatchFile } from "../../workspace/Patch/patch.js";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -108,6 +109,22 @@ export const patchTool = definePlugin({
       const changed = plans.filter((plan) => plan.kind === "update").map((plan) => plan.path);
       const added = plans.filter((plan) => plan.kind === "add").map((plan) => plan.path);
       const deleted = plans.filter((plan) => plan.kind === "delete").map((plan) => plan.path);
+      const fileChanges = plans.map((plan) => {
+        const before = decodePatchText(plan.before);
+        const after = decodePatchText(plan.after);
+        const change = before === undefined || after === undefined
+          ? undefined
+          : countTextChangeStats(before, after);
+        return {
+          path: plan.path,
+          operation: plan.kind === "delete"
+            ? "delete_file" as const
+            : plan.kind === "add"
+              ? "write_file" as const
+              : "edit_file" as const,
+          ...(change === undefined ? {} : change),
+        };
+      });
       return {
         content: [
           "Patch applied.",
@@ -115,6 +132,7 @@ export const patchTool = definePlugin({
           ...added.map((path) => `Added: ${path}`),
           ...deleted.map((path) => `Deleted: ${path}`),
         ].join("\n"),
+        fileChanges,
       };
     },
     program: fileCountProgram.program,
@@ -205,4 +223,14 @@ async function restorePlans(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function decodePatchText(value: Buffer | null): string | null | undefined {
+  if (value === null) return null;
+  if (value.subarray(0, 4096).includes(0)) return undefined;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(value);
+  } catch {
+    return undefined;
+  }
 }

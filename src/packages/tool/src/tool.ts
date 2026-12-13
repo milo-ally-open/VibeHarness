@@ -35,6 +35,8 @@ export interface ToolResult {
   readonly content: string;
   readonly images?: readonly ImageAttachment[];
   readonly isError?: boolean;
+  /** Workspace changes made by this call, attributed to its model call id by the loop. */
+  readonly fileChanges?: readonly ToolFileChange[];
   /** Optional provider-reported token usage for metered tool side requests. */
   readonly usage?: {
     readonly inputTokens: number;
@@ -46,6 +48,13 @@ export interface ToolResult {
   readonly billing?: {
     readonly requests?: number;
   };
+}
+
+export interface ToolFileChange {
+  readonly path: string;
+  readonly operation: "write_file" | "edit_file" | "delete_file" | "move_file";
+  readonly added?: number;
+  readonly removed?: number;
 }
 
 export interface ToolExecutionContext {

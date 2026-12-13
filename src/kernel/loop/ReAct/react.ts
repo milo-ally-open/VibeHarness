@@ -1019,6 +1019,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             result: content,
             ...(result.images === undefined ? {} : { images: result.images }),
             ...(result.isError === undefined ? {} : { isError: result.isError }),
+            ...(result.fileChanges === undefined ? {} : { fileChanges: result.fileChanges }),
           };
         };
 

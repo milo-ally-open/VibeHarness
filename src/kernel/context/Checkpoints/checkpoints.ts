@@ -16,6 +16,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import type { ToolFileChange } from "@vibeharness/tool";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
 const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_PROCESS_SNAPSHOT_BYTES = 512 * 1024 * 1024;
@@ -169,6 +171,7 @@ export async function captureWorkspaceProcess<T>(input: {
   readonly runId: string;
   readonly workspaceRoot: string;
   readonly mutate: () => Promise<T>;
+  readonly onFilesChanged?: (changes: readonly ToolFileChange[]) => void;
 }): Promise<T> {
   const root = await realpath(resolve(input.workspaceRoot));
   const before = await readWorkspaceSnapshot(root);
@@ -185,6 +188,24 @@ export async function captureWorkspaceProcess<T>(input: {
   const after = await readWorkspaceSnapshot(root);
   const changedPaths = [...new Set([...before.keys(), ...after.keys()])]
     .filter((path) => before.get(path)?.hash !== after.get(path)?.hash);
+  const fileChanges = changedPaths.map((path): ToolFileChange => {
+    const beforeEntry = before.get(path);
+    const afterEntry = after.get(path);
+    const beforeText = snapshotEntryText(beforeEntry);
+    const afterText = snapshotEntryText(afterEntry);
+    const stats = beforeText === undefined || afterText === undefined
+      ? undefined
+      : countTextChangeStats(beforeText, afterText);
+    return {
+      path,
+      operation: beforeEntry === undefined
+        ? "write_file"
+        : afterEntry === undefined
+          ? "delete_file"
+          : "edit_file",
+      ...(stats === undefined ? {} : stats),
+    };
+  });
   if (changedPaths.length) {
     const recordPath = checkpointPath(input.sessionsDirectory, input.sessionId, input.runId);
     await withWriteLock(recordPath, async () => {
@@ -228,8 +249,16 @@ export async function captureWorkspaceProcess<T>(input: {
     });
   }
 
+  input.onFilesChanged?.(fileChanges);
+
   if (mutationFailed) throw mutationError;
   return result!;
+}
+
+function snapshotEntryText(entry: WorkspaceSnapshotEntry | undefined): string | null | undefined {
+  if (!entry) return null;
+  if (!entry.bytes) return undefined;
+  return decodeSnapshotText(entry.bytes);
 }
 
 export async function listWorkspaceCheckpoints(

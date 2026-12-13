@@ -59,6 +59,12 @@ test("deletes a regular file and restores it from the run checkpoint", async () 
     }, { sessionId: "delete-session", runId: "delete-run" });
 
     expect(result.isError).toBeUndefined();
+    expect(result.fileChanges).toEqual([{
+      path: "note.txt",
+      operation: "delete_file",
+      added: 0,
+      removed: 1,
+    }]);
     await expect(readFile(target, "utf8")).rejects.toThrow();
     await restoreWorkspaceCheckpoint({
       sessionsDirectory: fixture.sessionsDirectory,

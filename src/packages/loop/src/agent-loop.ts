@@ -1,7 +1,7 @@
 import type { ServiceToken } from "@vibeharness/system";
 import { createServiceToken } from "@vibeharness/system";
 import type { ImageAttachment, ModelProvider, Usage } from "@vibeharness/model";
-import type { ToolApprovalPolicy, ToolCatalog } from "@vibeharness/tool";
+import type { ToolApprovalPolicy, ToolCatalog, ToolFileChange } from "@vibeharness/tool";
 import type { CompactionPolicy, ContextManager, SessionStore } from "@vibeharness/context";
 
 export interface AgentInput {
@@ -140,6 +140,8 @@ export type AgentEventPayload =
       readonly result: string;
       readonly images?: readonly ImageAttachment[];
       readonly isError?: boolean;
+      /** Concrete workspace changes attributed to this tool call. */
+      readonly fileChanges?: readonly ToolFileChange[];
     }
   | { readonly type: "iteration"; readonly index: number }
   | ({ readonly type: "usage" } & Usage)

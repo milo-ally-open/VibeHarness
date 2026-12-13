@@ -71,6 +71,19 @@ const text = (value: unknown): string => typeof value === "string" ? value : "";
 
 function summarize(event: ToolLifecycleEvent): string {
   if (event.type === "tool_result" || event.type === "tool_start") {
+    const changes = Array.isArray(event.fileChanges)
+      ? event.fileChanges.filter((change) => change && typeof change === "object") as {
+        added?: number;
+        removed?: number;
+      }[]
+      : [];
+    const counted = changes.filter((change) =>
+      typeof change.added === "number" && typeof change.removed === "number");
+    if (counted.length > 0) {
+      const added = counted.reduce((sum, change) => sum + (change.added ?? 0), 0);
+      const removed = counted.reduce((sum, change) => sum + (change.removed ?? 0), 0);
+      return `${changes.length} 个文件 · +${added} / -${removed} 行`;
+    }
     const input = event.input;
     if (input && typeof input === "object") {
       const record = input as Record<string, unknown>;

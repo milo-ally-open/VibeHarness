@@ -96,6 +96,10 @@ test("applies ordered same-file and cross-file edits with preserved CRLF and BOM
     }, { sessionId: "multi-edit-session", runId: "multi-edit-run" });
 
     expect(result.isError).toBeUndefined();
+    expect(result.fileChanges).toEqual([
+      { path: "first.ts", operation: "edit_file", added: 2, removed: 2 },
+      { path: "second.ts", operation: "edit_file", added: 1, removed: 1 },
+    ]);
     expect(result.content).toContain("multi_edit: 2 files updated");
     expect(result.content).toContain("- first.ts (2 replacements)");
     expect(result.content).toContain("line-number-prefix tolerance");

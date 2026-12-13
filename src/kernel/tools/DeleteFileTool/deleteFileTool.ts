@@ -6,12 +6,14 @@ import {
   type ToolCatalog,
 } from "@vibeharness/sdk";
 import { lstat, realpath, unlink } from "node:fs/promises";
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceMutation } from "../../context/Checkpoints/checkpoints.js";
 import { forgetRead } from "../../context/ReadState/readState.js";
 import { resolveWorkspacePath } from "../../workspace/Files/workspacePath.js";
+import { readTextFile } from "../../workspace/Files/textFile.js";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -63,6 +65,7 @@ export const deleteFile = definePlugin({
             isError: true,
           };
         }
+        const source = resolved.symbolicLink ? undefined : await readTextFile(resolved.path);
         await captureWorkspaceMutation({
           sessionsDirectory,
           sessionId: execution.sessionId,
@@ -72,7 +75,17 @@ export const deleteFile = definePlugin({
           mutate: () => unlink(resolved.path),
         });
         forgetRead(resolved.path);
-        return { content: `Deleted ${path}.` };
+        const change = source?.ok
+          ? countTextChangeStats(source.file.originalText, null)
+          : undefined;
+        return {
+          content: `Deleted ${path}.`,
+          fileChanges: [{
+            path: relative(workspaceRoot, resolved.path).split(sep).join("/"),
+            operation: "delete_file",
+            ...(change === undefined ? {} : change),
+          }],
+        };
       } catch (error) {
         return { content: `delete_file failed. ${errorMessage(error)}`, isError: true };
       }

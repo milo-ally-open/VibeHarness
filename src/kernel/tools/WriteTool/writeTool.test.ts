@@ -52,6 +52,12 @@ test("write tool captures a session/run checkpoint that can restore the prior fi
       content: "after",
     }, { sessionId: "session-1", runId: "run-1" });
     expect(result.isError).toBeUndefined();
+    expect(result.fileChanges).toEqual([{
+      path: "note.txt",
+      operation: "write_file",
+      added: 1,
+      removed: 1,
+    }]);
     expect(await readFile(target, "utf8")).toBe("after");
     expect(await listWorkspaceCheckpoints(sessionsDirectory, "session-1")).toHaveLength(1);
 

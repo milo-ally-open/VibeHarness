@@ -13,6 +13,7 @@ import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceMutation } from "../../context/Checkpoints/checkpoints.js";
 import { changedSinceRead, recordWrite } from "../../context/ReadState/readState.js";
 import { applyTextEdit, lineOfOffset } from "../../workspace/Files/textEdit.js";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_EDITS = 64;
@@ -266,7 +267,17 @@ export const multiEdit = definePlugin({
         lines.push(`Files changed since the last read: ${staleFiles.join(", ")}.`);
       }
       lines.push("Files are up to date; no need to re-read.");
-      return { content: lines.join("\n") };
+      return {
+        content: lines.join("\n"),
+        fileChanges: plans.map((plan) => ({
+          path: relative(workspaceRoot, plan.target).split(sep).join("/"),
+          operation: "edit_file" as const,
+          ...countTextChangeStats(
+            plan.bom ? plan.beforeText.slice(1) : plan.beforeText,
+            plan.content,
+          ),
+        })),
+      };
     },
     program: editCountProgram.program,
     commitCandidate: editCountProgram.commitCandidate,

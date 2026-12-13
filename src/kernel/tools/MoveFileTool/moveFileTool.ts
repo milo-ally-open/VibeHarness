@@ -20,7 +20,7 @@ import {
   symlink,
   unlink,
 } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceMutations } from "../../context/Checkpoints/checkpoints.js";
@@ -30,6 +30,8 @@ import {
   sameWorkspacePath,
   type ResolvedWorkspacePath,
 } from "../../workspace/Files/workspacePath.js";
+import { readTextFile } from "../../workspace/Files/textFile.js";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -101,8 +103,14 @@ export const moveFile = definePlugin({
           return { content: `${to} already exists; pass overwrite=true to replace it.`, isError: true };
         }
 
-        const sourceRelative = relative(workspaceRoot, source.path);
-        const destinationRelative = relative(workspaceRoot, destination.path);
+        const sourceRelative = relative(workspaceRoot, source.path).split(sep).join("/");
+        const destinationRelative = relative(workspaceRoot, destination.path).split(sep).join("/");
+        const sourceText = source.symbolicLink
+          ? undefined
+          : await readTextFile(source.path);
+        const destinationText = !destination.info || destination.symbolicLink
+          ? undefined
+          : await readTextFile(destination.path);
         await captureWorkspaceMutations({
           sessionsDirectory,
           sessionId: execution.sessionId,
@@ -113,7 +121,30 @@ export const moveFile = definePlugin({
         });
         forgetRead(source.path);
         await recordWrite(destination.path);
-        return { content: `Moved ${from} to ${to}.` };
+        const sourceChange = sourceText?.ok
+          ? countTextChangeStats(sourceText.file.originalText, null)
+          : undefined;
+        const destinationChange = sourceText?.ok
+          ? countTextChangeStats(
+            destinationText?.ok ? destinationText.file.originalText : null,
+            sourceText.file.originalText,
+          )
+          : undefined;
+        return {
+          content: `Moved ${from} to ${to}.`,
+          fileChanges: [
+            {
+              path: sourceRelative,
+              operation: "move_file" as const,
+              ...(sourceChange === undefined ? {} : sourceChange),
+            },
+            {
+              path: destinationRelative,
+              operation: "move_file" as const,
+              ...(destinationChange === undefined ? {} : destinationChange),
+            },
+          ],
+        };
       } catch (error) {
         return { content: `move_file failed. ${errorMessage(error)}`, isError: true };
       }

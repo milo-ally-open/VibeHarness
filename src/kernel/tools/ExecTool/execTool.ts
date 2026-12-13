@@ -10,6 +10,7 @@ import {
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { z } from "zod";
+import type { ToolFileChange } from "@vibeharness/tool";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceProcess } from "../../context/Checkpoints/checkpoints.js";
 import { boundToolOutput } from "../../context/ToolOutput/toolOutput.js";
@@ -73,11 +74,13 @@ export const exec = definePlugin({
           isError: true,
         };
       }
+      let fileChanges: readonly ToolFileChange[] = [];
       const result = await captureWorkspaceProcess({
         sessionsDirectory,
         sessionId: execution.sessionId,
         runId: execution.runId,
         workspaceRoot: root,
+        onFilesChanged: (changes) => { fileChanges = [...changes]; },
         mutate: () => sandbox.run({
           command,
           cwd: root,
@@ -98,6 +101,7 @@ export const exec = definePlugin({
       return {
         content,
         ...(result.exitCode === 0 ? {} : { isError: true }),
+        ...(fileChanges.length === 0 ? {} : { fileChanges }),
       };
     },
     program: commandProgram.program,

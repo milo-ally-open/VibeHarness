@@ -187,11 +187,18 @@ test("captures files created, deleted, and changed by a workspace process", asyn
   await mkdir(join(workspaceRoot, "node_modules", "package"), { recursive: true });
   await writeFile(ignoredFile, "ignore", "utf8");
 
+  let fileChanges: readonly {
+    path: string;
+    operation: string;
+    added?: number;
+    removed?: number;
+  }[] = [];
   await captureWorkspaceProcess({
     sessionsDirectory,
     sessionId: "session-1",
     runId: "run-1",
     workspaceRoot,
+    onFilesChanged: (changes) => { fileChanges = changes; },
     mutate: async () => {
       await writeFile(changedFile, "after", "utf8");
       await rm(deletedFile);
@@ -207,6 +214,11 @@ test("captures files created, deleted, and changed by a workspace process", asyn
     "changed.txt",
     "deleted.txt",
     "nested/created.txt",
+  ]);
+  expect(fileChanges).toEqual([
+    { path: "changed.txt", operation: "edit_file", added: 1, removed: 1 },
+    { path: "deleted.txt", operation: "delete_file", added: 0, removed: 1 },
+    { path: "nested/created.txt", operation: "write_file", added: 1, removed: 0 },
   ]);
   await restoreWorkspaceCheckpoint({
     sessionsDirectory,

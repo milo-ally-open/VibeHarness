@@ -781,6 +781,37 @@ it("keeps tool image attachments in session history and the live event", async (
   }
 });
 
+it("streams file changes with the originating tool call identity", async () => {
+  const runtime = await createLoopRuntime(
+    [{ id: "edit-call", name: "edit", arguments: { path: "src/main.ts" } }],
+    async () => ({
+      content: "Updated src/main.ts.",
+      fileChanges: [{
+        path: "src/main.ts",
+        operation: "edit_file",
+        added: 2,
+        removed: 1,
+      }],
+    }),
+  );
+
+  try {
+    const events = await runTurn(runtime);
+    expect(events.find((event) => event.type === "tool_result")).toMatchObject({
+      type: "tool_result",
+      callId: "edit-call",
+      fileChanges: [{
+        path: "src/main.ts",
+        operation: "edit_file",
+        added: 2,
+        removed: 1,
+      }],
+    });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it("starts compaction warmup after the completed ReAct transcript reaches its usage threshold", async () => {
   let warmupRequested = false;
   const runtime = await createLoopRuntime(

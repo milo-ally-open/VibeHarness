@@ -77,6 +77,10 @@ test("exec tool captures its sandboxed file changes, including a failed command"
       command: "failing build",
     }, { sessionId: "session-1", runId: "run-1" });
     expect(result.isError).toBe(true);
+    expect(result.fileChanges).toEqual([
+      { path: "changed.txt", operation: "edit_file", added: 1, removed: 1 },
+      { path: "created.txt", operation: "write_file", added: 1, removed: 0 },
+    ]);
     expect(result.content).toContain("partial command output");
     const output = JSON.parse(result.content) as {
       fullOutputSavedTo: string;

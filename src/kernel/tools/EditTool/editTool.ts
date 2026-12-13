@@ -15,6 +15,7 @@ import { realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { applyTextEdit, lineOfOffset } from "../../workspace/Files/textEdit.js";
 import { readTextFile, shapeTextFile } from "../../workspace/Files/textFile.js";
+import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 import { z } from "zod";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1), protectedRoot: z.string().min(1) });
@@ -109,6 +110,8 @@ export const edit = definePlugin({
         },
       });
       await recordWrite(target, updatedText);
+      const change = countTextChangeStats(source.file.originalText, updatedText);
+      const changed = change === undefined || change.added > 0 || change.removed > 0;
       return {
         content: [
           `Edited workspace file ${path}.`,
@@ -119,6 +122,11 @@ export const edit = definePlugin({
             ? ["The file changed on disk since your last read; the edit used the current content."]
             : []),
         ].join("\n"),
+        fileChanges: changed ? [{
+          path: relative(root, target).split(sep).join("/"),
+          operation: "edit_file",
+          ...(change === undefined ? {} : change),
+        }] : [],
       };
     },
     program: replacementProgram.program,
