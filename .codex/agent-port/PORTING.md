@@ -652,3 +652,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 
 - Reference behavior audited: `mineList` is manual-marker-led, keeps missing marked entries visible, and joins plugin/MCP runtime state. VibeHarness currently splits plugin imports into Extensions and market-owned Skill/MCP state into the current catalog listing.
 - Next implementation should define one VibeHarness-owned aggregation boundary for imported Skills, imported extensions, and configured/manual MCP entries, with explicit status and ownership. Preserve the reference's removal guard: only owned records can be removed; discovered workspace Skills and hand-edited MCP entries must not be treated as marketplace-owned.
+
+## Current iteration — ownership-led “mine” entries
+
+- Skills/MCP `mine` now lists items from VibeHarness marketplace ownership markers across catalog sources and joins actual disk/config state, including missing targets. Skill details are marker- and path-guarded. Existing uninstall remains ownership-checked.
+- Focused tests cover marker joins, missing entries, symlink rejection, and the third-party Skill install → mine → detail → uninstall route. `bun run test` passed 697 tests / 0 failures / 2,821 assertions across 129 files; build and `src` output guard passed.
+- Remaining against MeowCode MinePage: manual Skill import/ownership, manual MCP records and runtime status in this view, and bringing managed extension descriptors into a unified Marketplace view. User-authored workspace Skills and hand-edited MCP config must remain non-removable unless explicitly imported/owned.

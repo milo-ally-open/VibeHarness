@@ -243,6 +243,21 @@ test("marketplace BFF serves, installs, and removes a third-party Skill", async 
     expect(await readFile(join(home, ".vibeharness", "skills", "skillhub-remote-route", "SKILL.md"), "utf8"))
       .toBe(skillBody);
 
+    const mine = await fetch(baseUrl + "/api/marketplace?channel=mine")
+      .then((response) => response.json()) as {
+        entries: Array<{ id: string; type: string; managed: boolean; installed: boolean }>;
+      };
+    expect(mine.entries).toContainEqual(expect.objectContaining({
+      id: "skillhub-remote-route",
+      type: "skill",
+      managed: true,
+      installed: true,
+    }));
+    const mineDetail = await fetch(
+      baseUrl + "/api/marketplace/detail?channel=mine&type=skill&id=skillhub-remote-route",
+    ).then((response) => response.json()) as { detail?: string };
+    expect(mineDetail.detail).toBe("Served by the third-party route.");
+
     const removed = await fetch(baseUrl + "/api/marketplace/uninstall", {
       method: "POST",
       headers: { "content-type": "application/json" },

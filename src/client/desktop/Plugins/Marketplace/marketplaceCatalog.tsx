@@ -85,6 +85,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       }
       const params = new URLSearchParams();
       if (channel === "community") params.set("channel", "community");
+      if (channel === "mine") params.set("channel", "mine");
       if (force && channel === "community") params.set("refresh", "1");
       const suffix = params.size > 0 ? "?" + params : "";
       const response = await fetch("/api/marketplace" + suffix);
@@ -307,7 +308,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
               : channel === "thirdparty" ? "第三方目录中没有匹配的 Skill"
                 : "官方目录中没有匹配的" + title}</strong>
           <span>{channel === "mine"
-            ? "从官方目录安装的项目会显示在这里。"
+            ? "由 VibeHarness 管理的 Skills 和 MCP 会显示在这里。"
             : channel === "community"
               ? "可调整搜索词，或刷新社区目录。社区条目目前仅支持浏览。"
               : channel === "thirdparty"
@@ -340,10 +341,13 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                   </div>}
               </div>
               <div className="mc-market-card__actions">
-                <button className="btn-quiet" onClick={() => void showDetail(entry)}>
-                  {details[entry.id] !== undefined ? "收起" : "详情"}
-                </button>
-                {entry.installed
+                {(channel !== "mine" || (entry.type === "skill" && entry.installed))
+                  && <button className="btn-quiet" onClick={() => void showDetail(entry)}>
+                    {details[entry.id] !== undefined ? "收起" : "详情"}
+                  </button>}
+                {channel === "mine" && !entry.installed
+                  ? <span className="mc-market-card__installed">已缺失</span>
+                  : entry.installed
                   ? <span className="mc-market-card__installed"><LuCheck size={14} />已安装</span>
                   : <button
                     className="btn-quiet"

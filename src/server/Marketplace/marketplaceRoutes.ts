@@ -3,6 +3,7 @@ import type { McpManager } from "@vibeharness/agent";
 import { readMcpConfig } from "@vibeharness/agent";
 import { readJson, sendJson } from "../Http/module.js";
 import { type MarketType, MarketplaceStoreError } from "./marketplaceStore.js";
+import { listManagedMarketplaceEntries, readManagedSkillDetail } from "./Mine/managedEntries.js";
 
 type MarketplaceStore = ReturnType<typeof import("./marketplaceStore.js").createMarketplaceStore>;
 type CommunityCatalog = ReturnType<typeof import("./Community/Catalog/communityCatalog.js").createCommunityCatalog>;
@@ -83,6 +84,15 @@ export async function handleMarketplaceRoutes(input: {
     return true;
   }
   if (request.method === "GET" && pathname === "/api/marketplace") {
+    if (searchParams.get("channel") === "mine") {
+      const entries = await listManagedMarketplaceEntries({
+        markerDirectory: input.markerDirectory,
+        skillsDirectory: input.skillsDirectory,
+        homeDirectory: input.homeDirectory,
+      });
+      sendJson(response, 200, { entries, icons: {} });
+      return true;
+    }
     if (searchParams.get("channel") === "community") {
       try {
         const official = await store.list();
@@ -111,9 +121,15 @@ export async function handleMarketplaceRoutes(input: {
     }
     try {
       const channel = searchParams.get("channel");
-      const detail = channel === "community"
-        ? await input.community.detail({ type, id, homeDirectory: input.homeDirectory })
-        : await store.detail(type, id);
+      const detail = channel === "mine" && type === "skill"
+        ? { detail: await readManagedSkillDetail({
+          markerDirectory: input.markerDirectory,
+          skillsDirectory: input.skillsDirectory,
+          id,
+        }) }
+        : channel === "community"
+          ? await input.community.detail({ type, id, homeDirectory: input.homeDirectory })
+          : await store.detail(type, id);
       sendJson(response, 200, detail);
     } catch (error) {
       sendError(response, error);
