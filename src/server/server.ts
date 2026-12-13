@@ -58,6 +58,7 @@ import {
 } from "./Providers/module.js";
 import { readJson, sendJson } from "./Http/module.js";
 import { handleMcpRoutes } from "./Mcp/module.js";
+import { handleExtensionRoutes } from "./Extensions/module.js";
 import { handleSkillsRoutes } from "./Skills/module.js";
 import {
   createScheduler,
@@ -158,6 +159,10 @@ export async function startServer(options: {
   };
   const harness = await createAgentHarness({
     learningEnabled,
+    extensionRoots: [
+      { path: join(workspaceRoot, ".vibeharness", "extensions"), source: "workspace" },
+      { path: join(configRoot, "VibeHarness", "extensions"), source: "user" },
+    ],
     ...(options.builtinSkillsDirectory === undefined
       ? {} : { builtinSkillsDirectory: options.builtinSkillsDirectory }),
     watch: process.env.VIBEHARNESS_WATCH === "1",
@@ -395,6 +400,13 @@ export async function startServer(options: {
         sendJson(response, 200, { plugins });
         return;
       }
+      if (await handleExtensionRoutes({
+        method: request.method,
+        pathname: url.pathname,
+        request,
+        response,
+        host: harness.extensions,
+      })) return;
       const handledByWorkflow = await handleWorkflowRoutes({
         method: request.method,
         pathname: url.pathname,

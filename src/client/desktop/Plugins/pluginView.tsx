@@ -1,51 +1,69 @@
-import { useCallback, useEffect, useState } from "react";
-import { LuBlocks, LuRefreshCw } from "react-icons/lu";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { LuBlocks, LuPuzzle, LuRefreshCw, LuSearch } from "react-icons/lu";
 
-type RuntimePlugin = {
+type Extension = {
+  id: string;
   name: string;
   version: string;
-  state: string;
+  source: "user" | "workspace" | "builtin";
   enabled: boolean;
-  watched: boolean;
+  state: "active" | "disabled" | "failed";
+  tools: string[];
+  error?: string;
 };
 
-const stateLabels: Record<string, string> = {
-  active: "运行中",
-  pending: "等待依赖",
-  failed: "启动失败",
-  disposed: "已卸载",
+type Source = "official" | "community" | "mine";
+
+const sourceLabels: Record<Source, string> = {
+  official: "官方",
+  community: "社区",
+  mine: "我的",
+};
+
+const extensionSourceLabels: Record<Extension["source"], string> = {
+  user: "用户扩展",
+  workspace: "工作区扩展",
+  builtin: "内置扩展",
 };
 
 export function PluginNavigation() {
   return <section className="mc-panel mc-panel--conversations mc-plugin-nav">
-    <h1>插件</h1>
-    <p>当前 Agent Runtime 装配的插件</p>
+    <h1>插件市场</h1>
+    <p>发现并管理扩展，拓展 VibeHarness 的能力。</p>
     <div className="mc-plugin-nav__item" aria-current="page">
-      <LuBlocks size={15} />
-      <span>运行时插件</span>
+      <LuPuzzle size={15} />
+      <span>插件</span>
     </div>
     <div className="mc-plugin-nav__note">
-      插件来自 Agent package 的 bundle manifest。开发模式下，源码变更由 system 执行验证后热重载。
+      插件是独立扩展包，可以向 Agent 注册工具，并受运行时权限与生命周期管理。
     </div>
   </section>;
 }
 
 export function PluginView() {
-  const [plugins, setPlugins] = useState<RuntimePlugin[] | null>(null);
+  const [extensions, setExtensions] = useState<Extension[]>([]);
+  const [extensionErrors, setExtensionErrors] = useState<string[]>([]);
+  const [source, setSource] = useState<Source>("official");
+  const [search, setSearch] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState("");
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch("/api/plugins");
+      const response = await fetch("/api/extensions/refresh", { method: "POST" });
       const result = await response.json() as {
-        plugins?: RuntimePlugin[];
+        extensions?: Extension[];
+        errors?: string[];
         error?: string;
       };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
-      setPlugins(result.plugins ?? []);
+      setExtensions(result.extensions ?? []);
+      setExtensionErrors(result.errors ?? []);
       setError("");
+      setLoaded(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -55,36 +73,130 @@ export function PluginView() {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  const visibleExtensions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return extensions.filter((extension) => {
+      if (source === "official" && extension.source !== "builtin") return false;
+      if (source === "community") return false;
+      if (source === "mine" && extension.source === "builtin") return false;
+      const searchable = `${extension.name} ${extension.id} ${extension.tools.join(" ")}`;
+      return !query || searchable.toLowerCase().includes(query);
+    });
+  }, [extensions, search, source]);
+
+  const toggleExtension = async (extension: Extension) => {
+    const enabled = !extension.enabled;
+    if (enabled && !window.confirm(
+      `启用“${extension.name}”会执行该扩展中的代码。仅启用你信任的扩展。`,
+    )) return;
+    setBusyId(extension.id);
+    try {
+      const response = await fetch(
+        `/api/extensions/${encodeURIComponent(extension.id)}/enabled`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ enabled }),
+        },
+      );
+      const result = await response.json() as { extension?: Extension; error?: string };
+      if (!response.ok) {
+        throw new Error(result.extension?.error ?? result.error ?? `HTTP ${response.status}`);
+      }
+      if (result.extension) {
+        setExtensions((current) => current.map((item) =>
+          item.id === result.extension!.id ? result.extension! : item,
+        ));
+      }
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusyId("");
+    }
+  };
+
   return <section className="mc-plugin-view">
     <header className="mc-plugin-view__header">
       <div>
-        <span className="inspector-eyebrow">AGENT RUNTIME</span>
-        <h1>插件</h1>
-        <p>查看当前 Agent bundle 中插件的生命周期与热重载状态。</p>
+        <span className="inspector-eyebrow">VIBEHARNESS EXTENSIONS</span>
+        <h1>插件市场</h1>
+        <p>发现、安装并管理可扩展 Agent 能力的插件。</p>
       </div>
       <button className="btn-quiet" onClick={() => void refresh()} disabled={loading}>
         <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
         刷新
       </button>
     </header>
-    {error && <p className="git-error">{error}</p>}
-    {plugins === null && !error && <p className="muted-note">正在读取运行时插件…</p>}
-    {plugins?.length === 0 && <p className="muted-note">当前 Agent 没有已加载插件。</p>}
-    <div className="mc-plugin-view__list">
-      {(plugins ?? []).map((plugin) => (
-        <article className="mc-plugin-card" key={plugin.name}>
-          <div className="mc-plugin-card__icon"><LuBlocks size={16} /></div>
-          <div className="mc-plugin-card__body">
-            <strong>{plugin.name}</strong>
-            <span>版本 {plugin.version}</span>
-          </div>
-          <span className="mc-plugin-card__state" data-state={plugin.state}>
-            <i />{stateLabels[plugin.state] ?? plugin.state}
-          </span>
-          {plugin.watched && <span className="mc-plugin-card__watch">HMR 监听中</span>}
-          {!plugin.enabled && <span className="mc-plugin-card__disabled">已停用</span>}
-        </article>
+
+    <label className="mc-plugin-search">
+      <LuSearch size={16} />
+      <input
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="搜索插件"
+      />
+    </label>
+
+    <nav className="mc-plugin-sources" aria-label="插件来源">
+      {(Object.keys(sourceLabels) as Source[]).map((item) => (
+        <button
+          className={source === item ? "is-active" : ""}
+          key={item}
+          onClick={() => setSource(item)}
+          aria-pressed={source === item}
+        >
+          {sourceLabels[item]}
+        </button>
       ))}
-    </div>
+    </nav>
+
+    {error && <p className="git-error">{error}</p>}
+    {extensionErrors.map((message) => <p className="git-error" key={message}>{message}</p>)}
+
+    {source === "mine" && visibleExtensions.length > 0 && <>
+      <h2 className="mc-plugin-section-title">已安装插件（{visibleExtensions.length}）</h2>
+      <div className="mc-plugin-view__list">
+        {visibleExtensions.map((extension) => (
+          <article className="mc-plugin-card" key={extension.id}>
+            <div className="mc-plugin-card__icon"><LuBlocks size={16} /></div>
+            <div className="mc-plugin-card__body">
+              <strong>{extension.name}</strong>
+              <span>{extension.id} · 版本 {extension.version} · {extensionSourceLabels[extension.source]}</span>
+              {extension.tools.length > 0 && <span>工具：{extension.tools.join("、")}</span>}
+              {extension.error && <span className="mc-plugin-card__error">{extension.error}</span>}
+            </div>
+            <span className="mc-plugin-card__state" data-state={extension.state}>
+              <i />{extension.state === "active" ? "运行中" : extension.state === "failed" ? "启动失败" : "已停用"}
+            </span>
+            <label className="mc-plugin-toggle" title={extension.enabled ? "停用插件" : "启用插件"}>
+              <input
+                aria-label={`${extension.enabled ? "停用" : "启用"} ${extension.name}`}
+                type="checkbox"
+                checked={extension.enabled}
+                disabled={busyId === extension.id}
+                onChange={() => void toggleExtension(extension)}
+              />
+              <span />
+            </label>
+          </article>
+        ))}
+      </div>
+    </>}
+
+    {source === "mine" && loaded && visibleExtensions.length === 0 && (
+      <div className="mc-plugin-empty">
+        <LuPuzzle size={25} />
+        <strong>还没有已安装的插件</strong>
+        <span>用户目录或工作区扩展目录中发现的插件会显示在这里。</span>
+      </div>
+    )}
+    {(source === "official" || source === "community") && (
+      <div className="mc-plugin-empty">
+        <LuPuzzle size={25} />
+        <strong>{source === "official" ? "官方插件目录尚未配置" : "社区插件目录尚未配置"}</strong>
+        <span>接入插件目录服务后，可在此浏览并安装扩展。</span>
+      </div>
+    )}
   </section>;
 }

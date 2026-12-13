@@ -1,0 +1,96 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startServer } from "../server.js";
+
+const roots: string[] = [];
+const environmentKeys = [
+  "VIBEHARNESS_WORKSPACE_ROOT",
+  "VIBEHARNESS_CONFIG_DIR",
+  "XDG_DATA_HOME",
+] as const;
+const previousEnvironment = new Map(environmentKeys.map((key) => [key, process.env[key]]));
+
+afterEach(async () => {
+  for (const key of environmentKeys) {
+    const value = previousEnvironment.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+test("extension API discovers local packages and controls their runtime lifecycle", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-extension-api-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const extensionDirectory = join(workspace, ".vibeharness", "extensions", "api-example");
+  await mkdir(extensionDirectory, { recursive: true });
+  await writeFile(join(extensionDirectory, "plugin.json"), JSON.stringify({
+    id: "api-example",
+    name: "API example",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+    main: "index.mjs",
+  }));
+  await writeFile(join(extensionDirectory, "index.mjs"), `
+    export default (api) => {
+      api.registerTool({
+        id: "api-example.tool",
+        definition: {
+          name: "api_example_tool",
+          description: "Example tool",
+          inputSchema: { safeParse: (value) => ({ success: true, data: value }) },
+        },
+        program: {
+          describe: () => ({ toolId: "api-example.tool", version: "1", capabilities: [], constraints: [] }),
+          inspect: () => ({}),
+          propose: () => ({}),
+          validate: () => ({ valid: true, issues: [] }),
+        },
+        execute: async () => ({ content: "ok" }),
+      });
+    };
+  `);
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const listedResponse = await fetch(`${baseUrl}/api/extensions/refresh`, { method: "POST" });
+    expect(listedResponse.status).toBe(200);
+    const listed = await listedResponse.json() as {
+      extensions: Array<{ id: string; enabled: boolean; state: string; path?: string }>;
+    };
+    expect(listed.extensions).toContainEqual(expect.objectContaining({
+      id: "api-example",
+      enabled: false,
+      state: "disabled",
+    }));
+    expect(listed.extensions[0]).not.toHaveProperty("path");
+
+    const enabledResponse = await fetch(`${baseUrl}/api/extensions/api-example/enabled`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(enabledResponse.status).toBe(200);
+    expect((await enabledResponse.json() as { extension: { enabled: boolean; state: string } })
+      .extension).toMatchObject({ enabled: true, state: "active" });
+
+    const disabledResponse = await fetch(`${baseUrl}/api/extensions/api-example/enabled`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disabledResponse.status).toBe(200);
+    expect((await disabledResponse.json() as { extension: { enabled: boolean; state: string } })
+      .extension).toMatchObject({ enabled: false, state: "disabled" });
+  } finally {
+    await server.close();
+  }
+}, 20_000);

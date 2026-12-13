@@ -1,6 +1,7 @@
 export * from "./harness.js";
 export * from "./architecture/module.js";
 export * from "./context/module.js";
+export * from "./extensions/module.js";
 export * from "./git/module.js";
 export * from "./loop/module.js";
 export * from "./mcp/module.js";

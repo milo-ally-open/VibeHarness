@@ -609,3 +609,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - MeowCode's `src/plugins` is the loaded extension runtime (tool/hook/command/RPC/storage/UI registrations); `server/marketplace.ts` is the distinct catalog/install/import/ownership-marker service. The desktop combines catalog items with runtime descriptors and manual entries.
 - Its marketplace screen groups by extension type (`plugins`, `skills`, `mcp`) and source (`official`, `community`, `mine`). Plugin install/uninstall triggers runtime reload; toggles manage extension enablement. Community TypeScript extensions receive an execution warning/confirmation.
 - Current VibeHarness `Plugins/pluginView.tsx` instead lists internal system plugins from `ReloadManagerToken`. This is not marketplace parity. Keep those diagnostics separate and port the extension runtime + actual catalog lifecycle before relabeling these rows as downloadable plugins.
+
+## Local extension runtime — 2026-12-13
+
+- Added `src/kernel/extensions/{Manifest,Runtime}`: manifest discovery, path and symlink checks, task-tool registration with `ToolProgram`, and an explicit-enable extension host backed by `AgentRuntime` lifecycle. The domain root is lowercase; implementation and `.test.ts` files are grouped beneath responsibility folders.
+- Added `/api/extensions`, refresh, and enable/disable routes. The desktop plugin screen lists only discovered user/workspace extensions and requires confirmation before activation. Internal bundle component diagnostics remain under `/api/plugins` and are not shown as marketplace entries.
+- Extension integration checks cover discovery precedence, invalid permissions/escaping entries, lazy module evaluation, task tool registration/disposal/re-enable, and API lifecycle/redaction. `bun run test` passed 675 / 0 across 123 files; build and the source-tree output guard passed.
+- This is not marketplace parity yet: official/community indexes and cards, extension import/install/uninstall ownership markers, persistent state, HMR for extension sources, and the reference's Skills/MCP marketplace categories/detail interactions remain outstanding.

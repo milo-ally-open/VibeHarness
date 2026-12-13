@@ -22,11 +22,13 @@ import {
   askUserInteractionPlugin,
   type AskUserInteraction,
 } from "./tools/AskUserTool/askUserTool.js";
+import { ExtensionHost, type ExtensionRoot } from "./extensions/module.js";
 
 export interface AgentHarnessOptions {
   readonly manifestPath?: string;
   readonly learningEnabled?: boolean;
   readonly builtinSkillsDirectory?: string;
+  readonly extensionRoots?: readonly ExtensionRoot[];
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
   readonly requestUserInput?: AskUserInteraction["request"];
@@ -44,6 +46,7 @@ export interface AgentHarness {
   readonly runtime: AgentRuntime;
   readonly openAI: ChatGPTPlanModelProvider;
   readonly builtinSkillsDirectory: string;
+  readonly extensions: ExtensionHost;
   dispose(): Promise<void>;
 }
 
@@ -119,6 +122,22 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
         throw new Error("The host does not provide an interactive user-input channel.");
       }),
     ));
+    const extensions = new ExtensionHost(bundle.runtime, options.extensionRoots ?? []);
+    await extensions.discover();
+    return {
+      runtime: bundle.runtime,
+      openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
+      builtinSkillsDirectory,
+      extensions,
+      async dispose() {
+        try {
+          await extensions.dispose();
+          await bundle!.dispose();
+        } finally {
+          await runtimeManifest.cleanup();
+        }
+      },
+    };
   } catch (error) {
     try {
       await bundle?.dispose();
@@ -127,18 +146,6 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
     }
     throw error;
   }
-  return {
-    runtime: bundle.runtime,
-    openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
-    builtinSkillsDirectory,
-    async dispose() {
-      try {
-        await bundle.dispose();
-      } finally {
-        await runtimeManifest.cleanup();
-      }
-    },
-  };
 }
 
 async function findManifestPath(moduleDirectory: string): Promise<string> {

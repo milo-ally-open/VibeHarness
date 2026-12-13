@@ -308,6 +308,24 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-plugin-card__state[data-state="failed"] i { background: var(--danger); }
 .mc-plugin-card__watch { padding: 4px 7px; border: 1px solid var(--border); border-radius: 999px; }
 .mc-plugin-card__disabled { color: var(--danger); }
+.mc-plugin-search { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 18px 0 14px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--fg-subtle); background: var(--surface); }
+.mc-plugin-search input { width: 100%; border: 0; outline: 0; color: var(--fg); background: transparent; font: inherit; }
+.mc-plugin-sources { display: flex; gap: 7px; margin: 0 0 24px; }
+.mc-plugin-sources button { padding: 7px 15px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-subtle); background: transparent; cursor: pointer; }
+.mc-plugin-sources button.is-active { color: var(--fg); background: var(--surface); }
+.mc-plugin-section-title { margin: 0 0 12px; color: var(--fg-subtle); font-size: var(--fs-sm); font-weight: 550; }
+.mc-plugin-card__error { color: var(--danger) !important; white-space: normal !important; }
+.mc-plugin-toggle { position: relative; display: inline-flex; width: 42px; height: 24px; flex: 0 0 42px; cursor: pointer; }
+.mc-plugin-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.mc-plugin-toggle span { width: 100%; height: 100%; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); transition: background .16s ease; }
+.mc-plugin-toggle span::after { position: absolute; top: 4px; left: 4px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg-subtle); content: ""; transition: transform .16s ease, background .16s ease; }
+.mc-plugin-toggle input:checked + span { border-color: var(--accent); background: var(--accent); }
+.mc-plugin-toggle input:checked + span::after { transform: translateX(18px); background: white; }
+.mc-plugin-toggle input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mc-plugin-toggle input:disabled + span { opacity: .5; cursor: wait; }
+.mc-plugin-empty { display: grid; justify-items: center; gap: 11px; padding: 58px 20px; border: 1px dashed var(--border); border-radius: var(--radius-md); color: var(--fg-subtle); text-align: center; }
+.mc-plugin-empty strong { color: var(--fg); font-size: var(--fs-sm); font-weight: 550; }
+.mc-plugin-empty span { font-size: var(--fs-xs); }
 .mc-plugin-view__spin { animation: mc-plugin-spin 1s linear infinite; }
 @keyframes mc-plugin-spin { to { transform: rotate(360deg); } }
 
