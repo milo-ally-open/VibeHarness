@@ -11,6 +11,7 @@ import {
 } from "react-icons/lu";
 import { MarketplaceCatalog } from "./Marketplace/marketplaceCatalog.js";
 import { filterExtensionRows } from "./Extensions/extensionRows.js";
+import { PluginDetail } from "./Marketplace/Plugins/pluginDetail.js";
 
 export type PluginCategory = "plugins" | "skills" | "mcp";
 
@@ -103,6 +104,7 @@ function PluginExtensionView() {
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [selectedPluginId, setSelectedPluginId] = useState("");
 
   const refresh = useCallback(async (force = false) => {
     setLoading(true);
@@ -154,6 +156,10 @@ function PluginExtensionView() {
         .toLowerCase().includes(query),
     );
   }, [communityPlugins, marketplacePlugins, search, source]);
+
+  const selectedExtension = extensions.find((item) => item.id === selectedPluginId);
+  const selectedCatalogPlugin = [...marketplacePlugins, ...communityPlugins]
+    .find((item) => item.id === selectedPluginId);
 
   const toggleExtension = async (extension: Extension) => {
     const enabled = !extension.enabled;
@@ -221,12 +227,33 @@ function PluginExtensionView() {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       await refresh();
+      setSelectedPluginId("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setBusyId("");
     }
   };
+
+  if (selectedPluginId) {
+    return <PluginDetail
+      extension={selectedExtension}
+      entry={selectedCatalogPlugin}
+      iconUrl={marketplaceIcons[`plugin:${selectedPluginId}`]}
+      busy={busyId === selectedPluginId}
+      channel={source === "community" ? "community" : "official"}
+      errorMessage={error}
+      onBack={() => setSelectedPluginId("")}
+      onToggle={(extension) => {
+        const current = extensions.find((item) => item.id === extension.id);
+        if (current) void toggleExtension(current);
+      }}
+      onUninstall={(extension) => {
+        const current = extensions.find((item) => item.id === extension.id);
+        if (current) void uninstallExtension(current);
+      }}
+    />;
+  }
 
   return <section className="mc-plugin-view">
     <header className="mc-plugin-view__header">
@@ -292,7 +319,11 @@ function PluginExtensionView() {
       </h2>
       <div className="mc-plugin-view__list">
         {visibleExtensions.map((extension) => (
-          <article className="mc-plugin-card" key={extension.id}>
+          <article
+            className="mc-plugin-card mc-plugin-card--interactive"
+            key={extension.id}
+            onClick={() => setSelectedPluginId(extension.id)}
+          >
             <div className="mc-plugin-card__icon"><LuBlocks size={16} /></div>
             <div className="mc-plugin-card__body">
               <strong>{extension.name}</strong>
@@ -303,7 +334,11 @@ function PluginExtensionView() {
             <span className="mc-plugin-card__state" data-state={extension.state}>
               <i />{extension.state === "active" ? "运行中" : extension.state === "failed" ? "启动失败" : "已停用"}
             </span>
-            <label className="mc-plugin-toggle" title={extension.enabled ? "停用插件" : "启用插件"}>
+            <label
+              className="mc-plugin-toggle"
+              title={extension.enabled ? "停用插件" : "启用插件"}
+              onClick={(event) => event.stopPropagation()}
+            >
               <input
                 aria-label={`${extension.enabled ? "停用" : "启用"} ${extension.name}`}
                 type="checkbox"
@@ -316,7 +351,10 @@ function PluginExtensionView() {
             {extension.managed && <button
               className="btn-quiet mc-plugin-remove"
               disabled={busyId === extension.id}
-              onClick={() => void uninstallExtension(extension)}
+              onClick={(event) => {
+                event.stopPropagation();
+                void uninstallExtension(extension);
+              }}
             >移除</button>}
           </article>
         ))}
@@ -333,7 +371,11 @@ function PluginExtensionView() {
     {source === "official" && visibleMarketplacePlugins.length > 0 && <>
       <h2 className="mc-plugin-section-title">官方目录（{visibleMarketplacePlugins.length}）</h2>
       <div className="mc-plugin-view__list">
-        {visibleMarketplacePlugins.map((plugin) => <article className="mc-plugin-card" key={plugin.id}>
+        {visibleMarketplacePlugins.map((plugin) => <article
+          className="mc-plugin-card mc-plugin-card--interactive"
+          key={plugin.id}
+          onClick={() => setSelectedPluginId(plugin.id)}
+        >
           <div className="mc-plugin-card__icon">
             {marketplaceIcons["plugin:" + plugin.id]
               ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
@@ -346,9 +388,12 @@ function PluginExtensionView() {
           </div>
           <button
             className="btn-quiet"
-            disabled={!plugin.installable}
+            onClick={(event) => {
+              event.stopPropagation();
+              setSelectedPluginId(plugin.id);
+            }}
             title="该插件仍使用 MeowCode 专属运行时 API，移植适配后即可安装。"
-          >暂不可安装</button>
+          >查看详情</button>
         </article>)}
       </div>
     </>}
@@ -363,7 +408,11 @@ function PluginExtensionView() {
     {source === "community" && (visibleMarketplacePlugins.length > 0 ? <>
       <h2 className="mc-plugin-section-title">社区目录（{visibleMarketplacePlugins.length}）</h2>
       <div className="mc-plugin-view__list">
-        {visibleMarketplacePlugins.map((plugin) => <article className="mc-plugin-card" key={plugin.id}>
+        {visibleMarketplacePlugins.map((plugin) => <article
+          className="mc-plugin-card mc-plugin-card--interactive"
+          key={plugin.id}
+          onClick={() => setSelectedPluginId(plugin.id)}
+        >
           <div className="mc-plugin-card__icon">
             {marketplaceIcons["plugin:" + plugin.id]
               ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
@@ -374,9 +423,14 @@ function PluginExtensionView() {
             <span>{plugin.category} · 社区 · v{plugin.version}</span>
             <span>{plugin.description}</span>
           </div>
-          <button className="btn-quiet" disabled title="社区插件使用 MeowCode 专属运行时 API；兼容适配和权限审查尚未完成。">
-            暂不可安装
-          </button>
+          <button
+            className="btn-quiet"
+            onClick={(event) => {
+              event.stopPropagation();
+              setSelectedPluginId(plugin.id);
+            }}
+            title="社区插件使用 MeowCode 专属运行时 API；兼容适配和权限审查尚未完成。"
+          >查看详情</button>
         </article>)}
       </div>
     </> : <div className="mc-plugin-empty">
