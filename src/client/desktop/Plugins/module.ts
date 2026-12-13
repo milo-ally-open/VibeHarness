@@ -1,1 +1,1 @@
-export { PluginNavigation, PluginView } from "./pluginView.js";
+export { PluginNavigation, PluginView, type PluginCategory } from "./pluginView.js";

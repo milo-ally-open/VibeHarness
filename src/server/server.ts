@@ -59,6 +59,7 @@ import {
 import { readJson, sendJson } from "./Http/module.js";
 import { handleMcpRoutes } from "./Mcp/module.js";
 import { handleExtensionRoutes } from "./Extensions/module.js";
+import { createMarketplaceStore, handleMarketplaceRoutes } from "./Marketplace/module.js";
 import { handleSkillsRoutes } from "./Skills/module.js";
 import {
   createScheduler,
@@ -90,6 +91,7 @@ export async function startServer(options: {
   readonly commitMessageGenerator?: typeof generateCommitMessage;
   readonly mcpHomeDirectory?: string;
   readonly builtinSkillsDirectory?: string;
+  readonly marketplaceDirectory?: string;
 } = {}): Promise<RunningServer> {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
@@ -98,6 +100,12 @@ export async function startServer(options: {
     ?? process.env.XDG_CONFIG_HOME
     ?? process.env.LOCALAPPDATA
     ?? join(homedir(), ".config");
+  const projectRoot = resolve(
+    process.env.VIBEHARNESS_PROJECT_ROOT ?? fileURLToPath(new URL("../../", import.meta.url)),
+  );
+  const marketplaceDirectory = resolve(
+    options.marketplaceDirectory ?? join(projectRoot, "resources", "marketplace"),
+  );
   const userExtensionRoot = join(configRoot, "VibeHarness", "extensions");
   const extensionMarkerRoot = join(configRoot, "VibeHarness", "marketplace");
   const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
@@ -165,8 +173,8 @@ export async function startServer(options: {
       { path: join(workspaceRoot, ".vibeharness", "extensions"), source: "workspace" },
       { path: userExtensionRoot, source: "user" },
     ],
-    ...(options.builtinSkillsDirectory === undefined
-      ? {} : { builtinSkillsDirectory: options.builtinSkillsDirectory }),
+    builtinSkillsDirectory: options.builtinSkillsDirectory
+      ?? join(marketplaceDirectory, "builtin-skills"),
     watch: process.env.VIBEHARNESS_WATCH === "1",
     approveTool: async (request) => {
       const argumentsValue = typeof request.arguments === "object" && request.arguments !== null
@@ -204,6 +212,12 @@ export async function startServer(options: {
   const runtime = harness.runtime;
   const mcpHomeDirectory = options.mcpHomeDirectory ?? homedir();
   const mcpManager = new McpManager(runtime.get(ToolCatalogToken));
+  const marketplace = createMarketplaceStore({
+    bundlesDirectory: marketplaceDirectory,
+    skillsDirectory: join(mcpHomeDirectory, ".vibeharness", "skills"),
+    homeDirectory: mcpHomeDirectory,
+    markerDirectory: extensionMarkerRoot,
+  });
   const initialMcpConfig = await readMcpConfig({
     homeDirectory: mcpHomeDirectory,
     workspaceRoot,
@@ -463,6 +477,16 @@ export async function startServer(options: {
         response,
         pathname: url.pathname,
         manager: mcpManager,
+        homeDirectory: mcpHomeDirectory,
+        workspaceRoot,
+      })) return;
+      if (await handleMarketplaceRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        searchParams: url.searchParams,
+        store: marketplace,
+        mcpManager,
         homeDirectory: mcpHomeDirectory,
         workspaceRoot,
       })) return;

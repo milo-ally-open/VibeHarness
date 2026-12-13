@@ -1,5 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LuBlocks, LuFolderOpen, LuPuzzle, LuRefreshCw, LuSearch, LuUpload } from "react-icons/lu";
+import {
+  LuBlocks,
+  LuFolderOpen,
+  LuPlug,
+  LuPuzzle,
+  LuRefreshCw,
+  LuSearch,
+  LuSparkles,
+  LuUpload,
+} from "react-icons/lu";
+import { MarketplaceCatalog } from "./Marketplace/marketplaceCatalog.js";
+
+export type PluginCategory = "plugins" | "skills" | "mcp";
+
+const categories = [
+  { id: "plugins", label: "插件", icon: LuPuzzle },
+  { id: "skills", label: "Skills", icon: LuSparkles },
+  { id: "mcp", label: "MCP", icon: LuPlug },
+] as const;
 
 type Extension = {
   id: string;
@@ -11,6 +29,18 @@ type Extension = {
   tools: string[];
   managed: boolean;
   error?: string;
+};
+
+type MarketplacePlugin = {
+  readonly id: string;
+  readonly type: string;
+  readonly name: string;
+  readonly description: string;
+  readonly category: string;
+  readonly source: string;
+  readonly version: string;
+  readonly installed: boolean;
+  readonly installable: boolean;
 };
 
 type Source = "official" | "community" | "mine";
@@ -27,22 +57,42 @@ const extensionSourceLabels: Record<Extension["source"], string> = {
   builtin: "内置扩展",
 };
 
-export function PluginNavigation() {
+export function PluginNavigation({
+  category,
+  onSelect,
+}: {
+  readonly category: PluginCategory;
+  readonly onSelect: (category: PluginCategory) => void;
+}) {
   return <section className="mc-panel mc-panel--conversations mc-plugin-nav">
     <h1>插件市场</h1>
     <p>发现并管理扩展，拓展 VibeHarness 的能力。</p>
-    <div className="mc-plugin-nav__item" aria-current="page">
-      <LuPuzzle size={15} />
-      <span>插件</span>
-    </div>
+    <nav className="mc-plugin-nav__categories" aria-label="市场类型">
+      {categories.map((item) => <button
+        className="mc-plugin-nav__item"
+        key={item.id}
+        aria-current={category === item.id ? "page" : undefined}
+        onClick={() => onSelect(item.id)}
+      >
+        <item.icon size={15} />
+        <span>{item.label}</span>
+      </button>)}
+    </nav>
     <div className="mc-plugin-nav__note">
       插件是独立扩展包，可以向 Agent 注册工具，并受运行时权限与生命周期管理。
     </div>
   </section>;
 }
 
-export function PluginView() {
+export function PluginView({ category }: { readonly category: PluginCategory }) {
+  if (category === "plugins") return <PluginExtensionView />;
+  return <MarketplaceCatalog type={category === "skills" ? "skill" : "mcp"} />;
+}
+
+function PluginExtensionView() {
   const [extensions, setExtensions] = useState<Extension[]>([]);
+  const [marketplacePlugins, setMarketplacePlugins] = useState<MarketplacePlugin[]>([]);
+  const [marketplaceIcons, setMarketplaceIcons] = useState<Record<string, string>>({});
   const [extensionErrors, setExtensionErrors] = useState<string[]>([]);
   const [source, setSource] = useState<Source>("official");
   const [search, setSearch] = useState("");
@@ -55,14 +105,23 @@ export function PluginView() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await fetch("/api/extensions/refresh", { method: "POST" });
+      const [response, catalogResponse] = await Promise.all([
+        fetch("/api/extensions/refresh", { method: "POST" }),
+        fetch("/api/marketplace"),
+      ]);
       const result = await response.json() as {
         extensions?: Extension[];
         errors?: string[];
         error?: string;
       };
+      const catalog = await catalogResponse.json() as {
+        entries?: MarketplacePlugin[];
+        icons?: Record<string, string>;
+      };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       setExtensions(result.extensions ?? []);
+      setMarketplacePlugins((catalog.entries ?? []).filter((entry) => entry.type === "plugin"));
+      setMarketplaceIcons(catalog.icons ?? {});
       setExtensionErrors(result.errors ?? []);
       setError("");
       setLoaded(true);
@@ -259,10 +318,39 @@ export function PluginView() {
         <span>用户目录或工作区扩展目录中发现的插件会显示在这里。</span>
       </div>
     )}
-    {(source === "official" || source === "community") && (
+    {source === "official" && marketplacePlugins.length > 0 && <>
+      <h2 className="mc-plugin-section-title">官方目录（{marketplacePlugins.length}）</h2>
+      <div className="mc-plugin-view__list">
+        {marketplacePlugins.map((plugin) => <article className="mc-plugin-card" key={plugin.id}>
+          <div className="mc-plugin-card__icon">
+            {marketplaceIcons["plugin:" + plugin.id]
+              ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
+              : <LuBlocks size={16} />}
+          </div>
+          <div className="mc-plugin-card__body">
+            <strong>{plugin.name}</strong>
+            <span>{plugin.category} · {plugin.source} · v{plugin.version}</span>
+            <span>{plugin.description}</span>
+          </div>
+          <button
+            className="btn-quiet"
+            disabled={!plugin.installable}
+            title="该插件仍使用 MeowCode 专属运行时 API，移植适配后即可安装。"
+          >暂不可安装</button>
+        </article>)}
+      </div>
+    </>}
+    {source === "official" && marketplacePlugins.length === 0 && (
       <div className="mc-plugin-empty">
         <LuPuzzle size={25} />
-        <strong>{source === "official" ? "官方插件目录尚未配置" : "社区插件目录尚未配置"}</strong>
+        <strong>官方插件目录没有插件</strong>
+        <span>可刷新目录，或切换到“我的”管理本机扩展。</span>
+      </div>
+    )}
+    {source === "community" && (
+      <div className="mc-plugin-empty">
+        <LuPuzzle size={25} />
+        <strong>社区插件目录尚未配置</strong>
         <span>接入插件目录服务后，可在此浏览并安装扩展。</span>
       </div>
     )}

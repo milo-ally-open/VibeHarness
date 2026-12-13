@@ -36,7 +36,11 @@ import {
   type SettingsSection,
   type ThemePreference,
 } from "./Settings/module.js";
-import { PluginNavigation, PluginView } from "./Plugins/module.js";
+import {
+  PluginNavigation,
+  PluginView,
+  type PluginCategory,
+} from "./Plugins/module.js";
 import { AutomationNavigation, AutomationView } from "./Automations/module.js";
 import {
   ArchitectureNavigation,
@@ -361,6 +365,7 @@ function App() {
   const [inspector, setInspector] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents">("session");
   const [view, setView] = useState("chat");
+  const [pluginCategory, setPluginCategory] = useState<PluginCategory>("plugins");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [openAI, setOpenAI] = useState(false);
   const [openAIConnecting, setOpenAIConnecting] = useState(false);
@@ -1531,7 +1536,10 @@ function App() {
           /> : view === "settings" ? <SettingsNavigation
             section={settingsSection}
             onSection={setSettingsSection}
-          /> : view === "plugins" ? <PluginNavigation /> : view === "automation" ? <AutomationNavigation /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
+          /> : view === "plugins" ? <PluginNavigation
+            category={pluginCategory}
+            onSelect={setPluginCategory}
+          /> : view === "automation" ? <AutomationNavigation /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__top">
               <button className="mc-convpanel__new" onClick={() => void createSession()}>
                 <LuSquarePen size={14} />
@@ -1990,7 +1998,7 @@ function App() {
             onRemoveApprovalRule={removeApprovalRule}
             onClearApprovalRules={clearApprovalRules}
             sessionId={session?.id}
-          /> : view === "plugins" ? <PluginView /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView
+          /> : view === "plugins" ? <PluginView category={pluginCategory} /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView
             profile={workflowProfile}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
