@@ -957,6 +957,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             type: "tool_result",
             tool: call.name,
             callId: call.id,
+            input: call.arguments,
             result: content,
             ...(result.images === undefined ? {} : { images: result.images }),
             ...(result.isError === undefined ? {} : { isError: result.isError }),
@@ -1014,7 +1015,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 startedInWave.push(call);
               }
               for (const call of startedInWave) {
-                yield { type: "tool_start", tool: call.name, callId: call.id };
+                yield {
+                  type: "tool_start",
+                  tool: call.name,
+                  callId: call.id,
+                  input: call.arguments,
+                };
               }
 
               if (active.size === 0) break;
@@ -1096,7 +1102,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             }
 
             const resultPromise = executeToolCall(call);
-            yield { type: "tool_start", tool: call.name, callId: call.id };
+            yield {
+              type: "tool_start",
+              tool: call.name,
+              callId: call.id,
+              input: call.arguments,
+            };
             const result = await resultPromise;
             yield await appendToolResult(call, result);
             const usage = "usage" in result ? result.usage : undefined;

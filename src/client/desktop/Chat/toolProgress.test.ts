@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { toolPreparingLabel, toolProgressTarget } from "./toolProgress.js";
+import {
+  toolPreparingLabel,
+  toolProgressPlaceholder,
+  toolProgressTarget,
+} from "./toolProgress.js";
 
 test("labels task, write, edit, and general tool preparation", () => {
   expect(toolPreparingLabel({ count: 2, names: ["task", "task"] }))
@@ -15,4 +19,16 @@ test("shows the target path only after the model has completed it", () => {
     .toBe("正在准备写入 · src/main.ts");
   expect(toolProgressTarget({ count: 1, names: ["write"] })).toBeUndefined();
   expect(toolPreparingLabel({ count: 0 })).toBeNull();
+});
+
+test("creates a temporary write/edit row only for a consistent tool batch", () => {
+  expect(toolProgressPlaceholder({
+    count: 1,
+    names: ["write"],
+    path: "src/main.ts",
+  })).toEqual({ tool: "write", path: "src/main.ts" });
+  expect(toolProgressPlaceholder({ count: 2, names: ["edit", "multi_edit"] }))
+    .toEqual({ tool: "edit" });
+  expect(toolProgressPlaceholder({ count: 2, names: ["write", "read"] })).toBeNull();
+  expect(toolProgressPlaceholder({ count: 1, names: ["write"] })).toEqual({ tool: "write" });
 });

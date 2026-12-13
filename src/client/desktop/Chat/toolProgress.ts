@@ -4,6 +4,35 @@ export interface ToolProgressSummary {
   readonly path?: string;
 }
 
+export interface ToolProgressPlaceholder {
+  readonly tool: "write" | "edit";
+  readonly path?: string;
+}
+
+export function toolProgressPlaceholder(
+  progress: ToolProgressSummary,
+): ToolProgressPlaceholder | null {
+  const names = progress.names ?? [];
+  const total = Math.max(progress.count, names.length);
+  if (names.length === 0 || names.length !== total) return null;
+
+  if (names.every((name) => name === "write")) {
+    return {
+      tool: "write",
+      ...(progress.path ? { path: progress.path } : {}),
+    };
+  }
+
+  if (names.every((name) => name === "edit" || name === "multi_edit")) {
+    return {
+      tool: "edit",
+      ...(progress.path ? { path: progress.path } : {}),
+    };
+  }
+
+  return null;
+}
+
 export function toolPreparingLabel(progress: ToolProgressSummary): string | null {
   const total = Math.max(progress.count, progress.names?.length ?? 0);
   if (total === 0) return null;

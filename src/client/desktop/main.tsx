@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import {
   LuAlarmClock,
   LuAtSign,
-  LuArrowDown,
   LuArrowUp,
   LuBlocks,
   LuCheck,
@@ -51,10 +50,12 @@ import {
 import {
   Markdown,
   flattenSessionSearchRows,
+  mergeToolLifecycleEvents,
   toolPreparingLabel,
   toolProgressTarget,
   type ToolProgressSummary,
 } from "./Chat/module.js";
+import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -1728,15 +1729,14 @@ function App() {
                           </div>
                         </article></div>
                       </div>)}
-                      {events.map((event, index) => <EventCard key={`${index}-${String(event.type)}`} event={event} />)}
+                      {mergeToolLifecycleEvents(events).map((event, index) => (
+                        <EventCard
+                          key={`${index}-${String(event.type)}`}
+                          event={event}
+                        />
+                      ))}
                       {busy && toolProgress && (
-                        <div className="tool-event tool-event--running" role="status">
-                          <summary>
-                            <LuLoaderCircle className="tool-event__spinner" size={14} />
-                            {toolProgressTarget(toolProgress) ?? toolPreparingLabel(toolProgress)}
-                            <span>准备中</span>
-                          </summary>
-                        </div>
+                        <ToolPreparationCard progress={toolProgress} />
                       )}
                       {busy && !toolProgress && <div className="thinking"><span /> Agent 正在处理</div>}
                     </div>}
@@ -2372,7 +2372,9 @@ function App() {
             <section className="inspector-section">
               <h3>执行轨迹</h3>
               {events.length
-                ? events.map((event, index) => <EventCard compact key={index} event={event} />)
+                ? mergeToolLifecycleEvents(events).map((event, index) => (
+                  <EventCard compact key={index} event={event} />
+                ))
                 : <p className="muted-note">发送消息后，这里会显示工具调用和运行事件。</p>}
             </section>
             <section className="inspector-section">
@@ -2668,29 +2670,15 @@ function UsageSpeedChart({ samples }: { samples: readonly number[] }) {
 
 function EventCard({ event, compact = false }: { event: AgentEvent; compact?: boolean }) {
   const type = String(event.type ?? "event");
-  if (type === "text_delta") return <div className="message message--assistant"><div className="message-author">VibeHarness</div><div className="message-content">{String(event.text ?? "")}</div></div>;
-  if (type === "tool_result") {
-    const images = Array.isArray(event.images)
-      ? event.images.filter(isImageAttachment)
-      : [];
-    return (
-      <details className={`tool-event ${compact ? "tool-event--compact" : ""}`}>
-        <summary>
-          <LuCheck size={14} /> {String(event.tool ?? "Tool")} <span>已完成</span>
-        </summary>
-        <pre>{String(event.result ?? "")}</pre>
-        {images.map((image, index) => (
-          <img
-            className="tool-event__image"
-            key={`${event.callId ?? "tool"}-${index}`}
-            src={`data:${image.mimeType};base64,${image.data}`}
-            alt={`工具截图 ${index + 1}`}
-          />
-        ))}
-      </details>
-    );
+  if (type === "text_delta" || type === "assistant_stream") {
+    return <div className="message message--assistant">
+      <div className="message-author">VibeHarness</div>
+      <div className="message-content">{String(event.text ?? "")}</div>
+    </div>;
   }
-  if (type === "tool_start") return <div className="tool-event tool-event--running"><summary><LuArrowDown size={14} /> {String(event.tool ?? "Tool")} <span>运行中</span></summary></div>;
+  if (type === "tool_result" || type === "tool_start") {
+    return <ToolEventCard event={event} compact={compact} />;
+  }
   if (type === "error") {
     const error = event.error as { message?: string; name?: string } | undefined;
     if (error?.name === "AbortError") return <div className="event-note">本轮已停止</div>;
@@ -2700,15 +2688,6 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
     return <div className="event-note">模型暂时不可用，已切换到 {String(event.toModel ?? "备用模型")}。</div>;
   }
   return <div className="event-note">{type === "done" ? "本轮完成" : type === "budget_exhausted" ? "已达到预算限制" : type}</div>;
-}
-
-function isImageAttachment(value: unknown): value is { mimeType: string; data: string } {
-  if (typeof value !== "object" || value === null) return false;
-  const image = value as { mimeType?: unknown; data?: unknown };
-  return typeof image.mimeType === "string"
-    && /^image\/(png|jpeg|webp|gif)$/.test(image.mimeType)
-    && typeof image.data === "string"
-    && /^[A-Za-z0-9+/]*={0,2}$/.test(image.data);
 }
 
 createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);

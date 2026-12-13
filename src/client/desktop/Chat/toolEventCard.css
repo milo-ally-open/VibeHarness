@@ -1,0 +1,109 @@
+.tool-card {
+  margin: 8px 0;
+  border: 1px solid var(--border, #2b2b2b);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface, #151515);
+}
+
+.tool-card__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 12px;
+  color: var(--fg, #eee);
+  cursor: pointer;
+  list-style: none;
+}
+
+.tool-card__summary::-webkit-details-marker { display: none; }
+.tool-card__summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-card__summary small { margin-left: auto; color: var(--fg-muted, #999); white-space: nowrap; }
+.tool-card__summary--failed {
+  color: var(--danger, #ff776f);
+}
+
+.tool-card__spinner {
+  animation: tool-card-spin 1s linear infinite;
+}
+
+.tool-card__body { padding: 0 12px 12px; }
+.tool-card__section {
+  min-width: 0;
+}
+
+.tool-card__label {
+  margin: 8px 0 5px;
+  color: var(--fg-muted, #999);
+  font-size: 12px;
+}
+
+.tool-card__output, .tool-card__parameter pre {
+  max-height: 420px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--surface-raised, #202020);
+  color: var(--fg, #eee);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-card__output--terminal {
+  color: #c8e6c9;
+}
+
+.tool-card__result {
+  color: var(--fg-muted, #999);
+  font-size: 12px;
+}
+
+.tool-card__diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tool-card__removed, .tool-card__added {
+  min-width: 0;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.55 ui-monospace, Consolas, monospace;
+}
+
+.tool-card__removed {
+  background: color-mix(in srgb, #d94444 14%, transparent);
+}
+
+.tool-card__added {
+  background: color-mix(in srgb, #39a66a 14%, transparent);
+}
+
+.tool-card__parameter {
+  display: grid;
+  grid-template-columns: minmax(90px, 160px) 1fr;
+  gap: 10px;
+  margin: 6px 0;
+}
+
+.tool-card__parameter > span {
+  color: var(--fg-muted, #999);
+  font-size: 12px;
+}
+
+.tool-card__image {
+  display: block;
+  max-width: min(100%, 640px);
+  max-height: 420px;
+  margin-top: 10px;
+  border-radius: 8px;
+}
+
+@keyframes tool-card-spin { to { transform: rotate(360deg); } }

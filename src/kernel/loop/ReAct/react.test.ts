@@ -759,7 +759,11 @@ it("keeps tool image attachments in session history and the live event", async (
     const toolEvent = events.find((event) => event.type === "tool_result");
 
     expect(toolMessage?.images).toEqual([image]);
-    expect(toolEvent).toMatchObject({ type: "tool_result", images: [image] });
+    expect(toolEvent).toMatchObject({
+      type: "tool_result",
+      input: {},
+      images: [image],
+    });
   } finally {
     await runtime.dispose();
   }
@@ -1178,6 +1182,10 @@ it("reports streamed tool preparation before executing the completed tool call",
       path: "src/main.ts",
     });
     expect(startIndex).toBeGreaterThan(progressIndex);
+    expect(events[startIndex]).toMatchObject({
+      type: "tool_start",
+      input: { path: "src/main.ts" },
+    });
   } finally {
     await runtime.dispose();
   }

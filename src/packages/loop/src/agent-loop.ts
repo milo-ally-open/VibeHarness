@@ -123,11 +123,19 @@ export type AgentEventPayload =
       readonly path?: string;
       readonly chars: number;
     }
-  | { readonly type: "tool_start"; readonly tool: string; readonly callId: string }
+  | {
+      readonly type: "tool_start";
+      readonly tool: string;
+      readonly callId: string;
+      /** Parsed model arguments, included for structured live tool rendering. */
+      readonly input?: unknown;
+    }
   | {
       readonly type: "tool_result";
       readonly tool: string;
       readonly callId: string;
+      /** Parsed model arguments, included so hosts can render the completed action. */
+      readonly input?: unknown;
       readonly result: string;
       readonly images?: readonly ImageAttachment[];
       readonly isError?: boolean;
