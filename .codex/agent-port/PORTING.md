@@ -623,3 +623,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added managed plugin removal. The route verifies a marker before changing runtime state, disables the plugin through AgentRuntime lifecycle, and deletes only its managed directory. The UI asks before activation and offers remove only for marked packages.
 - Focused extension tests pass (7 / 0 / 43 expectations); `bun run build` and the source-tree output guard pass. Full `bun run test` passes 677 / 0 / 2,744 expectations across 124 files.
 - Compatibility boundary: imported folders use VibeHarness manifest API v1 and ToolProgram-backed task tools. MeowCode apiVersion 2 plugins are not directly executable; hooks, commands, RPC, storage, prompt/UI permissions, persistence, and extension-source HMR are open work.
+
+## Marketplace source follow-up — 2026-12-13
+
+- Read `desktop/src/components/marketplace/{MarketplaceNav,MarketplaceBody,MinePage}.tsx`, `desktop/src/api.ts`, `src/server/marketplace.ts`, and the bundled `resources/marketplace/index.json`.
+- MeowCode models three item types (`plugin`, `skill`, `mcp`) independently of source channels. Official entries come from a packaged index; community and third-party skill catalogs have distinct services; “mine” is sourced from ownership markers. The screen also merges loaded plugin descriptors and configured MCP servers so local runtime items remain visible even when absent from the catalog.
+- VibeHarness currently has local extension import/enable/remove only in Plugins; Skills browsing and MCP configuration are in Settings, and official/community catalog rows are intentionally empty. This is the next marketplace parity boundary: a typed catalog and per-type install ownership/action flow, while retaining the VibeHarness extension API v1 compatibility guard.
