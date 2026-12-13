@@ -571,3 +571,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added tests for disjoint bucket arithmetic, suffix estimation, history/model invalidation, ReAct anchor persistence, and the recovered-session BFF response.
 - Verification: `bun run test` passed 632 / 0 / 2,499 across 110 files. Build, GUI build, and the `src/` compiled-output guard passed. Vite retains its existing ~513.5 kB chunk-size warning.
 - Still open: context breakdown by system/tools/messages/skills, invalidation when non-message prompt inputs change, compaction recommendations, and full Agent/GUI parity.
+
+## Iteration — Session read/recovery BFF domain (2026-12-13)
+
+- Moved session list/search/export, child history, checkpoint list/restore, and session-detail recovery handlers out of `server.ts` into `src/server/Sessions/sessionReadRoutes.ts`.
+- Kept the existing Agent-owned recovery semantics intact: incomplete turns are reconciled from the journal, partial assistant output is recovered idempotently, queued prompts and compaction history are returned, and usage is anchored against the selected model.
+- Extended the HTTP integration coverage for search and Markdown export. `bun run test` passed 654 / 0 / 2,632 across 115 files; GUI build and the `src/` compiled-output guard passed. Vite reports its existing ~519.52 kB chunk warning.
+- This is a BFF organization increment, not a claim of MeowCode session parity. Search shadow-index/cache diagnostics and additional trace filtering remain explicitly partial in the source checklist.

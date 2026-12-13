@@ -132,6 +132,18 @@ test("session routes delete a chat and replace the active chat", async () => {
       updatedAt: new Date().toISOString(),
       messages: [{ role: "user", content: "Please improve calculator behavior." }],
     }));
+    const exportResponse = await fetch(`${baseUrl}/api/sessions/${session.id}/export`);
+    expect(exportResponse.status).toBe(200);
+    expect(await exportResponse.json()).toMatchObject({
+      content: expect.stringContaining("Please improve calculator behavior."),
+    });
+    const searchResponse = await fetch(
+      `${baseUrl}/api/sessions/search?q=${encodeURIComponent("calculator behavior")}`,
+    );
+    expect(searchResponse.status).toBe(200);
+    expect(await searchResponse.json()).toMatchObject({
+      hits: [expect.objectContaining({ sessionId: session.id })],
+    });
     const initialMessages = [{
       role: "user" as const,
       content: "Please improve calculator behavior.",

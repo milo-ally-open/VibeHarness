@@ -595,3 +595,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - The route module owns workflow-specific validation and response shaping; it receives the existing AgentRuntime and workspace root. Existing API behavior, active-run selection rejection, profile reload, and tool-surface filtering are retained.
 - The Workflow HTTP integration test still passes all profile, graph, role/tool, and validation scenarios. Full `bun run test` passed 654 / 0 / 2,624 across 115 files; build and the `src/` output guard passed. Vite's existing chunk warning remains.
 - Remaining: automation and session APIs are still inline, alongside broader Agent/GUI parity work.
+
+## Iteration — Session read and recovery BFF extraction (2026-12-13)
+
+- Session listing, search, export, child-run history, checkpoint list/restore, and session detail recovery were embedded in the top-level dispatcher. Moved those related paths to `Sessions/sessionReadRoutes.ts`; `Sessions/module.ts` remains the public domain barrel.
+- Session detail recovery still owns partial-response reconciliation, interrupted-turn recovery, compaction/queue history, trace/model metadata, and usage summary assembly. Checkpoint restore keeps the active-run and mutation lock and emits the same workspace event.
+- Expanded the existing HTTP integration test to exercise session search and Markdown export. Focused session/checkpoint tests passed 3 / 0 / 61; full-suite verification is pending for this iteration.
+- Remaining session mutation and live-run routes still reside in `server.ts`; Agent feature parity and GUI pixel parity remain active.
