@@ -521,3 +521,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Exercised the complete iteration boundary: the first model response calls a workspace tool that edits `AGENTS.md`; ReAct asks the same cached instruction provider on the next iteration; the second model request must contain the new rule and omit the old text.
 - This verifies the actual behavior behind source-signature caching, beyond testing the loader in isolation. The test injects a temporary home directory and cleans its workspace after runtime disposal.
 - Focused ReAct tests passed 31 / 0 / 116; full `bun run test` passed 635 / 0 / 2,519 across 110 files. Build and the `src/` generated-output guard passed.
+
+## Iteration — tier gate-sequence controls (2026-12-13)
+
+- MeowCode's tier inspector edits the tier-to-gate membership directly with gate chips and shows the resulting execution order. VibeHarness previously required starting a graph connection and selecting a target to include a gate.
+- Added the same direct membership controls. The selected tier displays its ordered gate list; toggling a gate adds/removes only that tier's `tier-gate` edge, and new edges get an order after the current maximum to avoid duplicate order values after removals.
+- Existing edge selection/order editing remains available for precise reorder operations. The graph document remains the persisted source of truth.
+- `bun run test` passed 635 / 0 / 2,519 across 110 files. GUI build and the `src/` generated-output guard also passed.

@@ -287,6 +287,12 @@ export function WorkflowEditor({
       edge.type === "gate-role" && edge.source === selectedNode.id,
     )?.target ?? "";
   }, [document, selectedNode]);
+  const selectedTierGates = useMemo(() => {
+    if (!document || selectedNode?.type !== "tier") return [];
+    return document.edges
+      .filter((edge) => edge.type === "tier-gate" && edge.source === selectedNode.id)
+      .sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
+  }, [document, selectedNode]);
   const roleOrdinals = useMemo(() => {
     const roles = document?.nodes.filter((node) => node.type === "role") ?? [];
     const counts = new Map<string, number>();
@@ -334,6 +340,37 @@ export function WorkflowEditor({
           source: gateId,
           target: roleId,
           type: "gate-role",
+        }],
+      };
+    });
+    markDirty();
+  };
+
+  const toggleTierGate = (tierId: string, gateId: string) => {
+    setDocument((current) => {
+      if (!current) return current;
+      const existing = current.edges.find((edge) =>
+        edge.type === "tier-gate"
+        && edge.source === tierId
+        && edge.target === gateId,
+      );
+      if (existing) {
+        return {
+          ...current,
+          edges: current.edges.filter((edge) => edge !== existing),
+        };
+      }
+      const order = Math.max(0, ...current.edges
+        .filter((edge) => edge.type === "tier-gate" && edge.source === tierId)
+        .map((edge) => edge.order ?? 0)) + 1;
+      return {
+        ...current,
+        edges: [...current.edges, {
+          id: `edge-${crypto.randomUUID()}`,
+          source: tierId,
+          target: gateId,
+          type: "tier-gate",
+          order,
         }],
       };
     });
@@ -1071,7 +1108,31 @@ export function WorkflowEditor({
               />
             </label>
           </>}
-          {selectedNode.type === "tier" && <label>任务指令<textarea rows={5} value={selectedNode.data.instructions ?? ""} onChange={(event) => updateNode(selectedNode.id, { instructions: event.target.value })} /></label>}
+          {selectedNode.type === "tier" && <>
+            <label>任务指令<textarea rows={5} value={selectedNode.data.instructions ?? ""} onChange={(event) => updateNode(selectedNode.id, { instructions: event.target.value })} /></label>
+            <div className="mc-workflow-role-tools">
+              <strong>门禁执行顺序</strong>
+              <div className="mc-workflow-role-tools__list">
+                {document?.nodes.filter((node) => node.type === "gate").map((gate) => {
+                  const enabled = selectedTierGates.some((edge) => edge.target === gate.id);
+                  return <button
+                    className="mc-workflow-role-tools__chip"
+                    data-on={enabled}
+                    key={gate.id}
+                    type="button"
+                    aria-pressed={enabled}
+                    onClick={() => toggleTierGate(selectedNode.id, gate.id)}
+                  >{gate.data.name}</button>;
+                })}
+              </div>
+              <small>{selectedTierGates.length
+                ? `按连接顺序执行：${selectedTierGates.map((edge) =>
+                  document?.nodes.find((node) => node.id === edge.target)?.data.name
+                    ?? edge.target,
+                ).join(" → ")}`
+                : "未绑定门禁时，该层级直接通过。"}</small>
+            </div>
+          </>}
           <button className="btn-quiet" onClick={removeSelected}><LuTrash2 size={13} />删除节点</button>
         </> : selectedEdge ? <>
           <small>连接 · {selectedEdge.type ?? "flow"}</small>
