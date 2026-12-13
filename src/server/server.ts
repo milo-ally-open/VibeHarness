@@ -14,8 +14,6 @@ import { ModelProviderToken } from "@vibeharness/model";
 import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   createAgentHarness,
-  branchPersistentSession,
-  deletePersistentSession,
   generateCommitMessage,
   appendTurnEnded,
   appendTurnStarted,
@@ -25,13 +23,11 @@ import {
   readQueuedPrompts,
   settleQueuedPrompt,
   readPersistentSessionModel,
-  readPersistentSessionTraceId,
   readPersistentSessionTitle,
   SessionDirectoryToken,
   CacheDiagnosticsToken,
   SteeringQueueToken,
   writePersistentSessionModel,
-  writePersistentSessionTitle,
   addApprovalRule,
   clearApprovalRules,
   matchApprovalRule,
@@ -46,6 +42,7 @@ import { ActiveRuns } from "./Runtime/module.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
+  handleSessionMutationRoutes,
 } from "./Sessions/module.js";
 import { handleLearningRoutes } from "./Learning/module.js";
 import { handleGitRoutes } from "./Git/module.js";
@@ -441,12 +438,16 @@ export async function startServer(options: {
         broadcast,
       });
       if (handledBySessionReads) return;
-      if (request.method === "POST" && url.pathname === "/api/sessions") {
-        const sessionId = randomUUID();
-        const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
-        sendJson(response, 201, { session });
-        return;
-      }
+      const handledBySessionMutation = await handleSessionMutationRoutes({
+        method: request.method,
+        pathname: url.pathname,
+        request,
+        response,
+        runtime,
+        activeRuns,
+        mutatingSessions,
+      });
+      if (handledBySessionMutation) return;
       const abortMatch = /^\/api\/sessions\/([^/]+)\/abort$/.exec(url.pathname);
       const steerMatch = /^\/api\/sessions\/([^/]+)\/steer$/.exec(url.pathname);
       if (request.method === "POST" && steerMatch) {
@@ -615,140 +616,6 @@ export async function startServer(options: {
           } finally {
             steeringQueue.finish(sessionId);
           }
-        }
-        return;
-      }
-      const branchMatch = /^\/api\/sessions\/([^/]+)\/branch$/.exec(url.pathname);
-      if (request.method === "POST" && branchMatch) {
-        const sourceId = decodeURIComponent(branchMatch[1]!);
-        if (activeRuns.has(sourceId) || mutatingSessions.has(sourceId)) {
-          sendJson(response, 409, { error: "Stop the active run before branching this session." });
-          return;
-        }
-
-        mutatingSessions.add(sourceId);
-        try {
-          const source = await runtime.get(SessionStoreToken).get(sourceId);
-          if (!source) {
-            sendJson(response, 404, { error: "Session not found." });
-            return;
-          }
-          const session = await branchPersistentSession(
-            runtime.get(SessionDirectoryToken),
-            source,
-          );
-          sendJson(response, 201, {
-            session: {
-              ...session,
-              title: await readPersistentSessionTitle(
-                runtime.get(SessionDirectoryToken),
-                session.id,
-              ),
-              model: await readPersistentSessionModel(
-                runtime.get(SessionDirectoryToken),
-                session.id,
-              ),
-              traceId: await readPersistentSessionTraceId(
-                runtime.get(SessionDirectoryToken),
-                session.id,
-              ),
-            },
-          });
-        } finally {
-          mutatingSessions.delete(sourceId);
-        }
-        return;
-      }
-
-      const modelMatch = /^\/api\/sessions\/([^/]+)\/model$/.exec(url.pathname);
-      if (request.method === "PUT" && modelMatch) {
-        const sessionId = decodeURIComponent(modelMatch[1]!);
-        if (mutatingSessions.has(sessionId)) {
-          sendJson(response, 409, { error: "This session is being changed." });
-          return;
-        }
-        mutatingSessions.add(sessionId);
-        try {
-          const session = await runtime.get(SessionStoreToken).get(sessionId);
-          if (!session) {
-            sendJson(response, 404, { error: "Session not found." });
-            return;
-          }
-          const body = await readJson(request);
-          if (typeof body.model !== "string" || !body.model.trim() || body.model.trim().length > 300) {
-            sendJson(response, 400, { error: "A model id between 1 and 300 characters is required." });
-            return;
-          }
-          const model = body.model.trim();
-          await writePersistentSessionModel(runtime.get(SessionDirectoryToken), sessionId, model);
-          sendJson(response, 200, { model });
-        } finally {
-          mutatingSessions.delete(sessionId);
-        }
-        return;
-      }
-
-      const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(url.pathname);
-      if (request.method === "PATCH" && sessionMatch) {
-        const sessionId = decodeURIComponent(sessionMatch[1]!);
-        const body = await readJson(request);
-        if (typeof body.title !== "string" || !body.title.trim() || body.title.trim().length > 100) {
-          sendJson(response, 400, { error: "A title between 1 and 100 characters is required." });
-          return;
-        }
-        if (mutatingSessions.has(sessionId)) {
-          sendJson(response, 409, { error: "This session is being changed." });
-          return;
-        }
-        mutatingSessions.add(sessionId);
-        try {
-          const directory = runtime.get(SessionDirectoryToken);
-          const session = await runtime.get(SessionStoreToken).get(sessionId);
-          if (!session) {
-            sendJson(response, 404, { error: "Session not found." });
-            return;
-          }
-          const title = body.title.trim();
-          await writePersistentSessionTitle(directory, sessionId, title);
-          sendJson(response, 200, { title });
-        } finally {
-          mutatingSessions.delete(sessionId);
-        }
-        return;
-      }
-      if (request.method === "DELETE" && sessionMatch) {
-        const sessionId = decodeURIComponent(sessionMatch[1]!);
-        const body = await readJson(request);
-        if (activeRuns.has(sessionId) || mutatingSessions.has(sessionId)) {
-          sendJson(response, 409, { error: "Stop the active run before deleting this session." });
-          return;
-        }
-
-        mutatingSessions.add(sessionId);
-        try {
-          const session = await runtime.get(SessionStoreToken).get(sessionId);
-          if (!session) {
-            sendJson(response, 404, { error: "Session not found." });
-            return;
-          }
-          const deleted = await deletePersistentSession(
-            runtime.get(SessionDirectoryToken),
-            sessionId,
-          );
-          if (!deleted) {
-            sendJson(response, 404, { error: "Session not found." });
-            return;
-          }
-
-          const result: { deleted: true; activeSessionId?: string } = { deleted: true };
-          if (body.activeSessionId === sessionId) {
-            const replacementId = randomUUID();
-            await runtime.get(SessionStoreToken).getOrCreate(replacementId);
-            result.activeSessionId = replacementId;
-          }
-          sendJson(response, 200, result);
-        } finally {
-          mutatingSessions.delete(sessionId);
         }
         return;
       }

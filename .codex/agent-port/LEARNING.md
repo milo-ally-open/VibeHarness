@@ -602,3 +602,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Session detail recovery still owns partial-response reconciliation, interrupted-turn recovery, compaction/queue history, trace/model metadata, and usage summary assembly. Checkpoint restore keeps the active-run and mutation lock and emits the same workspace event.
 - Expanded the existing HTTP integration test to exercise session search and Markdown export. Focused session/checkpoint tests passed 3 / 0 / 61; full-suite verification is pending for this iteration.
 - Remaining session mutation and live-run routes still reside in `server.ts`; Agent feature parity and GUI pixel parity remain active.
+
+## Iteration — Session mutation BFF extraction (2026-12-13)
+
+- Session creation, branching, selected-model changes, title edits, and deletion were still inline in `server.ts`. Moved these routes to `Sessions/sessionMutationRoutes.ts` and exposed them through the existing Sessions module.
+- Kept existing active-run/mutation conflict checks, model/title validation, branch metadata inheritance, delete cleanup, and optional replacement-session creation. Live Steer and streamed run lifecycle remain separate routes.
+- Focused session HTTP tests passed 2 / 0 / 55; `bun run build` and the `src/` output guard passed. Full-suite verification is pending.
+- MeowCode still has unported MCP lifecycle/configuration and packaged skill discovery; these are feature gaps rather than route-organization tasks and are next in the capability audit.

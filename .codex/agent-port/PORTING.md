@@ -578,3 +578,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Kept the existing Agent-owned recovery semantics intact: incomplete turns are reconciled from the journal, partial assistant output is recovered idempotently, queued prompts and compaction history are returned, and usage is anchored against the selected model.
 - Extended the HTTP integration coverage for search and Markdown export. `bun run test` passed 654 / 0 / 2,632 across 115 files; GUI build and the `src/` compiled-output guard passed. Vite reports its existing ~519.52 kB chunk warning.
 - This is a BFF organization increment, not a claim of MeowCode session parity. Search shadow-index/cache diagnostics and additional trace filtering remain explicitly partial in the source checklist.
+
+## Iteration — Session mutation BFF domain (2026-12-13)
+
+- Moved create, branch, model selection, rename, and delete routes into `src/server/Sessions/sessionMutationRoutes.ts`; the `Sessions` domain now owns read/recovery and mutation route modules.
+- Existing HTTP integration coverage exercises creation, rename, model selection validation, branch inheritance, delete cleanup, and replacement-session behavior. Focused tests passed 2 / 0 / 55; build and the `src/` output guard passed. Full suite pending.
+- Reference audit confirms MCP is a separate plugin lifecycle (`src/plugins/mcp.ts`, OAuth and lifecycle tests), not covered by provider web search. VibeHarness has no MCP implementation yet. Packaged/built-in skill sources and session skill browsing/management UI are also still open.
