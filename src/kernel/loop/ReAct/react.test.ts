@@ -38,6 +38,7 @@ import { appendQueuedPrompt, readQueuedPrompts } from "../../context/Turns/turnJ
 import { readPartialResponse } from "../../context/Turns/partialResponse.js";
 import { SteeringQueueToken, type SteeringQueue } from "./react.js";
 import { WorkspaceInstructionProviderToken } from "../../context/Instructions/module.js";
+import { createWorkspaceInstructionLoader } from "../../context/Instructions/instructions.js";
 import { cacheDiagnostics, CacheDiagnosticsToken } from "../../context/Cache/cacheDiagnostics.js";
 import { memoryExtraction } from "../../context/Memory/module.js";
 import {
@@ -97,6 +98,7 @@ async function createLoopRuntime(
     readonly onCompactionWarmup?: () => void;
     readonly learningWorkspaceRoot?: string;
     readonly learningService?: LearningService;
+    readonly workspaceInstructionLoader?: () => Promise<string | undefined>;
   } = {},
 ): Promise<AgentRuntime> {
   let generatedFinalAnswer = false;
@@ -240,7 +242,8 @@ async function createLoopRuntime(
             ...((options.learningWorkspaceRoot ?? workspaceRoot) === undefined
               ? {}
               : { workspaceRoot: options.learningWorkspaceRoot ?? workspaceRoot }),
-            load: async () => workspaceInstructions,
+            load: options.workspaceInstructionLoader
+              ?? (async () => workspaceInstructions),
           });
         }),
       }]),
@@ -287,6 +290,33 @@ async function createLoopRuntime(
   });
 }
 
+async function createInstructionRefreshRuntime(input: {
+  readonly workspace: string;
+  readonly calls: readonly ModelToolCall[];
+  readonly batches: readonly (readonly ModelToolCall[])[];
+  readonly runTool: ToolRun;
+  readonly onInstructions: (instructions: string | undefined) => void;
+  readonly loadInstructions: () => Promise<string | undefined>;
+}): Promise<AgentRuntime> {
+  return createLoopRuntime(
+    input.calls,
+    input.runTool,
+    undefined,
+    undefined,
+    input.onInstructions,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    input.workspace,
+    undefined,
+    input.batches,
+    undefined,
+    undefined,
+    { workspaceInstructionLoader: input.loadInstructions },
+  );
+}
+
 it("adds workspace guidance to the instructions passed to the model", async () => {
   let instructions: string | undefined;
   const runtime = await createLoopRuntime(
@@ -303,6 +333,42 @@ it("adds workspace guidance to the instructions passed to the model", async () =
     expect(instructions).toContain("You are a coding agent.");
   } finally {
     await runtime.dispose();
+  }
+});
+
+it("reloads edited workspace instructions before the next model request", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-instruction-refresh-"));
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  const instructionFile = join(workspace, "AGENTS.md");
+  await writeFile(instructionFile, "Use the original workspace rule.");
+  const instructions: Array<string | undefined> = [];
+  const runtime = await createInstructionRefreshRuntime({
+    workspace,
+    calls: [],
+    runTool: async (name) => {
+      if (name === "write") {
+        await writeFile(instructionFile, "Use the updated workspace rule instead.");
+      }
+      return name;
+    },
+    onInstructions: (value) => instructions.push(value),
+    batches: [[
+      { id: "write-guidance", name: "write", arguments: {} },
+    ], [
+      { id: "continue", name: "observe", arguments: {} },
+    ]],
+    loadInstructions: createWorkspaceInstructionLoader(workspace, homeDirectory),
+  });
+
+  try {
+    await runTurn(runtime);
+    expect(instructions[0]).toContain("Use the original workspace rule.");
+    expect(instructions[1]).toContain("Use the updated workspace rule instead.");
+    expect(instructions[1]).not.toContain("Use the original workspace rule.");
+  } finally {
+    await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
   }
 });
 

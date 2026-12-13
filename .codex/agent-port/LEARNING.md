@@ -515,3 +515,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - VibeHarness had been rebuilding workspace instructions on every ReAct iteration. Added a per-runtime loader cache with stat signatures for direct guidance files, ancestor AGENTS.md, referenced workspace includes, and the rules, skills, memory, and learning inputs that feed the prompt. Directory traversal is sorted and bounded; symlinks are recorded but only followed inside the workspace.
 - Tests verify stable signatures, invalidation for included and nested rule changes, and actual prompt refresh after an included file edit. The signature only invalidates the cache; it never replaces existing loader realpath/access checks.
 - Focused instruction tests passed 9 / 0 / 35; full `bun run test` passed 634 / 0 / 2,516 across 110 files. `bun run build` passed and confirmed no generated files under `src/`.
+
+## Integration — instruction edits take effect inside a ReAct turn (2026-12-13)
+
+- Exercised the complete iteration boundary: the first model response calls a workspace tool that edits `AGENTS.md`; ReAct asks the same cached instruction provider on the next iteration; the second model request must contain the new rule and omit the old text.
+- This verifies the actual behavior behind source-signature caching, beyond testing the loader in isolation. The test injects a temporary home directory and cleans its workspace after runtime disposal.
+- Focused ReAct tests passed 31 / 0 / 116; full `bun run test` passed 635 / 0 / 2,519 across 110 files. Build and the `src/` generated-output guard passed.
