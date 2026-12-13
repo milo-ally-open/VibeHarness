@@ -51,6 +51,7 @@ import { handleLearningRoutes } from "./Learning/module.js";
 import { handleGitRoutes } from "./Git/module.js";
 import { handleWorkspaceRoutes } from "./Workspace/module.js";
 import { handleWorkflowRoutes } from "./Workflow/module.js";
+import { handleToolCatalogRoutes } from "./Tools/module.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
@@ -435,6 +436,12 @@ export async function startServer(options: {
         host: harness.extensions,
         extensionRoot: userExtensionRoot,
         markerRoot: extensionMarkerRoot,
+      })) return;
+      if (handleToolCatalogRoutes({
+        method: request.method,
+        pathname: url.pathname,
+        response,
+        runtime,
       })) return;
       const handledByWorkflow = await handleWorkflowRoutes({
         method: request.method,

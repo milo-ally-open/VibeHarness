@@ -159,6 +159,19 @@
 
 .trajectory-row__detail .tool-card { margin: 0; }
 
+.trajectory-tool-schema {
+  margin-top: 6px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg-subtle);
+  font-size: 10px;
+}
+
+.trajectory-tool-schema summary { cursor: pointer; color: var(--fg); }
+.trajectory-tool-schema p { margin: 6px 0; white-space: pre-wrap; }
+.trajectory-tool-schema .trajectory-detail { max-height: 180px; }
+
 .trajectory-detail {
   max-height: 220px;
   overflow: auto;

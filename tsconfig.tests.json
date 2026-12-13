@@ -11,6 +11,7 @@
     "src/client/desktop/Chat/sessionSearchRows.ts",
     "src/client/desktop/Chat/toolProgress.ts",
     "src/client/desktop/Chat/toolEvents.ts",
+    "src/client/desktop/Chat/toolCatalog.ts",
     "src/client/desktop/Chat/trajectoryRows.ts",
     "src/client/desktop/Chat/streamDeltaBatch.ts",
     "src/client/desktop/Chat/sseFrame.ts",

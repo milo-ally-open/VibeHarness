@@ -846,4 +846,13 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Re-read MeowCode `TrajectoryView.tsx`: its filter searches label, summary, and detail sections, and filters rows while retaining nonempty turn groups. VibeHarness's execution ledger had no way to search a long tool transcript.
 - Added a case-insensitive filter over tool labels, summaries, arguments, text/results, errors, and file-change paths. Existing turn grouping and all-history lane totals remain stable; unmatched queries show an explicit empty state.
 - Added row-search unit coverage. `bun run build` passed (GUI typecheck, production bundle, source artifact guard) and the focused trajectory/event tests passed 12 / 0 / 34. The bundle still exceeds Vite's 500 kB notice threshold.
-- Remaining trajectory parity: tool Schema in the inspector, exact persisted marker placement/sequence, and timestamp details for historical events. The current runtime stream carries each event in exact order, but the session transcript only reconstructs order from messages and checkpoint/compaction journals.
+- Remaining trajectory parity: exact persisted marker placement/sequence and timestamp details for historical events. The current runtime stream carries each event in exact order, but the session transcript only reconstructs order from messages and checkpoint/compaction journals.
+
+## Iteration — live tool Schema in trajectory details (2026-12-14)
+
+- Re-read MeowCode's `/session/tools` route and `TrajectoryView.tsx`: the inspector requests the active runtime's tool definitions and displays each tool's description and provider-ready parameter Schema. It does not maintain a separate frontend catalog.
+- Added a read-only `/api/tools/catalog` BFF route backed by VibeHarness's live `ToolCatalogToken`. It returns both task and meta surfaces, matching the schemas ReAct actually advertises to the model; externally defined schemas use `inputJsonSchema`, and other tools are converted from their Zod contracts.
+- Expanded tool rows now show the live definition and parameter JSON Schema next to the invocation details. The UI reads the catalog over HTTP and tolerates an unavailable endpoint without breaking the event ledger.
+- The SSE path remains unchanged: streamed text/reasoning deltas still coalesce into live rows, and tool/file-change event ordering remains intact. Existing stream folding tests passed as part of the full suite.
+- Verification: `bun run build` passed, including GUI typecheck/build and `assertSourceTreeClean`; `bun run test` passed 769 / 0 / 3,043 across 146 files. The existing Vite >500 kB chunk warning remains.
+- Remaining trajectory parity: exact persisted marker placement/sequence and timestamp details for historical events. Live tool timing and stream order are available from SSE; historical timing is not persisted for every event.

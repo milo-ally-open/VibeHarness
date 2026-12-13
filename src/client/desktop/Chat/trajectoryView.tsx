@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCircleAlert, LuLoaderCircle } from "react-icons/lu";
 import { ToolEventCard } from "./toolEventCard.js";
+import { loadTrajectoryToolCatalog, type TrajectoryToolDefinition } from "./toolCatalog.js";
 import {
   buildPersistedTrajectoryRows,
   buildTrajectoryRows,
@@ -28,8 +29,16 @@ function StatusIcon({ row }: { readonly row: TrajectoryRow }) {
   return <LuCheck size={13} />;
 }
 
-function RowDetails({ row }: { readonly row: TrajectoryRow }) {
+function RowDetails({
+  row,
+  toolDefinitions,
+}: {
+  readonly row: TrajectoryRow;
+  readonly toolDefinitions: ReadonlyMap<string, TrajectoryToolDefinition>;
+}) {
   if (row.lane === "tool") {
+    const toolName = typeof row.event.tool === "string" ? row.event.tool : "";
+    const definition = toolDefinitions.get(toolName);
     const fileChanges = Array.isArray(row.event.fileChanges)
       ? row.event.fileChanges as {
         readonly path?: string;
@@ -39,6 +48,11 @@ function RowDetails({ row }: { readonly row: TrajectoryRow }) {
       : [];
     return <>
       <ToolEventCard event={row.event} compact />
+      {definition ? <details className="trajectory-tool-schema">
+        <summary>工具定义与参数 Schema</summary>
+        <p>{definition.description}</p>
+        <pre className="trajectory-detail">{JSON.stringify(definition.parameters, null, 2)}</pre>
+      </details> : null}
       {fileChanges.length > 0 ? <ul className="trajectory-file-changes">
         {fileChanges.map((file, index) => <li key={`${file.path ?? "file"}-${index}`}>
           <code>{file.path ?? "未知路径"}</code>
@@ -121,8 +135,18 @@ export function TrajectoryView({
   }, [rows]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
+  const [toolDefinitions, setToolDefinitions] = useState<ReadonlyMap<string, TrajectoryToolDefinition>>(
+    () => new Map(),
+  );
   const listRef = useRef<HTMLDivElement>(null);
   const followTailRef = useRef(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadTrajectoryToolCatalog(controller.signal)
+      .then((tools) => setToolDefinitions(new Map(tools.map((tool) => [tool.name, tool]))))
+      .catch(() => setToolDefinitions(new Map()));
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     const list = listRef.current;
     if (list && followTailRef.current) list.scrollTop = list.scrollHeight;
@@ -203,7 +227,9 @@ export function TrajectoryView({
             ? `${row.durationMs} ms`
             : `${(row.durationMs / 1000).toFixed(1)} s`}</time> : null}
         </button>
-        {expanded.has(row.key) ? <div className="trajectory-row__detail"><RowDetails row={row} /></div> : null}
+        {expanded.has(row.key) ? <div className="trajectory-row__detail">
+          <RowDetails row={row} toolDefinitions={toolDefinitions} />
+        </div> : null}
         </article>)}
       </section>)}
     </div>
