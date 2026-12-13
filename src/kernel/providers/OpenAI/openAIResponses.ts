@@ -13,6 +13,7 @@ import {
   type Usage,
 } from "@vibeharness/sdk";
 import type { ConfiguredProvider } from "./providerSettings.js";
+import { readSseEvents } from "../Stream/sse.js";
 
 export type ResponsesFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -267,7 +268,12 @@ export class OpenAIResponsesProvider implements ModelProvider {
     const calls = new Map<string, FunctionCall>();
     let completed = false;
     let stopReason: "end_turn" | "tool_use" = "end_turn";
-    for await (const event of responseEvents(response.body)) {
+    for await (const event of readSseEvents(response.body, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      isProgress: (candidate) => typeof candidate.type === "string"
+        && candidate.type.endsWith(".delta")
+        && typeof candidate.delta === "string",
+    })) {
       if (event.type === "response.reasoning_summary_text.delta"
         && typeof event.delta === "string") {
         yield { type: "reasoning_delta", text: event.delta };
@@ -470,33 +476,4 @@ function responseError(event: Record<string, unknown>): ProviderError {
     : `Responses stream ended with ${String(event.type)}.`;
   const code = typeof error?.code === "string" ? error.code : "";
   return new ProviderError(/context|token.*limit/i.test(`${code} ${message}`) ? "overflow" : "unknown", message);
-}
-
-async function* responseEvents(stream: ReadableStream<Uint8Array>): AsyncIterable<Record<string, unknown>> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      let boundary = buffer.search(/\r?\n\r?\n/);
-      while (boundary >= 0) {
-        const packet = buffer.slice(0, boundary);
-        const delimiter = buffer.slice(boundary).match(/^\r?\n\r?\n/)?.[0] ?? "\n\n";
-        buffer = buffer.slice(boundary + delimiter.length);
-        const data = packet.split(/\r?\n/).filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trimStart()).join("\n");
-        if (data) {
-          const event: unknown = JSON.parse(data);
-          if (isRecord(event)) yield event;
-        }
-        boundary = buffer.search(/\r?\n\r?\n/);
-      }
-      if (done) break;
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
 }

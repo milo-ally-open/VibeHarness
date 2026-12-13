@@ -14,6 +14,7 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { deepSeekWebSearch } from "./deepSeekSearch.js";
+import { readSseEvents } from "../Stream/sse.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -144,47 +145,6 @@ function toMessages(
   return { system, messages: output };
 }
 
-async function* sseEvents(stream: ReadableStream<Uint8Array>): AsyncIterable<Record<string, unknown>> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      buffer += decoder.decode(value, { stream: !done });
-      let boundary = buffer.search(/\r?\n\r?\n/);
-      while (boundary >= 0) {
-        const packet = buffer.slice(0, boundary);
-        const delimiter = buffer.slice(boundary).match(/^\r?\n\r?\n/)?.[0] ?? "\n\n";
-        buffer = buffer.slice(boundary + delimiter.length);
-        const data = packet.split(/\r?\n/)
-          .filter((line) => line.startsWith("data:"))
-          .map((line) => line.slice(5).trimStart())
-          .join("\n");
-        if (data) {
-          const event: unknown = JSON.parse(data);
-          if (isRecord(event)) yield event;
-        }
-        boundary = buffer.search(/\r?\n\r?\n/);
-      }
-      if (done) break;
-    }
-    if (buffer.trim()) {
-      const data = buffer.split(/\r?\n/)
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trimStart())
-        .join("\n");
-      if (data) {
-        const event: unknown = JSON.parse(data);
-        if (isRecord(event)) yield event;
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
-
 function providerError(status: number, message: string): ProviderError {
   const overflowMessage = isContextOverflowError(message);
   const kind = status === 413 || (status === 400 && overflowMessage)
@@ -310,7 +270,11 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     const contentBlocks = new Map<number, Record<string, unknown>>();
     let completed = false;
     let stopReason: string | undefined;
-    for await (const event of sseEvents(response.body)) {
+    for await (const event of readSseEvents(response.body, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      isProgress: (candidate) => candidate.type === "content_block_start"
+        || candidate.type === "content_block_delta",
+    })) {
       const type = event.type;
       if (type === "error") {
         const detail = isRecord(event.error) && typeof event.error.message === "string"
