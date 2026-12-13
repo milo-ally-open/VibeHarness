@@ -24,6 +24,7 @@ export interface SubagentActivity {
   readonly startedAt: string;
   readonly output: string;
   readonly toolCalls: number;
+  readonly preparing?: string;
   readonly durationMs?: number;
   readonly error?: string;
   readonly usage?: {
@@ -121,6 +122,12 @@ export function SubagentsPanel({
           {run.background && <span>后台</span>}
         </header>
         <p className="subagents-panel__task">{run.task}</p>
+        {run.preparing && (
+          <p className="subagents-panel__preparing" role="status">
+            <LuLoaderCircle size={13} />
+            <span>{run.preparing}</span>
+          </p>
+        )}
         <div className="subagents-panel__actions">
           <button
             type="button"

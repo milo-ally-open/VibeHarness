@@ -101,6 +101,20 @@
   overflow-wrap: anywhere;
 }
 
+.subagents-panel__preparing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+}
+
+.subagents-panel__preparing svg {
+  flex: none;
+  animation: subagents-panel-spin 1.2s linear infinite;
+}
+
 .subagents-panel__actions {
   display: flex;
   align-items: center;

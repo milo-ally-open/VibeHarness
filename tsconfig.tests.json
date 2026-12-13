@@ -9,6 +9,7 @@
     "src/server/**/*.test.ts",
     "src/client/desktop/**/*.test.ts",
     "src/client/desktop/Chat/sessionSearchRows.ts",
+    "src/client/desktop/Chat/toolProgress.ts",
     "src/client/desktop/Plugins/Marketplace/MCP/manualMcpConfig.ts",
     "src/client/desktop/Plugins/Extensions/extensionRows.ts"
   ],

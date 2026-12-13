@@ -195,6 +195,8 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .tool-event__image { display: block; max-width: min(100%, 960px); max-height: 560px; margin: 12px 0 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); object-fit: contain; }
 .tool-event--compact { font-size: var(--fs-xs); }
 .tool-event--running summary span { color: var(--warning); }
+.tool-event__spinner { animation: tool-event-spin 1.2s linear infinite; }
+@keyframes tool-event-spin { to { transform: rotate(360deg); } }
 .event-note, .error-event { margin: 8px 0; color: var(--fg-subtlest); font-size: var(--fs-xs); }
 .error-event { color: var(--danger); }
 .approval-stack { width: min(calc(100% - 40px), var(--content-max)); flex: none; margin: 0 auto; }

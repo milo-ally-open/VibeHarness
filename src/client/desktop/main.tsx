@@ -16,6 +16,7 @@ import {
   LuFolderPlus,
   LuGitBranch,
   LuHouse,
+  LuLoaderCircle,
   LuMinus,
   LuPanelRight,
   LuPencil,
@@ -47,7 +48,13 @@ import {
   ArchitectureView,
   type WorkflowProfileId,
 } from "./Workflow/module.js";
-import { Markdown, flattenSessionSearchRows } from "./Chat/module.js";
+import {
+  Markdown,
+  flattenSessionSearchRows,
+  toolPreparingLabel,
+  toolProgressTarget,
+  type ToolProgressSummary,
+} from "./Chat/module.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -355,6 +362,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("正在连接 Agent…");
   const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [toolProgress, setToolProgress] = useState<ToolProgressSummary | null>(null);
   const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [askRequests, setAskRequests] = useState<AskUserRequest[]>([]);
@@ -547,6 +555,7 @@ function App() {
             background: progress.background,
             startedAt: progress.startedAt,
             status: "running",
+            preparing: undefined,
             output: "",
             toolCalls: 0,
             durationMs: undefined,
@@ -558,6 +567,11 @@ function App() {
           const childEvent = progress.event;
           next = {
             ...base,
+            preparing: childEvent.type === "tool_call_progress"
+              ? toolProgressTarget(childEvent) ?? toolPreparingLabel(childEvent) ?? undefined
+              : childEvent.type === "tool_start"
+                ? undefined
+                : base.preparing,
             toolCalls: base.toolCalls + (childEvent.type === "tool_start" ? 1 : 0),
             output: childEvent.type === "text_delta"
               ? `${base.output}${childEvent.text}`.slice(-12_000)
@@ -567,6 +581,7 @@ function App() {
           next = {
             ...base,
             status: "completed",
+            preparing: undefined,
             output: progress.summary,
             toolCalls: progress.toolCalls,
             durationMs: progress.durationMs,
@@ -579,6 +594,7 @@ function App() {
           next = {
             ...base,
             status: progress.status,
+            preparing: undefined,
             error: progress.error.message,
             output: progress.summary,
             toolCalls: progress.toolCalls,
@@ -1112,6 +1128,7 @@ function App() {
     setBusy(true);
     setStatus("Agent 正在思考…");
     setEvents([]);
+    setToolProgress(null);
     setRunMetrics(null);
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/run`, {
@@ -1231,19 +1248,32 @@ function App() {
       return;
     }
     if (data.type === "tool_call_progress") {
-      const target = typeof data.path === "string" ? ` · ${data.path}` : "";
-      const tool = typeof data.tool === "string" ? data.tool : "工具";
-      setStatus(`正在准备 ${tool}${target}…`);
+      const progress: ToolProgressSummary = {
+        count: typeof data.count === "number" ? data.count : 0,
+        ...(Array.isArray(data.names)
+          ? { names: data.names.filter((name): name is string => typeof name === "string") }
+          : {}),
+        ...(typeof data.path === "string" ? { path: data.path } : {}),
+      };
+      setToolProgress(progress);
+      setStatus(toolProgressTarget(progress) ?? toolPreparingLabel(progress) ?? "正在准备工具调用…");
       return;
     }
     if (data.type === "tool_result" && data.tool === "ask_user") {
       setAskRequests((items) => items.filter((item) => item.callId !== data.callId));
     }
     setEvents((items) => [...items, data]);
-    if (data.type === "tool_start") setStatus(`正在运行 ${String(data.tool)}…`);
-    if (data.type === "done") setStatus("就绪");
+    if (data.type === "tool_start") {
+      setToolProgress(null);
+      setStatus(`正在运行 ${String(data.tool)}…`);
+    }
+    if (data.type === "done") {
+      setToolProgress(null);
+      setStatus("就绪");
+    }
     if (data.type === "budget_exhausted") setStatus(`已达到预算上限：${String(data.reason)}`);
     if (data.type === "error") {
+      setToolProgress(null);
       const error = data.error as { message?: string; name?: string } | undefined;
       setStatus(error?.name === "AbortError"
         ? "本轮已停止"
@@ -1699,7 +1729,16 @@ function App() {
                         </article></div>
                       </div>)}
                       {events.map((event, index) => <EventCard key={`${index}-${String(event.type)}`} event={event} />)}
-                      {busy && <div className="thinking"><span /> Agent 正在处理</div>}
+                      {busy && toolProgress && (
+                        <div className="tool-event tool-event--running" role="status">
+                          <summary>
+                            <LuLoaderCircle className="tool-event__spinner" size={14} />
+                            {toolProgressTarget(toolProgress) ?? toolPreparingLabel(toolProgress)}
+                            <span>准备中</span>
+                          </summary>
+                        </div>
+                      )}
+                      {busy && !toolProgress && <div className="thinking"><span /> Agent 正在处理</div>}
                     </div>}
                   </div>
                 </div>
