@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -15,13 +16,21 @@ import type {
   McpServerStatus,
 } from "./mcpTypes.js";
 import { createMcpTool } from "../tools/MCPTool/mcpTool.js";
+import { McpOAuthProvider } from "./OAuth/oauthProvider.js";
 
 const LIST_TOOLS_TIMEOUT_MS = 10_000;
 const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 const MAX_RECONNECTS = 3;
 const RECONNECT_DELAYS_MS = [1_000, 4_000, 16_000];
 
-export const createMcpClient: McpClientFactory = async (config) => {
+export class McpAuthRequiredError extends Error {
+  constructor(readonly serverName: string) {
+    super(`MCP server '${serverName}' requires authorization.`);
+    this.name = "McpAuthRequiredError";
+  }
+}
+
+export const createMcpClient: McpClientFactory = async (config, serverName, homeDirectory = homedir()) => {
   if (config.url) {
     const headers = Object.fromEntries(
       Object.entries(config.headers ?? {}).map(([key, value]) => [
@@ -30,11 +39,35 @@ export const createMcpClient: McpClientFactory = async (config) => {
       ]),
     );
     const client = new Client({ name: "VibeHarness", version: "0.1.0" });
+    const url = expandMcpEnvironment(config.url);
+    const oauth = new McpOAuthProvider({
+      serverName,
+      serverUrl: url,
+      homeDirectory,
+      ...(config.auth?.scopes ? { scopes: config.auth.scopes } : {}),
+      ...(config.auth?.clientId !== undefined ? { clientId: config.auth.clientId } : {}),
+      ...(config.auth?.clientMetadataUrl !== undefined
+        ? { clientMetadataUrl: config.auth.clientMetadataUrl }
+        : {}),
+    });
+    const tokens = await oauth.tokens().catch(() => undefined);
+    const hasAuthorizationHeader = Object.keys(headers)
+      .some((key) => key.toLowerCase() === "authorization");
+    if (!hasAuthorizationHeader && tokens?.access_token) {
+      headers.Authorization = `Bearer ${tokens.access_token}`;
+    }
     const transport = new StreamableHTTPClientTransport(
-      new URL(expandMcpEnvironment(config.url)),
+      new URL(url),
       { requestInit: { headers } },
     );
-    await client.connect(transport);
+    try {
+      await client.connect(transport);
+    } catch (error) {
+      if (!hasAuthorizationHeader && isUnauthorizedError(error)) {
+        throw new McpAuthRequiredError(serverName);
+      }
+      throw error;
+    }
     return client as unknown as McpClient;
   }
   if (config.command) {
@@ -64,12 +97,18 @@ export class McpManager {
   readonly #entries = new Map<string, ServerEntry>();
   readonly #catalog: ToolCatalog;
   readonly #factory: McpClientFactory;
+  readonly #homeDirectory: string;
   #disposed = false;
   #lifecycle: Promise<void> = Promise.resolve();
 
-  constructor(catalog: ToolCatalog, factory: McpClientFactory = createMcpClient) {
+  constructor(
+    catalog: ToolCatalog,
+    factory?: McpClientFactory,
+    homeDirectory = homedir(),
+  ) {
     this.#catalog = catalog;
-    this.#factory = factory;
+    this.#homeDirectory = homeDirectory;
+    this.#factory = factory ?? ((config, name) => createMcpClient(config, name, homeDirectory));
   }
 
   statuses(): Readonly<Record<string, McpServerStatus>> {
@@ -109,6 +148,44 @@ export class McpManager {
     });
   }
 
+  async authorize(name: string, options: { readonly force?: boolean } = {}): Promise<void> {
+    const entry = this.#entries.get(name);
+    if (!entry) throw new Error(`Unknown MCP server '${name}'.`);
+    if (!entry.config.url) throw new Error(`MCP server '${name}' does not use HTTP transport.`);
+    const provider = this.#oauthProvider(name, entry.config);
+    await provider.prepare();
+    try {
+      if (options.force) await provider.clearTokens();
+      await provider.ensureAuthorized();
+    } finally {
+      await provider.close();
+    }
+    await this.#serialize(async () => {
+      const current = this.#entries.get(name);
+      if (!current) return;
+      await this.#teardown(name);
+      await this.#connect(name, current.config);
+    });
+  }
+
+  async revoke(name: string): Promise<void> {
+    const entry = this.#entries.get(name);
+    if (!entry) throw new Error(`Unknown MCP server '${name}'.`);
+    if (!entry.config.url) throw new Error(`MCP server '${name}' does not use HTTP transport.`);
+    await this.#oauthProvider(name, entry.config).clearTokens();
+    await this.#serialize(async () => {
+      const current = this.#entries.get(name);
+      if (!current) return;
+      await this.#teardown(name);
+      this.#entries.set(name, {
+        ...current,
+        client: unavailableClient,
+        registrations: [],
+        status: { status: "needs_auth", toolCount: 0, oauthAuthorized: false },
+      });
+    });
+  }
+
   async #serialize(task: () => Promise<void>): Promise<void> {
     const pending = this.#lifecycle.then(task, task);
     this.#lifecycle = pending.catch(() => undefined);
@@ -127,9 +204,14 @@ export class McpManager {
       return;
     }
     let client: McpClient | undefined;
+    let oauthAuthorized = false;
     const registrations: Array<{ dispose(): void }> = [];
     try {
-      client = await this.#factory(config, name);
+      const hasAuthorizationHeader = Object.keys(config.headers ?? {})
+        .some((key) => key.toLowerCase() === "authorization");
+      oauthAuthorized = Boolean(config.url && !hasAuthorizationHeader
+        && await this.#oauthProvider(name, config).tokens());
+      client = await this.#factory(config, name, this.#homeDirectory);
       if (this.#disposed) {
         await safeClose(client);
         return;
@@ -175,7 +257,11 @@ export class McpManager {
         config,
         client: connectedClient,
         registrations,
-        status: { status: "ready", toolCount: registrations.length },
+        status: {
+          status: "ready",
+          toolCount: registrations.length,
+          ...(oauthAuthorized ? { oauthAuthorized: true } : {}),
+        },
       };
       this.#entries.set(name, entry);
       connectedClient.onclose = () => {
@@ -187,10 +273,31 @@ export class McpManager {
         config,
         client: unavailableClient,
         registrations: [],
-        status: { status: "failed", toolCount: 0, error: errorMessage(error) },
+        status: error instanceof McpAuthRequiredError
+          ? {
+            status: "needs_auth",
+            toolCount: 0,
+            error: errorMessage(error),
+            ...(oauthAuthorized ? { oauthAuthorized: true } : {}),
+          }
+          : { status: "failed", toolCount: 0, error: errorMessage(error) },
       });
       if (client) await safeClose(client);
     }
+  }
+
+  #oauthProvider(name: string, config: McpServerConfig): McpOAuthProvider {
+    const url = new URL(expandMcpEnvironment(config.url ?? "")).toString();
+    return new McpOAuthProvider({
+      serverName: name,
+      serverUrl: url,
+      homeDirectory: this.#homeDirectory,
+      ...(config.auth?.scopes ? { scopes: config.auth.scopes } : {}),
+      ...(config.auth?.clientId !== undefined ? { clientId: config.auth.clientId } : {}),
+      ...(config.auth?.clientMetadataUrl !== undefined
+        ? { clientMetadataUrl: config.auth.clientMetadataUrl }
+        : {}),
+    });
   }
 
   async #handleClose(name: string, client: McpClient): Promise<void> {
@@ -253,6 +360,15 @@ function stableJson(value: unknown): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isUnauthorizedError(error: unknown): boolean {
+  if (!error) return false;
+  const name = (error as { constructor?: { name?: string } }).constructor?.name;
+  if (name === "UnauthorizedError") return true;
+  const code = (error as { code?: unknown }).code;
+  if (code === 401) return true;
+  return /\b401\b|unauthorized/i.test(errorMessage(error));
 }
 
 async function safeClose(client: McpClient): Promise<void> {

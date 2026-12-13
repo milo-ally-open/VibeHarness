@@ -1,10 +1,11 @@
 import type { McpServerConfig } from "./mcpConfig.js";
 
 export type McpServerStatus = {
-  readonly status: "connecting" | "ready" | "failed" | "unconfigured";
+  readonly status: "connecting" | "ready" | "failed" | "unconfigured" | "needs_auth";
   readonly toolCount: number;
   readonly error?: string;
   readonly missingEnv?: readonly string[];
+  readonly oauthAuthorized?: boolean;
 };
 
 export type McpToolInfo = {
@@ -41,6 +42,7 @@ export type McpClient = {
 export type McpClientFactory = (
   config: McpServerConfig,
   serverName: string,
+  homeDirectory?: string,
 ) => Promise<McpClient>;
 
 export type McpToolCall = (

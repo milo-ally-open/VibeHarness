@@ -165,6 +165,19 @@ export async function handleMcpRoutes(input: {
     return true;
   }
 
+  const authorizationMatch = /^\/api\/mcp\/servers\/([^/]+)\/(authorize|revoke)$/.exec(pathname);
+  if (request.method === "POST" && authorizationMatch) {
+    const name = decodeURIComponent(authorizationMatch[1]!);
+    if (authorizationMatch[2] === "authorize") {
+      const body = await readJson(request);
+      await manager.authorize(name, { force: body.force === true });
+    } else {
+      await manager.revoke(name);
+    }
+    sendJson(response, 200, { name, status: manager.statuses()[name] });
+    return true;
+  }
+
   return false;
 }
 

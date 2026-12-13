@@ -13,6 +13,7 @@ import { enhance } from "../tools/EnhanceTool/enhanceTool.js";
 import { spec } from "../tools/SpecTool/specTool.js";
 import { mcpToolName } from "../tools/MCPTool/mcpTool.js";
 import {
+  McpAuthRequiredError,
   McpManager,
 } from "./mcp.js";
 import {
@@ -112,6 +113,29 @@ test("MCP manager reports missing environment and rolls back partial registratio
   }
 });
 
+test("MCP manager marks unauthenticated HTTP servers as needing authorization", async () => {
+  const runtime = await createRuntime({
+    plugins: [{ plugin: createToolCatalog({ name: "mcp-auth.catalog", version: "1" }) }],
+  });
+  const manager = new McpManager(
+    runtime.get(ToolCatalogToken),
+    async (_config, serverName) => {
+      throw new McpAuthRequiredError(serverName);
+    },
+  );
+  try {
+    await manager.start({ remote: { url: "https://example.test/mcp" } });
+    expect(manager.statuses().remote).toEqual({
+      status: "needs_auth",
+      toolCount: 0,
+      error: "MCP server 'remote' requires authorization.",
+    });
+  } finally {
+    await manager.dispose();
+    await runtime.dispose();
+  }
+});
+
 test("workspace MCP config overrides user config and writes validated JSON", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-config-"));
   roots.push(root);
@@ -154,6 +178,29 @@ test("MCP config edits preserve hidden secrets and support explicit removal", as
   const result = await removeMcpServerConfig(root, "docs");
   expect(result.removed).toBe(true);
   expect(await readMcpConfigFile(root)).toEqual({});
+});
+
+test("MCP OAuth configuration is persisted and rejected for stdio servers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-oauth-config-"));
+  roots.push(root);
+  await writeWorkspaceMcpConfig(root, {
+    remote: {
+      url: "https://example.test/mcp",
+      auth: {
+        type: "oauth",
+        scopes: ["tools:read"],
+        clientId: "registered-client",
+      },
+    },
+  });
+  expect((await readMcpConfigFile(root)).remote?.auth).toEqual({
+    type: "oauth",
+    scopes: ["tools:read"],
+    clientId: "registered-client",
+  });
+  await expect(writeWorkspaceMcpConfig(root, {
+    local: { command: "bunx", auth: { type: "oauth" } },
+  })).rejects.toThrow("OAuth authentication requires an HTTP MCP server");
 });
 
 class FakeMcpClient implements McpClient {

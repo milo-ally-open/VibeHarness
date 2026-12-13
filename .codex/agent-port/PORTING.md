@@ -685,3 +685,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Typed test-project source list now explicitly includes the colocated desktop parser helper.
 - Verification: `bun run test` passed 705 tests / 0 failures / 2,853 assertions across 132 files; GUI build and `src` artifact guard passed.
 - OAuth remains a real capability gap. The reference provider includes PKCE, loopback callback, CIMD/DCR/static-client metadata, token persistence/refresh, and reentrant flow handling. Our MCP config and client factory do not yet expose OAuth. Next inspect the full reference module/tests and the MCP routes, then add it as a reusable kernel MCP auth capability rather than UI-only state.
+
+## Follow-up — MCP OAuth authorization
+
+- Implemented a reusable MCP-scoped OAuth provider, OAuth config validation, HTTP 401 `needs_auth` state, manager authorize/revoke lifecycle, BFF routes, and Mine/Settings actions. Startup remains non-interactive; users explicitly start authorization, following MeowCode's UX boundary.
+- Tests cover PKCE/DCR, callback state rejection, token persistence and clearing, issuer isolation, browser command construction, manager `needs_auth`, and config rules.
+- Verification: `bun run build` and full `bun run test` passed (710 tests, 0 failures, 2,868 assertions across 133 files); no compiled output under `src`.
+- Remaining parity: automatic CIMD candidate probing and DCR-vs-CIMD selection, refresh/reentrant SDK behavior, and marketplace button state parity require further source review. Do not mark OAuth fully ported yet.

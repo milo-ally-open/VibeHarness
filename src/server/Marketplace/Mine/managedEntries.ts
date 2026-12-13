@@ -36,6 +36,7 @@ export type ManagedMarketplaceEntry = {
   readonly toolCount?: number;
   readonly error?: string;
   readonly missingEnv?: readonly string[];
+  readonly oauthAuthorized?: boolean;
 };
 
 /** Lists locally owned marketplace entries without depending on remote catalog availability. */
@@ -74,6 +75,7 @@ export async function listManagedMarketplaceEntries(input: {
   ]);
   const entries = await Promise.all(markers.filter((marker) => marker !== undefined).map(async (marker) => {
     if (marker.type === "mcp") {
+      const status = input.mcpStatuses?.[marker.id];
       return {
         id: marker.id,
         type: "mcp" as const,
@@ -88,6 +90,12 @@ export async function listManagedMarketplaceEntries(input: {
         installed: Object.hasOwn(mcpServers, marker.id),
         managed: true as const,
         installable: false as const,
+        ...(status ? {
+          mcpStatus: status.status,
+          toolCount: status.toolCount,
+          ...(status.error ? { error: status.error } : {}),
+          ...(status.oauthAuthorized ? { oauthAuthorized: true } : {}),
+        } : {}),
       };
     }
 
@@ -131,6 +139,7 @@ export async function listManagedMarketplaceEntries(input: {
         installable: false,
         scope: marker.scope,
         mcpEnabled: servers[marker.id]?.enabled !== false,
+        ...(status?.oauthAuthorized ? { oauthAuthorized: true } : {}),
         ...(status ? {
           mcpStatus: status.status,
           toolCount: status.toolCount,

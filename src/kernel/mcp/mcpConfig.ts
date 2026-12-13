@@ -9,10 +9,18 @@ const serverConfigSchema = z.object({
   env: z.record(z.string(), z.string()).optional(),
   url: z.string().url().optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  auth: z.object({
+    type: z.literal("oauth"),
+    scopes: z.array(z.string()).optional(),
+    clientId: z.string().optional(),
+    clientMetadataUrl: z.string().url().or(z.literal("")).optional(),
+  }).optional(),
   timeoutMs: z.number().int().min(1_000).max(300_000).optional(),
   enabled: z.boolean().optional(),
 }).refine((config) => Boolean(config.command) !== Boolean(config.url), {
   message: "Configure exactly one MCP transport: command or url.",
+}).refine((config) => !config.auth || Boolean(config.url), {
+  message: "OAuth authentication requires an HTTP MCP server.",
 });
 
 export type McpServerConfig = z.infer<typeof serverConfigSchema>;
@@ -24,6 +32,7 @@ export type McpServerUpdate = {
   readonly env?: Record<string, string>;
   readonly url?: string;
   readonly headers?: Record<string, string>;
+  readonly auth?: McpServerConfig["auth"];
   readonly removeEnv?: string[];
   readonly removeHeaders?: string[];
   readonly clearArgs?: boolean;
@@ -156,6 +165,7 @@ export async function saveMcpServerConfig(
     env: z.record(z.string(), z.string()).optional(),
     url: z.string().url().optional(),
     headers: z.record(z.string(), z.string()).optional(),
+    auth: serverConfigSchema.shape.auth,
     removeEnv: z.array(z.string()).optional(),
     removeHeaders: z.array(z.string()).optional(),
     clearArgs: z.boolean().optional(),
@@ -175,6 +185,7 @@ export async function saveMcpServerConfig(
     : {
       url: validatedUpdate.url ?? current?.url,
       headers: mergeValues(current?.headers, validatedUpdate.headers, validatedUpdate.removeHeaders),
+      auth: validatedUpdate.auth ?? current?.auth,
       timeoutMs: validatedUpdate.timeoutMs ?? current?.timeoutMs,
       enabled: validatedUpdate.enabled ?? current?.enabled,
     };

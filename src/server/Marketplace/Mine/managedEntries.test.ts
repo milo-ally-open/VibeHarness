@@ -43,11 +43,15 @@ test("managed marketplace listing joins ownership markers with local Skill and M
     markerDirectory: markers,
     skillsDirectory: skills,
     homeDirectory: home,
+    mcpStatuses: {
+      "configured-mcp": { status: "ready", toolCount: 3, oauthAuthorized: true },
+    },
   });
 
   expect(entries).toEqual([
     expect.objectContaining({
       id: "configured-mcp", type: "mcp", installed: true, managed: true, source: "builtin",
+      mcpStatus: "ready", toolCount: 3, oauthAuthorized: true,
     }),
     expect.objectContaining({
       id: "installed-skill", type: "skill", name: "Installed locally",

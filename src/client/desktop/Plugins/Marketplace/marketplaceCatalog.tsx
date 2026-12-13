@@ -36,9 +36,10 @@ type CatalogEntry = {
   readonly author?: string;
   readonly updateAvailable?: boolean;
   readonly scope?: "user" | "workspace";
-  readonly mcpStatus?: "connecting" | "ready" | "failed" | "unconfigured";
+  readonly mcpStatus?: "connecting" | "ready" | "failed" | "unconfigured" | "needs_auth";
   readonly mcpEnabled?: boolean;
   readonly toolCount?: number;
+  readonly oauthAuthorized?: boolean;
   readonly missingEnv?: readonly string[];
 };
 
@@ -271,6 +272,33 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     }
   };
 
+  const changeMcpAuthorization = async (
+    entry: CatalogEntry,
+    action: "authorize" | "revoke",
+    force = false,
+  ) => {
+    setBusyId(entry.id);
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/mcp/servers/${encodeURIComponent(entry.id)}/${action}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ force }),
+        },
+      );
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      await refresh();
+    } finally {
+      setBusyId("");
+    }
+  };
+
   const mutate = async (entry: CatalogEntry, action: "install" | "uninstall") => {
     setBusyId(entry.id);
     try {
@@ -405,7 +433,8 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                 {channel === "mine" && entry.type === "mcp" && entry.mcpStatus && <span>
                   {entry.mcpStatus === "ready" ? `已连接 · ${entry.toolCount ?? 0} 个工具`
                     : entry.mcpStatus === "failed" ? "连接失败"
-                      : entry.mcpStatus === "unconfigured" ? "待配置凭据" : "连接中"}
+                      : entry.mcpStatus === "needs_auth" ? "需要授权"
+                        : entry.mcpStatus === "unconfigured" ? "待配置凭据" : "连接中"}
                   {entry.missingEnv?.length ? ` · 缺少 ${entry.missingEnv.join("、")}` : ""}
                 </span>}
                 {channel === "thirdparty" && <span>
@@ -428,6 +457,21 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                     disabled={busyId === entry.id}
                     onClick={() => void toggleManualMcp(entry)}
                   >{entry.mcpEnabled === false ? "启用" : "停用"}</button>}
+                {channel === "mine" && entry.type === "mcp" && entry.installed
+                  && entry.mcpStatus === "needs_auth" && <button className="btn-quiet"
+                    disabled={busyId === entry.id}
+                    onClick={() => void changeMcpAuthorization(
+                      entry,
+                      "authorize",
+                      entry.oauthAuthorized === true,
+                    )}
+                  >{busyId === entry.id ? "等待授权…" : entry.oauthAuthorized ? "重新授权" : "授权"}</button>}
+                {channel === "mine" && entry.type === "mcp" && entry.installed
+                  && entry.oauthAuthorized
+                  && <button className="btn-quiet"
+                    disabled={busyId === entry.id}
+                    onClick={() => void changeMcpAuthorization(entry, "revoke")}
+                  >解除授权</button>}
                 {(channel !== "mine" || (entry.type === "skill" && entry.installed))
                   && <button className="btn-quiet" onClick={() => void showDetail(entry)}>
                     {details[entry.id] !== undefined ? "收起" : "详情"}

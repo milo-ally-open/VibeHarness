@@ -22,6 +22,7 @@ type McpSnapshot = {
     readonly toolCount: number;
     readonly error?: string;
     readonly missingEnv?: readonly string[];
+    readonly oauthAuthorized?: boolean;
   }>;
   readonly configuredServers: readonly ConfiguredServer[];
   readonly errors: readonly string[];
@@ -199,6 +200,18 @@ export function McpSettingsView() {
                     body: JSON.stringify({ scope: server.scope, enabled: !server.enabled }),
                   })}>{server.enabled ? "停用" : "启用"}</button>
                 <button className="mc-settings__button" disabled={busy} onClick={() => beginEdit(server)}>编辑</button>
+                {server.transport === "http" && status?.status === "needs_auth" && <button
+                  className="mc-settings__button" disabled={busy}
+                  onClick={() => void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}/authorize`, {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ force: status.oauthAuthorized === true }),
+                  })}>{status.oauthAuthorized ? "重新授权" : "授权"}</button>}
+                {server.transport === "http" && status?.oauthAuthorized && <button
+                  className="mc-settings__button" disabled={busy}
+                  onClick={() => void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}/revoke`, {
+                    method: "POST",
+                  })}>解除授权</button>}
                 <button className="mc-settings__button mc-settings__button--danger" disabled={busy}
                   onClick={() => {
                     if (window.confirm(`删除 MCP 服务器“${server.name}”？`)) {
@@ -214,7 +227,8 @@ export function McpSettingsView() {
         <h3>{snapshot?.configuredServers.some((item) => item.name === editor.name && item.scope === editor.scope)
           ? "编辑 MCP 服务器" : "添加 MCP 服务器"}</h3>
         <label>名称<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" value={editor.name}
-          disabled={snapshot?.configuredServers.some((item) => item.name === editor.name && item.scope === editor.scope)}
+          disabled={snapshot?.configuredServers.some((item) =>
+            item.name === editor.name && item.scope === editor.scope)}
           onChange={(event) => setEditor({ ...editor, name: event.target.value })} /></label>
         <label>配置范围<select value={editor.scope} disabled={editingExisting} onChange={(event) => setEditor({
           ...editor, scope: event.target.value as McpConfigScope,
@@ -236,10 +250,12 @@ export function McpSettingsView() {
           <label>服务器 URL<input type="url" required={!editingExisting} value={editor.endpoint}
             placeholder={editingExisting ? "留空保留当前 URL" : "https://example.com/mcp"}
             onChange={(event) => setEditor({ ...editor, endpoint: event.target.value })} /></label>
-          <KeyValueField title="HTTP 请求头" value={editor.headers} onChange={(headers) => setEditor({ ...editor, headers })} />
+          <KeyValueField title="HTTP 请求头" value={editor.headers}
+            onChange={(headers) => setEditor({ ...editor, headers })} />
         </>}
         <label>超时（毫秒）<input type="number" min={1000} max={300000} step={1000}
-          value={editor.timeoutMs} onChange={(event) => setEditor({ ...editor, timeoutMs: event.target.value })} /></label>
+          value={editor.timeoutMs}
+          onChange={(event) => setEditor({ ...editor, timeoutMs: event.target.value })} /></label>
         <p className="muted-note">每行填写 KEY=VALUE；凭据不会显示在列表中。修改密钥用新值覆盖，删除密钥填写 -KEY。</p>
         <div className="mc-settings__actions">
           <button type="button" className="mc-settings__button" onClick={() => setEditor(null)}>取消</button>
@@ -290,6 +306,7 @@ function statusLabel(status: string): string {
     ready: "已连接",
     connecting: "连接中",
     failed: "连接失败",
+    needs_auth: "需要授权",
     unconfigured: "缺少配置",
     not_loaded: "未加载",
     disabled: "已停用",

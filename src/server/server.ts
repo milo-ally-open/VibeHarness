@@ -219,7 +219,7 @@ export async function startServer(options: {
   const runtime = harness.runtime;
   const mcpHomeDirectory = options.mcpHomeDirectory ?? homedir();
   const marketplaceSkillsDirectory = join(mcpHomeDirectory, ".vibeharness", "skills");
-  const mcpManager = new McpManager(runtime.get(ToolCatalogToken));
+  const mcpManager = new McpManager(runtime.get(ToolCatalogToken), undefined, mcpHomeDirectory);
   const marketplace = createMarketplaceStore({
     bundlesDirectory: marketplaceDirectory,
     skillsDirectory: marketplaceSkillsDirectory,
