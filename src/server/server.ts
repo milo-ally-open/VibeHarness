@@ -16,8 +16,6 @@ import {
   createAgentHarness,
   branchPersistentSession,
   deletePersistentSession,
-  listWorkspaceFiles,
-  readWorkspaceFile,
   generateCommitMessage,
   readAgentArchitecture,
   exportSessionMarkdown,
@@ -72,6 +70,7 @@ import { ActiveRuns } from "./Runtime/module.js";
 import { generateAndSaveSessionTitle } from "./Sessions/module.js";
 import { handleLearningRoutes } from "./Learning/module.js";
 import { handleGitRoutes } from "./Git/module.js";
+import { handleWorkspaceRoutes } from "./Workspace/module.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
@@ -321,24 +320,15 @@ export async function startServer(options: {
         sendJson(response, 200, { ok: true });
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/workspace") {
-        sendJson(response, 200, {
-          path: process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
-        });
-        return;
-      }
-      if (request.method === "GET" && url.pathname === "/api/workspace/files") {
-        const directory = url.searchParams.get("path") ?? "";
-        sendJson(response, 200, {
-          entries: await listWorkspaceFiles(workspaceRoot, directory),
-        });
-        return;
-      }
-      if (request.method === "GET" && url.pathname === "/api/workspace/file") {
-        const path = url.searchParams.get("path") ?? "";
-        sendJson(response, 200, await readWorkspaceFile(workspaceRoot, path));
-        return;
-      }
+      const handledByWorkspace = await handleWorkspaceRoutes({
+        method: request.method,
+        pathname: url.pathname,
+        searchParams: url.searchParams,
+        response,
+        workspaceRoot,
+        displayedWorkspacePath: process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
+      });
+      if (handledByWorkspace) return;
       const handledByGit = await handleGitRoutes({
         request,
         response,

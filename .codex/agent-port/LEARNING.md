@@ -581,3 +581,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Kept Git operations in the existing Agent service and preserved request validation, staged-only commit-message generation, and draft-only response behavior.
 - Added a server integration check for status → stage → staged diff; all Git BFF route tests passed 3 / 0. `bun run build` passed, including GUI build and the guard confirming there are no compiled artifacts in `src/`.
 - Remaining: continue extracting server route domains and verify desktop parity against MeowCode; this does not complete the overall port.
+
+## Iteration — Workspace BFF domain extraction (2026-12-13)
+
+- Workspace identity, file listing, and file reading were still inline in `server.ts`, even though checkpoint and watcher behavior already belonged to the `Workspace` domain. Moved these three routes to `Workspace/workspaceRoutes.ts` and exposed them from `Workspace/module.ts`.
+- The route boundary receives the resolved workspace root and the display path separately, retaining the prior API response while keeping filesystem operations scoped through the Agent workspace helpers.
+- Added HTTP integration coverage for workspace identity, browsing, reading, and traversal rejection. `bun run test` passed 654 / 0 / 2,624 across 115 files; the build and `src/` output guard passed. The existing Vite bundle-size warning remains.
+- Remaining: workflow, automation, and session routes still make `server.ts` a large dispatcher; Agent feature parity and pixel-level desktop parity remain in progress.
