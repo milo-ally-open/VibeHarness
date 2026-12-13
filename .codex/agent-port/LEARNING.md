@@ -568,3 +568,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Focused Http/Providers tests passed 3 / 0 / 10; full `bun run test` passed 651 / 0 / 2,601 across 113 files, and `bun run build` passed with no compiled output under `src/`. The GUI bundle-size warning remains.
 - Continued the same extraction by moving Provider profile list/discovery/save/delete routes to `Providers/providerRoutes.ts`. Response shaping stays inside the domain and returns only `hasApiKey`, never the credential; its BFF integration test uses an isolated encrypted settings store and verifies the lifecycle and invalid discovery input.
 - Provider route integration test passed 1 / 0 / 10. The fresh full `bun run test` passed 652 / 0 / 2,611 across 114 files; build/type checks and the `src/` output guard passed. Vite continues to warn that the GUI JS chunk exceeds 500 kB.
+
+## Iteration — isolate learning BFF routes (2026-12-13)
+
+- `server/Learning` previously contained only its integration test while `server.ts` owned all of the learning API behavior. Moved the setting toggle, snapshot, manual consolidation, usage attribution, skill lifecycle, and clear operations into `Learning/learningRoutes.ts`, exposed through its domain `module.ts`.
+- The dispatcher passes only the active runtime and the learning settings path. Persistence still uses an atomic same-directory replacement; model attribution and usage are handled at the route boundary just as before.
+- Existing integration coverage verifies default/off state, live setting updates, restart restoration, invalid setting values, item snapshot, clearing, and missing-session rejection. Full `bun run test` passed 652 / 0 / 2,611 across 114 files, including type checks, GUI build, and the `src/` output guard. Vite's >500 kB JS chunk warning remains.
