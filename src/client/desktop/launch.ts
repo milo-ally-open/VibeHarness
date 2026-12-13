@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = resolve(fileURLToPath(new URL("../../../../", import.meta.url)));
+const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const electronCli = resolve(root, "node_modules/electron/cli.js");
 const entry = resolve(root, "src/client/desktop/main.cjs");
+const development = process.argv.includes("--dev");
 
 const child = spawn(process.execPath, [electronCli, entry], {
   cwd: root,
@@ -12,6 +13,7 @@ const child = spawn(process.execPath, [electronCli, entry], {
     ...process.env,
     VIBEHARNESS_PROJECT_ROOT: root,
     VIBEHARNESS_BUN_EXECUTABLE: process.execPath,
+    VIBEHARNESS_DEV_MODE: development ? "1" : "0",
   },
   stdio: "inherit",
 });

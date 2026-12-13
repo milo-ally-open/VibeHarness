@@ -27,6 +27,7 @@ const configSchema = z.object({
 });
 type ChatGPTPlanConfig = z.infer<typeof configSchema>;
 type OpenAIFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type ExternalOpener = (url: string) => Promise<void> | void;
 
 const authorizeEndpoint = "https://auth.openai.com/api/accounts/authorize";
 const tokenEndpoint = "https://auth.openai.com/api/accounts/oauth/token";
@@ -198,10 +199,17 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   readonly #store: ProtectedCredentialStore;
   readonly #hostIdPath: string;
   readonly #fetch: OpenAIFetch;
+  readonly #openExternal: ExternalOpener;
   #refreshInFlight: Promise<StoredProfile> | undefined;
 
-  constructor(readonly appName: string, credentialsPath?: string, fetcher: OpenAIFetch = fetch) {
+  constructor(
+    readonly appName: string,
+    credentialsPath?: string,
+    fetcher: OpenAIFetch = fetch,
+    externalOpener: ExternalOpener = openExternal,
+  ) {
     this.#fetch = fetcher;
+    this.#openExternal = externalOpener;
     const localData = Bun.env.LOCALAPPDATA ?? resolve(homedir(), ".local", "share");
     this.#store = new ProtectedCredentialStore(resolve(credentialsPath ?? resolve(localData, "VibeHarness", "chatgpt-plan.enc")));
     this.#hostIdPath = `${this.#store.filePath}.host-id`;
@@ -572,7 +580,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     const timeout = setTimeout(() => rejectCallback?.(new Error("ChatGPT sign-in expired before the browser returned.")), 180_000);
     try {
       console.info("Opening the browser for Sign in with ChatGPT…");
-      await openExternal(authorization.href);
+      await this.#openExternal(authorization.href);
       const callback = await callbackPromise;
       if (callback.searchParams.get("state") !== options.state) throw new Error("ChatGPT sign-in state did not match this authorization attempt.");
       const issuedClientId = callback.searchParams.get("client_id");
@@ -581,7 +589,8 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       return callback;
     } finally {
       clearTimeout(timeout);
-      server.stop(true);
+      // Let the callback response finish before closing the loopback listener.
+      server.stop(false);
     }
   }
 
@@ -594,7 +603,11 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       redirect_uri: options.redirectUri,
       resource,
     });
-    const response = await fetch(tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+    const response = await this.#fetch(tokenEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body,
+    });
     return this.#readApiResponse<OAuthTokenResponse>(response);
   }
 
@@ -665,13 +678,29 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
 
   async #apiError(response: Response): Promise<string> {
     const body = await response.text();
+    const requestId = response.headers.get("x-request-id");
+    let detail = "";
     try {
-      const parsed = JSON.parse(body) as { error?: string | { message?: string }; message?: string };
-      const detail = typeof parsed.error === "string" ? parsed.error : parsed.error?.message ?? parsed.message;
-      return `OpenAI request failed (${response.status})${detail ? `: ${detail}` : "."}`;
+      const parsed = JSON.parse(body) as {
+        detail?: string;
+        message?: string;
+        error?: string | { code?: string; message?: string; param?: string };
+      };
+      const error = typeof parsed.error === "string" ? undefined : parsed.error;
+      const message = typeof parsed.error === "string"
+        ? parsed.error
+        : error?.message ?? parsed.detail ?? parsed.message;
+      const code = error?.code;
+      const parameter = error?.param;
+      detail = [code, message, parameter ? `parameter: ${parameter}` : undefined]
+        .filter(Boolean)
+        .join("; ");
     } catch {
-      return `OpenAI request failed (${response.status}).`;
+      detail = body.trim().slice(0, 500);
     }
+    return `OpenAI request failed (${response.status})`
+      + `${detail ? `: ${detail}` : ""}`
+      + `${requestId ? ` (request ID: ${requestId})` : ""}`;
   }
 }
 

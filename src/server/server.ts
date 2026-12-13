@@ -910,6 +910,17 @@ export async function startServer(options: {
         sendJson(response, 200, { profile });
         return;
       }
+      if (request.method === "GET" && url.pathname === "/api/openai/models") {
+        const models = await harness.openAI.listModels();
+        sendJson(response, 200, {
+          models: models.map((model) => ({
+            ...model,
+            id: `openai/${model.id}`,
+            provider: "openai",
+          })),
+        });
+        return;
+      }
       if (request.method === "POST" && url.pathname === "/api/openai/sign-in") {
         const profile = await harness.openAI.signIn();
         sendJson(response, 200, { profile });

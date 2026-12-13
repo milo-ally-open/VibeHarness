@@ -49,10 +49,14 @@ type SettingsViewProps = {
   models: Model[];
   providers: ProviderProfile[];
   connected: boolean;
+  connecting: boolean;
+  connectionError: string;
+  modelError: string;
   theme: ThemePreference;
   onTheme: (theme: ThemePreference) => void;
   onModel: (model: string) => void;
   onConnect: () => void;
+  onRefreshModels: () => void;
   onWorkspace: () => void;
   onSaveProvider: (input: {
     id?: string;
@@ -373,6 +377,7 @@ function ProviderEditor({
 }
 
 function ConnectionSettings(props: SettingsViewProps) {
+  const openAIModels = props.models.filter((model) => model.provider === "openai");
   return <div className="mc-settings__inner">
     <SettingSection title="连接" description="配置 VibeHarness 可以访问的模型账户。">
       <div className="mc-settings__row">
@@ -380,10 +385,32 @@ function ConnectionSettings(props: SettingsViewProps) {
           <strong>OpenAI Codex 订阅</strong>
           <span>{props.connected ? "已连接，可在模型列表中选择 Codex 模型。" : "使用 ChatGPT 账户授权，不需要单独的 API Key。"}</span>
         </div>
-        <button className="mc-settings__button" onClick={props.onConnect}>
-          {props.connected ? "已连接" : "连接账户"}
+        <button className="mc-settings__button" disabled={props.connecting} onClick={props.onConnect}>
+          {props.connecting ? "正在连接…" : props.connected ? "重新连接" : "连接账户"}
         </button>
       </div>
+      {props.connectionError && <p className="checkpoint-error">OpenAI 连接失败：{props.connectionError}</p>}
+      <div className="mc-settings__row">
+        <div>
+          <strong>OpenAI 可选模型</strong>
+          <span>{props.connected
+            ? `当前账户返回 ${openAIModels.length} 个可选模型。`
+            : "连接账户后从 OpenAI 获取当前账户可用模型。"}</span>
+        </div>
+        <div className="mc-settings__actions">
+          <button
+            className="mc-settings__button"
+            disabled={!props.connected || props.connecting}
+            onClick={props.onRefreshModels}
+          >
+            刷新模型
+          </button>
+          <button className="mc-settings__button" onClick={() => props.onSection("models")}>
+            管理模型
+          </button>
+        </div>
+      </div>
+      {props.modelError && <p className="checkpoint-error">读取 OpenAI 模型失败：{props.modelError}</p>}
       <div className="mc-settings__row">
         <div>
           <strong>DeepSeek</strong>

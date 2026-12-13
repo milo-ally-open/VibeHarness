@@ -187,3 +187,74 @@ test("reports subscription Responses output-limit completion", async () => {
   expect(events).toContainEqual({ type: "usage", inputTokens: 10, outputTokens: 96 });
   expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "max_tokens" });
 });
+
+test("preserves OpenAI model catalog diagnostics from detail bodies and request IDs", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "c".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-models-error-"));
+  directories.push(directory);
+  const credentialsPath = join(directory, "profile.enc");
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv(
+    "aes-256-gcm",
+    Buffer.from(process.env.VIBEHARNESS_CREDENTIALS_KEY, "hex"),
+    nonce,
+  );
+  const profile = {
+    issuer: "https://auth.openai.com",
+    subject: "test-account",
+    clientId: "test-client",
+    idToken: "unused",
+    accessToken: "test-access-token",
+    refreshToken: "test-refresh-token",
+    expiresAt: Date.now() + 3_600_000,
+    scopes: ["chatgpt.tokens.use.direct"],
+    hostId: "test-host",
+  };
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(profile), "utf8"), cipher.final()]);
+  await writeFile(credentialsPath, [
+    nonce.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join("."));
+
+  const provider = new ChatGPTPlanProvider("VibeHarness", credentialsPath, async () => Response.json(
+    { detail: "Subscription sharing is unavailable." },
+    { status: 503, headers: { "x-request-id": "req_model_catalog" } },
+  ));
+
+  await expect(provider.listModels()).rejects.toThrow(
+    "OpenAI request failed (503): Subscription sharing is unavailable. (request ID: req_model_catalog)",
+  );
+});
+
+test("keeps the loopback callback response open while the browser receives it", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "d".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-callback-"));
+  directories.push(directory);
+  let callbackResponse: Response | undefined;
+  const provider = new ChatGPTPlanProvider(
+    "VibeHarness",
+    join(directory, "profile.enc"),
+    async () => Response.json({
+      access_token: "test-access-token",
+      expires_in: 3_600,
+      scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+    }),
+    async (authorizationUrl) => {
+      const authorization = new URL(authorizationUrl);
+      const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+      callback.search = new URLSearchParams({
+        code: "authorization-code",
+        state: authorization.searchParams.get("state")!,
+        client_id: "issued-test-client",
+      }).toString();
+      callbackResponse = await fetch(callback);
+    },
+  );
+
+  await expect(provider.signIn()).rejects.toThrow(
+    "The ChatGPT token response did not include an ID token.",
+  );
+  expect(callbackResponse?.status).toBe(200);
+  expect(await callbackResponse?.text()).toContain("ChatGPT connected");
+});

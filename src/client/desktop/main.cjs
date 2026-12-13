@@ -1,14 +1,17 @@
-const { app, BrowserWindow, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const { mkdir, readFile, rename, stat, writeFile } = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
+const { ensureCredentialsKey } = require("./Credentials/credentialKey.cjs");
 
 let agentServer;
+let rendererServer;
 let mainWindow;
 let serverUrl;
+let rendererUrl;
 let workspaceRoot;
 let workspaceRegistryPath;
 let registeredWorkspaces = [];
@@ -107,6 +110,49 @@ async function createAgentServer(workspace) {
   try {
     await waitForServer(url, child);
     return { child, url };
+  } catch (error) {
+    child.kill();
+    throw error;
+  }
+}
+
+async function createRendererServer() {
+  const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
+  const bun = process.env.VIBEHARNESS_BUN_EXECUTABLE || "bun";
+  const vite = path.join(root, "node_modules", "vite", "bin", "vite.js");
+  const config = path.join(root, "src", "client", "desktop", "vite.config.ts");
+  const port = await availablePort();
+  const child = spawn(bun, [
+    vite,
+    "--config",
+    config,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(port),
+    "--strictPort",
+    "--bypass-lock",
+  ], {
+    cwd: root,
+    env: {
+      ...process.env,
+      VIBEHARNESS_BACKEND_URL: serverUrl,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+
+  child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+  child.once("error", (error) => {
+    console.error(`Renderer dev server failed to start: ${error.message}`);
+  });
+
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    await waitForServer(url, child);
+    rendererServer = child;
+    rendererUrl = url;
   } catch (error) {
     child.kill();
     throw error;
@@ -285,15 +331,27 @@ async function createWindow() {
   mainWindow.on("maximize", () => mainWindow.webContents.send("vibeharness:window-state", true));
   mainWindow.on("unmaximize", () => mainWindow.webContents.send("vibeharness:window-state", false));
   mainWindow.on("closed", () => { mainWindow = undefined; });
-  await mainWindow.loadURL(serverUrl);
+  await mainWindow.loadURL(rendererUrl || serverUrl);
 }
 
 app.whenReady().then(async () => {
   app.setName("VibeHarness");
   exposeWindowControls();
   try {
+    try {
+      await ensureCredentialsKey({
+        safeStorage,
+        keyPath: path.join(app.getPath("userData"), "credential-key.enc"),
+        platform: process.platform,
+      });
+    } catch (error) {
+      console.warn("Credential key setup is unavailable; OpenAI sign-in may require host configuration.", error);
+    }
     await browserHost.start();
     await startAgentServer();
+    if (process.env.VIBEHARNESS_DEV_MODE === "1") {
+      await createRendererServer();
+    }
     await createWindow();
   } catch (error) {
     browserHost.stop();
@@ -308,6 +366,7 @@ app.on("activate", () => {
 
 app.on("before-quit", () => {
   if (agentServer && agentServer.exitCode === null) agentServer.kill();
+  if (rendererServer && rendererServer.exitCode === null) rendererServer.kill();
   browserHost.stop();
 });
 

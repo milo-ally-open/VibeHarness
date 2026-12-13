@@ -8,6 +8,14 @@ const directory = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   root: directory,
   plugins: [react()],
+  server: process.env.VIBEHARNESS_BACKEND_URL
+    ? {
+        proxy: {
+          "/api": process.env.VIBEHARNESS_BACKEND_URL,
+          "/healthz": process.env.VIBEHARNESS_BACKEND_URL,
+        },
+      }
+    : undefined,
   build: {
     outDir: resolve(directory, "../../../../build/gui"),
     emptyOutDir: true,

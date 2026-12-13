@@ -8,7 +8,16 @@ VibeHarness 把运行时限制在契约与生命周期上：模型、循环、�
 
 - Bun 1.4.3 或更高版本
 - 桌面端使用 Electron；依赖由 Bun 安装，在 Windows、macOS 和 Linux 上使用同一启动入口
-- 保存模型凭据时，所有系统都需要设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）。同一密钥用于 OpenAI 登录凭据和兼容 Provider 的 API Key。
+- 桌面端通过系统安全存储保护模型凭据密钥；独立运行本地服务时，可设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）。
+
+### 开发模式
+
+```sh
+bun install
+bun run dev
+```
+
+`bun run dev` 一键启动 Electron 桌面端、Vite renderer 开发服务器和本地 Agent 后端。内核在后端进程中装配运行；前端资源支持热更新，`/api` 与事件流请求由 Vite 转发到后端。修改桌面 UI 时使用此命令。
 
 ### 启动桌面应用
 
@@ -17,13 +26,13 @@ bun install
 bun run gui
 ```
 
-`bun run gui` 会先构建 renderer，再启动 Electron 桌面窗口和本地 Agent server。GUI 通过受限 preload API 控制窗口，聊天请求经 loopback HTTP 送到 Agent server。也可以只启动本地 HTTP server（例如用于调试 renderer）：
+`bun run gui` 会先构建 renderer，再启动 Electron 桌面窗口和本地 Agent server，适合检查生产构建。GUI 通过受限 preload API 控制窗口，聊天请求经 loopback HTTP 送到 Agent server。也可以只启动本地 HTTP server：
 
 ```sh
 bun run server
 ```
 
-服务器只监听 loopback 地址，不开放到局域网。凭据密钥通过系统环境变量设置；不要把密钥写入仓库或提交到版本控制。
+服务器只监听 loopback 地址，不开放到局域网。独立服务的凭据密钥不要写入仓库或提交到版本控制。
 
 ## 快速开始
 
@@ -32,7 +41,7 @@ bun install
 bun run build
 ```
 
-构建通过后运行 `bun run gui` 启动 Electron 桌面端，或运行 `bun run server` 单独启动本地服务。
+构建通过后运行 `bun run gui` 启动 Electron 桌面端，或运行 `bun run server` 单独启动本地服务。日常 UI 开发使用 `bun run dev`。
 
 ### 从零组装一个最小 Agent
 

@@ -363,6 +363,9 @@ function App() {
   const [view, setView] = useState("chat");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [openAI, setOpenAI] = useState(false);
+  const [openAIConnecting, setOpenAIConnecting] = useState(false);
+  const [openAIConnectionError, setOpenAIConnectionError] = useState("");
+  const [openAIModelError, setOpenAIModelError] = useState("");
   const [theme, setTheme] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem("vibeharness.theme");
     return saved === "light" || saved === "dark" ? saved : "system";
@@ -409,7 +412,11 @@ function App() {
       })
       .catch(() => undefined);
     void api<{ profile: unknown }>("/api/openai/profile")
-      .then(({ profile }) => setOpenAI(Boolean(profile)))
+      .then(({ profile }) => {
+        const connected = Boolean(profile);
+        setOpenAI(connected);
+        if (connected) void loadModels(true);
+      })
       .catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
     return window.vibeHarness?.onWindowStateChange(setMaximized);
@@ -946,24 +953,38 @@ function App() {
     }
   }
 
-  async function loadModels() {
+  async function loadModels(includeOpenAI = openAI) {
     try {
       const result = await api<{ models: Model[] }>("/api/models");
-      setModels(result.models);
+      let availableModels = result.models;
+      setOpenAIModelError("");
+      if (includeOpenAI) {
+        try {
+          const accountModels = await api<{ models: Model[] }>("/api/openai/models");
+          const merged = new Map(availableModels.map((item) => [item.id, item]));
+          for (const item of accountModels.models) merged.set(item.id, item);
+          availableModels = [...merged.values()];
+        } catch (error) {
+          setOpenAIModelError(error instanceof Error ? error.message : String(error));
+        }
+      }
+      setModels(availableModels);
       const preferred = sessionModelRef.current;
-      const current = result.models.find((item) => item.id === preferred)
-        ?? result.models.find((item) => item.id === model)
-        ?? result.models.find((item) => item.displayName === model)
-        ?? result.models.find((item) => item.id.endsWith(`/${model}`));
+      const current = availableModels.find((item) => item.id === preferred)
+        ?? availableModels.find((item) => item.id === model)
+        ?? availableModels.find((item) => item.displayName === model)
+        ?? availableModels.find((item) => item.id.endsWith(`/${model}`));
       if (current) {
         setModel(current.id);
         localStorage.setItem("vibeharness.model", current.id);
-      } else if (!preferred && result.models[0]) {
-        setModel(result.models[0].id);
-        localStorage.setItem("vibeharness.model", result.models[0].id);
+      } else if (!preferred && availableModels[0]) {
+        setModel(availableModels[0].id);
+        localStorage.setItem("vibeharness.model", availableModels[0].id);
       }
+      return availableModels;
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+      return [];
     }
   }
 
@@ -1256,15 +1277,27 @@ function App() {
   }
 
   async function login() {
+    setOpenAIConnecting(true);
+    setOpenAIConnectionError("");
     setStatus("正在打开 OpenAI 登录…");
     try {
       await api("/api/openai/sign-in", { method: "POST", body: "{}" });
       setOpenAI(true);
-      await loadModels();
-      setStatus("OpenAI 已连接");
+      const availableModels = await loadModels(true);
+      const accountModels = availableModels.filter((item) => item.provider === "openai");
+      setStatus(accountModels.length > 0 ? "OpenAI 已连接" : "OpenAI 已连接，但没有返回可选模型");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setOpenAIConnectionError(message);
+      setStatus(message);
+    } finally {
+      setOpenAIConnecting(false);
     }
+  }
+
+  async function refreshOpenAIModels() {
+    setOpenAIModelError("");
+    await loadModels(true);
   }
 
   async function refreshGit() {
@@ -1939,10 +1972,14 @@ function App() {
             models={models}
             providers={providers}
             connected={openAI}
+            connecting={openAIConnecting}
+            connectionError={openAIConnectionError}
+            modelError={openAIModelError}
             theme={theme}
             onTheme={selectTheme}
             onModel={selectModel}
             onConnect={() => void login()}
+            onRefreshModels={() => void refreshOpenAIModels()}
             onSaveProvider={saveProvider}
             onDeleteProvider={deleteProvider}
             onDiscoverProviderModels={discoverProviderModels}
