@@ -652,6 +652,134 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(request.tools === undefined ? {} : { tools: request.tools }),
         });
 
+        const executeToolCall = async (
+          call: ModelToolCall,
+        ): Promise<ToolResult & { readonly loopBlocked?: boolean }> => {
+          const loopBlock = loopGuard.blockNotice(call.name, call.arguments);
+          if (loopBlock) return { content: loopBlock, isError: true, loopBlocked: true };
+
+          const catalog = catalogForTool(runtime, call.name);
+
+          try {
+            if (call.name === "web_search" && !webSearchAvailable) {
+              return {
+                content: "Tool 'web_search' is not available on the task surface for the selected model.",
+                isError: true,
+              };
+            }
+            const subagentBlock = context.has(SubagentToolPolicyToken)
+              ? context.get(SubagentToolPolicyToken).blockReason(
+                  input.sessionId,
+                  call.name,
+                  call.arguments,
+                )
+              : undefined;
+            if (subagentBlock) return { content: subagentBlock, isError: true };
+            const graphToolAllowlist = !isSubagentSession
+              ? workflowRuntime?.rootAgentTools
+              : null;
+            if (graphToolAllowlist
+              && call.name !== "task"
+              && call.name !== "admit"
+              && !graphToolAllowlist.has(call.name)) {
+              return {
+                content: `Tool '${call.name}' is excluded by the workflow root Agent tool policy.`,
+                isError: true,
+              };
+            }
+            const workflowBlock = context.has(WorkflowSessionToken)
+              ? await context.get(WorkflowSessionToken).beforeToolCall(
+                  input.sessionId,
+                  call.name,
+                )
+              : undefined;
+            if (workflowBlock) return { content: workflowBlock, isError: true };
+            const toolArguments = call.name === "ask_user"
+              ? {
+                  ...(typeof call.arguments === "object" && call.arguments !== null
+                    && !Array.isArray(call.arguments)
+                    ? call.arguments as Record<string, unknown>
+                    : {}),
+                  callId: call.id,
+                }
+              : call.arguments;
+            let result = await catalog.execute(call.name, toolArguments, {
+              runId,
+              sessionId: input.sessionId,
+              toolCallId: call.id,
+              ...(selectedModel === undefined ? {} : { model: selectedModel }),
+              signal: controller.signal,
+            });
+            const invalidArgumentsPrefix = `Invalid arguments for '${call.name}':`;
+            const unavailablePrefix = `Tool '${call.name}' is not available on the `;
+            const rejectionKind = result.isError
+              ? result.content.startsWith(invalidArgumentsPrefix)
+                ? "invalid_arguments"
+                : result.content.startsWith(unavailablePrefix)
+                  ? "unavailable"
+                  : undefined
+              : undefined;
+            if (rejectionKind) {
+              const rawArguments = serializeToolArguments(call.arguments);
+              result = {
+                ...result,
+                content: formatToolRejection({
+                  tool: call.name,
+                  kind: rejectionKind,
+                  reason: rejectionKind === "invalid_arguments"
+                    ? result.content.slice(invalidArgumentsPrefix.length).trim()
+                    : result.content,
+                  ...(rawArguments === undefined ? {} : { rawArguments }),
+                  availableTools: prepared.tools.map((tool) => tool.name),
+                }),
+              };
+            }
+            if (call.name === "read" && !result.isError && workspaceRoot) {
+              result = {
+                ...result,
+                content: await applyReadCoverage({
+                  sessionId: input.sessionId,
+                  workspaceRoot,
+                  ...(context.has(SessionDirectoryToken)
+                    ? { storageDirectory: context.get(SessionDirectoryToken) }
+                    : {}),
+                  messages: prepared.messages,
+                  input: call.arguments,
+                  callId: call.id,
+                  content: result.content,
+                }),
+              };
+            }
+            if (!result.isError && (call.name === "write" || call.name === "edit")
+              && context.has(WorkflowSessionToken)) {
+              const args = typeof call.arguments === "object" && call.arguments !== null
+                ? call.arguments as Record<string, unknown>
+                : {};
+              const workflowSessions = context.get(WorkflowSessionToken);
+              if (typeof args.path === "string" && !workflowSessions.isSubagentSession(input.sessionId)) {
+                const gateMessage = (await workflowSessions.get(input.sessionId)).noteRootMutation(args.path);
+                if (gateMessage) return { ...result, content: `${result.content}\n${gateMessage}` };
+              }
+            }
+            if (call.name !== "exec") {
+              const bounded = await boundToolOutput(workspaceRoot, call.name, result.content);
+              if (bounded.truncated) result = { ...result, content: bounded.content };
+            }
+            return result;
+          } catch (error) {
+            return {
+              content: error instanceof Error ? error.message : String(error),
+              isError: true,
+            };
+          }
+        };
+
+        const earlyToolRuns = new Map<string, {
+          readonly name: string;
+          readonly arguments: string;
+          readonly result: Promise<ToolResult & { readonly loopBlocked?: boolean }>;
+        }>();
+        const earlyToolStarts = new Set<string>();
         let actualRequestModel = request.model;
         for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
           if (event.type === "text_delta") {
@@ -681,6 +809,42 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             partial.name = event.name;
             partial.arguments += event.argumentsDelta;
             partialToolCalls.set(event.id, partial);
+            if (!earlyToolRuns.has(event.id)
+              && earlyToolRuns.size < MAX_PARALLEL_TOOL_CALLS
+              && prepared.tools?.some((tool) => tool.name === partial.name)) {
+              const candidate = runtime.tools.list("task")
+                .find((tool) => tool.definition.name === partial.name);
+              let parsedArguments: unknown;
+              try {
+                parsedArguments = JSON.parse(partial.arguments);
+              } catch {
+                parsedArguments = undefined;
+              }
+              if (candidate?.definition.readOnly === true
+                && candidate.definition.parallelSafe === true
+                && typeof parsedArguments === "object"
+                && parsedArguments !== null
+                && !Array.isArray(parsedArguments)) {
+                const call = {
+                  id: event.id,
+                  name: partial.name,
+                  arguments: parsedArguments,
+                };
+                const execution = executeToolCall(call);
+                earlyToolRuns.set(event.id, {
+                  name: partial.name,
+                  arguments: JSON.stringify(parsedArguments),
+                  result: execution,
+                });
+                earlyToolStarts.add(event.id);
+                yield {
+                  type: "tool_start",
+                  tool: call.name,
+                  callId: call.id,
+                  input: call.arguments,
+                };
+              }
+            }
             const progress = sampleToolProgress([...partialToolCalls.values()]);
             if (progress) yield { type: "tool_call_progress", ...progress };
           } else if (event.type === "error") {
@@ -815,128 +979,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           return;
         }
 
-        const executeToolCall = async (
-          call: ModelToolCall,
-        ): Promise<ToolResult & { readonly loopBlocked?: boolean }> => {
-          const loopBlock = loopGuard.blockNotice(call.name, call.arguments);
-          if (loopBlock) return { content: loopBlock, isError: true, loopBlocked: true };
-
-          const catalog = catalogForTool(runtime, call.name);
-
-          try {
-            if (call.name === "web_search" && !webSearchAvailable) {
-              return {
-                content: "Tool 'web_search' is not available on the task surface for the selected model.",
-                isError: true,
-              };
-            }
-            const subagentBlock = context.has(SubagentToolPolicyToken)
-              ? context.get(SubagentToolPolicyToken).blockReason(
-                  input.sessionId,
-                  call.name,
-                  call.arguments,
-                )
-              : undefined;
-            if (subagentBlock) return { content: subagentBlock, isError: true };
-            const graphToolAllowlist = !isSubagentSession
-              ? workflowRuntime?.rootAgentTools
-              : null;
-            if (graphToolAllowlist
-              && call.name !== "task"
-              && call.name !== "admit"
-              && !graphToolAllowlist.has(call.name)) {
-              return {
-                content: `Tool '${call.name}' is excluded by the workflow root Agent tool policy.`,
-                isError: true,
-              };
-            }
-            const workflowBlock = context.has(WorkflowSessionToken)
-              ? await context.get(WorkflowSessionToken).beforeToolCall(
-                  input.sessionId,
-                  call.name,
-                )
-              : undefined;
-            if (workflowBlock) return { content: workflowBlock, isError: true };
-            const toolArguments = call.name === "ask_user"
-              ? {
-                  ...(typeof call.arguments === "object" && call.arguments !== null
-                    && !Array.isArray(call.arguments)
-                    ? call.arguments as Record<string, unknown>
-                    : {}),
-                  callId: call.id,
-                }
-              : call.arguments;
-            let result = await catalog.execute(call.name, toolArguments, {
-              runId,
-              sessionId: input.sessionId,
-              toolCallId: call.id,
-              ...(selectedModel === undefined ? {} : { model: selectedModel }),
-              signal: controller.signal,
-            });
-            const invalidArgumentsPrefix = `Invalid arguments for '${call.name}':`;
-            const unavailablePrefix = `Tool '${call.name}' is not available on the `;
-            const rejectionKind = result.isError
-              ? result.content.startsWith(invalidArgumentsPrefix)
-                ? "invalid_arguments"
-                : result.content.startsWith(unavailablePrefix)
-                  ? "unavailable"
-                  : undefined
-              : undefined;
-            if (rejectionKind) {
-              const rawArguments = serializeToolArguments(call.arguments);
-              result = {
-                ...result,
-                content: formatToolRejection({
-                  tool: call.name,
-                  kind: rejectionKind,
-                  reason: rejectionKind === "invalid_arguments"
-                    ? result.content.slice(invalidArgumentsPrefix.length).trim()
-                    : result.content,
-                  ...(rawArguments === undefined ? {} : { rawArguments }),
-                  availableTools: prepared.tools.map((tool) => tool.name),
-                }),
-              };
-            }
-            if (call.name === "read" && !result.isError && workspaceRoot) {
-              result = {
-                ...result,
-                content: await applyReadCoverage({
-                  sessionId: input.sessionId,
-                  workspaceRoot,
-                  ...(context.has(SessionDirectoryToken)
-                    ? { storageDirectory: context.get(SessionDirectoryToken) }
-                    : {}),
-                  messages: prepared.messages,
-                  input: call.arguments,
-                  callId: call.id,
-                  content: result.content,
-                }),
-              };
-            }
-            if (!result.isError && (call.name === "write" || call.name === "edit")
-              && context.has(WorkflowSessionToken)) {
-              const args = typeof call.arguments === "object" && call.arguments !== null
-                ? call.arguments as Record<string, unknown>
-                : {};
-              const workflowSessions = context.get(WorkflowSessionToken);
-              if (typeof args.path === "string" && !workflowSessions.isSubagentSession(input.sessionId)) {
-                const gateMessage = (await workflowSessions.get(input.sessionId)).noteRootMutation(args.path);
-                if (gateMessage) return { ...result, content: `${result.content}\n${gateMessage}` };
-              }
-            }
-            if (call.name !== "exec") {
-              const bounded = await boundToolOutput(workspaceRoot, call.name, result.content);
-              if (bounded.truncated) result = { ...result, content: bounded.content };
-            }
-            return result;
-          } catch (error) {
-            return {
-              content: error instanceof Error ? error.message : String(error),
-              isError: true,
-            };
-          }
-        };
-
         const abortedToolResult = () => ({
           content: "Tool call not executed: the turn was aborted.",
           isError: true,
@@ -993,6 +1035,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           return events;
         };
 
+        const earlyToolResult = (call: ModelToolCall) => {
+          const early = earlyToolRuns.get(call.id);
+          if (!early
+            || early.name !== call.name
+            || early.arguments !== JSON.stringify(call.arguments)) return undefined;
+          return early.result;
+        };
+
         let steeredAtToolBoundary = false;
 
         if (toolCalls.length > 1 && canRunTogether(runtime, toolCalls)) {
@@ -1004,6 +1054,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             index: number;
             result: Awaited<ReturnType<typeof executeToolCall>>;
           }>>();
+          for (const [index, call] of toolCalls.entries()) {
+            const earlyResult = earlyToolResult(call);
+            if (earlyResult) {
+              active.set(index, earlyResult.then((result) => ({ index, result })));
+            }
+          }
           const settled = new Map<number, Awaited<ReturnType<typeof executeToolCall>>>();
           let wakeSteering!: () => void;
           let steeringWake = new Promise<void>((resolve) => { wakeSteering = resolve; });
@@ -1025,10 +1081,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 if (steeringMessage !== undefined) break;
 
                 const index = nextIndex++;
+                if (active.has(index)) continue;
                 const call = toolCalls[index]!;
-                const result = executeToolCall(call).then((value) => ({ index, result: value }));
+                const result = (earlyToolResult(call) ?? executeToolCall(call))
+                  .then((value) => ({ index, result: value }));
                 active.set(index, result);
-                startedInWave.push(call);
+                if (!earlyToolStarts.has(call.id)) startedInWave.push(call);
               }
               for (const call of startedInWave) {
                 yield {
@@ -1111,19 +1169,32 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
 
             const queuedBeforeStart = steeringQueue.takeNext(input.sessionId);
             if (queuedBeforeStart !== undefined) {
-              for (const event of await appendSkippedToolCalls(toolCalls.slice(index))) yield event;
+              for (const pendingCall of toolCalls.slice(index)) {
+                const earlyResult = earlyToolResult(pendingCall);
+                if (earlyResult) {
+                  yield await appendToolResult(pendingCall, await earlyResult);
+                } else {
+                  yield await appendToolResult(pendingCall, {
+                    content: "Tool call skipped because new steering input arrived before execution.",
+                    isError: true,
+                  }, false);
+                }
+              }
               await appendSteer(queuedBeforeStart);
               steeredAtToolBoundary = true;
               break;
             }
 
-            const resultPromise = executeToolCall(call);
-            yield {
-              type: "tool_start",
-              tool: call.name,
-              callId: call.id,
-              input: call.arguments,
-            };
+            const earlyResult = earlyToolResult(call);
+            const resultPromise = earlyResult ?? executeToolCall(call);
+            if (!earlyToolStarts.has(call.id)) {
+              yield {
+                type: "tool_start",
+                tool: call.name,
+                callId: call.id,
+                input: call.arguments,
+              };
+            }
             const result = await resultPromise;
             yield await appendToolResult(call, result);
             const usage = "usage" in result ? result.usage : undefined;

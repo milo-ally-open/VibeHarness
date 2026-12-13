@@ -106,6 +106,8 @@ async function createLoopRuntime(
       readonly name: string;
       readonly argumentsDelta: string;
     }[];
+    readonly toolCallDeltaGate?: Promise<void>;
+    readonly onToolCallDeltasDelivered?: () => void;
     readonly reasoningDeltas?: readonly string[];
   } = {},
 ): Promise<AgentRuntime> {
@@ -179,6 +181,8 @@ async function createLoopRuntime(
       for (const delta of options.toolCallDeltas ?? []) {
         yield { type: "tool_call_delta", ...delta };
       }
+      options.onToolCallDeltasDelivered?.();
+      await options.toolCallDeltaGate;
       for (const call of batch) {
         yield { type: "tool_call", ...call };
       }
@@ -1204,6 +1208,108 @@ it("reports streamed tool preparation before executing the completed tool call",
     expect(session.messages.find((message) => message.role === "assistant"))
       .toMatchObject({ reasoning: "Checking the request before calling the tool." });
   } finally {
+    await runtime.dispose();
+  }
+});
+
+it("starts a read-only parallel-safe tool while the model is still streaming", async () => {
+  let releaseModel!: () => void;
+  const modelGate = new Promise<void>((resolve) => { releaseModel = resolve; });
+  let markExecutionStarted!: () => void;
+  const executionStarted = new Promise<void>((resolve) => {
+    markExecutionStarted = resolve;
+  });
+  let executions = 0;
+  const runtime = await createLoopRuntime(
+    [{ id: "early-read", name: "read_file", arguments: { path: "README.md" } }],
+    async () => {
+      executions += 1;
+      markExecutionStarted();
+      return "read result";
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      toolCallDeltas: [{
+        id: "early-read",
+        name: "read_file",
+        argumentsDelta: '{"path":"README.md"}',
+      }],
+      toolCallDeltaGate: modelGate,
+    },
+  );
+
+  try {
+    const eventsPromise = runTurn(runtime);
+    await executionStarted;
+    releaseModel();
+    const events = await eventsPromise;
+    expect(executions).toBe(1);
+    expect(events.filter((event) => event.type === "tool_start")).toHaveLength(1);
+    expect(events.find((event) => event.type === "tool_result")).toMatchObject({
+      type: "tool_result",
+      callId: "early-read",
+      result: "read result",
+    });
+  } finally {
+    releaseModel();
+    await runtime.dispose();
+  }
+});
+
+it("does not start a mutating tool while its arguments are streaming", async () => {
+  let releaseModel!: () => void;
+  let markDeltasDelivered!: () => void;
+  const modelGate = new Promise<void>((resolve) => { releaseModel = resolve; });
+  const deltasDelivered = new Promise<void>((resolve) => {
+    markDeltasDelivered = resolve;
+  });
+  let executions = 0;
+  const runtime = await createLoopRuntime(
+    [{ id: "streaming-write", name: "write", arguments: {} }],
+    async () => { executions += 1; return "written"; },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      toolCallDeltas: [{
+        id: "streaming-write",
+        name: "write",
+        argumentsDelta: "{}",
+      }],
+      toolCallDeltaGate: modelGate,
+      onToolCallDeltasDelivered: markDeltasDelivered,
+    },
+  );
+
+  try {
+    const eventsPromise = runTurn(runtime);
+    await deltasDelivered;
+    expect(executions).toBe(0);
+    releaseModel();
+    await eventsPromise;
+    expect(executions).toBe(1);
+  } finally {
+    releaseModel();
     await runtime.dispose();
   }
 });
