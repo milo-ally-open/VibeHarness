@@ -9,6 +9,7 @@ import {
   createGitBranch,
   discardGitPaths,
   getGitDiff,
+  getStagedCommitContext,
   getGitStatus,
   GitUnavailableError,
   listGitBranches,
@@ -80,6 +81,25 @@ test("Git staging and unstaging stay scoped to validated workspace paths", async
     expect(status.files[0]?.untracked).toBe(true);
     await expect(stageGitPaths(root, ["../outside.txt"]))
       .rejects.toThrow("escapes the workspace");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("staged commit context includes only staged changes and recent commit subjects", async () => {
+  const root = await createWriteRepository();
+  try {
+    await writeFile(join(root, "feature.ts"), "export const enabled = true;\n", "utf8");
+    await stageGitPaths(root, ["feature.ts"]);
+
+    const context = await getStagedCommitContext(root);
+    expect(context.recentSubjects).toEqual([]);
+    expect(context.statText).toContain("feature.ts");
+    expect(context.patchText).toContain("+export const enabled = true;");
+
+    await writeFile(join(root, "unstaged.txt"), "not staged\n", "utf8");
+    const secondContext = await getStagedCommitContext(root);
+    expect(secondContext.patchText).not.toContain("unstaged.txt");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

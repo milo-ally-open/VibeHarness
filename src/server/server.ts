@@ -21,9 +21,12 @@ import {
   listWorkspaceFiles,
   readWorkspaceFile,
   commitGitChanges,
+  generateCommitMessage,
   createGitBranch,
   discardGitPaths,
   getGitDiff,
+  getStagedCommitContext,
+  GitUnavailableError,
   getGitStatus,
   listGitBranches,
   listGitCommits,
@@ -165,6 +168,7 @@ export async function startServer(options: {
   readonly port?: number;
   readonly host?: string;
   readonly askUserTimeoutMs?: number;
+  readonly commitMessageGenerator?: typeof generateCommitMessage;
 } = {}): Promise<RunningServer> {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
@@ -456,6 +460,44 @@ export async function startServer(options: {
           body.message,
         );
         sendJson(response, 200, { commit });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/git/commit-message") {
+        const body = await readJson(request);
+        if (body.sessionId !== undefined
+          && (typeof body.sessionId !== "string" || body.sessionId.length > 200)) {
+          sendJson(response, 400, { error: "sessionId must be a string no longer than 200 characters." });
+          return;
+        }
+        if (body.model !== undefined
+          && (typeof body.model !== "string" || body.model.length > 200)) {
+          sendJson(response, 400, { error: "model must be a string no longer than 200 characters." });
+          return;
+        }
+        let context: Awaited<ReturnType<typeof getStagedCommitContext>>;
+        try {
+          context = await getStagedCommitContext(workspaceRoot);
+        } catch (error) {
+          if (error instanceof GitUnavailableError) {
+            sendJson(response, 409, { error: error.message });
+            return;
+          }
+          throw error;
+        }
+        const sessionModel = typeof body.sessionId === "string"
+          ? await readPersistentSessionModel(
+              runtime.get(SessionDirectoryToken),
+              body.sessionId,
+            )
+          : undefined;
+        const message = await (options.commitMessageGenerator ?? generateCommitMessage)({
+          provider: runtime.get(ModelProviderToken),
+          ...(sessionModel || typeof body.model === "string"
+            ? { model: sessionModel ?? body.model as string }
+            : {}),
+          context,
+        });
+        sendJson(response, 200, { message });
         return;
       }
       if (request.method === "POST" && url.pathname === "/api/git/branch") {

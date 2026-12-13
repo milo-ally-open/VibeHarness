@@ -420,3 +420,11 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - The BFF now serves `/api/learning*`; the preference is persisted under the host config directory and injected into the Agent manifest before runtime startup. Desktop settings expose the controls and pass the selected session into manual consolidation.
 - Service tests cover consolidation, usage, skill lifecycle, and disabled gating. A BFF integration test covers persisted preferences, snapshot, validation, missing sessions, and clearing.
 - Build output remains under root `build/`; `assertSourceTreeClean.ts` must pass. This iteration does not close the wider MeowCode feature or pixel-level GUI parity audit.
+
+## Study — staged-change commit message generation (2026-12-13)
+
+- Reference behavior in `commit-message.ts`: make a separate model request with no tools, give it only recent subjects and staged diff data, bound the request by file/count/token limits, filter generated/lock noise, clean fences/JSON/thinking output, and retry only when the model yields no usable message. Generation must only populate a draft; committing remains an explicit user action.
+- VibeHarness uses its existing `ModelProvider` contract and sends the selected session model. The utility-model abstraction has no shared reasoning-control fields, so the initial adapter preserves the reference's two output budgets but does not try provider-specific thinking overrides.
+- Staged data comes from `git diff --cached`, never unstaged worktree text. The BFF rejects the request before a model call if no staged files exist. Model output and patch text are treated as untrusted input.
+- Tests cover helpers, staged context, no-tool model request/retry, the no-staged rejection, and a successful BFF route using an injected generator; the test confirms the message is returned as a draft while the staged index remains unchanged. A real provider-backed desktop round trip remains open.
+- Full `bun run test` passed 621 / 0 / 2,478 across 109 files. `bun run build` also passed and `assertSourceTreeClean.ts` confirmed there are no compiled outputs under `src/`.

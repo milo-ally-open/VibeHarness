@@ -369,6 +369,7 @@ function App() {
   const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
   const [gitTab, setGitTab] = useState<"changes" | "history">("changes");
   const [commitMessage, setCommitMessage] = useState("");
+  const [commitMessageGenerating, setCommitMessageGenerating] = useState(false);
   const [gitConfirmation, setGitConfirmation] = useState<GitConfirmation | null>(null);
   const streamRef = useRef<HTMLDivElement>(null);
   const sessionModelRef = useRef<string | null>(null);
@@ -1324,6 +1325,25 @@ function App() {
     }
   }
 
+  async function generateGitCommitMessage() {
+    setCommitMessageGenerating(true);
+    setGitError("");
+    try {
+      const result = await api<{ message: string }>("/api/git/commit-message", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(session?.id ? { sessionId: session.id } : {}),
+          ...(model ? { model } : {}),
+        }),
+      });
+      setCommitMessage(result.message);
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCommitMessageGenerating(false);
+    }
+  }
+
   async function changeGitBranch(action: "create" | "switch", name: string) {
     try {
       await api("/api/git/branch", {
@@ -1825,6 +1845,11 @@ function App() {
                 <section className="git-commitbox">
                   <input aria-label="提交说明" value={commitMessage} maxLength={8_000}
                     onChange={(event) => setCommitMessage(event.target.value)} placeholder="提交说明" />
+                  <button className="btn-quiet" disabled={commitMessageGenerating || gitLoading
+                    || !gitStatus.files.some((file) => file.index.trim())}
+                    onClick={() => void generateGitCommitMessage()}>
+                    {commitMessageGenerating ? "生成中…" : "AI 生成"}
+                  </button>
                   <button className="btn-primary" disabled={!commitMessage.trim() || !gitStatus.files.some((file) => file.index.trim())}
                     onClick={() => void createGitCommit()}>提交暂存更改</button>
                 </section>

@@ -29,6 +29,12 @@ export type GitCommit = {
   readonly subject: string;
 };
 
+export type StagedCommitContext = {
+  readonly recentSubjects: readonly string[];
+  readonly statText: string;
+  readonly patchText: string;
+};
+
 export type GitBranch = {
   readonly name: string;
   readonly hash: string;
@@ -183,6 +189,24 @@ export async function listGitCommits(workspace: string, limit = 30): Promise<Git
     const [hash = "", shortHash = "", author = "", timestamp = "0", subject = ""] = line.split("\0");
     return { hash, shortHash, author, timestamp: Number(timestamp), subject };
   });
+}
+
+export async function getStagedCommitContext(workspace: string): Promise<StagedCommitContext> {
+  const root = await resolveGitRoot(workspace);
+  const status = await getGitStatus(root);
+  if (!status.files.some((file) => file.index.trim())) {
+    throw new GitUnavailableError("Stage at least one change before generating a commit message.");
+  }
+  const [statResult, patchResult, commits] = await Promise.all([
+    runGit(root, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--stat"]),
+    runGit(root, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "-U1"]),
+    listGitCommits(root, 10),
+  ]);
+  return {
+    recentSubjects: commits.map((commit) => commit.subject),
+    statText: statResult.stdout,
+    patchText: patchResult.stdout,
+  };
 }
 
 export async function listGitBranches(workspace: string): Promise<GitBranch[]> {
