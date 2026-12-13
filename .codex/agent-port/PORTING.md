@@ -517,3 +517,11 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added unit and ReAct integration cases for preference precedence, command/error/file triggers, unsafe-content filtering, and guidance becoming available on the model request after the matching tool error.
 - Verification: full `bun run test` passed 601 / 0 / 2,373 across 104 files; `bun run build` and source-output guard passed. Existing Vite bundle-size warning remains (~503.59 kB).
 - This activates recall only. Model-driven learning, idle consolidation, outcome attribution, and full learning lifecycle remain unfinished; GUI pixel parity and the broader MeowCode Agent port remain active.
+
+## Iteration status — signal-gated model learning (2026-12-13)
+
+- Added `LearningService`/`learner.ts`, registered the plugin in the Agent manifest, and connected ReAct to schedule it after completed turns. The service stays opt-in (`enabled: true` or `VIBEHARNESS_SELF_LEARNING=1`), checks signals before calling the model, sends no tools, caps transcript and output, and stores only safe structured profile/guideline/skill/proposal operations.
+- Learning runs in the background with a 90-second timeout, cannot delay final turn completion, and its provider usage is stored under a separate `learning` usage source shown in the desktop inspector. Loop disposal/HMR waits for the operation to settle.
+- Added tests for no-signal zero-call behavior, operation safety and persistence, parser rejection, background scheduling, usage attribution and the manifest/runtime build.
+- Verification: `bun run build` passed with source-output assertion; `bun run test` passed 605 / 0 / 2,388 across 105 files. Existing Vite chunk warning remains (~503.79 kB).
+- Not yet ported: durable learning turn outcomes, helped/hurt attribution, holdout groups, idle consolidation, progress UI/settings, and learned skill discovery/index. Full Agent feature and pixel-level GUI parity remain active.

@@ -15,6 +15,7 @@ import {
   definePlugin,
   defineTool,
   type AgentRuntime,
+  type ConversationMessage,
   type ModelProvider,
   type ModelToolCall,
   type ToolExecutionContext,
@@ -35,6 +36,10 @@ import { SteeringQueueToken, type SteeringQueue } from "./react.js";
 import { WorkspaceInstructionProviderToken } from "../../context/Instructions/module.js";
 import { cacheDiagnostics, CacheDiagnosticsToken } from "../../context/Cache/cacheDiagnostics.js";
 import { memoryExtraction } from "../../context/Memory/module.js";
+import {
+  LearningServiceToken,
+  type LearningService,
+} from "../../context/Learning/module.js";
 import { workflowSessions } from "../../architecture/Workflow/workflowSessions.js";
 import { createWorkflowSeed, saveWorkflowDocument } from "../../architecture/module.js";
 import { compactionPolicy } from "../../context/Window/window.js";
@@ -85,6 +90,7 @@ async function createLoopRuntime(
     readonly compactionWarmup?: boolean;
     readonly onCompactionWarmup?: () => void;
     readonly learningWorkspaceRoot?: string;
+    readonly learningService?: LearningService;
   } = {},
 ): Promise<AgentRuntime> {
   let generatedFinalAnswer = false;
@@ -248,6 +254,13 @@ async function createLoopRuntime(
       }, (context) => {
         context.provide(SessionDirectoryToken, options.sessionDirectory!);
       }) }]),
+      ...(options.learningService === undefined ? [] : [{ plugin: definePlugin({
+        name: "react-loop-test.learning-service",
+        version: "1",
+        provides: [LearningServiceToken],
+      }, (context) => {
+        context.provide(LearningServiceToken, options.learningService!);
+      }) }]),
       ...(options.deepSeekSearchAvailable === undefined ? [] : [{ plugin: definePlugin({
         name: "react-loop-test.deepseek-search-provider",
         version: "1",
@@ -334,6 +347,56 @@ it("recalls project guidance after a matching tool command and error", async () 
   } finally {
     await runtime.dispose();
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("schedules learned turn processing in the background after completion", async () => {
+  let finishLearning = (): void => {};
+  const learningGate = new Promise<void>((resolve) => { finishLearning = resolve; });
+  let receivedMessages: readonly ConversationMessage[] = [];
+  let learningStarted = false;
+  const learningService: LearningService = {
+    async afterTurn(input) {
+      learningStarted = true;
+      receivedMessages = input.messages;
+      await learningGate;
+      return undefined;
+    },
+  };
+  const runtime = await createLoopRuntime(
+    [],
+    async () => undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { learningService },
+  );
+
+  try {
+    const events = [];
+    for await (const event of runtime.run({
+      sessionId: "react-loop-test-session",
+      message: "Remember that this turn completed.",
+    })) {
+      events.push(event);
+    }
+    expect(events).toContainEqual(expect.objectContaining({ type: "done" }));
+    expect(learningStarted).toBe(true);
+    expect(receivedMessages.some((message) =>
+      message.role === "user" && message.content === "Remember that this turn completed.",
+    )).toBe(true);
+  } finally {
+    finishLearning();
+    await runtime.dispose();
   }
 });
 

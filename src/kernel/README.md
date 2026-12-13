@@ -26,7 +26,7 @@
 
 ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系统指令中要求 Agent 先用 `spec` 查看工具接口与近期调用，再仅通过 `enhance` 请求目标工具明确支持的结构化改动。`spec` 可返回可演化工具的能力、约束、当前状态和调用结果，不读取源码；`enhance` 只调用目标工具自己的 `ToolProgram` 生成候选版本，由 System 校验版本、约束和候选状态后提交。meta 工具自身不注册为可演化目标，任务工具与 meta 工具也不能跨面调用。
 
-当前只有 `calculate` 提供有实际效果的 `ToolProgram`：它能调整表达式长度上限，且提交后会立即改变当前 Runtime 中计算工具的行为。该操作修改结构化内存状态，不编辑源码，也不热重载 Loop、Context 或 Agent。其他工具目前仅受系统提供的不可编程占位接口保护，尚未提供可用的自我改进能力。宿主审批策略不自动放行 `enhance`；只有宿主提供审批回调并批准后，ReAct 运行时才执行该请求。
+当前 22 个任务工具都提供受限 `ToolProgram`，Spec 可读取其能力与状态，Enhance 只能提交工具自己声明的结构化改动；meta 工具不在任务工具目录中，也不能演化自己。候选仍由 System 校验和提交，不编辑源码或重载 Loop、Context、Agent。宿主审批策略不自动放行 `enhance`；只有宿主提供审批回调并批准后，ReAct 运行时才执行该请求。
 
 ## 模型、压缩与审批
 
@@ -39,6 +39,7 @@ ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系�
 - 宿主对 `read`、`read_many`、`list_dir`、`glob`、`grep`、`calculate`、`spec` 和 Git 只读操作应用 allowlist；其他工具先进入审批回路。桌面端通过 SSE 显示审批卡片，批准一次才执行；拒绝、取消或等待超时都会拒绝本次调用。
 - 澄清问题通过独立的 ask-user 请求/回答通道与工具审批分开处理：宿主 SSE 推送问题，answer API 按 call id 恢复等待中的工具；新 steer 和 abort 会结束等待，重连时可以查询该会话仍待回答的问题。与参考行为一致，默认不设置提问超时；宿主可通过 `startServer({ askUserTimeoutMs })` 显式设置。
 - 记忆工具由 Agent 自己的 host allowlist 管理；名称、scope 和内容长度受 schema/存储契约限制，不能指定任意文件路径。后台蒸馏当前复用所选模型，内核的 ModelRequest 尚无每请求输出 token 上限，也没有持久化蒸馏游标。
+- Learning 将用户/项目偏好放入工作区指令，并按用户文本、工具命令、错误和文件模式召回有触发条件的经验。若启用，完成回合后只在检测到纠正、显式记忆请求、重复命令失败、恢复、密集工具调用或读取已学技能等信号时，才以无工具模型请求生成结构化学习候选；输出需经过内容安全检查和 `applyLearningOps` 后写入本地学习目录。默认关闭以匹配参考的可控学习开关，可在 Agent manifest 配置 `enabled: true`，或启动时设置 `VIBEHARNESS_SELF_LEARNING=1`。普通回合不触发额外模型请求；后台学习有 90 秒超时，失败不会影响用户回合。应用次数会记录；回合 outcome、held-out 评估、helped/hurt 归因和空闲整理尚未接入。
 - 对话运行中可以继续输入 steer 指令。BFF 将有界队列项写入 Agent-owned session journal，ReAct loop 在当前工具执行边界或并行工具批次收束后将它作为新的 user 消息继续执行。应用重启后，未投递的指令会作为待发送项展示；不会自动执行，用户可以放回输入框、重新排队或删除。
 
 目录表示职责边界；文件按实际用途命名。模块测试与实现相邻，领域接入文件只负责对外组装。

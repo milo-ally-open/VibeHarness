@@ -232,6 +232,12 @@
       "config": {}
     },
     {
+      "name": "@vibeharness/agent.learning",
+      "entry": "./context/Learning/module.ts",
+      "exportName": "learning",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
       "name": "@vibeharness/agent.memory-extraction",
       "entry": "./context/Memory/module.ts",
       "exportName": "memoryExtraction",

@@ -49,6 +49,7 @@ import {
 } from "../../context/Learning/recall.js";
 import { adaptationId, type Guideline } from "../../context/Learning/types.js";
 import { createTurnTrace, recordToolCall } from "../../context/Learning/signals.js";
+import { LearningServiceToken } from "../../context/Learning/module.js";
 
 export interface SteeringQueue {
   begin(sessionId: string): void;
@@ -220,6 +221,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
 }, (context) => {
   const activeRuns = new Map<string, AbortController>();
   const activeSessions = new Set<string>();
+  const backgroundLearningTasks = new Set<Promise<void>>();
   const steeringQueue = createSteeringQueue();
   const supportsWebSearch = async (model: string | undefined): Promise<boolean> => {
     const selection = model?.split("/", 2)[0];
@@ -252,6 +254,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         controller.abort(new DOMException("Agent loop disposed.", "AbortError"));
       }
       for (const sessionId of activeSessions) steeringQueue.finish(sessionId);
+      await Promise.allSettled(backgroundLearningTasks);
     },
   };
 
@@ -264,7 +267,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     const runId = input.runId ?? crypto.randomUUID();
     const persistUsage = async (
       usage: Usage,
-      source: "chat" | "web_search" | "tool" | "compaction",
+      source: "chat" | "web_search" | "tool" | "compaction" | "learning",
       roundId: string,
       model: string,
       toolName?: string,
@@ -366,7 +369,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     activeSessions.add(input.sessionId);
     activeRuns.set(runId, controller);
     try {
-      await runtime.sessions.getOrCreate(input.sessionId);
+      const initialSession = await runtime.sessions.getOrCreate(input.sessionId);
+      const turnStartIndex = initialSession.messages.length;
       await runtime.sessions.append(input.sessionId, { role: "user", content: input.message });
       const workspaceRoot = context.has(WorkspaceInstructionProviderToken)
         ? context.get(WorkspaceInstructionProviderToken).workspaceRoot
@@ -611,6 +615,40 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             continue;
           }
           await startCompactionWarmup(request, reportedUsage);
+          if (context.has(LearningServiceToken)) {
+            const latest = await runtime.sessions.getOrCreate(input.sessionId);
+            let learningRound = 0;
+            try {
+              const releaseLearning = context.acquireOperation();
+              const learningTask = Promise.resolve()
+                .then(() => context.get(LearningServiceToken).afterTurn({
+                  sessionId: input.sessionId,
+                  messages: latest.messages.slice(turnStartIndex),
+                  trace: learningTrace,
+                  provider: runtime.model,
+                  ...(selectedModel === undefined ? {} : { model: selectedModel }),
+                  signal: AbortSignal.timeout(90_000),
+                  onUsage: async (usage) => {
+                    learningRound += 1;
+                    await persistUsage(
+                      usage,
+                      "learning",
+                      `${runId}:learning:${learningRound}`,
+                      selectedModel ?? runtime.model.id,
+                    );
+                  },
+                }))
+                .then(() => undefined)
+                .catch(() => undefined)
+                .finally(() => {
+                  releaseLearning();
+                });
+              backgroundLearningTasks.add(learningTask);
+              void learningTask.finally(() => backgroundLearningTasks.delete(learningTask));
+            } catch {
+              // An inactive loop can decline background work without blocking the completed turn.
+            }
+          }
           if (context.has(MemoryExtractionServiceToken)) {
             const latest = await runtime.sessions.getOrCreate(input.sessionId);
             const notice = await context.get(MemoryExtractionServiceToken).afterTurn({

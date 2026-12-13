@@ -70,7 +70,7 @@ type Session = {
     cacheWriteTokens: number;
     cacheReported: boolean;
     calls: number;
-    bySource: Record<"chat" | "web_search" | "tool" | "compaction", {
+    bySource: Record<"chat" | "web_search" | "tool" | "compaction" | "learning", {
       calls: number;
       inputTokens: number;
       outputTokens: number;
@@ -82,7 +82,7 @@ type Session = {
     }>;
     recent: Array<{
       timestamp: string;
-      source: "chat" | "web_search" | "tool" | "compaction";
+      source: "chat" | "web_search" | "tool" | "compaction" | "learning";
       inputTokens: number;
       outputTokens: number;
       model: string;
@@ -2146,6 +2146,13 @@ function App() {
                       value={`${session.usage.bySource.compaction.calls} 次 · ${(
                         session.usage.bySource.compaction.inputTokens
                         + session.usage.bySource.compaction.outputTokens
+                      ).toLocaleString()} Token`}
+                    />
+                    <Metric
+                      label="经验学习"
+                      value={`${session.usage.bySource.learning.calls} 次 · ${(
+                        session.usage.bySource.learning.inputTokens
+                        + session.usage.bySource.learning.outputTokens
                       ).toLocaleString()} Token`}
                     />
                   </div>

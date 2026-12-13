@@ -346,7 +346,7 @@ export interface PersistentSessionMetadata {
 
 export interface PersistentSessionUsage {
   readonly timestamp: string;
-  readonly source: "chat" | "web_search" | "tool" | "compaction";
+  readonly source: "chat" | "web_search" | "tool" | "compaction" | "learning";
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cacheReadTokens?: number;
@@ -480,6 +480,16 @@ export async function summarizePersistentSessionUsage(
       requests: 0,
       recentSpeed: [] as number[],
     },
+    learning: {
+      calls: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      cacheReported: false,
+      requests: 0,
+      recentSpeed: [] as number[],
+    },
   };
   let inputTokens = 0;
   let outputTokens = 0;
@@ -520,6 +530,7 @@ export async function summarizePersistentSessionUsage(
       web_search: { ...sources.web_search, recentSpeed: [] },
       tool: { ...sources.tool, recentSpeed: [] },
       compaction: { ...sources.compaction, recentSpeed: [] },
+      learning: { ...sources.learning, recentSpeed: [] },
     },
     recent: entries.slice(-20).reverse(),
   };
@@ -532,7 +543,8 @@ function isPersistentSessionUsage(value: unknown): value is PersistentSessionUsa
     && (entry.source === "chat"
       || entry.source === "web_search"
       || entry.source === "tool"
-      || entry.source === "compaction")
+      || entry.source === "compaction"
+      || entry.source === "learning")
     && typeof entry.inputTokens === "number"
     && typeof entry.outputTokens === "number"
     && typeof entry.runId === "string"

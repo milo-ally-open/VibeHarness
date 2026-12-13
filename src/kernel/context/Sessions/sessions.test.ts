@@ -62,6 +62,15 @@ test("persists session usage with provider attribution and removes it with the s
       providerId: "openai.responses",
       model: "openai/gpt-test",
     }),
+    appendPersistentSessionUsage(directory, sessionId, {
+      source: "learning",
+      inputTokens: 120,
+      outputTokens: 28,
+      runId: "run-a",
+      roundId: "run-a:learning:1",
+      providerId: "openai.responses",
+      model: "openai/gpt-test",
+    }),
   ]);
 
   expect(await readPersistentSessionUsage(directory, sessionId)).toEqual([
@@ -84,13 +93,20 @@ test("persists session usage with provider attribution and removes it with the s
       outputTokens: 12,
       roundId: "run-a:2:compaction",
     }),
+    expect.objectContaining({
+      source: "learning",
+      inputTokens: 120,
+      outputTokens: 28,
+      roundId: "run-a:learning:1",
+    }),
   ]);
   expect(await summarizePersistentSessionUsage(directory, sessionId)).toMatchObject({
-    calls: 3,
+    calls: 4,
     bySource: {
       chat: { calls: 1, cacheReported: true },
       web_search: { calls: 1, requests: 1, cacheReported: false },
       compaction: { calls: 1, inputTokens: 40, outputTokens: 12 },
+      learning: { calls: 1, inputTokens: 120, outputTokens: 28 },
     },
   });
 
