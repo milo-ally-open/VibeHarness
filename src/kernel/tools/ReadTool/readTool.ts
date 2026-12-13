@@ -19,10 +19,12 @@ import { readPdfText } from "../../context/Pdf/pdf.js";
 import { estimateTextTokens } from "../../context/Window/tokenBudget.js";
 import { sliceLinesForModel, type SourceLine } from "../../workspace/Files/lineSlice.js";
 import { BrowserHostToken, type BrowserHostClient } from "../BrowserTool/browserHost.js";
+import { userSkillReadRoots } from "../../context/Skills/skills.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
   protectedRoot: z.string().min(1),
+  homeDirectory: z.string().min(1).optional(),
 });
 
 const DEFAULT_READ_LINES = 400;
@@ -62,13 +64,37 @@ function within(root: string, target: string): boolean {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
-async function readPath(root: string, protectedRoot: string, path: string): Promise<string> {
-  const target = resolve(root, path);
-  if (isAbsolute(path) || !within(root, target)) {
-    throw new Error("Path must stay inside the task workspace.");
+async function readPath(
+  root: string,
+  protectedRoot: string,
+  path: string,
+  additionalReadRoots: readonly string[] = [],
+): Promise<string> {
+  const workspaceRoot = await realpath(root);
+  const requested = isAbsolute(path) ? resolve(path) : resolve(workspaceRoot, path);
+  const allowedRoots = isAbsolute(path) ? additionalReadRoots : [workspaceRoot];
+  const canonicalRoots = await Promise.all(allowedRoots.map(async (directory) => {
+    const canonical = await realpath(directory).catch(() => undefined);
+    if (!canonical) return undefined;
+    const isStable = process.platform === "win32"
+      ? canonical.toLowerCase() === resolve(directory).toLowerCase()
+      : canonical === resolve(directory);
+    return isStable ? canonical : undefined;
+  }));
+  const allowedRoot = canonicalRoots
+    .filter((directory): directory is string => directory !== undefined)
+    .find((directory) => within(directory, requested));
+  if (!allowedRoot) {
+    throw new Error(isAbsolute(path)
+      ? "Absolute paths are limited to the task workspace and trusted skill roots."
+      : "Path must stay inside the task workspace.");
   }
-  const actual = await realpath(target);
-  if (!within(root, actual)) throw new Error("Resolved path escapes the task workspace.");
+  const actual = await realpath(requested);
+  if (!within(allowedRoot, actual)) {
+    throw new Error(allowedRoot === workspaceRoot
+      ? "Resolved path escapes the task workspace."
+      : "Resolved path escapes its allowed read root.");
+  }
   if (within(await realpath(protectedRoot), actual)) throw new Error("Agent implementation files are protected.");
   return actual;
 }
@@ -167,6 +193,7 @@ export interface WorkspaceReadOptions {
   readonly vision?: boolean;
   readonly shrinkImage?: NonNullable<BrowserHostClient["shrinkImage"]>;
   readonly signal?: AbortSignal | undefined;
+  readonly additionalReadRoots?: readonly string[];
 }
 
 export async function readWorkspaceFile(
@@ -181,7 +208,7 @@ export async function readWorkspaceFile(
 }> {
   const offset = options.offset ?? 1;
   const limit = options.limit ?? DEFAULT_READ_LINES;
-  const target = await readPath(root, protectedRoot, path);
+  const target = await readPath(root, protectedRoot, path, options.additionalReadRoots);
   const metadata = await stat(target);
   if (!metadata.isFile()) throw new Error("The requested workspace path is not a file.");
 
@@ -293,7 +320,7 @@ export const read = definePlugin({
   const tool = defineTool({
     definition: {
       name: "read",
-      description: "Read a bounded workspace file or attach a supported image for visual inspection. "
+      description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
         + "Use offset to continue text files; use pages like 1-5 or 1-3,7 for PDFs. "
         + "Image reading requires a vision-capable selected model. Agent implementation files are excluded.",
       inputSchema: readInputSchema,
@@ -303,6 +330,7 @@ export const read = definePlugin({
       taskWorkspace: true,
     },
     execute: async ({ path, offset, limit, pages }, execution) => {
+      const additionalReadRoots = await userSkillReadRoots(context.config.homeDirectory);
       const effectiveLimit = extname(path).toLowerCase() === ".pdf"
         ? limit ?? DEFAULT_READ_LINES
         : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());
@@ -319,6 +347,7 @@ export const read = definePlugin({
           ? {}
           : { shrinkImage: browserHost.shrinkImage.bind(browserHost) }),
         signal: execution.signal,
+        additionalReadRoots,
       });
       return {
         content: result.content,

@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadWorkspaceInstructions } from "./instructions.js";
-import { learningRootFor, writeProfile } from "../Learning/store.js";
+import {
+  learningRootFor,
+  setSkillStatus,
+  writeLearnedSkill,
+  writeProfile,
+} from "../Learning/store.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -83,6 +88,45 @@ test("loads user and project preferences after workspace rules", async () => {
   expect(instructions!.indexOf("Project rules take precedence.")).toBeLessThan(
     instructions!.indexOf("## Learned preferences"),
   );
+});
+
+test("indexes project and user skills after workspace rules and learned preferences", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  await writeFile(join(workspace, "AGENTS.md"), "Workspace instructions.");
+  const projectRoot = learningRootFor("project", workspace, homeDirectory);
+  const userRoot = learningRootFor("user", workspace, homeDirectory);
+  await writeLearnedSkill(projectRoot, {
+    name: "typecheck-recovery",
+    description: "Recover from the project's typecheck failures.",
+    content: "Read the diagnostic output before editing.",
+    scope: "project",
+    actor: "learner",
+  });
+  await writeLearnedSkill(userRoot, {
+    name: "writing-style",
+    description: "User writing preferences.",
+    content: "Prefer concise responses.",
+    scope: "user",
+    actor: "learner",
+  });
+
+  const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+  expect(instructions).toContain("Available skills");
+  expect(instructions).toContain("typecheck-recovery");
+  expect(instructions).toContain("writing-style");
+  expect(instructions!.indexOf("Workspace instructions.")).toBeLessThan(
+    instructions!.indexOf("Available skills"),
+  );
+  expect(instructions).toContain(
+    join(homeDirectory, ".vibeharness", "learning", "skills", "writing-style", "SKILL.md"),
+  );
+
+  await setSkillStatus(projectRoot, "typecheck-recovery", "retired");
+  const afterRetirement = await loadWorkspaceInstructions(workspace, homeDirectory);
+  expect(afterRetirement).not.toContain("typecheck-recovery");
+  expect(afterRetirement).toContain("writing-style");
 });
 
 test("does not load an instruction include that escapes through a symlink", async () => {

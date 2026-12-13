@@ -532,3 +532,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Turn indexes are persisted as hashed per-session watermarks in the project learning state file because the outcome log is capped at 500 records. Learning storage errors remain best-effort and do not fail task execution.
 - Tests cover outcome persistence, project/user ledger attribution, session isolation, watermarks, and ReAct turn completion. Full `bun run test` passed 606 / 0 / 2,396 across 105 files; `bun run build` and the source-output guard passed. Vite continues to report the existing ~503.79 kB chunk-size warning.
 - Still open: interrupted-turn attribution recovery/expiry, idle consolidation, progress/settings UI, learned-skill discovery/index. Full Agent behavior and pixel-level GUI parity remain incomplete.
+
+## Iteration status — skill discovery and prompt index (2026-12-13)
+
+- Added `context/Skills/skills.ts` and integrated the discovered skill index into workspace instructions. Discovery order is project-authored, project-learned, user-authored, user-learned; duplicate names use first-wins precedence, retired learning skills are excluded, and authored `always: true` bodies are inlined with a 4,000-character cap. The prompt index is capped at 3,000 characters.
+- ReAct already exposes the shared `read` tool. It now permits absolute reads only under the user's `.vibeharness/skills` and `.vibeharness/learning/skills` directories, and checks canonical roots plus realpath containment so index entries for global skills are usable without opening arbitrary home-directory files.
+- Tests cover indexing order/precedence, learned user and project skills, retirement, always-on truncation, workspace instruction placement, user skill reads, and symlink escape rejection. Full `bun run test` passed 611 / 0 / 2,423 across 106 files; `bun run build` passed and `assertSourceTreeClean` found no output under `src/`.
+- Not yet ported: packaged/built-in skill roots, session skill browsing/management UI, and idle learning consolidation. Full Agent behavior and pixel-level GUI parity remain incomplete.

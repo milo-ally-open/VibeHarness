@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   type ModelProvider,
 } from "@vibeharness/sdk";
 import { estimateTextTokens } from "../../context/Window/tokenBudget.js";
+import { learningRootFor, writeLearnedSkill } from "../../context/Learning/store.js";
 import { enhance } from "../EnhanceTool/enhanceTool.js";
 import { spec } from "../SpecTool/specTool.js";
 import { read } from "./readTool.js";
@@ -29,6 +30,7 @@ afterEach(async () => {
 async function startReadRuntime(options: {
   readonly vision?: boolean;
   readonly browserHost?: BrowserHostClient;
+  readonly homeDirectory?: string;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-read-tool-"));
   roots.push(root);
@@ -67,7 +69,14 @@ async function startReadRuntime(options: {
       }, (context) => {
         context.provide(BrowserHostToken, options.browserHost ?? unavailableBrowserHost);
       }) },
-      { plugin: read, config: { workspaceRoot, protectedRoot } },
+      {
+        plugin: read,
+        config: {
+          workspaceRoot,
+          protectedRoot,
+          ...(options.homeDirectory ? { homeDirectory: options.homeDirectory } : {}),
+        },
+      },
       { plugin: spec },
       { plugin: enhance },
     ],
@@ -230,6 +239,68 @@ test("read tool keeps Agent source paths protected", async () => {
     }, { sessionId: "session-1", runId: "run-1" });
     expect(result.isError).toBe(true);
     expect(result.content).toContain("protected");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("read tool can read only files inside the user's trusted skill roots", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-read-user-skills-"));
+  roots.push(root);
+  const homeDirectory = join(root, "home");
+  await mkdir(join(homeDirectory, ".vibeharness", "skills", "format"), { recursive: true });
+  const skillFile = join(homeDirectory, ".vibeharness", "skills", "format", "SKILL.md");
+  await writeFile(skillFile, "Use concise formatting.");
+  const learnedRoot = learningRootFor("user", homeDirectory, homeDirectory);
+  await writeLearnedSkill(learnedRoot, {
+    name: "user-learned",
+    description: "A learned user skill",
+    content: "Use the saved user checklist.",
+    scope: "user",
+    actor: "learner",
+  });
+  const learnedSkillFile = join(
+    homeDirectory,
+    ".vibeharness",
+    "learning",
+    "skills",
+    "user-learned",
+    "SKILL.md",
+  );
+  const outside = await mkdtemp(join(tmpdir(), "vibeharness-read-outside-skill-"));
+  roots.push(outside);
+  await writeFile(join(outside, "SKILL.md"), "Outside content.");
+  let symlinkCreated = false;
+  try {
+    await symlink(
+      outside,
+      join(homeDirectory, ".vibeharness", "skills", "escape"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    symlinkCreated = true;
+  } catch {
+    // The permitted-root case remains useful when the host cannot create symlinks.
+  }
+
+  const { runtime } = await startReadRuntime({ homeDirectory });
+  try {
+    const allowed = await runtime.get(ToolCatalogToken).execute("read", {
+      path: skillFile,
+    }, { sessionId: "session-skill", runId: "run-skill" });
+    expect(allowed.isError).not.toBe(true);
+    expect(allowed.content).toContain("Use concise formatting.");
+
+    const learned = await runtime.get(ToolCatalogToken).execute("read", {
+      path: learnedSkillFile,
+    }, { sessionId: "session-skill", runId: "run-learned-skill" });
+    expect(learned.isError).not.toBe(true);
+    expect(learned.content).toContain("Use the saved user checklist.");
+
+    const escaped = await runtime.get(ToolCatalogToken).execute("read", {
+      path: join(homeDirectory, ".vibeharness", "skills", "escape", "SKILL.md"),
+    }, { sessionId: "session-skill", runId: "run-skill-escape" });
+    expect(escaped.isError).toBe(true);
+    if (symlinkCreated) expect(escaped.content).toContain("escapes its allowed read root");
   } finally {
     await runtime.dispose();
   }

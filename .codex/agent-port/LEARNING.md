@@ -404,3 +404,11 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Outcome logs retain only 500 records, so the turn index is also kept in the existing learning state file under a hashed session key. This prevents pruning or restart from resetting the experiment assignment and avoids putting raw session IDs in the watermark key.
 - The lifecycle remains best-effort: storage/evaluation problems do not fail user tasks. Tests cover persistence, scope attribution, session isolation, and ReAct's completed lifecycle.
 - Remaining: recover or expire attribution for a turn interrupted by process death; idle consolidation; progress/settings UI; learned-skill discovery/index. Broader MeowCode Agent parity and pixel-level GUI audit remain active.
+
+## Iteration — skill discovery and prompt index (2026-12-13)
+
+- Compared MeowCode `plugins/skills.ts` and `instructions.ts`: skill discovery priority is project-authored, project-learned, user-authored, then user-learned; same-name earlier entries win, retired learned skills are omitted, and `always: true` bodies are inlined with a per-skill cap.
+- Added `context/Skills/skills.ts` and integrated its bounded index after learned preferences in workspace instructions. Project paths are workspace-relative; user skill paths are absolute so the Agent can retrieve the selected document.
+- Extended `read` with absolute-path access only to the two user-owned skill roots (`.vibeharness/skills` and `.vibeharness/learning/skills`). It revalidates canonical roots per call and checks the resolved file remains inside the allowed root; arbitrary home files and symlink escapes remain denied. This keeps the index actionable without widening normal workspace access.
+- Tests cover scope precedence, learned-vs-authored name collisions, retired filtering, always-on truncation, instruction injection order, user skill reads, and symlink containment. Built-in marketplace skills are not yet part of VibeHarness packaging; idle consolidation and learning settings remain separate gaps.
+- Verification: `bun run build` passed; `bun run test` passed 611 / 0 / 2,423 across 106 files. The build guard confirmed no generated files under `src/`; Vite's existing ~503.79 kB JavaScript chunk warning remains.
