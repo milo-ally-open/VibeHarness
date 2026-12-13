@@ -5,6 +5,8 @@ import {
   buildPersistedTrajectoryRows,
   buildTrajectoryRows,
   type TrajectoryLane,
+  type TrajectoryCompaction,
+  type TrajectoryCheckpoint,
   type TrajectoryMessage,
   type TrajectoryRow,
   type TrajectoryTurn,
@@ -43,16 +45,23 @@ export function TrajectoryView({
   events,
   messages,
   turns,
+  compactions,
+  checkpoints,
   running,
 }: {
   readonly events: readonly ToolLifecycleEvent[];
   readonly messages: readonly TrajectoryMessage[];
   readonly turns: readonly TrajectoryTurn[];
+  readonly compactions: readonly TrajectoryCompaction[];
+  readonly checkpoints: readonly TrajectoryCheckpoint[];
   readonly running: boolean;
 }) {
   const rows = useMemo(
     () => {
-      const history = buildPersistedTrajectoryRows(messages, turns);
+      const history = buildPersistedTrajectoryRows(messages, turns, {
+        compactions,
+        checkpoints,
+      });
       const activeTurn = running ? Math.max(turns.length + 1, 1) : undefined;
       const live = buildTrajectoryRows(events).map((row) => ({
         ...row,
@@ -60,14 +69,20 @@ export function TrajectoryView({
       }));
       return [...history, ...live];
     },
-    [events, messages, running, turns],
+    [checkpoints, compactions, events, messages, running, turns],
   );
   const groups = useMemo(() => {
     const result: Array<{ turnIndex?: number; rows: TrajectoryRow[] }> = [];
+    const byTurn = new Map<number | "unassigned", { turnIndex?: number; rows: TrajectoryRow[] }>();
     for (const row of rows) {
-      const current = result.at(-1);
-      if (current && current.turnIndex === row.turnIndex) current.rows.push(row);
-      else result.push({ turnIndex: row.turnIndex, rows: [row] });
+      const key = row.turnIndex ?? "unassigned";
+      let group = byTurn.get(key);
+      if (!group) {
+        group = { turnIndex: row.turnIndex, rows: [] };
+        byTurn.set(key, group);
+        result.push(group);
+      }
+      group.rows.push(row);
     }
     return result;
   }, [rows]);

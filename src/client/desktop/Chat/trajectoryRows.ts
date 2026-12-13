@@ -28,6 +28,25 @@ export type TrajectoryTurn = {
     | "budget_exhausted";
 };
 
+export type TrajectoryCompaction = {
+  readonly id: string;
+  readonly startedAt: string;
+  readonly providerId: string;
+  readonly model?: string;
+  readonly status?: "completed" | "failed" | "interrupted";
+  readonly mode?: "provider" | "summary";
+  readonly endedAt?: string;
+  readonly error?: string;
+};
+
+export type TrajectoryCheckpoint = {
+  readonly id: string;
+  readonly runId?: string;
+  readonly createdAt: string;
+  readonly status: "pending" | "complete" | "restored";
+  readonly files: readonly { readonly path: string; readonly restorable: boolean }[];
+};
+
 export type TrajectoryMessage = {
   readonly role: string;
   readonly content: string;
@@ -81,6 +100,24 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
       return { lane: "runtime", label: "本轮完成", status: "complete" };
     case "model_fallback":
       return { lane: "runtime", label: "模型切换", status: "info" };
+    case "compaction":
+      return {
+        lane: "runtime",
+        label: "上下文压缩",
+        status: event.status === "failed"
+          ? "failed"
+          : event.status === "interrupted"
+            ? "info"
+            : event.status === "completed"
+              ? "complete"
+              : "running",
+      };
+    case "checkpoint":
+      return {
+        lane: "runtime",
+        label: "文件检查点",
+        status: event.status === "complete" || event.status === "restored" ? "complete" : "running",
+      };
     default:
       return { lane: "runtime", label: text(event.type) || "运行事件", status: "info" };
   }
@@ -107,6 +144,10 @@ export function buildTrajectoryRows(events: readonly ToolLifecycleEvent[]): Traj
 export function buildPersistedTrajectoryRows(
   messages: readonly TrajectoryMessage[],
   turns: readonly TrajectoryTurn[] = [],
+  markers: {
+    readonly compactions?: readonly TrajectoryCompaction[];
+    readonly checkpoints?: readonly TrajectoryCheckpoint[];
+  } = {},
 ): TrajectoryRow[] {
   const events: ToolLifecycleEvent[] = [];
   const calls = new Map<string, { name: string; input: unknown }>();
@@ -157,6 +198,49 @@ export function buildPersistedTrajectoryRows(
         isError: message.isError,
       });
     }
+  }
+
+  for (const compaction of markers.compactions ?? []) {
+    const startedAt = Date.parse(compaction.startedAt);
+    const turnIndex = turns.findIndex((turn) => {
+      const start = Date.parse(turn.startedAt);
+      const end = turn.endedAt ? Date.parse(turn.endedAt) : Number.POSITIVE_INFINITY;
+      return Number.isFinite(start) && startedAt >= start && startedAt <= end;
+    });
+    events.push({
+      type: "compaction",
+      id: compaction.id,
+      status: compaction.status,
+      mode: compaction.mode,
+      providerId: compaction.providerId,
+      model: compaction.model,
+      error: compaction.error,
+      text: compaction.mode === "provider"
+        ? "服务商原生压缩"
+        : compaction.mode === "summary"
+          ? "摘要式压缩"
+          : "压缩记录",
+      ...(Number.isFinite(startedAt) ? { startedAt } : {}),
+      ...(compaction.endedAt && Number.isFinite(Date.parse(compaction.endedAt))
+        ? { finishedAt: Date.parse(compaction.endedAt) }
+        : {}),
+      ...(turnIndex < 0 ? {} : { turnIndex: turnIndex + 1 }),
+    });
+  }
+
+  for (const checkpoint of markers.checkpoints ?? []) {
+    const turnIndex = checkpoint.runId
+      ? turns.findIndex((turn) => turn.runId === checkpoint.runId)
+      : -1;
+    const paths = checkpoint.files.map((file) => file.path);
+    events.push({
+      type: "checkpoint",
+      id: checkpoint.id,
+      status: checkpoint.status,
+      files: paths,
+      text: `${paths.length} 个文件检查点`,
+      ...(turnIndex < 0 ? {} : { turnIndex: turnIndex + 1 }),
+    });
   }
 
   return buildTrajectoryRows(events).map((row, index) => {

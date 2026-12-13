@@ -70,3 +70,75 @@ test("rebuilds user, reasoning, assistant, and tool rows from saved conversation
   expect(rows[2]?.turnStatus).toBe("completed");
   expect(rows[2]?.turnDurationMs).toBe(4250);
 });
+
+test("places compaction and workspace checkpoints in their journal turns", () => {
+  const turns = [
+    {
+      runId: "turn-1",
+      startedAt: "2026-12-14T10:00:00.000Z",
+      endedAt: "2026-12-14T10:00:08.000Z",
+      status: "completed" as const,
+    },
+    {
+      runId: "turn-2",
+      startedAt: "2026-12-14T10:01:00.000Z",
+      endedAt: "2026-12-14T10:01:05.000Z",
+      status: "completed" as const,
+    },
+  ];
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "First turn" },
+    { role: "assistant", content: "Compacted answer" },
+    { role: "user", content: "Second turn" },
+  ], turns, {
+    compactions: [{
+      id: "compact-1",
+      startedAt: "2026-12-14T10:00:03.000Z",
+      endedAt: "2026-12-14T10:00:04.200Z",
+      providerId: "openai",
+      mode: "provider",
+      status: "completed",
+    }],
+    checkpoints: [{
+      id: "checkpoint-2",
+      runId: "turn-2",
+      createdAt: "2026-12-14T10:01:01.000Z",
+      status: "complete",
+      files: [{ path: "src/main.ts", restorable: true }],
+    }],
+  });
+
+  const compaction = rows.find((row) => row.label === "上下文压缩");
+  const checkpoint = rows.find((row) => row.label === "文件检查点");
+  expect(compaction).toMatchObject({
+    turnIndex: 1,
+    status: "complete",
+    durationMs: 1200,
+    summary: "服务商原生压缩",
+  });
+  expect(checkpoint).toMatchObject({
+    turnIndex: 2,
+    status: "complete",
+    summary: "1 个文件检查点",
+  });
+});
+
+test("keeps an unfinished journal compaction visibly running", () => {
+  const [row] = buildPersistedTrajectoryRows([], [{
+    runId: "turn-live",
+    startedAt: "2026-12-14T10:00:00.000Z",
+  }], {
+    compactions: [{
+      id: "compact-live",
+      startedAt: "2026-12-14T10:00:02.000Z",
+      providerId: "openai",
+    }],
+  });
+
+  expect(row).toMatchObject({
+    label: "上下文压缩",
+    status: "running",
+    turnIndex: 1,
+    summary: "压缩记录",
+  });
+});

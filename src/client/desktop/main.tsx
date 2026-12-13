@@ -60,7 +60,10 @@ import {
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
-import type { TrajectoryMessage, TrajectoryTurn } from "./Chat/trajectoryRows.js";
+import type {
+  TrajectoryMessage,
+  TrajectoryTurn,
+} from "./Chat/trajectoryRows.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -197,6 +200,7 @@ function highlightedSnippet(
 
 type SessionCheckpoint = {
   id: string;
+  runId?: string;
   createdAt: string;
   status: "pending" | "complete" | "restored";
   files: Array<{ path: string; restorable: boolean }>;
@@ -2441,6 +2445,8 @@ function App() {
                 events={events}
                 messages={session?.messages ?? []}
                 turns={session?.turns ?? []}
+                compactions={session?.compactions ?? []}
+                checkpoints={checkpoints}
                 running={busy}
               />
             </section>
