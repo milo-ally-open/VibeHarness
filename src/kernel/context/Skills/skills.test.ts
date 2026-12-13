@@ -99,6 +99,31 @@ test("omits retired learned skills and inlines bounded always-on authored skills
   expect(index.text).not.toContain("retired-guide");
 });
 
+test("indexes packaged built-ins after project and user sources", async () => {
+  const { workspace, home } = await createRoots();
+  const builtin = join(workspace, "..", "builtin-skills");
+  const builtinShared = join(builtin, "shared");
+  const builtinOnly = join(builtin, "builtin-only");
+  await mkdir(builtinShared, { recursive: true });
+  await mkdir(builtinOnly, { recursive: true });
+  await writeFile(join(builtinShared, "SKILL.md"),
+    "---\nname: shared\ndescription: Built-in duplicate\n---\nBuilt-in body");
+  await writeFile(join(builtinOnly, "SKILL.md"),
+    "---\nname: builtin-only\ndescription: Packaged procedure\n---\nRead-only body");
+  await writeAuthoredSkill(
+    workspace,
+    "shared",
+    "name: shared\ndescription: Workspace procedure",
+    "Workspace body",
+  );
+
+  const result = await loadSkillIndex(workspace, home, builtin);
+  expect(result.count).toBe(2);
+  expect(result.text).toContain("Workspace procedure");
+  expect(result.text).toContain("Packaged procedure");
+  expect(result.text).not.toContain("Built-in duplicate");
+});
+
 test("limits user skill read roots and rejects a symlinked skill root", async () => {
   const { home } = await createRoots();
   const skillsDirectory = join(home, ".vibeharness", "skills");

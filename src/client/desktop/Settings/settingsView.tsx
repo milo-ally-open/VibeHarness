@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import {
+  LuBookOpen,
   LuBoxes,
   LuCable,
   LuCheck,
@@ -14,6 +15,7 @@ import {
 import type { ApprovalRule } from "@vibeharness/agent";
 import { LearningView } from "../Learning/module.js";
 import { McpSettingsView } from "./Mcp/mcpSettingsView.js";
+import { SkillsView } from "./Skills/module.js";
 import { ProviderFallbackView } from "./ProviderFallback/module.js";
 
 type Model = { id: string; provider: string; displayName: string };
@@ -25,7 +27,7 @@ type ProviderProfile = {
   hasApiKey: boolean;
 };
 
-export type SettingsSection = "general" | "appearance" | "models" | "connections" | "approvals" | "learning" | "about";
+export type SettingsSection = "general" | "appearance" | "models" | "connections" | "approvals" | "learning" | "skills" | "about";
 export type ThemePreference = "system" | "light" | "dark";
 
 const sections = [
@@ -35,6 +37,7 @@ const sections = [
   ["connections", LuCable, "连接"],
   ["approvals", LuShieldCheck, "审批规则"],
   ["learning", LuSparkles, "学习"],
+  ["skills", LuBookOpen, "Skills"],
   ["about", LuInfo, "关于"],
 ] as const;
 
@@ -103,6 +106,7 @@ export function SettingsContent(props: SettingsViewProps) {
     {section === "connections" && <ConnectionSettings {...props} />}
     {section === "approvals" && <ApprovalSettings {...props} />}
     {section === "learning" && <LearningView sessionId={props.sessionId} />}
+    {section === "skills" && <SkillsView />}
     {section === "about" && <AboutSettings />}
   </div>;
 }

@@ -133,6 +133,28 @@ test("indexes project and user skills after workspace rules and learned preferen
   expect(afterRetirement).toContain("writing-style");
 });
 
+test("indexes built-in skills and reloads cached instructions when a built-in changes", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  const builtinDirectory = join(workspace, "packaged", "builtin-skills");
+  const builtinFile = join(builtinDirectory, "review", "SKILL.md");
+  await mkdir(homeDirectory);
+  await mkdir(join(builtinDirectory, "review"), { recursive: true });
+  await writeFile(builtinFile,
+    "---\nname: review\ndescription: Review procedure v1\n---\nRead the diff carefully.");
+  const load = createWorkspaceInstructionLoader(workspace, homeDirectory, builtinDirectory);
+
+  const initial = await load();
+  expect(initial).toContain("Review procedure v1");
+  expect(initial).toContain(builtinFile);
+
+  await writeFile(builtinFile,
+    "---\nname: review\ndescription: Review procedure updated\n---\nRead the diff carefully.");
+  const updated = await load();
+  expect(updated).toContain("Review procedure updated");
+  expect(updated).not.toContain("Review procedure v1");
+});
+
 test("does not load an instruction include that escapes through a symlink", async () => {
   const workspace = await makeWorkspace();
   const outside = await mkdtemp(join(tmpdir(), "vibeharness-guidance-outside-"));

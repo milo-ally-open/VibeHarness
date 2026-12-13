@@ -174,6 +174,7 @@ async function loadReferencedFiles(
 export async function loadWorkspaceInstructions(
   workspace: string,
   homeDirectory = homedir(),
+  builtinSkillsDirectory?: string,
 ): Promise<string | undefined> {
   const workspaceParts: InstructionPart[] = [];
   const memorySection = await loadMemorySection(workspace, homeDirectory).catch(() => undefined);
@@ -199,7 +200,11 @@ export async function loadWorkspaceInstructions(
   if (learnedPreferences) {
     workspaceParts.push({ label: "learned preferences", text: learnedPreferences });
   }
-  const skillIndex = await loadSkillIndex(workspace, homeDirectory).catch(() => undefined);
+  const skillIndex = await loadSkillIndex(
+    workspace,
+    homeDirectory,
+    builtinSkillsDirectory,
+  ).catch(() => undefined);
   if (skillIndex?.text) {
     workspaceParts.push({
       label: `skills index (${skillIndex.count})`,
@@ -236,6 +241,7 @@ export async function loadWorkspaceInstructions(
 export async function instructionSourceSignature(
   workspace: string,
   homeDirectory = homedir(),
+  builtinSkillsDirectory?: string,
 ): Promise<string> {
   const workspaceRoot = resolve(workspace);
   const homeRoot = resolve(homeDirectory);
@@ -249,6 +255,7 @@ export async function instructionSourceSignature(
     join(homeRoot, ".vibeharness", "skills"),
     join(homeRoot, ".vibeharness", "memory"),
     join(homeRoot, ".vibeharness", "learning", "skills"),
+    ...(builtinSkillsDirectory ? [resolve(builtinSkillsDirectory)] : []),
   ]);
   const candidates = [
     join(workspaceRoot, "AGENTS.md"),
@@ -332,13 +339,22 @@ export async function instructionSourceSignature(
 export function createWorkspaceInstructionLoader(
   workspace: string,
   homeDirectory = homedir(),
+  builtinSkillsDirectory?: string,
 ): () => Promise<string | undefined> {
   let signature: string | undefined;
   let instructions: string | undefined;
   return async () => {
-    const nextSignature = await instructionSourceSignature(workspace, homeDirectory);
+    const nextSignature = await instructionSourceSignature(
+      workspace,
+      homeDirectory,
+      builtinSkillsDirectory,
+    );
     if (nextSignature === signature) return instructions;
-    const nextInstructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+    const nextInstructions = await loadWorkspaceInstructions(
+      workspace,
+      homeDirectory,
+      builtinSkillsDirectory,
+    );
     signature = nextSignature;
     instructions = nextInstructions;
     return instructions;

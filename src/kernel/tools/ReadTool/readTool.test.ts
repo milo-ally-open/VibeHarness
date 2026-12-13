@@ -31,6 +31,7 @@ async function startReadRuntime(options: {
   readonly vision?: boolean;
   readonly browserHost?: BrowserHostClient;
   readonly homeDirectory?: string;
+  readonly builtinSkillsDirectory?: string;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-read-tool-"));
   roots.push(root);
@@ -75,6 +76,8 @@ async function startReadRuntime(options: {
           workspaceRoot,
           protectedRoot,
           ...(options.homeDirectory ? { homeDirectory: options.homeDirectory } : {}),
+          ...(options.builtinSkillsDirectory
+            ? { builtinSkillsDirectory: options.builtinSkillsDirectory } : {}),
         },
       },
       { plugin: spec },
@@ -301,6 +304,26 @@ test("read tool can read only files inside the user's trusted skill roots", asyn
     }, { sessionId: "session-skill", runId: "run-skill-escape" });
     expect(escaped.isError).toBe(true);
     if (symlinkCreated) expect(escaped.content).toContain("escapes its allowed read root");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("read tool can open packaged skills from its configured read root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-read-builtin-skills-"));
+  roots.push(root);
+  const homeDirectory = join(root, "home");
+  const builtinSkillsDirectory = join(root, "resources", "builtin-skills");
+  const skillFile = join(builtinSkillsDirectory, "review", "SKILL.md");
+  await mkdir(join(builtinSkillsDirectory, "review"), { recursive: true });
+  await writeFile(skillFile, "Review the selected changes.");
+  const { runtime } = await startReadRuntime({ homeDirectory, builtinSkillsDirectory });
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", {
+      path: skillFile,
+    }, { sessionId: "builtin-skill-session", runId: "builtin-skill-run" });
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain("Review the selected changes.");
   } finally {
     await runtime.dispose();
   }

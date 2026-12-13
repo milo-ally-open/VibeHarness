@@ -435,6 +435,65 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   color: var(--fg-subtle);
   font: 12px/1.5 var(--font-mono);
 }
+.mc-skills__browser {
+  display: grid;
+  min-height: 420px;
+  grid-template-columns: minmax(210px, 0.8fr) minmax(0, 1.5fr);
+}
+.mc-skills__list {
+  overflow: auto;
+  border-right: 1px solid var(--border);
+}
+.mc-skills__item {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.mc-skills__item[data-active="true"] {
+  background: var(--bg-elevated);
+}
+.mc-skills__item span,
+.mc-skills__item small,
+.mc-skills__detail-head p,
+.mc-skills__detail-head > span {
+  overflow: hidden;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+}
+.mc-skills__detail {
+  min-width: 0;
+  padding: 16px;
+}
+.mc-skills__detail-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.mc-skills__detail-head h3 {
+  margin: 0 0 4px;
+}
+.mc-skills__detail-head p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mc-skills__detail pre {
+  overflow: auto;
+  max-height: 360px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.6 var(--font-mono);
+}
 .mc-settings__row {
   display: flex;
   min-height: 66px;

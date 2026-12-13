@@ -25,6 +25,7 @@ const configSchema = z.object({
   workspaceRoot: z.string().min(1),
   protectedRoot: z.string().min(1),
   homeDirectory: z.string().min(1).optional(),
+  builtinSkillsDirectory: z.string().min(1).optional(),
 });
 
 const DEFAULT_READ_LINES = 400;
@@ -330,7 +331,10 @@ export const read = definePlugin({
       taskWorkspace: true,
     },
     execute: async ({ path, offset, limit, pages }, execution) => {
-      const additionalReadRoots = await userSkillReadRoots(context.config.homeDirectory);
+      const additionalReadRoots = await userSkillReadRoots(
+        context.config.homeDirectory,
+        context.config.builtinSkillsDirectory,
+      );
       const effectiveLimit = extname(path).toLowerCase() === ".pdf"
         ? limit ?? DEFAULT_READ_LINES
         : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());

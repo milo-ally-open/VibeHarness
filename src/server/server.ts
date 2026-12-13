@@ -38,6 +38,7 @@ import {
   previewToolDiff,
   McpManager,
   readMcpConfig,
+  listSkills,
 } from "@vibeharness/agent";
 import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
 import { ActiveRuns } from "./Runtime/module.js";
@@ -57,6 +58,7 @@ import {
 } from "./Providers/module.js";
 import { readJson, sendJson } from "./Http/module.js";
 import { handleMcpRoutes } from "./Mcp/module.js";
+import { handleSkillsRoutes } from "./Skills/module.js";
 import {
   createScheduler,
   type AutomationRecord,
@@ -86,6 +88,7 @@ export async function startServer(options: {
   readonly askUserTimeoutMs?: number;
   readonly commitMessageGenerator?: typeof generateCommitMessage;
   readonly mcpHomeDirectory?: string;
+  readonly builtinSkillsDirectory?: string;
 } = {}): Promise<RunningServer> {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
@@ -155,6 +158,8 @@ export async function startServer(options: {
   };
   const harness = await createAgentHarness({
     learningEnabled,
+    ...(options.builtinSkillsDirectory === undefined
+      ? {} : { builtinSkillsDirectory: options.builtinSkillsDirectory }),
     watch: process.env.VIBEHARNESS_WATCH === "1",
     approveTool: async (request) => {
       const argumentsValue = typeof request.arguments === "object" && request.arguments !== null
@@ -444,6 +449,16 @@ export async function startServer(options: {
         manager: mcpManager,
         homeDirectory: mcpHomeDirectory,
         workspaceRoot,
+      })) return;
+      if (await handleSkillsRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        searchParams: url.searchParams,
+        workspaceRoot,
+        homeDirectory: homedir(),
+        builtinSkillsDirectory: harness.builtinSkillsDirectory,
+        discover: listSkills,
       })) return;
       const handledBySessionReads = await handleSessionReadRoutes({
         method: request.method,

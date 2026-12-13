@@ -592,3 +592,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - **Verification:** `bun run build`; focused MCP tests passed; `bun run test` (659 pass / 0 fail / 2,664 expectations / 118 files). Compiled-output guard passed.
 - **Gaps:** MeowCode OAuth lifecycle (`needs_auth`), GUI config CRUD, reconnect event/race coverage, and full HTTP transport/error/output parity are not ported. Skills already have workspace/user/learned indexing; packaged built-ins and browse/manage UI remain open. Full Agent feature and visual parity remain active.
 - **Naming:** MeowCode calls its reusable Markdown procedures `Skills`; retain this name unless a source audit gives a concrete reason to rename it. Keep the domain separate from Tools, as with the MCP integration boundary.
+
+## Capability slice — packaged Skills and browser (2026-12-13)
+
+- **Implemented:** optional marketplace/builtin source resolution; built-in entries participate after project-authored, project-learned, user-authored, and user-learned entries; instruction cache invalidates on builtin edits; the shared `read` tool may read only the configured builtin root; `/api/skills` lists metadata and serves a selected bounded detail; desktop Settings has a source-aware read-only browser.
+- **Verification:** focused Skills/Instructions/Read/API tests passed 28 / 0 / 110; full `bun run test` passed 663 / 0 / 2,679 across 119 files; `bun run build` and the source-tree output guard passed.
+- **Gaps:** MeowCode's chat input `/` selector and its author/install flow are not ported, and VibeHarness does not yet ship builtin marketplace content. MCP gaps remain OAuth, interactive config CRUD, reconnect event/race tests, and remaining transport/output parity. Full feature and pixel-level GUI parity remain active.

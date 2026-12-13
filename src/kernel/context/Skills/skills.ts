@@ -6,12 +6,14 @@ import { listLearnedSkills, learningRoots } from "../Learning/store.js";
 const MAX_SKILL_INDEX_CHARS = 3_000;
 const MAX_ALWAYS_BODY_CHARS = 4_000;
 
-interface SkillEntry {
+export interface SkillEntry {
   readonly name: string;
   readonly description: string;
   readonly path: string;
   readonly always: boolean;
   readonly body: string;
+  readonly source: "project" | "user" | "builtin";
+  readonly origin: "authored" | "learned" | "builtin";
 }
 
 export interface SkillIndex {
@@ -53,6 +55,7 @@ function parseSkill(raw: string): {
 async function discoverDirectory(
   owner: string,
   relativeDirectory: string,
+  source: SkillEntry["source"],
 ): Promise<SkillEntry[]> {
   const ownerRoot = await realpath(owner).catch(() => undefined);
   if (!ownerRoot) return [];
@@ -88,6 +91,8 @@ async function discoverDirectory(
         path: actualFile,
         always: parsed.always,
         body: parsed.body,
+        source,
+        origin: source === "builtin" ? "builtin" : "authored",
       });
     } catch {
       // A malformed or unreadable skill must not block the Agent turn.
@@ -139,27 +144,33 @@ function buildSkillIndex(skills: readonly SkillEntry[]): SkillIndex {
   return { text: lines.join("\n"), count: validSkills.length };
 }
 
-/** Discovers workspace and user skills in precedence order and creates a bounded prompt index. */
-export async function loadSkillIndex(
+/** Discovers authored, learned, and packaged entries in precedence order. */
+export async function listSkills(
   workspace: string,
   homeDirectory = homedir(),
-): Promise<SkillIndex> {
+  builtinDirectory?: string,
+): Promise<SkillEntry[]> {
   const workspaceRoot = await realpath(workspace).catch(() => undefined);
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
-  if (!workspaceRoot) return { text: undefined, count: 0 };
+  if (!workspaceRoot) return [];
 
   const learning = learningRoots(workspaceRoot, homeRoot ?? workspaceRoot);
   const [projectAuthored, projectLearned, userAuthored, userLearned] = await Promise.all([
-    discoverDirectory(workspaceRoot, ".vibeharness/skills"),
+    discoverDirectory(workspaceRoot, ".vibeharness/skills", "project"),
     listLearnedSkills(learning.project).catch(() => []),
-    homeRoot ? discoverDirectory(homeRoot, ".vibeharness/skills") : Promise.resolve([]),
+    homeRoot ? discoverDirectory(homeRoot, ".vibeharness/skills", "user") : Promise.resolve([]),
     homeRoot ? listLearnedSkills(learning.user).catch(() => []) : Promise.resolve([]),
   ]);
+  const builtin = builtinDirectory
+    ? await discoverDirectory(builtinDirectory, ".", "builtin")
+    : [];
 
   const entries: SkillEntry[] = [
     ...projectAuthored.map((skill) => ({
       ...skill,
       path: projectPath(workspaceRoot, skill.path),
+      source: "project" as const,
+      origin: "authored" as const,
     })),
     ...projectLearned
       .filter((skill) => skill.status !== "retired")
@@ -169,6 +180,8 @@ export async function loadSkillIndex(
         path: projectPath(workspaceRoot, skill.path),
         always: false,
         body: skill.body,
+        source: "project" as const,
+        origin: "learned" as const,
       })),
     ...userAuthored,
     ...userLearned
@@ -179,7 +192,10 @@ export async function loadSkillIndex(
         path: resolve(skill.path),
         always: false,
         body: skill.body,
+        source: "user" as const,
+        origin: "learned" as const,
       })),
+    ...builtin,
   ];
   const unique = new Map<string, SkillEntry>();
   for (const skill of entries) {
@@ -188,7 +204,16 @@ export async function loadSkillIndex(
   }
   // Preserve MeowCode's precedence: project-authored beats project-learned, then user scope.
   const sorted = [...unique.values()].sort((left, right) => left.name.localeCompare(right.name, "en"));
-  return buildSkillIndex(sorted);
+  return sorted;
+}
+
+/** Discovers skills and renders the bounded index used by workspace instructions. */
+export async function loadSkillIndex(
+  workspace: string,
+  homeDirectory = homedir(),
+  builtinDirectory?: string,
+): Promise<SkillIndex> {
+  return buildSkillIndex(await listSkills(workspace, homeDirectory, builtinDirectory));
 }
 
 /** Returns names from user-authored skills so generated skills cannot shadow them. */
@@ -200,39 +225,48 @@ export async function listAuthoredSkillNames(
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
   if (!workspaceRoot) return new Set();
   const [project, user] = await Promise.all([
-    discoverDirectory(workspaceRoot, ".vibeharness/skills"),
+    discoverDirectory(workspaceRoot, ".vibeharness/skills", "project"),
     homeRoot
-      ? discoverDirectory(homeRoot, ".vibeharness/skills")
+      ? discoverDirectory(homeRoot, ".vibeharness/skills", "user")
       : Promise.resolve([]),
   ]);
   return new Set([...project, ...user].map((skill) => skill.name));
 }
 
 /** Canonical roots the read tool may access for user-owned skill files. */
-export async function userSkillReadRoots(homeDirectory = homedir()): Promise<string[]> {
+export async function userSkillReadRoots(
+  homeDirectory = homedir(),
+  builtinDirectory?: string,
+): Promise<string[]> {
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
-  if (!homeRoot) return [];
   const roots: string[] = [];
-  for (const segments of [
-    [".vibeharness", "skills"],
-    [".vibeharness", "learning", "skills"],
-  ]) {
-    let current = homeRoot;
-    let valid = true;
-    for (const segment of segments) {
-      const next = join(current, segment);
-      const info = await lstat(next).catch(() => undefined);
-      if (!info?.isDirectory() || info.isSymbolicLink()) {
-        valid = false;
-        break;
+  if (homeRoot) {
+    for (const segments of [
+      [".vibeharness", "skills"],
+      [".vibeharness", "learning", "skills"],
+    ]) {
+      let current = homeRoot;
+      let valid = true;
+      for (const segment of segments) {
+        const next = join(current, segment);
+        const info = await lstat(next).catch(() => undefined);
+        if (!info?.isDirectory() || info.isSymbolicLink()) {
+          valid = false;
+          break;
+        }
+        current = await realpath(next).catch(() => "");
+        if (!current || !within(homeRoot, current)) {
+          valid = false;
+          break;
+        }
       }
-      current = await realpath(next).catch(() => "");
-      if (!current || !within(homeRoot, current)) {
-        valid = false;
-        break;
-      }
+      if (valid) roots.push(current);
     }
-    if (valid) roots.push(current);
+  }
+  if (builtinDirectory) {
+    const info = await lstat(builtinDirectory).catch(() => undefined);
+    const builtinRoot = await realpath(builtinDirectory).catch(() => undefined);
+    if (info?.isDirectory() && !info.isSymbolicLink() && builtinRoot) roots.push(builtinRoot);
   }
   return roots;
 }

@@ -11,7 +11,7 @@ import {
   type SubagentProgressEvent,
 } from "./subagents/module.js";
 import { access } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntimeManifest } from "./manifest.js";
 import {
@@ -26,6 +26,7 @@ import {
 export interface AgentHarnessOptions {
   readonly manifestPath?: string;
   readonly learningEnabled?: boolean;
+  readonly builtinSkillsDirectory?: string;
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
   readonly requestUserInput?: AskUserInteraction["request"];
@@ -42,6 +43,7 @@ export interface AgentHarnessOptions {
 export interface AgentHarness {
   readonly runtime: AgentRuntime;
   readonly openAI: ChatGPTPlanModelProvider;
+  readonly builtinSkillsDirectory: string;
   dispose(): Promise<void>;
 }
 
@@ -87,10 +89,18 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
   const manifestPath = options.manifestPath === undefined
     ? await findManifestPath(dirname(fileURLToPath(import.meta.url)))
     : resolve(options.manifestPath);
+  const marketplaceDirectory = process.env.VIBEHARNESS_MARKETPLACE_DIR;
+  const builtinSkillsDirectory = options.builtinSkillsDirectory
+    ?? process.env.VIBEHARNESS_BUILTIN_SKILLS_DIR
+    ?? (marketplaceDirectory
+      ? join(marketplaceDirectory, "builtin-skills")
+      : resolve(dirname(manifestPath), "../../resources/marketplace/builtin-skills"));
   const runtimeManifest = await createRuntimeManifest(manifestPath, {
     ...(options.learningEnabled === undefined ? {} : {
       "@vibeharness/agent.learning": { enabled: options.learningEnabled },
     }),
+    "@vibeharness/agent.workspace-instructions": { builtinSkillsDirectory },
+    "@vibeharness/agent.read": { builtinSkillsDirectory },
   });
   let bundle: Awaited<ReturnType<typeof loadRuntimeBundle>> | undefined;
   try {
@@ -120,6 +130,7 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
   return {
     runtime: bundle.runtime,
     openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
+    builtinSkillsDirectory,
     async dispose() {
       try {
         await bundle.dispose();

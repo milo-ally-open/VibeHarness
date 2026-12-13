@@ -15,3 +15,4 @@ export * from "./Turns/partialResponse.js";
 export * from "./Persistence/persistence.js";
 export * from "./Learning/module.js";
 export * from "./Learning/learner.js";
+export * from "./Skills/skills.js";
