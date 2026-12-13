@@ -273,8 +273,8 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - [ ] `Source` — `tool-input.ts` — TODO
 - [~] `Test` — `tool-output.test.ts` — PARTIAL coverage in `context/ToolOutput/toolOutput.test.ts` and `tools/ExecTool/execTool.test.ts`; inline passthrough, full artifact contents, estimated-token preview, CJK sizing, and exec wiring are covered; seven-day cleanup retention is exercised, while cleanup edge cases remain.
 - [~] `Source` — `tool-output.ts` — PARTIAL in `context/ToolOutput/toolOutput.ts`; workspace-contained artifact creation, token-budgeted head/tail preview, original/omitted token notice, path pointer and seven-day cleanup are implemented; cleanup edge cases and provider-exact token accounting remain.
-- [ ] `Test` — `tool-progress.test.ts` — TODO
-- [ ] `Source` — `tool-progress.ts` — TODO
+- [~] `Test` — `tool-progress.test.ts` — `loop/ReAct/toolProgress.test.ts`, ReAct integration, DeepSeek Messages/OpenAI Responses adapter tests, and runtime retry policy coverage verify closed-path extraction, throttling, event-before-execution, provider event mapping, and no retry after argument streaming. Desktop subagent progress rendering remains.
+- [~] `Source` — `tool-progress.ts` — PARTIAL in `loop/ReAct/toolProgress.ts`, model `tool_call_delta`, DeepSeek/OpenAI Responses adapters, ReAct event forwarding, and desktop status; progress is throttled and ephemeral. Reference has richer desktop/subagent progress presentation, which remains.
 - [ ] `Test` — `tool-sets.test.ts` — TODO
 - [~] `Test` — `tools.file-ops.test.ts` — Partial per-tool coverage in Read/Write/Edit/MultiEdit/Patch/DeleteFile/MoveFile tests; workspace containment, source protection, snapshots, symlink handling, stale reads, CRLF/BOM, ordered multi-file edits, prevalidation and checkpoint restore are covered. Injected mid-commit failure/rollback and reference approval-preview details remain.
 - [ ] `Test` — `tools.sandbox.test.ts` — TODO

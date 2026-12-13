@@ -63,17 +63,51 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
         },
       });
     }
-    return new Response(
-      `data: ${JSON.stringify({
+    const events = [
+      {
+        type: "response.output_item.added",
+        item: {
+          id: "item-tool",
+          call_id: "call-tool",
+          type: "function_call",
+          name: "read_file",
+          arguments: "",
+        },
+      },
+      {
+        type: "response.function_call_arguments.delta",
+        item_id: "item-tool",
+        delta: '{"path":"README.md"}',
+      },
+      {
+        type: "response.output_item.done",
+        item: {
+          id: "item-tool",
+          call_id: "call-tool",
+          type: "function_call",
+          name: "read_file",
+        },
+      },
+      {
         type: "response.completed",
         response: {
+          output: [{
+            id: "item-tool",
+            call_id: "call-tool",
+            type: "function_call",
+            name: "read_file",
+            arguments: '{"path":"README.md"}',
+          }],
           usage: {
             input_tokens: 6,
             output_tokens: 1,
             input_tokens_details: { cached_tokens: 2, cache_write_tokens: 1 },
           },
         },
-      })}\n\n`,
+      },
+    ];
+    return new Response(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
       { headers: { "content-type": "text/event-stream" } },
     );
   });
@@ -97,9 +131,20 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     model: "gpt-test",
     maxOutputTokens: 96,
     messages: compacted.messages,
+    tools: [{
+      name: "read_file",
+      description: "Read a file.",
+      jsonSchema: { type: "object" },
+    }],
   })) {
     generatedEvents.push(event);
   }
+  expect(generatedEvents).toContainEqual({
+    type: "tool_call_delta",
+    id: "call-tool",
+    name: "read_file",
+    argumentsDelta: '{"path":"README.md"}',
+  });
   for await (const _event of provider.generate({
     model: "gpt-test",
     messages: [{

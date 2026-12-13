@@ -101,6 +101,11 @@ async function createLoopRuntime(
     readonly learningWorkspaceRoot?: string;
     readonly learningService?: LearningService;
     readonly workspaceInstructionLoader?: () => Promise<string | undefined>;
+    readonly toolCallDeltas?: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly argumentsDelta: string;
+    }[];
   } = {},
 ): Promise<AgentRuntime> {
   let generatedFinalAnswer = false;
@@ -163,6 +168,9 @@ async function createLoopRuntime(
         return;
       }
 
+      for (const delta of options.toolCallDeltas ?? []) {
+        yield { type: "tool_call_delta", ...delta };
+      }
       for (const call of batch) {
         yield { type: "tool_call", ...call };
       }
@@ -1134,6 +1142,46 @@ async function runTurn(runtime: AgentRuntime, model?: string) {
   }
   return events;
 }
+
+it("reports streamed tool preparation before executing the completed tool call", async () => {
+  const runtime = await createLoopRuntime(
+    [{ id: "read-call", name: "read_file", arguments: { path: "src/main.ts" } }],
+    async () => "source",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      toolCallDeltas: [
+        { id: "read-call", name: "read_file", argumentsDelta: '{"path":"src/main.ts"' },
+      ],
+    },
+  );
+
+  try {
+    const events = await runTurn(runtime);
+    const progressIndex = events.findIndex((event) => event.type === "tool_call_progress");
+    const startIndex = events.findIndex((event) => event.type === "tool_start");
+    expect(progressIndex).toBeGreaterThanOrEqual(0);
+    expect(events[progressIndex]).toMatchObject({
+      type: "tool_call_progress",
+      count: 1,
+      tool: "read_file",
+      path: "src/main.ts",
+    });
+    expect(startIndex).toBeGreaterThan(progressIndex);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 it("continues the turn on the fallback model after a transient provider failure", async () => {
   const modelRequests: string[] = [];

@@ -269,6 +269,60 @@ describe("provider retry policy", () => {
     }
   });
 
+  it("does not retry after a provider starts streaming tool arguments", async () => {
+    let calls = 0;
+    const model: ModelProvider = {
+      id: "partial-tool-call",
+      async listModels() {
+        return [];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "partial-tool-call" };
+      },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        yield {
+          type: "tool_call_delta",
+          id: "call-1",
+          name: "write_file",
+          argumentsDelta: '{"path":"src/main.ts"',
+        };
+        throw new ProviderError("timeout", "provider timed out", { status: 504 });
+      },
+    };
+    const loop: AgentLoop = {
+      id: "partial-tool-call-loop",
+      async *run(_input, capabilities) {
+        for await (const event of capabilities.model.generate({ messages: [] })) {
+          if (event.type === "tool_call_delta") {
+            yield {
+              type: "tool_call_progress",
+              count: 1,
+              tool: event.name,
+              chars: event.argumentsDelta.length,
+            };
+          }
+        }
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      model,
+      providerPolicy: { retry: { attempts: 3, delaysMs: [] } },
+    });
+    try {
+      await expect(collect(runtime.run({
+        sessionId: "s1",
+        message: "hi",
+        runId: "run-partial-tool-call",
+      }))).rejects.toThrow("provider timed out");
+      expect(calls).toBe(1);
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("checks the budget again before each retry attempt", async () => {
     let calls = 0;
     let now = 1_000;

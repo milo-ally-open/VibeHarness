@@ -1230,6 +1230,12 @@ function App() {
       setRunMetrics(data as unknown as RunMetrics);
       return;
     }
+    if (data.type === "tool_call_progress") {
+      const target = typeof data.path === "string" ? ` · ${data.path}` : "";
+      const tool = typeof data.tool === "string" ? data.tool : "工具";
+      setStatus(`正在准备 ${tool}${target}…`);
+      return;
+    }
     if (data.type === "tool_result" && data.tool === "ask_user") {
       setAskRequests((items) => items.filter((item) => item.callId !== data.callId));
     }

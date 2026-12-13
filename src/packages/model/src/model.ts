@@ -110,6 +110,13 @@ export type ProviderErrorKind =
 export type ModelEvent =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
+  | {
+      /** Incremental tool arguments; consumers must wait for `tool_call` before execution. */
+      readonly type: "tool_call_delta";
+      readonly id: string;
+      readonly name: string;
+      readonly argumentsDelta: string;
+    }
   | { readonly type: "tool_call"; readonly id: string; readonly name: string; readonly arguments: unknown }
   | ({ readonly type: "usage" } & Usage)
   | {

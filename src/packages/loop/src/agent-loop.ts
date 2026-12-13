@@ -114,6 +114,15 @@ export interface SubagentRunner {
 
 export type AgentEventPayload =
   | { readonly type: "text_delta"; readonly text: string }
+  | {
+      /** Ephemeral model-side progress; the Agent does not write it to session history. */
+      readonly type: "tool_call_progress";
+      readonly count: number;
+      readonly tool?: string;
+      readonly names?: readonly string[];
+      readonly path?: string;
+      readonly chars: number;
+    }
   | { readonly type: "tool_start"; readonly tool: string; readonly callId: string }
   | {
       readonly type: "tool_result";

@@ -59,6 +59,7 @@ import {
   PromptTooLargeError,
   resolveOutputTokenBudget,
 } from "../../context/Window/tokenBudget.js";
+import { createToolProgressSampler } from "./toolProgress.js";
 
 export interface SteeringQueue {
   begin(sessionId: string): void;
@@ -591,6 +592,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           writeChain: Promise.resolve(),
         };
         const toolCalls: ModelToolCall[] = [];
+        const partialToolCalls = new Map<string, { name: string; arguments: string }>();
+        const sampleToolProgress = createToolProgressSampler();
         let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
         let sawDone = false;
         const requestMessages = fileMentionContext
@@ -655,6 +658,16 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             yield { type: "text_delta", text: event.text };
           } else if (event.type === "tool_call") {
             toolCalls.push({ id: event.id, name: event.name, arguments: event.arguments });
+          } else if (event.type === "tool_call_delta") {
+            const partial = partialToolCalls.get(event.id) ?? {
+              name: event.name,
+              arguments: "",
+            };
+            partial.name = event.name;
+            partial.arguments += event.argumentsDelta;
+            partialToolCalls.set(event.id, partial);
+            const progress = sampleToolProgress([...partialToolCalls.values()]);
+            if (progress) yield { type: "tool_call_progress", ...progress };
           } else if (event.type === "error") {
             throw event.error;
           } else if (event.type === "model_fallback") {

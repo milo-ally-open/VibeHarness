@@ -349,7 +349,15 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
           if (block) block.signature = `${typeof block.signature === "string" ? block.signature : ""}${delta.signature}`;
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
           const tool = toolUses.get(event.index);
-          if (tool) tool.partialJson += delta.partial_json;
+          if (tool) {
+            tool.partialJson += delta.partial_json;
+            yield {
+              type: "tool_call_delta",
+              id: tool.id,
+              name: tool.name,
+              argumentsDelta: delta.partial_json,
+            };
+          }
         }
       } else if (type === "content_block_stop" && typeof event.index === "number") {
         const tool = toolUses.get(event.index);

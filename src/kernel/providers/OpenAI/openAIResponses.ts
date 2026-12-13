@@ -263,10 +263,24 @@ export class OpenAIResponsesProvider implements ModelProvider {
           arguments: typeof event.item.arguments === "string" ? event.item.arguments : "",
         });
         stopReason = "tool_use";
+        yield {
+          type: "tool_call_delta",
+          id: event.item.call_id ?? event.item.id,
+          name: event.item.name,
+          argumentsDelta: typeof event.item.arguments === "string" ? event.item.arguments : "",
+        };
       } else if (event.type === "response.function_call_arguments.delta"
         && typeof event.item_id === "string" && typeof event.delta === "string") {
         const call = calls.get(event.item_id);
-        if (call) call.arguments += event.delta;
+        if (call) {
+          call.arguments += event.delta;
+          yield {
+            type: "tool_call_delta",
+            id: call.callId,
+            name: call.name,
+            argumentsDelta: event.delta,
+          };
+        }
       } else if (event.type === "response.output_item.done" && isFunctionCall(event.item)) {
         const call = calls.get(event.item.id);
         const encoded = call?.arguments || event.item.arguments || "{}";

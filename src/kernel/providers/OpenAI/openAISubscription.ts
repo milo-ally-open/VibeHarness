@@ -369,12 +369,23 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       if (type === "response.output_item.added" && isFunctionCall(event.item)) {
         const item = event.item;
         functionItems.set(item.id, { callId: item.call_id ?? item.id, name: item.name, arguments: typeof item.arguments === "string" ? item.arguments : "" });
-        return [];
+        return [{
+          type: "tool_call_delta",
+          id: item.call_id ?? item.id,
+          name: item.name,
+          argumentsDelta: typeof item.arguments === "string" ? item.arguments : "",
+        }];
       }
       if (type === "response.function_call_arguments.delta" && typeof event.item_id === "string" && typeof event.delta === "string") {
         const item = functionItems.get(event.item_id);
-        if (item) item.arguments += event.delta;
-        return [];
+        if (!item) return [];
+        item.arguments += event.delta;
+        return [{
+          type: "tool_call_delta",
+          id: item.callId,
+          name: item.name,
+          argumentsDelta: event.delta,
+        }];
       }
       if (type === "response.output_item.done" && isFunctionCall(event.item)) {
         const item = event.item;

@@ -111,6 +111,12 @@ test("uses the Responses API for custom providers and returns text, tools, and u
     arguments: { path: "a.ts" },
   });
   expect(events).toContainEqual({
+    type: "tool_call_delta",
+    id: "call-1",
+    name: "read",
+    argumentsDelta: "{\"path\":\"a.ts\"}",
+  });
+  expect(events).toContainEqual({
     type: "usage",
     inputTokens: 20,
     outputTokens: 5,
