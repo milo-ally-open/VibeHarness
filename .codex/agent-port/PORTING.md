@@ -553,3 +553,11 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added `git/Git/commitMessage.ts`, staged context collection in `git.ts`, `/api/git/commit-message`, and an AI Generate action in the Git view. The BFF binds generation to the selected session model, with the UI model as fallback. Model output only fills the draft field; the user still initiates commit.
 - Tests cover patch/stat noise filters, formatting cleanup, model/tool request bounds and retry, staged-only Git context, no-staged rejection, and the successful BFF path with an injected generator proving the result stays a draft. A real-provider GUI round trip remains unverified.
 - `bun run build` passed and the source-tree guard found no compiled files under `src/`; focused tests passed 5 / 0 / 23 expectations, and full `bun run test` passed 621 / 0 / 2,478 across 109 files. Pixel-level Git panel parity and the full Agent port remain open.
+
+## Iteration — report latest provider context usage (2026-12-13)
+
+- MeowCode's context inspector uses usage anchored to an actual provider request. VibeHarness already persisted input/cache usage and exposed model context windows, but the session summary and desktop inspector did not connect those values.
+- Persistent chat usage now stores the resolved model context window, and the session usage summary returns the latest chat call independently of its 20-entry recent list. The inspector displays provider-reported input tokens against that model window, plus cache read/write as separate details because those counts can be subsets of input usage.
+- Added persistence and ReAct integration assertions proving context-window metadata reaches the durable session usage record. The UI labels this as the latest provider request; it does not claim to be an exact live estimate of the current transcript.
+- Focused tests passed 41 / 0 / 164. Full `bun run test` passed 631 / 0 / 2,493 across 110 files; build, GUI build, and the `src/` compiled-output guard passed. Vite retains its existing 513 kB chunk-size warning.
+- Still open: current-prompt estimation/breakdown matching MeowCode's anchor lifecycle, invalidation on history/model changes, and warnings/recommendations. Full Agent and pixel-level GUI parity remain incomplete.

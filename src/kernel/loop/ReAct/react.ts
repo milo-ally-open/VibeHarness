@@ -302,6 +302,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       toolName?: string,
       requests?: number,
       tokensPerSecond?: number,
+      details?: { readonly contextWindow?: number },
     ): Promise<void> => {
       if (!context.has(SessionDirectoryToken)) return;
       await appendPersistentSessionUsage(
@@ -324,6 +325,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(toolName === undefined ? {} : { toolName }),
           ...(requests === undefined ? {} : { requests }),
           ...(tokensPerSecond === undefined ? {} : { tokensPerSecond }),
+          ...(details?.contextWindow === undefined
+            ? {}
+            : { contextWindow: details.contextWindow }),
         },
       ).catch(() => undefined);
     };
@@ -664,6 +668,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             undefined,
             undefined,
             tokensPerSecond,
+            modelInfo?.contextWindow === undefined
+              ? undefined
+              : { contextWindow: modelInfo.contextWindow },
           );
         }
         schedulePartialWrite(true);

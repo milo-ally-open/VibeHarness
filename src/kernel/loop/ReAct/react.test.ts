@@ -89,6 +89,7 @@ async function createLoopRuntime(
     readonly unavailableTools?: ReadonlySet<string>;
     readonly batches?: readonly (readonly ModelToolCall[])[];
     readonly deepSeekSearchAvailable?: boolean;
+    readonly modelContextWindow?: number;
     readonly compactionWarmup?: boolean;
     readonly onCompactionWarmup?: () => void;
     readonly learningWorkspaceRoot?: string;
@@ -106,6 +107,9 @@ async function createLoopRuntime(
         displayName: "Test model",
         provider: this.id,
         supportsTools: true,
+        ...(options.modelContextWindow === undefined
+          ? {}
+          : { contextWindow: options.modelContextWindow }),
       }];
     },
     async resolveModel(modelId) {
@@ -114,6 +118,9 @@ async function createLoopRuntime(
         displayName: "Test model",
         provider: this.id,
         supportsTools: true,
+        ...(options.modelContextWindow === undefined
+          ? {}
+          : { contextWindow: options.modelContextWindow }),
       };
     },
     async *generate(request) {
@@ -619,7 +626,11 @@ it("persists provider usage for model calls and web search tools", async () => {
     undefined,
     undefined,
     { inputTokens: 24, outputTokens: 6, cacheReadTokens: 10 },
-    { sessionDirectory: directory, deepSeekSearchAvailable: true },
+    {
+      sessionDirectory: directory,
+      deepSeekSearchAvailable: true,
+      modelContextWindow: 128_000,
+    },
   );
 
   try {
@@ -633,6 +644,7 @@ it("persists provider usage for model calls and web search tools", async () => {
       source: "chat",
       inputTokens: 24,
       cacheReadTokens: 10,
+      contextWindow: 128_000,
       providerId: "react-loop-test-model",
       model: "deepseek/deepseek-flash",
     }));

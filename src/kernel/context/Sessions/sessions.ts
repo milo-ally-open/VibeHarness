@@ -351,6 +351,7 @@ export interface PersistentSessionUsage {
   readonly outputTokens: number;
   readonly cacheReadTokens?: number;
   readonly cacheWriteTokens?: number;
+  readonly contextWindow?: number;
   readonly requests?: number;
   readonly tokensPerSecond?: number;
   readonly runId: string;
@@ -377,6 +378,7 @@ export interface PersistentSessionUsageSummary {
     readonly requests: number;
     readonly recentSpeed: readonly number[];
   }>>;
+  readonly latestChat?: PersistentSessionUsage;
   readonly recent: readonly PersistentSessionUsage[];
 }
 
@@ -518,6 +520,7 @@ export async function summarizePersistentSessionUsage(
     cacheWriteTokens += entry.cacheWriteTokens ?? 0;
   }
 
+  const latestChat = [...entries].reverse().find((entry) => entry.source === "chat");
   return {
     inputTokens,
     outputTokens,
@@ -532,6 +535,7 @@ export async function summarizePersistentSessionUsage(
       compaction: { ...sources.compaction, recentSpeed: [] },
       learning: { ...sources.learning, recentSpeed: [] },
     },
+    ...(latestChat === undefined ? {} : { latestChat }),
     recent: entries.slice(-20).reverse(),
   };
 }
@@ -551,6 +555,10 @@ function isPersistentSessionUsage(value: unknown): value is PersistentSessionUsa
     && typeof entry.roundId === "string"
     && typeof entry.providerId === "string"
     && typeof entry.model === "string"
+    && (entry.contextWindow === undefined
+      || (Number.isSafeInteger(entry.contextWindow)
+        && entry.contextWindow > 0
+        && entry.contextWindow <= 10_000_000))
     && (entry.requests === undefined
       || (Number.isSafeInteger(entry.requests) && entry.requests >= 0))
     && (entry.tokensPerSecond === undefined

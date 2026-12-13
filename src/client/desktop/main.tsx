@@ -80,11 +80,23 @@ type Session = {
       requests: number;
       recentSpeed: number[];
     }>;
+    latestChat?: {
+      timestamp: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      contextWindow?: number;
+      model: string;
+    };
     recent: Array<{
       timestamp: string;
       source: "chat" | "web_search" | "tool" | "compaction" | "learning";
       inputTokens: number;
       outputTokens: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      contextWindow?: number;
       model: string;
     }>;
   };
@@ -2010,6 +2022,10 @@ function App() {
               </div>
             </section>
             <section className="inspector-section">
+              <h3>上下文占用</h3>
+              <ContextUsage usage={session?.usage} />
+            </section>
+            <section className="inspector-section">
               <h3>最近运行</h3>
               {session?.turns?.length ? (() => {
                 const turn = session.turns.at(-1)!;
@@ -2458,6 +2474,56 @@ function Metric({ label, value }: { label: string; value: number | string }) {
       <span>{label}</span>
       <strong>{formatted}</strong>
     </div>
+  );
+}
+
+function ContextUsage({ usage }: { usage: Session["usage"] }) {
+  const latest = usage?.latestChat
+    ?? usage?.recent.find((entry) => entry.source === "chat");
+  if (!latest) {
+    return <p className="muted-note">完成一轮模型请求后显示服务商报告的输入用量。</p>;
+  }
+
+  const usedTokens = latest.inputTokens;
+  const contextWindow = latest.contextWindow;
+  const ratio = contextWindow
+    ? Math.min(1, usedTokens / contextWindow)
+    : undefined;
+
+  return (
+    <>
+      <div className="inspector-row">
+        <span>最近请求输入</span>
+        <strong>
+          {usedTokens.toLocaleString()}
+          {contextWindow
+            ? ` / ${contextWindow.toLocaleString()} Token`
+            : " Token"}
+        </strong>
+      </div>
+      {contextWindow !== undefined && ratio !== undefined && (
+        <div
+          className="context-usage-meter"
+          role="meter"
+          aria-label="最近模型请求的上下文用量"
+          aria-valuemin={0}
+          aria-valuemax={contextWindow}
+          aria-valuenow={Math.min(usedTokens, contextWindow)}
+        >
+          <span style={{ width: `${ratio * 100}%` }} />
+        </div>
+      )}
+      <p className="muted-note">
+        Provider 实际用量 · {latest.model} · {new Date(latest.timestamp).toLocaleString()}
+      </p>
+      {(latest.cacheReadTokens !== undefined || latest.cacheWriteTokens !== undefined) && (
+        <p className="muted-note">
+          缓存命中 {latest.cacheReadTokens?.toLocaleString() ?? "0"}
+          {" · 缓存写入 "}
+          {latest.cacheWriteTokens?.toLocaleString() ?? "0"} Token（已计入输入用量）
+        </p>
+      )}
+    </>
   );
 }
 
