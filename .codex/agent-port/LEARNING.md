@@ -574,3 +574,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - `server/Learning` previously contained only its integration test while `server.ts` owned all of the learning API behavior. Moved the setting toggle, snapshot, manual consolidation, usage attribution, skill lifecycle, and clear operations into `Learning/learningRoutes.ts`, exposed through its domain `module.ts`.
 - The dispatcher passes only the active runtime and the learning settings path. Persistence still uses an atomic same-directory replacement; model attribution and usage are handled at the route boundary just as before.
 - Existing integration coverage verifies default/off state, live setting updates, restart restoration, invalid setting values, item snapshot, clearing, and missing-session rejection. Full `bun run test` passed 652 / 0 / 2,611 across 114 files, including type checks, GUI build, and the `src/` output guard. Vite's >500 kB JS chunk warning remains.
+
+## Iteration — Git BFF domain extraction (2026-12-13)
+
+- Moved the `/api/git/*` handlers from the central server dispatcher into `src/server/Git/gitRoutes.ts`; `module.ts` is the domain entry point. The handler receives the workspace root and narrow model/session callbacks rather than owning the Agent runtime.
+- Kept Git operations in the existing Agent service and preserved request validation, staged-only commit-message generation, and draft-only response behavior.
+- Added a server integration check for status → stage → staged diff; all Git BFF route tests passed 3 / 0. `bun run build` passed, including GUI build and the guard confirming there are no compiled artifacts in `src/`.
+- Remaining: continue extracting server route domains and verify desktop parity against MeowCode; this does not complete the overall port.

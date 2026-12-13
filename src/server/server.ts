@@ -5,12 +5,12 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  ModelProviderToken,
   ModelFallbackPolicyToken,
   SessionStoreToken,
   SubagentRunnerToken,
   ToolCatalogToken,
 } from "@vibeharness/sdk";
+import { ModelProviderToken } from "@vibeharness/model";
 import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   createAgentHarness,
@@ -18,23 +18,8 @@ import {
   deletePersistentSession,
   listWorkspaceFiles,
   readWorkspaceFile,
-  commitGitChanges,
   generateCommitMessage,
-  createGitBranch,
-  discardGitPaths,
-  getGitDiff,
-  getStagedCommitContext,
-  GitUnavailableError,
-  getGitStatus,
-  listGitBranches,
-  listGitCommits,
-  pullGitChanges,
-  pushGitChanges,
   readAgentArchitecture,
-  stageAllGitChanges,
-  stageGitPaths,
-  switchGitBranch,
-  unstageGitPaths,
   exportSessionMarkdown,
   listPersistentSessions,
   listWorkspaceCheckpoints,
@@ -86,6 +71,7 @@ import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
 import { ActiveRuns } from "./Runtime/module.js";
 import { generateAndSaveSessionTitle } from "./Sessions/module.js";
 import { handleLearningRoutes } from "./Learning/module.js";
+import { handleGitRoutes } from "./Git/module.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
@@ -353,130 +339,22 @@ export async function startServer(options: {
         sendJson(response, 200, await readWorkspaceFile(workspaceRoot, path));
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/git/status") {
-        sendJson(response, 200, await getGitStatus(workspaceRoot));
-        return;
-      }
-      if (request.method === "GET" && url.pathname === "/api/git/log") {
-        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
-        const requestedLimit = Number(url.searchParams.get("limit") ?? 30);
-        sendJson(response, 200, { commits: await listGitCommits(workspace, requestedLimit) });
-        return;
-      }
-      if (request.method === "GET" && url.pathname === "/api/git/branches") {
-        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
-        sendJson(response, 200, { branches: await listGitBranches(workspace) });
-        return;
-      }
-      if (request.method === "GET" && url.pathname === "/api/git/diff") {
-        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
-        const filePath = url.searchParams.get("path") ?? "";
-        const staged = url.searchParams.get("staged") === "true";
-        sendJson(response, 200, { diff: await getGitDiff(workspace, filePath, staged) });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/stage") {
-        const body = await readJson(request);
-        await stageGitPaths(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(), body.paths);
-        sendJson(response, 200, { staged: true });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/unstage") {
-        const body = await readJson(request);
-        await unstageGitPaths(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(), body.paths);
-        sendJson(response, 200, { unstaged: true });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/stage-all") {
-        await stageAllGitChanges(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
-        sendJson(response, 200, { staged: true });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/discard") {
-        const body = await readJson(request);
-        await discardGitPaths(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(), body.paths);
-        sendJson(response, 200, { discarded: true });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/pull") {
-        const summary = await pullGitChanges(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
-        sendJson(response, 200, { summary });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/push") {
-        const body = await readJson(request);
-        const summary = await pushGitChanges(
-          process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
-          { force: body.force === true },
-        );
-        sendJson(response, 200, { summary });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/commit") {
-        const body = await readJson(request);
-        if (typeof body.message !== "string") {
-          sendJson(response, 400, { error: "Commit message is required." });
-          return;
-        }
-        const commit = await commitGitChanges(
-          process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
-          body.message,
-        );
-        sendJson(response, 200, { commit });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/commit-message") {
-        const body = await readJson(request);
-        if (body.sessionId !== undefined
-          && (typeof body.sessionId !== "string" || body.sessionId.length > 200)) {
-          sendJson(response, 400, { error: "sessionId must be a string no longer than 200 characters." });
-          return;
-        }
-        if (body.model !== undefined
-          && (typeof body.model !== "string" || body.model.length > 200)) {
-          sendJson(response, 400, { error: "model must be a string no longer than 200 characters." });
-          return;
-        }
-        let context: Awaited<ReturnType<typeof getStagedCommitContext>>;
-        try {
-          context = await getStagedCommitContext(workspaceRoot);
-        } catch (error) {
-          if (error instanceof GitUnavailableError) {
-            sendJson(response, 409, { error: error.message });
-            return;
-          }
-          throw error;
-        }
-        const sessionModel = typeof body.sessionId === "string"
-          ? await readPersistentSessionModel(
-              runtime.get(SessionDirectoryToken),
-              body.sessionId,
-            )
-          : undefined;
-        const message = await (options.commitMessageGenerator ?? generateCommitMessage)({
-          provider: runtime.get(ModelProviderToken),
-          ...(sessionModel || typeof body.model === "string"
-            ? { model: sessionModel ?? body.model as string }
-            : {}),
-          context,
-        });
-        sendJson(response, 200, { message });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/git/branch") {
-        const body = await readJson(request);
-        if (typeof body.name !== "string" || typeof body.action !== "string") {
-          sendJson(response, 400, { error: "Branch action and name are required." });
-          return;
-        }
-        const workspace = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd();
-        if (body.action === "create") await createGitBranch(workspace, body.name);
-        else if (body.action === "switch") await switchGitBranch(workspace, body.name);
-        else {
-          sendJson(response, 400, { error: "Branch action must be 'create' or 'switch'." });
-          return;
-        }
-        sendJson(response, 200, { switched: true });
+      const handledByGit = await handleGitRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        searchParams: url.searchParams,
+        workspaceRoot,
+        getModelProvider: () => runtime.get(ModelProviderToken),
+        readSessionModel: (sessionId) => readPersistentSessionModel(
+          runtime.get(SessionDirectoryToken),
+          sessionId,
+        ),
+        ...(options.commitMessageGenerator === undefined
+          ? {}
+          : { commitMessageGenerator: options.commitMessageGenerator }),
+      });
+      if (handledByGit) {
         return;
       }
       if (request.method === "GET" && url.pathname === "/") {
