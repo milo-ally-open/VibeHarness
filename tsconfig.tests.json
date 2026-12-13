@@ -7,6 +7,7 @@
     "src/packages/sdk/src/**/*.test.ts",
     "src/kernel/**/*.test.ts",
     "src/server/**/*.test.ts",
+    "src/server/Commands/commandCatalog.ts",
     "src/client/desktop/**/*.test.ts",
     "src/client/desktop/Chat/sessionSearchRows.ts",
     "src/client/desktop/Chat/toolProgress.ts",

@@ -450,7 +450,7 @@ function App() {
   useEffect(() => {
     void refreshSessions();
     const refreshSlashCommands = () => {
-      void api<{ commands: SlashCommandSuggestion[] }>("/api/extensions/commands")
+      void api<{ commands: SlashCommandSuggestion[] }>("/api/commands")
         .then(({ commands }) => setSlashCommands(commands))
         .catch(() => undefined);
     };

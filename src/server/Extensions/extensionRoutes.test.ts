@@ -27,6 +27,14 @@ test("extension API discovers local packages and controls their runtime lifecycl
   const workspace = join(root, "workspace");
   const extensionDirectory = join(workspace, ".vibeharness", "extensions", "api-example");
   await mkdir(extensionDirectory, { recursive: true });
+  const commandDirectory = join(workspace, ".vibeharness", "commands");
+  await mkdir(commandDirectory, { recursive: true });
+  await writeFile(join(commandDirectory, "workspace-check.md"), [
+    "---",
+    "description: Check this workspace",
+    "---",
+    "Review the workspace: $ARGUMENTS",
+  ].join("\n"));
   await writeFile(join(extensionDirectory, "plugin.json"), JSON.stringify({
     id: "api-example",
     name: "API example",
@@ -94,7 +102,7 @@ test("extension API discovers local packages and controls their runtime lifecycl
     expect(enabledResponse.status).toBe(200);
     expect((await enabledResponse.json() as { extension: { enabled: boolean; state: string } })
       .extension).toMatchObject({ enabled: true, state: "active" });
-    const commandList = await fetch(`${baseUrl}/api/extensions/commands`)
+    const commandList = await fetch(`${baseUrl}/api/commands`)
       .then((response) => response.json()) as {
         commands: Array<{ name: string; description?: string; source: string }>;
       };
@@ -102,6 +110,11 @@ test("extension API discovers local packages and controls their runtime lifecycl
       name: "api-greet",
       description: "Create a greeting request.",
       source: "plugin:api-example",
+    });
+    expect(commandList.commands).toContainEqual({
+      name: "workspace-check",
+      description: "Check this workspace",
+      source: "workspace",
     });
 
     const disabledResponse = await fetch(`${baseUrl}/api/extensions/api-example/enabled`, {
@@ -112,9 +125,13 @@ test("extension API discovers local packages and controls their runtime lifecycl
     expect(disabledResponse.status).toBe(200);
     expect((await disabledResponse.json() as { extension: { enabled: boolean; state: string } })
       .extension).toMatchObject({ enabled: false, state: "disabled" });
-    expect((await fetch(`${baseUrl}/api/extensions/commands`).then((response) => response.json()) as {
+    expect((await fetch(`${baseUrl}/api/commands`).then((response) => response.json()) as {
       commands: unknown[];
-    }).commands).toEqual([]);
+    }).commands).toEqual([{
+      name: "workspace-check",
+      description: "Check this workspace",
+      source: "workspace",
+    }]);
 
     const importDirectory = join(root, "import-source");
     await mkdir(importDirectory);

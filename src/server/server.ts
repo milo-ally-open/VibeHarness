@@ -61,6 +61,7 @@ import {
 import { readJson, sendJson } from "./Http/module.js";
 import { handleMcpRoutes } from "./Mcp/module.js";
 import { handleExtensionRoutes } from "./Extensions/module.js";
+import { createCommandCatalog, handleCommandRoutes } from "./Commands/module.js";
 import {
   createMarketplaceStore,
   createCommunityCatalog,
@@ -219,6 +220,21 @@ export async function startServer(options: {
     onSubagentProgress: (event) => broadcast("subagent", event),
   });
   const runtime = harness.runtime;
+  const commandCatalog = createCommandCatalog({
+    roots: [
+      {
+        directory: join(workspaceRoot, ".vibeharness", "commands"),
+        boundary: workspaceRoot,
+        source: "workspace",
+      },
+      {
+        directory: join(configRoot, "VibeHarness", "commands"),
+        boundary: configRoot,
+        source: "user",
+      },
+    ],
+    extensions: harness.extensions,
+  });
   const mcpHomeDirectory = options.mcpHomeDirectory ?? homedir();
   const marketplaceSkillsDirectory = join(mcpHomeDirectory, ".vibeharness", "skills");
   const mcpManager = new McpManager(runtime.get(ToolCatalogToken), undefined, mcpHomeDirectory);
@@ -436,6 +452,12 @@ export async function startServer(options: {
         host: harness.extensions,
         extensionRoot: userExtensionRoot,
         markerRoot: extensionMarkerRoot,
+      })) return;
+      if (await handleCommandRoutes({
+        method: request.method,
+        pathname: url.pathname,
+        response,
+        catalog: commandCatalog,
       })) return;
       if (handleToolCatalogRoutes({
         method: request.method,
@@ -774,7 +796,7 @@ export async function startServer(options: {
         let selectedModel: string | undefined;
         try {
           try {
-            message = await harness.extensions.resolveCommand(message) ?? message;
+            message = await commandCatalog.resolve(message) ?? message;
           } catch (error) {
             sendJson(response, 422, {
               error: error instanceof Error ? error.message : String(error),
