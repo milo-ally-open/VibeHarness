@@ -89,6 +89,12 @@ type Session = {
       contextWindow?: number;
       model: string;
     };
+    contextUsage?: {
+      usedTokens: number;
+      source: "usage" | "estimate";
+      contextWindow?: number;
+      latestRequestAt?: string;
+    };
     recent: Array<{
       timestamp: string;
       source: "chat" | "web_search" | "tool" | "compaction" | "learning";
@@ -2480,12 +2486,20 @@ function Metric({ label, value }: { label: string; value: number | string }) {
 function ContextUsage({ usage }: { usage: Session["usage"] }) {
   const latest = usage?.latestChat
     ?? usage?.recent.find((entry) => entry.source === "chat");
-  if (!latest) {
+  const contextUsage = usage?.contextUsage;
+  if (!latest && !contextUsage) {
     return <p className="muted-note">完成一轮模型请求后显示服务商报告的输入用量。</p>;
   }
 
-  const usedTokens = latest.inputTokens;
-  const contextWindow = latest.contextWindow;
+  const usedTokens = contextUsage?.usedTokens
+    ?? (latest
+      ? latest.inputTokens
+        + (latest.cacheReadTokens ?? 0)
+        + (latest.cacheWriteTokens ?? 0)
+      : 0);
+  const contextWindow = contextUsage?.source === "estimate"
+    ? undefined
+    : contextUsage?.contextWindow ?? latest?.contextWindow;
   const ratio = contextWindow
     ? Math.min(1, usedTokens / contextWindow)
     : undefined;
@@ -2493,7 +2507,7 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
   return (
     <>
       <div className="inspector-row">
-        <span>最近请求输入</span>
+        <span>{contextUsage ? "估算上下文占用" : "最近请求输入"}</span>
         <strong>
           {usedTokens.toLocaleString()}
           {contextWindow
@@ -2514,13 +2528,19 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
         </div>
       )}
       <p className="muted-note">
-        Provider 实际用量 · {latest.model} · {new Date(latest.timestamp).toLocaleString()}
+        {contextUsage?.source === "usage"
+          ? "以最近一次 Provider 用量为锚点，估算其后的新增消息"
+          : contextUsage?.source === "estimate"
+            ? "按会话消息估算，不含系统提示和工具定义"
+            : "最近请求 Provider 用量"}
+        {latest && ` · ${latest.model} · ${new Date(latest.timestamp).toLocaleString()}`}
       </p>
-      {(latest.cacheReadTokens !== undefined || latest.cacheWriteTokens !== undefined) && (
+      {latest
+        && (latest.cacheReadTokens !== undefined || latest.cacheWriteTokens !== undefined) && (
         <p className="muted-note">
-          缓存命中 {latest.cacheReadTokens?.toLocaleString() ?? "0"}
-          {" · 缓存写入 "}
-          {latest.cacheWriteTokens?.toLocaleString() ?? "0"} Token（已计入输入用量）
+          未缓存输入 {latest.inputTokens.toLocaleString()}
+          {" · 缓存命中 "}{latest.cacheReadTokens?.toLocaleString() ?? "0"}
+          {" · 缓存写入 "}{latest.cacheWriteTokens?.toLocaleString() ?? "0"} Token
         </p>
       )}
     </>

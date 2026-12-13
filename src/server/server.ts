@@ -1357,6 +1357,18 @@ export async function startServer(options: {
         }
         const compactions = await readCompactionHistory(sessionsDirectory, sessionId);
         const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
+        const selectedModel = await readPersistentSessionModel(
+          sessionsDirectory,
+          sessionId,
+        );
+        const usage = await summarizePersistentSessionUsage(
+          sessionsDirectory,
+          sessionId,
+          {
+            messages: session.messages,
+            ...(selectedModel === undefined ? {} : { selectedModel }),
+          },
+        );
         sendJson(response, 200, {
           session: {
             ...session,
@@ -1364,15 +1376,12 @@ export async function startServer(options: {
               sessionsDirectory,
               sessionId,
             ),
-            model: await readPersistentSessionModel(
-              sessionsDirectory,
-              sessionId,
-            ),
+            model: selectedModel,
             traceId: await readPersistentSessionTraceId(sessionsDirectory, sessionId),
             turns,
             compactions,
             queuedPrompts,
-            usage: await summarizePersistentSessionUsage(sessionsDirectory, sessionId),
+            usage,
           },
         });
         return;

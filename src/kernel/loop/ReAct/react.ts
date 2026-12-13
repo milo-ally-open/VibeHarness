@@ -30,6 +30,7 @@ import { MemoryExtractionServiceToken } from "../../context/Memory/module.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import {
   appendPersistentSessionUsage,
+  createSessionUsageAnchor,
   readPersistentSessionModel,
 } from "../../context/Sessions/sessions.js";
 import { DeepSeekModelToken } from "../../providers/DeepSeek/deepSeek.js";
@@ -302,7 +303,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       toolName?: string,
       requests?: number,
       tokensPerSecond?: number,
-      details?: { readonly contextWindow?: number },
+      details?: {
+        readonly contextWindow?: number;
+        readonly messageCount?: number;
+        readonly messagePrefixHash?: string;
+      },
     ): Promise<void> => {
       if (!context.has(SessionDirectoryToken)) return;
       await appendPersistentSessionUsage(
@@ -328,6 +333,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(details?.contextWindow === undefined
             ? {}
             : { contextWindow: details.contextWindow }),
+          ...(details?.messageCount === undefined
+            ? {}
+            : { messageCount: details.messageCount }),
+          ...(details?.messagePrefixHash === undefined
+            ? {}
+            : { messagePrefixHash: details.messagePrefixHash }),
         },
       ).catch(() => undefined);
     };
@@ -653,26 +664,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
         }
         if (!sawDone) throw new Error("Model stream ended before its completion event.");
-        if (reportedUsage) {
-          const elapsedSeconds = firstTextAt === undefined
-            ? 0
-            : (performance.now() - firstTextAt) / 1_000;
-          const tokensPerSecond = reportedUsage.outputTokens > 0 && elapsedSeconds > 0
-            ? reportedUsage.outputTokens / elapsedSeconds
-            : undefined;
-          await persistUsage(
-            reportedUsage,
-            "chat",
-            `${runId}:${iteration}`,
-            request.model ?? runtime.model.id,
-            undefined,
-            undefined,
-            tokensPerSecond,
-            modelInfo?.contextWindow === undefined
-              ? undefined
-              : { contextWindow: modelInfo.contextWindow },
-          );
-        }
         schedulePartialWrite(true);
         await activePartial?.writeChain;
         const assistantText = text.join("");
@@ -683,6 +674,31 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(assistantMetadata === undefined ? {} : { metadata: assistantMetadata }),
         });
         await clearActivePartial();
+
+        if (reportedUsage) {
+          const elapsedSeconds = firstTextAt === undefined
+            ? 0
+            : (performance.now() - firstTextAt) / 1_000;
+          const tokensPerSecond = reportedUsage.outputTokens > 0 && elapsedSeconds > 0
+            ? reportedUsage.outputTokens / elapsedSeconds
+            : undefined;
+          const anchoredSession = await runtime.sessions.getOrCreate(input.sessionId);
+          await persistUsage(
+            reportedUsage,
+            "chat",
+            `${runId}:${iteration}`,
+            request.model ?? runtime.model.id,
+            undefined,
+            undefined,
+            tokensPerSecond,
+            {
+              ...createSessionUsageAnchor(anchoredSession.messages),
+              ...(modelInfo?.contextWindow === undefined
+                ? {}
+                : { contextWindow: modelInfo.contextWindow }),
+            },
+          );
+        }
 
         if (toolCalls.length === 0) {
           const steer = steeringQueue.takeNext(input.sessionId);

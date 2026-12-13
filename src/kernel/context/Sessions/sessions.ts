@@ -17,6 +17,7 @@ import { clearMemoryExtractionCursor } from "../Memory/memoryExtraction.js";
 import { clearReadCoverage } from "../ReadState/readCoverage.js";
 import { deleteTurnHistory } from "../Turns/turnJournal.js";
 import { deleteCompactionSnapshot } from "../Window/compactionState.js";
+import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
 
 const configSchema = z.object({ directory: z.string().min(1).optional() });
@@ -352,6 +353,8 @@ export interface PersistentSessionUsage {
   readonly cacheReadTokens?: number;
   readonly cacheWriteTokens?: number;
   readonly contextWindow?: number;
+  readonly messageCount?: number;
+  readonly messagePrefixHash?: string;
   readonly requests?: number;
   readonly tokensPerSecond?: number;
   readonly runId: string;
@@ -378,8 +381,75 @@ export interface PersistentSessionUsageSummary {
     readonly requests: number;
     readonly recentSpeed: readonly number[];
   }>>;
-  readonly latestChat?: PersistentSessionUsage;
-  readonly recent: readonly PersistentSessionUsage[];
+  readonly latestChat?: PersistentSessionUsageSummaryEntry;
+  readonly contextUsage?: PersistentSessionContextUsage;
+  readonly recent: readonly PersistentSessionUsageSummaryEntry[];
+}
+
+export type PersistentSessionUsageSummaryEntry = Omit<
+  PersistentSessionUsage,
+  "messageCount" | "messagePrefixHash"
+>;
+
+export interface PersistentSessionContextUsage {
+  readonly usedTokens: number;
+  readonly source: "usage" | "estimate";
+  readonly contextWindow?: number;
+  readonly latestRequestAt?: string;
+}
+
+export function createSessionUsageAnchor(
+  messages: readonly ConversationMessage[],
+): Pick<PersistentSessionUsage, "messageCount" | "messagePrefixHash"> {
+  return {
+    messageCount: messages.length,
+    messagePrefixHash: createHash("sha256")
+      .update(JSON.stringify(messages))
+      .digest("hex"),
+  };
+}
+
+export function estimatePersistentSessionContextUsage(
+  messages: readonly ConversationMessage[],
+  latestChat: PersistentSessionUsage | undefined,
+  selectedModel?: string,
+): PersistentSessionContextUsage {
+  const anchorMessageCount = latestChat?.messageCount;
+  const modelMatches = latestChat !== undefined
+    && (selectedModel === undefined || latestChat.model === selectedModel);
+  const totalPromptTokens = latestChat === undefined
+    ? undefined
+    : latestChat.inputTokens
+      + (latestChat.cacheReadTokens ?? 0)
+      + (latestChat.cacheWriteTokens ?? 0);
+  const anchorMatches = latestChat !== undefined
+    && totalPromptTokens !== undefined
+    && anchorMessageCount !== undefined
+    && latestChat.messagePrefixHash !== undefined
+    && anchorMessageCount <= messages.length
+    && modelMatches
+    && createSessionUsageAnchor(messages.slice(0, anchorMessageCount)).messagePrefixHash
+      === latestChat.messagePrefixHash;
+
+  if (anchorMatches && latestChat && totalPromptTokens !== undefined) {
+    return {
+      usedTokens: totalPromptTokens
+        + estimateConversationTokens(messages.slice(anchorMessageCount)),
+      source: "usage",
+      ...(latestChat.contextWindow === undefined
+        ? {}
+        : { contextWindow: latestChat.contextWindow }),
+      latestRequestAt: latestChat.timestamp,
+    };
+  }
+
+  return {
+    usedTokens: estimateConversationTokens(messages),
+    source: "estimate",
+    ...(latestChat?.contextWindow === undefined || !modelMatches
+      ? {}
+      : { contextWindow: latestChat.contextWindow }),
+  };
 }
 
 const usageWrites = new Map<string, Promise<void>>();
@@ -439,6 +509,10 @@ export async function readPersistentSessionUsage(
 export async function summarizePersistentSessionUsage(
   directory: string,
   sessionId: string,
+  options: {
+    readonly messages?: readonly ConversationMessage[];
+    readonly selectedModel?: string;
+  } = {},
 ): Promise<PersistentSessionUsageSummary> {
   const entries = await readPersistentSessionUsage(directory, sessionId);
   const sources = {
@@ -520,7 +594,8 @@ export async function summarizePersistentSessionUsage(
     cacheWriteTokens += entry.cacheWriteTokens ?? 0;
   }
 
-  const latestChat = [...entries].reverse().find((entry) => entry.source === "chat");
+  const latestChatAnchor = [...entries].reverse()
+    .find((entry) => entry.source === "chat");
   return {
     inputTokens,
     outputTokens,
@@ -535,9 +610,31 @@ export async function summarizePersistentSessionUsage(
       compaction: { ...sources.compaction, recentSpeed: [] },
       learning: { ...sources.learning, recentSpeed: [] },
     },
-    ...(latestChat === undefined ? {} : { latestChat }),
-    recent: entries.slice(-20).reverse(),
+    ...(latestChatAnchor === undefined
+      ? {}
+      : { latestChat: toUsageSummaryEntry(latestChatAnchor) }),
+    ...(options.messages === undefined
+      ? {}
+      : {
+          contextUsage: estimatePersistentSessionContextUsage(
+            options.messages,
+            latestChatAnchor,
+            options.selectedModel,
+          ),
+        }),
+    recent: entries.slice(-20).reverse().map(toUsageSummaryEntry),
   };
+}
+
+function toUsageSummaryEntry(
+  entry: PersistentSessionUsage,
+): PersistentSessionUsageSummaryEntry {
+  const {
+    messageCount: _messageCount,
+    messagePrefixHash: _messagePrefixHash,
+    ...summaryEntry
+  } = entry;
+  return summaryEntry;
 }
 
 function isPersistentSessionUsage(value: unknown): value is PersistentSessionUsage {
@@ -559,6 +656,10 @@ function isPersistentSessionUsage(value: unknown): value is PersistentSessionUsa
       || (Number.isSafeInteger(entry.contextWindow)
         && entry.contextWindow > 0
         && entry.contextWindow <= 10_000_000))
+    && (entry.messageCount === undefined
+      || (Number.isSafeInteger(entry.messageCount) && entry.messageCount >= 0))
+    && (entry.messagePrefixHash === undefined
+      || /^[a-f0-9]{64}$/.test(entry.messagePrefixHash))
     && (entry.requests === undefined
       || (Number.isSafeInteger(entry.requests) && entry.requests >= 0))
     && (entry.tokensPerSecond === undefined

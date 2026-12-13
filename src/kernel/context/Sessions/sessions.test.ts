@@ -7,6 +7,8 @@ import {
   branchPersistentSession,
   appendPersistentSessionUsage,
   deletePersistentSession,
+  createSessionUsageAnchor,
+  estimatePersistentSessionContextUsage,
   recoverSessionMessages,
   readPersistentWorkflowProfile,
   readPersistentSessionTitle,
@@ -21,6 +23,7 @@ import {
   writePersistentSessionTraceId,
   writePersistentWorkflowProfile,
 } from "./sessions.js";
+import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { listWorkspaceCheckpoints } from "../Checkpoints/checkpoints.js";
 import { writeCompactionSnapshot } from "../Window/compactionState.js";
 
@@ -125,6 +128,56 @@ test("persists session usage with provider attribution and removes it with the s
   }));
   expect(await deletePersistentSession(directory, sessionId)).toBe(true);
   expect(await readPersistentSessionUsage(directory, sessionId)).toEqual([]);
+});
+
+test("anchors context usage to a matching transcript prefix and adds disjoint cache buckets", () => {
+  const anchoredMessages = [
+    { role: "user" as const, content: "Inspect the project." },
+    { role: "assistant" as const, content: "I will inspect it." },
+  ];
+  const appendedMessage = { role: "tool" as const, name: "read", content: "File contents." };
+  const anchor = createSessionUsageAnchor(anchoredMessages);
+  const latestChat = {
+    timestamp: "2026-12-13T08:00:00.000Z",
+    source: "chat" as const,
+    inputTokens: 100,
+    outputTokens: 10,
+    cacheReadTokens: 20,
+    cacheWriteTokens: 5,
+    contextWindow: 128_000,
+    ...anchor,
+    runId: "run-a",
+    roundId: "run-a:1",
+    providerId: "openai.responses",
+    model: "openai/gpt-test",
+  };
+
+  expect(estimatePersistentSessionContextUsage(
+    [...anchoredMessages, appendedMessage],
+    latestChat,
+    latestChat.model,
+  )).toEqual({
+    usedTokens: 125 + estimateConversationTokens([appendedMessage]),
+    source: "usage",
+    contextWindow: 128_000,
+    latestRequestAt: latestChat.timestamp,
+  });
+
+  expect(estimatePersistentSessionContextUsage(
+    [{ role: "user", content: "Replaced history." }],
+    latestChat,
+    latestChat.model,
+  )).toEqual({
+    usedTokens: estimateConversationTokens([{ role: "user", content: "Replaced history." }]),
+    source: "estimate",
+    contextWindow: 128_000,
+  });
+
+  expect(estimatePersistentSessionContextUsage(
+    anchoredMessages,
+    latestChat,
+    "openai/gpt-other",
+  ).source).toBe("estimate");
 });
 
 afterEach(async () => {

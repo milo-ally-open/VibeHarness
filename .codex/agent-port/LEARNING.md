@@ -455,6 +455,17 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 ## Study — truthful context usage in the inspector (2026-12-13)
 
 - Context usage has several possible meanings: a tokenizer estimate of the current transcript, the model's advertised context window, or the provider's usage report for one completed request. They must not be presented as interchangeable.
-- For this increment, persist the model window alongside the actual provider input usage and call the UI field “latest request”. Do not add cached input counts to input tokens: many provider schemas report cache tokens as a breakdown/subset of input usage. Show them separately.
+- Provider usage follows this repository's `Usage` contract: `inputTokens` excludes cached reads and writes, so total prompt tokens are `inputTokens + cacheReadTokens + cacheWriteTokens`. Keep the three buckets visible separately, but sum all three for context-window occupancy.
 - The latest chat record must be returned separately from the bounded recent activity list so many tool/learning events cannot hide it. Preserve backward compatibility by treating `contextWindow` as optional in old usage files.
-- Next study item: inspect MeowCode's actual anchor invalidation and estimate breakdown paths, then implement only provider-independent reusable pieces with tests. Do not call this value a live context estimate until the runtime has an explicit anchor lifecycle.
+- MeowCode anchors provider input usage to the number of effective conversation messages covered by the request. The runtime then estimates only messages appended after that anchor; invalid anchors fall back to a complete local estimate. VibeHarness now persists the message count and a prefix hash, checks selected-model identity, and performs the same anchored tail estimate in the BFF.
+- The fallback currently estimates serialized conversation messages only; it intentionally says it excludes system instructions and tool definitions. Full MeowCode parity still needs breakdown attribution, invalidation when prompt/tool policy changes, and compaction recommendation state.
+- The earlier UI-only version failed to add the disjoint cache buckets and therefore understated total context occupancy when caching was enabled. The anchored implementation below corrects the total and exposes each bucket separately.
+
+## Study — durable usage anchors and invalidation (2026-12-13)
+
+- MeowCode stores provider input usage with the count of effective conversation messages covered by that request. Later tool results and user messages are estimated as a suffix rather than re-estimating the entire history.
+- A count alone cannot detect a replaced or branched history with the same length. VibeHarness now stores a SHA-256 hash of the anchored message prefix and checks it on the BFF read path. The selected model is checked too when session metadata names one.
+- Keep this implementation fingerprint private: validate and calculate with the persisted anchor, then omit the anchor count/hash from the session API summary.
+- Write the anchor after the assistant response is appended. That way the persisted count covers the complete request/response boundary; subsequent tool results, steer messages, or turns form the suffix.
+- If the prefix or model no longer matches, fall back to estimating conversation messages and do not show a context-window meter. That fallback omits system instructions/tool schemas and is explicitly labeled as a session-message estimate.
+- Remaining gap: instructions, tools, and provider configuration can change without altering the session transcript. A reusable request fingerprint would be needed to keep an anchor valid across those changes and provide system/tool/message breakdowns.

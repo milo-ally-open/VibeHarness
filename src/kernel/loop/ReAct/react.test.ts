@@ -26,7 +26,10 @@ import {
 import { z } from "zod";
 import { reactLoop } from "../module.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
-import { readPersistentSessionUsage } from "../../context/Sessions/sessions.js";
+import {
+  createSessionUsageAnchor,
+  readPersistentSessionUsage,
+} from "../../context/Sessions/sessions.js";
 import {
   DeepSeekModelToken,
   type DeepSeekModelProvider,
@@ -648,6 +651,9 @@ it("persists provider usage for model calls and web search tools", async () => {
       providerId: "react-loop-test-model",
       model: "deepseek/deepseek-flash",
     }));
+    const session = await runtime.get(SessionStoreToken).getOrCreate("react-loop-test-session");
+    const latestChat = usage.filter((entry) => entry.source === "chat").at(-1);
+    expect(latestChat).toMatchObject(createSessionUsageAnchor(session.messages));
     expect(usage).toContainEqual(expect.objectContaining({
       source: "web_search",
       inputTokens: 9,

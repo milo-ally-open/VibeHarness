@@ -4,7 +4,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startServer } from "./server.js";
-import { appendPersistentSessionUsage } from "../kernel/context/Sessions/sessions.js";
+import {
+  appendPersistentSessionUsage,
+  createSessionUsageAnchor,
+  writePersistentSessionModel,
+} from "../kernel/context/Sessions/sessions.js";
+import { estimateConversationTokens } from "../kernel/context/Window/tokenBudget.js";
 import {
   appendApprovalRequested,
   appendApprovalResolved,
@@ -127,11 +132,19 @@ test("session routes delete a chat and replace the active chat", async () => {
       updatedAt: new Date().toISOString(),
       messages: [{ role: "user", content: "Please improve calculator behavior." }],
     }));
+    const initialMessages = [{
+      role: "user" as const,
+      content: "Please improve calculator behavior.",
+    }];
+    const usageAnchor = createSessionUsageAnchor(initialMessages);
+    await writePersistentSessionModel(sessionDirectory, session.id, "openai/gpt-6-luna");
     await appendPersistentSessionUsage(sessionDirectory, session.id, {
       source: "chat",
       inputTokens: 120,
       outputTokens: 24,
       cacheReadTokens: 80,
+      contextWindow: 128_000,
+      ...usageAnchor,
       runId: "interrupted-run",
       roundId: "interrupted-run:1",
       providerId: "openai.responses",
@@ -188,6 +201,10 @@ test("session routes delete a chat and replace the active chat", async () => {
       session: {
         messages: Array<{ role: string; content: string }>;
         turns: unknown[];
+        usage: {
+          latestChat: Record<string, unknown>;
+          recent: Array<Record<string, unknown>>;
+        };
       };
     };
     expect(recoveredBody).toMatchObject({
@@ -207,6 +224,15 @@ test("session routes delete a chat and replace the active chat", async () => {
             expect.objectContaining({ source: "web_search", roundId: "search-call" }),
             expect.objectContaining({ source: "chat", roundId: "interrupted-run:1" }),
           ],
+          contextUsage: {
+            usedTokens: 200 + estimateConversationTokens([{
+              role: "assistant",
+              content: "The provider stopped halfway through this answer.",
+            }]),
+            source: "usage",
+            contextWindow: 128_000,
+            latestRequestAt: expect.any(String),
+          },
         },
         queuedPrompts: [{
           id: "queued-after-restart",
@@ -220,6 +246,8 @@ test("session routes delete a chat and replace the active chat", async () => {
       },
     });
     expect(recoveredBody.session.turns).toHaveLength(2);
+    expect(recoveredBody.session.usage.latestChat).not.toHaveProperty("messagePrefixHash");
+    expect(recoveredBody.session.usage.recent[0]).not.toHaveProperty("messagePrefixHash");
     expect(recoveredBody.session.turns[0]).toMatchObject({
       status: "error",
       error: expect.stringContaining("role context is unavailable"),

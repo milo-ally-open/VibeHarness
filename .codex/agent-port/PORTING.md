@@ -557,7 +557,15 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 ## Iteration — report latest provider context usage (2026-12-13)
 
 - MeowCode's context inspector uses usage anchored to an actual provider request. VibeHarness already persisted input/cache usage and exposed model context windows, but the session summary and desktop inspector did not connect those values.
-- Persistent chat usage now stores the resolved model context window, and the session usage summary returns the latest chat call independently of its 20-entry recent list. The inspector displays provider-reported input tokens against that model window, plus cache read/write as separate details because those counts can be subsets of input usage.
-- Added persistence and ReAct integration assertions proving context-window metadata reaches the durable session usage record. The UI labels this as the latest provider request; it does not claim to be an exact live estimate of the current transcript.
-- Focused tests passed 41 / 0 / 164. Full `bun run test` passed 631 / 0 / 2,493 across 110 files; build, GUI build, and the `src/` compiled-output guard passed. Vite retains its existing 513 kB chunk-size warning.
+- Persistent chat usage now stores the resolved model context window, and the session usage summary returns the latest chat call independently of its 20-entry recent list. The inspector displays prompt tokens against that model window and shows uncached input, cache reads, and cache writes as separate buckets.
+- Added persistence, ReAct, and BFF session-route assertions. Usage records anchor to a message count and SHA-256 transcript-prefix hash; the BFF adds estimates for messages after the anchor, and falls back to a transcript-only estimate if the prefix or selected model changed. The UI labels each source and does not claim transcript-only estimates include system prompts or tool definitions.
+- Focused tests passed 44 / 0 / 217. The previous full-suite run passed 631 / 0 / 2,493, but predates the durable usage anchor; rerun the full suite before committing this iteration. Vite retains its existing ~513 kB chunk-size warning.
 - Still open: current-prompt estimation/breakdown matching MeowCode's anchor lifecycle, invalidation on history/model changes, and warnings/recommendations. Full Agent and pixel-level GUI parity remain incomplete.
+
+## Iteration — anchored context estimate (2026-12-13)
+
+- Confirmed the kernel `Usage` contract has disjoint prompt buckets: uncached input, cache reads, and cache writes. Context-window totals must sum all three; the previous inspector increment displayed only uncached input and understated usage when caching was active. The inspector now shows the separate buckets and uses their sum.
+- Added a durable anchor message count and SHA-256 transcript-prefix hash to completed chat usage. ReAct writes it after appending the assistant response. The BFF checks prefix integrity and selected-model identity, then estimates only newer session messages on top of the actual provider prompt usage. On mismatch it falls back to a transcript-only estimate and omits the window meter. The BFF strips anchor counts and hashes from the API summary.
+- Added tests for disjoint bucket arithmetic, suffix estimation, history/model invalidation, ReAct anchor persistence, and the recovered-session BFF response.
+- Verification: `bun run test` passed 632 / 0 / 2,499 across 110 files. Build, GUI build, and the `src/` compiled-output guard passed. Vite retains its existing ~513.5 kB chunk-size warning.
+- Still open: context breakdown by system/tools/messages/skills, invalidation when non-message prompt inputs change, compaction recommendations, and full Agent/GUI parity.
