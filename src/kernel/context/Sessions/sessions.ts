@@ -76,6 +76,7 @@ export function recoverSessionMessages(
       recovered.push({
         role: "assistant",
         content: `[Recovered orphaned tool result from '${message.name ?? "unknown"}']\n${message.content}`,
+        ...(message.createdAt === undefined ? {} : { createdAt: message.createdAt }),
       });
       continue;
     }
@@ -94,6 +95,7 @@ export function recoverSessionMessages(
           toolCallId: call.id,
           content: "Tool call not executed: the app restarted before it completed.",
           isError: true,
+          ...(message.createdAt === undefined ? {} : { createdAt: message.createdAt }),
         });
       }
     }
@@ -1014,11 +1016,15 @@ class JsonSessionStore implements SessionStore {
     return this.#exclusive(sessionId, async () => {
       const current = await this.get(sessionId);
       const now = new Date();
+      const storedMessage = {
+        ...message,
+        createdAt: message.createdAt ?? now.toISOString(),
+      };
       const session: Session = {
         id: sessionId,
         createdAt: current?.createdAt ?? now,
         updatedAt: now,
-        messages: [...(current?.messages ?? []), message],
+        messages: [...(current?.messages ?? []), storedMessage],
       };
       await this.#write(session);
       return session;

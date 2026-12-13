@@ -191,3 +191,51 @@ test("keeps an unfinished journal compaction visibly running", () => {
     summary: "压缩记录",
   });
 });
+
+test("replays timestamped compactions and checkpoints between their surrounding messages", () => {
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "Inspect these files.", createdAt: "2026-12-14T10:00:00.000Z" },
+    {
+      role: "assistant",
+      content: "",
+      createdAt: "2026-12-14T10:00:03.000Z",
+      toolCalls: [{ id: "read-1", name: "read", arguments: { path: "src/main.ts" } }],
+    },
+    {
+      role: "tool",
+      name: "read",
+      toolCallId: "read-1",
+      content: "export {};",
+      createdAt: "2026-12-14T10:00:05.000Z",
+    },
+    { role: "assistant", content: "Done.", createdAt: "2026-12-14T10:00:07.000Z" },
+  ], [{
+    runId: "run-1",
+    startedAt: "2026-12-14T10:00:00.000Z",
+    endedAt: "2026-12-14T10:00:08.000Z",
+    status: "completed",
+  }], {
+    compactions: [{
+      id: "compact-1",
+      startedAt: "2026-12-14T10:00:02.000Z",
+      endedAt: "2026-12-14T10:00:02.500Z",
+      providerId: "openai",
+      status: "completed",
+    }],
+    checkpoints: [{
+      id: "checkpoint-1",
+      runId: "run-1",
+      createdAt: "2026-12-14T10:00:04.000Z",
+      status: "complete",
+      files: [{ path: "src/main.ts", restorable: true, changed: true }],
+    }],
+  });
+
+  expect(rows.map((row) => row.label)).toEqual([
+    "用户输入",
+    "上下文压缩",
+    "read",
+    "文件检查点",
+    "模型输出",
+  ]);
+});

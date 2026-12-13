@@ -211,7 +211,7 @@ test("session routes delete a chat and replace the active chat", async () => {
     const recovered = await fetch(`${baseUrl}/api/sessions/${session.id}`);
     const recoveredBody = await recovered.json() as {
       session: {
-        messages: Array<{ role: string; content: string }>;
+        messages: Array<{ role: string; content: string; createdAt?: string }>;
         turns: unknown[];
         usage: {
           latestChat: Record<string, unknown>;
@@ -278,10 +278,11 @@ test("session routes delete a chat and replace the active chat", async () => {
       status: "interrupted",
       recovered: true,
     });
-    expect(recoveredBody.session.messages.at(-1)).toEqual({
+    expect(recoveredBody.session.messages.at(-1)).toMatchObject({
       role: "assistant",
       content: "The provider stopped halfway through this answer.",
     });
+    expect(Date.parse(recoveredBody.session.messages.at(-1)?.createdAt ?? "")).toBeFinite();
     expect(await readPartialResponse(sessionDirectory, session.id)).toBeUndefined();
     await writePartialResponse(sessionDirectory, session.id, {
       runId: "interrupted-run",
@@ -393,7 +394,7 @@ test("session routes delete a chat and replace the active chat", async () => {
       };
     };
     expect(branch.session.id).not.toBe(session.id);
-    expect(branch.session.messages).toEqual([
+    expect(branch.session.messages).toMatchObject([
       { role: "user", content: "Please improve calculator behavior." },
       { role: "assistant", content: "The provider stopped halfway through this answer." },
     ]);

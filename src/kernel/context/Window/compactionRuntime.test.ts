@@ -136,10 +136,10 @@ test("compacts through ReAct, reuses the projection after restart, and recompact
         role: "assistant",
         content: "Provider compacted the earlier task.",
       }));
-      expect(generatedRequests[1]?.messages).toContainEqual({
+      expect(generatedRequests[1]?.messages).toContainEqual(expect.objectContaining({
         role: "user",
         content: "Continue after restart.",
-      });
+      }));
     } finally {
       await restartedRuntime.dispose();
     }

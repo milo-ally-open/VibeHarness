@@ -87,6 +87,7 @@ export type TrajectoryCheckpoint = {
 export type TrajectoryMessage = {
   readonly role: string;
   readonly content: string;
+  readonly createdAt?: string;
   readonly reasoning?: string;
   readonly name?: string;
   readonly toolCallId?: string;
@@ -209,10 +210,16 @@ export function buildPersistedTrajectoryRows(
   };
 
   for (const message of messages) {
+    const messageTime = message.createdAt ? Date.parse(message.createdAt) : Number.NaN;
+    const timestamp = Number.isFinite(messageTime) ? messageTime : undefined;
     if (message.role === "user") {
       messageTurn += 1;
       activeTurn = Math.min(messageTurn, Math.max(turns.length, 1));
-      add({ type: "user_message", text: message.content });
+      add({
+        type: "user_message",
+        text: message.content,
+        ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
+      });
       continue;
     }
 
@@ -222,9 +229,14 @@ export function buildPersistedTrajectoryRows(
           type: "assistant_reasoning_stream",
           text: message.reasoning,
           streaming: false,
+          ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
         });
       }
-      if (message.content) add({ type: "assistant_stream", text: message.content });
+      if (message.content) add({
+        type: "assistant_stream",
+        text: message.content,
+        ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
+      });
       for (const call of message.toolCalls ?? []) {
         calls.set(call.id, { name: call.name, input: call.arguments });
         add({
@@ -232,6 +244,7 @@ export function buildPersistedTrajectoryRows(
           callId: call.id,
           tool: call.name,
           input: call.arguments,
+          ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
         });
       }
       continue;
@@ -246,6 +259,7 @@ export function buildPersistedTrajectoryRows(
         input: call?.input,
         result: message.content,
         isError: message.isError,
+        ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
       });
     }
   }
@@ -271,6 +285,7 @@ export function buildPersistedTrajectoryRows(
           ? "摘要式压缩"
           : "压缩记录",
       ...(Number.isFinite(startedAt) ? { startedAt } : {}),
+      ...(Number.isFinite(startedAt) ? { receivedAt: startedAt } : {}),
       ...(compaction.endedAt && Number.isFinite(Date.parse(compaction.endedAt))
         ? { finishedAt: Date.parse(compaction.endedAt) }
         : {}),
@@ -296,11 +311,33 @@ export function buildPersistedTrajectoryRows(
       status: checkpoint.status,
       files: changedFiles,
       text: `${paths.length} 个文件检查点${lineSummary}`,
+      ...(Number.isFinite(Date.parse(checkpoint.createdAt))
+        ? { receivedAt: Date.parse(checkpoint.createdAt) }
+        : {}),
       ...(turnIndex < 0 ? {} : { turnIndex: turnIndex + 1 }),
     });
   }
 
-  return buildTrajectoryRows(events).map((row, index) => {
+  const hasTimestampedTranscript = messages.length > 0
+    && messages.every((message) => message.createdAt !== undefined
+      && Number.isFinite(Date.parse(message.createdAt)));
+  const orderedEvents = hasTimestampedTranscript
+    ? events.map((event, index) => ({ event, index })).sort((left, right) => {
+      const leftTime = typeof left.event.startedAt === "number"
+        ? left.event.startedAt
+        : typeof left.event.receivedAt === "number"
+          ? left.event.receivedAt
+        : Number.POSITIVE_INFINITY;
+      const rightTime = typeof right.event.startedAt === "number"
+        ? right.event.startedAt
+        : typeof right.event.receivedAt === "number"
+          ? right.event.receivedAt
+        : Number.POSITIVE_INFINITY;
+      return leftTime - rightTime || left.index - right.index;
+    }).map(({ event }) => event)
+    : events;
+
+  return buildTrajectoryRows(orderedEvents).map((row, index) => {
     const turn = row.turnIndex === undefined ? undefined : turns[row.turnIndex - 1];
     const durationMs = turn?.endedAt
       ? Math.max(0, Date.parse(turn.endedAt) - Date.parse(turn.startedAt))

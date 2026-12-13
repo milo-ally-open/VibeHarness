@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SessionStoreToken } from "@vibeharness/context";
+import { createRuntime } from "@vibeharness/runtime";
 import {
   branchPersistentSession,
   appendPersistentSessionUsage,
@@ -22,12 +24,39 @@ import {
   writePersistentSessionModel,
   writePersistentSessionTraceId,
   writePersistentWorkflowProfile,
+  persistentSessions,
 } from "./sessions.js";
 import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { listWorkspaceCheckpoints } from "../Checkpoints/checkpoints.js";
 import { writeCompactionSnapshot } from "../Window/compactionState.js";
 
 const temporaryDirectories: string[] = [];
+
+test("persistent sessions timestamp appended messages and preserve supplied timestamps", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-timestamps-"));
+  temporaryDirectories.push(directory);
+  const runtime = await createRuntime({
+    plugins: [{ plugin: persistentSessions, config: { directory } }],
+  });
+  try {
+    const store = runtime.get(SessionStoreToken);
+    const first = await store.append("timestamp-session", {
+      role: "user",
+      content: "Current timestamp.",
+    });
+    const second = await store.append("timestamp-session", {
+      role: "assistant",
+      content: "Imported timestamp.",
+      createdAt: "2026-12-14T10:00:00.000Z",
+    });
+
+    expect(Date.parse(first.messages[0]!.createdAt!)).toBeFinite();
+    expect(second.messages[1]?.createdAt).toBe("2026-12-14T10:00:00.000Z");
+    expect((await store.get("timestamp-session"))?.messages).toEqual(second.messages);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test("persists session usage with provider attribution and removes it with the session", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-usage-"));
