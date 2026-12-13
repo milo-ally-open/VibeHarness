@@ -3,12 +3,16 @@ import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary }
 import { Markdown } from "./markdown.js";
 import {
   parseDirectoryOutput,
+  parseAskAnswers,
+  parseAskQuestions,
   parseGitDiffOutput,
   parseGitStatusOutput,
   parseGrepOutput,
   parseMultiEditInput,
+  parseNumberedOutput,
   parsePathOutput,
   parsePatchPreview,
+  parseReadManyOutput,
   parseWebFetchOutput,
   parseWebSearchOutput,
 } from "./toolOutput.js";
@@ -57,6 +61,8 @@ function label(tool: string, input: Record<string, unknown>): string {
   const names: Record<string, string> = {
     read: "读取文件",
     read_file: "读取文件",
+    read_many: "批量读取",
+    read_video: "读取视频",
     write: "写入文件",
     write_file: "写入文件",
     edit: "编辑文件",
@@ -77,9 +83,40 @@ function label(tool: string, input: Record<string, unknown>): string {
     memory_read: "读取记忆",
     memory_write: "保存记忆",
     memory_delete: "删除记忆",
+    ask_user: "询问用户",
+    delete_file: "删除文件",
+    move_file: "移动文件",
   };
   const title = names[tool] ?? tool;
-  return [title, detail].filter(Boolean).join(" · ");
+  const resolvedDetail = tool === "move_file"
+    ? [stringValue(input.from), stringValue(input.to)].filter(Boolean).join(" → ") || detail
+    : detail;
+  return [title, resolvedDetail].filter(Boolean).join(" · ");
+}
+
+function renderNumberedOutput(output: string) {
+  const parsed = parseNumberedOutput(output);
+  if (parsed.lines.length === 0) return <pre className="tool-card__output">{output}</pre>;
+  return <div className="tool-card__numbered-output">
+    {parsed.lines.map((line) => <div className="tool-card__numbered-line" key={line.number}>
+      <span>{line.number}</span>
+      <code>{line.text || " "}</code>
+    </div>)}
+    {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+  </div>;
+}
+
+function renderReadMany(output: string, running: boolean) {
+  if (!output) return <p className="tool-card__note">{running ? "等待工具输出…" : "没有可显示的文件内容。"}</p>;
+  return <div className="tool-card__file-previews">
+    {parseReadManyOutput(output).map((section, index) => <section
+      className="tool-card__file-section"
+      key={`${section.path}-${index}`}
+    >
+      {section.path ? <div className="tool-card__file-path">{section.path}</div> : null}
+      {renderNumberedOutput(section.output)}
+    </section>)}
+  </div>;
 }
 
 function renderGrepMatches(result: string, input: Record<string, unknown>) {
@@ -242,14 +279,50 @@ function renderTask(input: Record<string, unknown>, result: string) {
   </div>;
 }
 
-function renderStructuredBody(tool: string, input: Record<string, unknown>, result: string) {
-  if (tool === "read" || tool === "read_file" || tool === "exec" || tool === "run_command") {
-    const terminal = tool === "exec" || tool === "run_command";
-    const className = terminal
-      ? "tool-card__output tool-card__output--terminal"
-      : "tool-card__output";
+function renderAskUser(input: Record<string, unknown>, result: string, running: boolean) {
+  const questions = parseAskQuestions(input);
+  const answers = parseAskAnswers(result);
+  if (questions.length === 0) {
+    return <pre className="tool-card__output">{result || "等待用户回答…"}</pre>;
+  }
+
+  return <div className="tool-card__ask-list">
+    {questions.map((question, index) => {
+      const answer = answers[index]?.trim() ?? "";
+      return <section className="tool-card__ask-item" key={`${index}-${question.question}`}>
+        <p>{question.question}</p>
+        {!answer && question.options.length > 0 ? <div className="tool-card__ask-options">
+          {question.options.map((option, optionIndex) => <div
+            className="tool-card__ask-option"
+            key={`${option}-${optionIndex}`}
+          >
+            <span>{option}</span>
+            {question.descriptions[optionIndex]
+              ? <small>{question.descriptions[optionIndex]}</small>
+              : null}
+          </div>)}
+        </div> : null}
+        <div className={`tool-card__ask-answer${answer ? "" : " tool-card__ask-answer--empty"}`}>
+          {answer || (running ? "等待用户回答…" : "未回答")}
+        </div>
+      </section>;
+    })}
+  </div>;
+}
+
+function renderStructuredBody(
+  tool: string,
+  input: Record<string, unknown>,
+  result: string,
+  running = false,
+) {
+  if (tool === "read" || tool === "read_file") {
+    return renderNumberedOutput(result || "等待工具输出…");
+  }
+
+  if (tool === "exec" || tool === "run_command") {
     return (
-      <pre className={className}>
+      <pre className="tool-card__output tool-card__output--terminal">
         {result || "等待工具输出…"}
       </pre>
     );
@@ -277,6 +350,30 @@ function renderStructuredBody(tool: string, input: Record<string, unknown>, resu
   if (tool === "patch" || tool === "apply_patch") return renderPatchPreview(input);
 
   if (tool === "task") return renderTask(input, result);
+
+  if (tool === "ask_user") return renderAskUser(input, result, running);
+
+  if (tool === "read_many") return renderReadMany(result, running);
+
+  if (tool === "delete_file") {
+    return <div className="tool-card__file-path">
+      <span>{stringValue(input.path)}</span>
+      <small>{result || (running ? "正在删除…" : "已删除")}</small>
+    </div>;
+  }
+
+  if (tool === "move_file") {
+    return <div className="tool-card__move-preview">
+      <div className="tool-card__file-path">
+        <span>{stringValue(input.from)}</span><small>原路径</small>
+      </div>
+      <div className="tool-card__move-arrow" aria-hidden="true">↓</div>
+      <div className="tool-card__file-path">
+        <span>{stringValue(input.to)}</span><small>目标路径</small>
+      </div>
+      {result ? <p className="tool-card__note">{result}</p> : null}
+    </div>;
+  }
 
   if (tool === "memory_read") {
     const content = stripMemoryFrontmatter(result);
@@ -409,7 +506,9 @@ export function ToolEventCard({ event, compact = false }: {
     ? "tool-card__summary tool-card__summary--failed"
     : "tool-card__summary";
   const cardClassName = compact ? "tool-card tool-card--compact" : "tool-card";
-  const hasFailurePreview = ["edit", "edit_file", "multi_edit", "patch", "apply_patch"]
+  const hasFailurePreview = [
+    "edit", "edit_file", "multi_edit", "patch", "apply_patch", "ask_user", "delete_file", "move_file",
+  ]
     .includes(tool);
 
   return (
@@ -442,7 +541,7 @@ export function ToolEventCard({ event, compact = false }: {
             {hasFailurePreview ? renderStructuredBody(tool, input, result) : null}
             <pre className="tool-card__output tool-card__output--error">{result}</pre>
           </>
-          : renderStructuredBody(tool, input, result)}
+          : renderStructuredBody(tool, input, result, running)}
         {images.map((image, index) => (
           <img
             className="tool-card__image"

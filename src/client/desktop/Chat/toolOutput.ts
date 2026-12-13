@@ -50,6 +50,22 @@ export interface PatchPreview {
   readonly error?: string;
 }
 
+export interface AskQuestionPreview {
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly descriptions: readonly string[];
+}
+
+export interface NumberedOutput {
+  readonly lines: { readonly number: number; readonly text: string }[];
+  readonly notes: string[];
+}
+
+export interface ReadManySection {
+  readonly path: string;
+  readonly output: string;
+}
+
 export function parseDirectoryOutput(output: string): {
   readonly entries: DirectoryItem[];
   readonly notes: string[];
@@ -368,4 +384,84 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : {};
+}
+
+export function parseAskQuestions(input: unknown): AskQuestionPreview[] {
+  const args = asRecord(input);
+  const entries: unknown[] = Array.isArray(args.questions)
+    ? args.questions
+    : typeof args.question === "string" ? [args] : [];
+
+  return entries.flatMap((entry) => {
+    const questionRecord = asRecord(entry);
+    const question = typeof questionRecord.question === "string"
+      ? questionRecord.question.trim()
+      : "";
+    if (!question) return [];
+
+    const options: string[] = [];
+    const descriptions: string[] = [];
+    for (const raw of Array.isArray(questionRecord.options) ? questionRecord.options : []) {
+      const option = typeof raw === "string" || typeof raw === "number"
+        ? { label: String(raw) }
+        : asRecord(raw);
+      const label = ["label", "text", "title", "value", "option", "name"]
+        .map((key) => option[key])
+        .find((value) => typeof value === "string" && value.trim());
+      if (label === undefined) continue;
+      options.push(String(label).trim());
+      const description = ["description", "detail", "hint", "desc", "note", "explanation"]
+        .map((key) => option[key])
+        .find((value) => typeof value === "string" && value.trim());
+      descriptions.push(description === undefined ? "" : String(description).trim());
+    }
+    return [{ question, options, descriptions }];
+  });
+}
+
+export function parseAskAnswers(output: string): string[] {
+  const answers: string[] = [];
+  let current = -1;
+  for (const line of output.split(/\r?\n/)) {
+    const numbered = /^(\d+)\.\s/.exec(line);
+    if (numbered) {
+      current = Number(numbered[1]) - 1;
+      continue;
+    }
+    const answer = /^\s*→\s*(.*)$/.exec(line);
+    if (!answer || current < 0) continue;
+    const value = answer[1]!.trim();
+    answers[current] = value === "（未回答）" ? "" : value;
+  }
+  return answers;
+}
+
+export function parseNumberedOutput(output: string): NumberedOutput {
+  const lines: NumberedOutput["lines"][number][] = [];
+  const notes: string[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^(\d+): ?(.*)$/.exec(line);
+    if (match) lines.push({ number: Number(match[1]), text: match[2]! });
+    else if (line.trim()) notes.push(line);
+  }
+  return { lines, notes };
+}
+
+export function parseReadManyOutput(output: string): ReadManySection[] {
+  const sections: ReadManySection[] = [];
+  let current: { path: string; lines: string[] } | null = null;
+  for (const line of output.split(/\r?\n/)) {
+    const header = /^=== (.+) ===$/.exec(line);
+    if (header) {
+      if (current) sections.push({ path: current.path, output: current.lines.join("\n").trim() });
+      current = { path: header[1]!, lines: [] };
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  if (current) sections.push({ path: current.path, output: current.lines.join("\n").trim() });
+  if (sections.length === 0 && output.trim()) {
+    sections.push({ path: "", output: output.trim() });
+  }
+  return sections;
 }

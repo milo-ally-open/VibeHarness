@@ -3,8 +3,12 @@ import {
   parseDirectoryOutput,
   parseGitDiffOutput,
   parseGitStatusOutput,
+  parseAskAnswers,
+  parseAskQuestions,
   parseMultiEditInput,
+  parseNumberedOutput,
   parsePatchPreview,
+  parseReadManyOutput,
   parseGrepOutput,
   parsePathOutput,
   parseWebFetchOutput,
@@ -169,4 +173,49 @@ test("parses Codex patch previews without touching workspace files", () => {
       },
     ],
   });
+});
+
+test("parses ask_user options and ordered answers", () => {
+  const questions = parseAskQuestions({
+    questions: [
+      {
+        question: "Which output format?",
+        options: ["JSON", { label: "YAML", description: "Human readable" }],
+      },
+      { question: "May I continue?", options: [] },
+    ],
+  });
+  expect(questions).toEqual([
+    {
+      question: "Which output format?",
+      options: ["JSON", "YAML"],
+      descriptions: ["", "Human readable"],
+    },
+    { question: "May I continue?", options: [], descriptions: [] },
+  ]);
+  expect(parseAskAnswers("1. Which output format?\n   → YAML\n2. May I continue?\n   → （未回答）"))
+    .toEqual(["YAML", ""]);
+});
+
+test("parses numbered file output and read_many sections", () => {
+  expect(parseNumberedOutput("1: export const a = 1;\n2: export const b = 2;\n[truncated]"))
+    .toEqual({
+      lines: [
+        { number: 1, text: "export const a = 1;" },
+        { number: 2, text: "export const b = 2;" },
+      ],
+      notes: ["[truncated]"],
+    });
+  expect(parseReadManyOutput([
+    "Read 2 files:",
+    "",
+    "=== src/a.ts ===",
+    "1: export {};",
+    "",
+    "=== src/b.ts ===",
+    "1: export const b = 1;",
+  ].join("\n"))).toEqual([
+    { path: "src/a.ts", output: "1: export {};" },
+    { path: "src/b.ts", output: "1: export const b = 1;" },
+  ]);
 });
