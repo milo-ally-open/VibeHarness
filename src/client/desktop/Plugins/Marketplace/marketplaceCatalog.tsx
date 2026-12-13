@@ -32,6 +32,10 @@ type CatalogEntry = {
   readonly updatedAt?: number;
   readonly author?: string;
   readonly updateAvailable?: boolean;
+  readonly scope?: "user" | "workspace";
+  readonly mcpStatus?: "connecting" | "ready" | "failed" | "unconfigured";
+  readonly toolCount?: number;
+  readonly missingEnv?: readonly string[];
 };
 
 type ThirdPartySourceStatus = Partial<Record<ThirdPartySource, "ok" | "failed">>;
@@ -221,11 +225,17 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     try {
       const endpoint = channel === "thirdparty" && action === "install"
         ? "/api/marketplace/thirdparty/install"
-        : "/api/marketplace/" + action;
+        : channel === "mine" && entry.type === "mcp" && entry.source === "manual"
+          ? `/api/mcp/servers/${encodeURIComponent(entry.id)}?scope=${entry.scope ?? "user"}`
+          : "/api/marketplace/" + action;
       const response = await fetch(endpoint, {
-        method: "POST",
+        method: channel === "mine" && entry.type === "mcp" && entry.source === "manual"
+          ? "DELETE"
+          : "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: entry.id, type: entry.type, channel }),
+        ...(channel === "mine" && entry.type === "mcp" && entry.source === "manual"
+          ? {}
+          : { body: JSON.stringify({ id: entry.id, type: entry.type, channel }) }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
@@ -327,6 +337,12 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                 <strong>{entry.name}</strong>
                 <span>{entry.category} · {entry.source} · v{entry.version}</span>
                 <span>{entry.description}</span>
+                {channel === "mine" && entry.type === "mcp" && entry.mcpStatus && <span>
+                  {entry.mcpStatus === "ready" ? `已连接 · ${entry.toolCount ?? 0} 个工具`
+                    : entry.mcpStatus === "failed" ? "连接失败"
+                      : entry.mcpStatus === "unconfigured" ? "待配置凭据" : "连接中"}
+                  {entry.missingEnv?.length ? ` · 缺少 ${entry.missingEnv.join("、")}` : ""}
+                </span>}
                 {channel === "thirdparty" && <span>
                   {entry.author ? `作者 ${entry.author} · ` : ""}
                   {entry.downloads === undefined ? "" : `${entry.downloads.toLocaleString()} 次下载`}

@@ -6,6 +6,12 @@ export {
   readManagedSkillDetail,
 } from "./Mine/managedEntries.js";
 export {
+  listManualMcpMarkers,
+  readManualMcpMarker,
+  removeManualMcpMarker,
+  writeManualMcpMarker,
+} from "./Mine/manualMcp.js";
+export {
   createMarketplaceStore,
   MarketplaceStoreError,
   type MarketEntry,

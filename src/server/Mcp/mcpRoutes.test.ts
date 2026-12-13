@@ -51,6 +51,9 @@ test("MCP status API reloads workspace configuration without exposing credential
     expect(initial.servers.private?.status).toBe("unconfigured");
     expect(JSON.stringify(initial)).not.toContain("secret-value");
     expect(initial.configFiles).toHaveLength(2);
+    const mine = await fetch(`${baseUrl}/api/marketplace?channel=mine`)
+      .then((response) => response.json()) as { entries: Array<{ id: string }> };
+    expect(mine.entries.some((entry) => entry.id === "private")).toBe(false);
 
     const reloaded = await fetch(`${baseUrl}/api/mcp/reload`, { method: "POST" });
     expect(reloaded.status).toBe(200);
@@ -115,6 +118,24 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
     });
     expect(JSON.stringify(snapshot)).not.toContain("do-not-return-this");
 
+    const mine = await fetch(`${baseUrl}/api/marketplace?channel=mine`)
+      .then((response) => response.json()) as {
+        entries: Array<{
+          id: string;
+          type: string;
+          source: string;
+          scope?: string;
+          installed: boolean;
+        }>;
+      };
+    expect(mine.entries).toContainEqual(expect.objectContaining({
+      id: "local-docs",
+      type: "mcp",
+      source: "manual",
+      scope: "workspace",
+      installed: true,
+    }));
+
     const toggled = await fetch(`${baseUrl}/api/mcp/servers/local-docs/enabled`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
@@ -130,6 +151,9 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
       configuredServers: Array<{ name: string }>;
     };
     expect(finalSnapshot.configuredServers).toEqual([]);
+    const finalMine = await fetch(`${baseUrl}/api/marketplace?channel=mine`)
+      .then((response) => response.json()) as { entries: Array<{ id: string }> };
+    expect(finalMine.entries.some((entry) => entry.id === "local-docs")).toBe(false);
   } finally {
     await server.close();
   }

@@ -1,7 +1,8 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { readMcpConfigFile } from "@vibeharness/agent";
+import { readMcpConfigFile, type McpServerStatus } from "@vibeharness/agent";
 import { z } from "zod";
+import { listManualMcpMarkers } from "./manualMcp.js";
 
 const markerSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/i),
@@ -25,6 +26,11 @@ export type ManagedMarketplaceEntry = {
   readonly installed: boolean;
   readonly managed: true;
   readonly installable: false;
+  readonly scope?: "user" | "workspace";
+  readonly mcpStatus?: McpServerStatus["status"];
+  readonly toolCount?: number;
+  readonly error?: string;
+  readonly missingEnv?: readonly string[];
 };
 
 /** Lists locally owned marketplace entries without depending on remote catalog availability. */
@@ -32,6 +38,8 @@ export async function listManagedMarketplaceEntries(input: {
   readonly markerDirectory: string;
   readonly skillsDirectory: string;
   readonly homeDirectory: string;
+  readonly workspaceRoot?: string;
+  readonly mcpStatuses?: Readonly<Record<string, McpServerStatus>>;
 }): Promise<readonly ManagedMarketplaceEntry[]> {
   const markerNames = await readdir(input.markerDirectory).catch(() => []);
   const markers = await Promise.all(markerNames.map(async (filename) => {
@@ -49,9 +57,13 @@ export async function listManagedMarketplaceEntries(input: {
     return parsed.data;
   }));
 
-  const [mcpServers, skillsRoot] = await Promise.all([
+  const [mcpServers, workspaceServers, skillsRoot, manualMcpMarkers] = await Promise.all([
     readMcpConfigFile(input.homeDirectory).catch(() => ({})),
+    input.workspaceRoot
+      ? readMcpConfigFile(input.workspaceRoot).catch(() => ({}))
+      : Promise.resolve({}),
     realpath(input.skillsDirectory).catch(() => undefined),
+    listManualMcpMarkers(input.markerDirectory),
   ]);
   const entries = await Promise.all(markers.filter((marker) => marker !== undefined).map(async (marker) => {
     if (marker.type === "mcp") {
@@ -90,7 +102,36 @@ export async function listManagedMarketplaceEntries(input: {
     };
   }));
 
-  return entries.sort((left, right) => left.name.localeCompare(right.name));
+  const managedMcpIds = new Set(entries.filter((entry) => entry.type === "mcp").map((entry) => entry.id));
+  const manualEntries = manualMcpMarkers
+    .filter((marker) => !managedMcpIds.has(marker.id))
+    .map((marker): ManagedMarketplaceEntry => {
+      const servers = marker.scope === "user" ? mcpServers : workspaceServers;
+      const status = input.mcpStatuses?.[marker.id];
+      return {
+        id: marker.id,
+        type: "mcp",
+        name: marker.id,
+        description: "",
+        category: "我的",
+        source: "manual",
+        tags: [],
+        version: "local",
+        entry: "",
+        entryKind: "file",
+        installed: Object.hasOwn(servers, marker.id),
+        managed: true,
+        installable: false,
+        scope: marker.scope,
+        ...(status ? {
+          mcpStatus: status.status,
+          toolCount: status.toolCount,
+          ...(status.error ? { error: status.error } : {}),
+          ...(status.missingEnv ? { missingEnv: status.missingEnv } : {}),
+        } : {}),
+      };
+    });
+  return [...entries, ...manualEntries].sort((left, right) => left.name.localeCompare(right.name));
 }
 
 export async function readManagedSkillDetail(input: {

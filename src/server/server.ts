@@ -489,6 +489,7 @@ export async function startServer(options: {
         manager: mcpManager,
         homeDirectory: mcpHomeDirectory,
         workspaceRoot,
+        markerDirectory: extensionMarkerRoot,
       })) return;
       if (await handleMarketplaceRoutes({
         request,

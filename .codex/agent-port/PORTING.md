@@ -658,3 +658,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Skills/MCP `mine` now lists items from VibeHarness marketplace ownership markers across catalog sources and joins actual disk/config state, including missing targets. Skill details are marker- and path-guarded. Existing uninstall remains ownership-checked.
 - Focused tests cover marker joins, missing entries, symlink rejection, and the third-party Skill install → mine → detail → uninstall route. `bun run test` passed 697 tests / 0 failures / 2,821 assertions across 129 files; build and `src` output guard passed.
 - Remaining against MeowCode MinePage: manual Skill import/ownership, manual MCP records and runtime status in this view, and bringing managed extension descriptors into a unified Marketplace view. User-authored workspace Skills and hand-edited MCP config must remain non-removable unless explicitly imported/owned.
+
+## Follow-up — manual MCP ownership in “mine”
+
+- New MCP servers created through VibeHarness scoped config CRUD receive a distinct ownership marker. Existing hand-edited entries and marketplace-owned MCPs are not retroactively claimed. Scope-matched deletion clears the local marker and config.
+- `/api/marketplace?channel=mine` now joins manual MCP ownership, scoped config presence, and live status. Responses contain no credentials. The UI shows connection state and removes the item through the scoped MCP route.
+- Verification: full `bun run test` passed 699 / 0 / 2,832 expectations across 130 files; build and `src` artifact guard passed.
+- Open reference parity: manual Skill import, “add MCP” directly in Mine, extension/plugin aggregation in the same view, and authorization/reconnect actions.

@@ -89,6 +89,8 @@ export async function handleMarketplaceRoutes(input: {
         markerDirectory: input.markerDirectory,
         skillsDirectory: input.skillsDirectory,
         homeDirectory: input.homeDirectory,
+        workspaceRoot: input.workspaceRoot,
+        mcpStatuses: input.mcpManager.statuses(),
       });
       sendJson(response, 200, { entries, icons: {} });
       return true;
