@@ -29,6 +29,7 @@ type Extension = {
   enabled: boolean;
   state: "active" | "disabled" | "failed";
   tools: string[];
+  hooks?: string[];
   managed: boolean;
   error?: string;
 };

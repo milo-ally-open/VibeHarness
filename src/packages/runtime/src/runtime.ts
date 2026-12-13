@@ -23,10 +23,12 @@ import { MeteredModelProvider, RunBudget, UsageMeter } from "./budget.js";
 import { CompactingContextManager, PolicyOverflowCompactor } from "./policies.js";
 import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
 import {
+  BeforeToolCallHookRegistryToken,
   ToolApprovalPolicyToken,
   ToolCatalogToken,
   ToolExecutionMiddlewareRegistryToken,
   type Tool,
+  type BeforeToolCallHookRegistry,
   type ToolApprovalPolicy,
   type ToolCatalog,
   type ToolExecutionContext,
@@ -64,6 +66,7 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
   readonly #approval: ToolApprovalPolicy | undefined;
   readonly #onUsage: ((usage: Usage) => void) | undefined;
   readonly #middlewares: ToolExecutionMiddlewareRegistry | undefined;
+  readonly #beforeCallHooks: BeforeToolCallHookRegistry | undefined;
 
   constructor(
     inner: ToolCatalog,
@@ -72,6 +75,7 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
     approval?: ToolApprovalPolicy,
     onUsage?: (usage: Usage) => void,
     middlewares?: ToolExecutionMiddlewareRegistry,
+    beforeCallHooks?: BeforeToolCallHookRegistry,
   ) {
     this.#inner = inner;
     this.#surface = surface;
@@ -79,6 +83,7 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
     this.#approval = approval;
     this.#onUsage = onUsage;
     this.#middlewares = middlewares;
+    this.#beforeCallHooks = beforeCallHooks;
   }
 
   get surface(): ToolSurface {
@@ -110,7 +115,51 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
     if (!parsed.success) {
       return { content: `Invalid arguments for '${name}': ${parsed.error.message}`, isError: true };
     }
-    const decision = await this.#approval?.decide({ tool: name, arguments: parsed.data, context });
+    let validatedArguments: unknown = parsed.data;
+    const hookContext = {
+      tool: name,
+      arguments: validatedArguments,
+      context,
+      surface: this.#surface,
+    } as const;
+    for (const hook of this.#beforeCallHooks?.list() ?? []) {
+      try {
+        const outcome = await hook({ ...hookContext, arguments: validatedArguments });
+        if (outcome?.block) {
+          return {
+            content: outcome.reason ?? `Tool '${name}' was blocked by a before-call hook.`,
+            isError: true,
+          };
+        }
+        if (outcome?.arguments !== undefined) {
+          const rewritten = tool.definition.inputSchema.safeParse(outcome.arguments);
+          if (!rewritten.success) {
+            return {
+              content: [
+                `A before-call hook provided invalid arguments for '${name}': `,
+                rewritten.error.message,
+              ].join(""),
+              isError: true,
+            };
+          }
+          validatedArguments = rewritten.data;
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        return {
+          content: [
+            `Tool '${name}' was blocked because a before-call hook failed: `,
+            reason,
+          ].join(""),
+          isError: true,
+        };
+      }
+    }
+    const decision = await this.#approval?.decide({
+      tool: name,
+      arguments: validatedArguments,
+      context,
+    });
     if (decision === "deny") {
       return { content: `Tool '${name}' was denied by the approval policy.`, isError: true };
     }
@@ -121,11 +170,11 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
     // The inner catalog validates again; passing the raw arguments keeps that validation authoritative.
     const toolContext = {
       tool: name,
-      arguments: parsed.data,
+      arguments: validatedArguments,
       context,
       surface: this.#surface,
     } as const;
-    let execute = () => this.#inner.execute(name, args, context, this.#surface);
+    let execute = () => this.#inner.execute(name, validatedArguments, context, this.#surface);
     for (const middleware of [...(this.#middlewares?.list() ?? [])].reverse()) {
       const next = execute;
       execute = () => middleware(toolContext, next);
@@ -194,6 +243,9 @@ export class AgentRuntime implements ReloadablePluginRuntime {
     const middlewares = this.has(ToolExecutionMiddlewareRegistryToken)
       ? this.get(ToolExecutionMiddlewareRegistryToken)
       : undefined;
+    const beforeCallHooks = this.has(BeforeToolCallHookRegistryToken)
+      ? this.get(BeforeToolCallHookRegistryToken)
+      : undefined;
     const compaction = this.has(CompactionPolicyToken) ? this.get(CompactionPolicyToken) : undefined;
     const subagents = this.has(SubagentRunnerToken) ? this.get(SubagentRunnerToken) : undefined;
     // `ProviderPolicy.overflow: "compact"` is only actionable with a registered compaction policy.
@@ -229,6 +281,7 @@ export class AgentRuntime implements ReloadablePluginRuntime {
         approval,
         (usage) => meter.add(usage),
         middlewares,
+        beforeCallHooks,
       ),
       metaTools: new SurfaceScopedToolCatalog(
         catalog,
@@ -237,6 +290,7 @@ export class AgentRuntime implements ReloadablePluginRuntime {
         approval,
         (usage) => meter.add(usage),
         middlewares,
+        beforeCallHooks,
       ),
       sessions,
       context,

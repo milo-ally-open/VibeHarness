@@ -56,6 +56,7 @@ export class ExtensionHost {
             enabled: false,
             state: "disabled",
             tools: [],
+            hooks: [],
           },
       });
     }
@@ -96,6 +97,9 @@ export class ExtensionHost {
         await this.#runtime.addPlugin(await createExtensionPlugin(record.extension, {
           onToolsRegistered: (tools) => {
             record.descriptor = { ...record.descriptor, tools };
+          },
+          onHooksRegistered: (hooks) => {
+            record.descriptor = { ...record.descriptor, hooks };
           },
         }));
       }

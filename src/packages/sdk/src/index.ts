@@ -9,5 +9,6 @@ export * from "./numeric-tool-program.js";
 export * from "./telemetry.js";
 export * from "./defaults/catalog.js";
 export * from "./defaults/toolMiddleware.js";
+export * from "./defaults/beforeToolCallHooks.js";
 export * from "./defaults/sessions.js";
 export * from "./defaults/context.js";

@@ -171,15 +171,12 @@ async function normalizeDirectoryManifest(directory: string, id: string): Promis
     if (parsed.apiVersion !== undefined && parsed.apiVersion !== 1) {
       throw new ManualPluginStoreError("This extension uses an unsupported plugin API version.");
     }
-    if (parsed.permissions !== undefined
-      && (!Array.isArray(parsed.permissions) || parsed.permissions.some((value) => value !== "tools"))) {
-      throw new ManualPluginStoreError("This runtime currently supports the 'tools' extension permission.");
-    }
+    const permissions = normalizePermissions(parsed.permissions);
     await writeManifest(directory, {
       ...parsed,
       id,
       apiVersion: 1,
-      permissions: ["tools"],
+      permissions,
       main: typeof parsed.main === "string" ? parsed.main : await findEntry(directory),
     });
     return;
@@ -213,7 +210,8 @@ async function findEntry(directory: string): Promise<string> {
 async function validatePackage(directory: string, id: string): Promise<void> {
   const manifest = JSON.parse(await readFile(join(directory, "plugin.json"), "utf8")) as Record<string, unknown>;
   if (manifest.id !== id || manifest.apiVersion !== 1 || !Array.isArray(manifest.permissions)
-    || !manifest.permissions.includes("tools")) {
+    || manifest.permissions.length === 0
+    || manifest.permissions.some((permission) => permission !== "tools" && permission !== "tool-hooks")) {
     throw new ManualPluginStoreError("Plugin manifest is incompatible with VibeHarness extensions.");
   }
   if (typeof manifest.main !== "string" || !pluginExtensions.has(extname(manifest.main).toLowerCase())) {
@@ -229,6 +227,17 @@ async function validatePackage(directory: string, id: string): Promise<void> {
   if (!entryInfo?.isFile() || entryInfo.isSymbolicLink()) {
     throw new ManualPluginStoreError("Plugin entry must be a regular file.");
   }
+}
+
+function normalizePermissions(value: unknown): readonly ("tools" | "tool-hooks")[] {
+  if (value === undefined) return ["tools"];
+  if (!Array.isArray(value) || value.length === 0
+    || value.some((permission) => permission !== "tools" && permission !== "tool-hooks")) {
+    throw new ManualPluginStoreError(
+      "Extensions may request only the 'tools' and 'tool-hooks' permissions.",
+    );
+  }
+  return [...new Set(value)] as ("tools" | "tool-hooks")[];
 }
 
 async function copyExtensionTree(source: string, destination: string): Promise<void> {

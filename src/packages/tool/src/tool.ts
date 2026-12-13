@@ -111,6 +111,25 @@ export interface ToolCallContext {
   readonly surface: ToolSurface;
 }
 
+/** A plugin-owned pre-execution hook. It may rewrite validated arguments or block the call. */
+export type BeforeToolCallHook = (
+  call: ToolCallContext,
+) => Promise<BeforeToolCallResult | void> | BeforeToolCallResult | void;
+
+export interface BeforeToolCallResult {
+  readonly arguments?: unknown;
+  readonly block?: boolean;
+  readonly reason?: string;
+}
+
+export interface BeforeToolCallHookRegistry {
+  register(
+    hook: BeforeToolCallHook,
+    owner?: ToolRegistrationOwner,
+  ): { dispose(): void };
+  list(): readonly BeforeToolCallHook[];
+}
+
 /**
  * Wraps a single execution. `next()` continues the chain and always resolves to a result,
  * so middleware may inspect, replace, short-circuit, or observe without touching the tool.
@@ -175,4 +194,6 @@ export interface ToolRegistrationOwner {
 export const ToolCatalogToken: ServiceToken<ToolCatalog> = createServiceToken("tool.catalog");
 export const ToolExecutionMiddlewareRegistryToken: ServiceToken<ToolExecutionMiddlewareRegistry> =
   createServiceToken("tool.execution-middleware-registry");
+export const BeforeToolCallHookRegistryToken: ServiceToken<BeforeToolCallHookRegistry> =
+  createServiceToken("tool.before-call-hook-registry");
 export const ToolApprovalPolicyToken: ServiceToken<ToolApprovalPolicy> = createServiceToken("tool.approval-policy");

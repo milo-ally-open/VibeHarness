@@ -3,7 +3,19 @@ import type { ContextManager } from "@vibeharness/context";
 import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
 import { AgentLoopToken, SubagentRunnerToken, type AgentLoop, type SubagentRunner } from "@vibeharness/loop";
 import { ModelProviderToken, ProviderPolicyToken, type ModelProvider, type ProviderPolicy } from "@vibeharness/model";
-import { ToolApprovalPolicyToken, ToolCatalogToken, type Tool, type ToolApprovalPolicy, type ToolCatalog, type ToolExecutionContext, type ToolObservation, type ToolResult, type ToolSurface } from "@vibeharness/tool";
+import {
+  BeforeToolCallHookRegistryToken,
+  ToolApprovalPolicyToken,
+  ToolCatalogToken,
+  type BeforeToolCallHookRegistry,
+  type Tool,
+  type ToolApprovalPolicy,
+  type ToolCatalog,
+  type ToolExecutionContext,
+  type ToolObservation,
+  type ToolResult,
+  type ToolSurface,
+} from "@vibeharness/tool";
 import { createRuntime, type AgentRuntime } from "../src/index.js";
 
 export const passthroughSchema = {
@@ -112,6 +124,7 @@ export interface TestServices {
   readonly sessions?: SessionStore;
   readonly contextManager?: ContextManager;
   readonly approval?: ToolApprovalPolicy;
+  readonly beforeCallHooks?: BeforeToolCallHookRegistry;
   readonly compaction?: CompactionPolicy;
   readonly providerPolicy?: ProviderPolicy;
   readonly subagents?: SubagentRunner;
@@ -136,6 +149,7 @@ export async function runtimeWithLoop(
             ContextManagerToken,
             AgentLoopToken,
             ...(services.approval === undefined ? [] : [ToolApprovalPolicyToken]),
+            ...(services.beforeCallHooks === undefined ? [] : [BeforeToolCallHookRegistryToken]),
             ...(services.compaction === undefined ? [] : [CompactionPolicyToken]),
             ...(services.providerPolicy === undefined ? [] : [ProviderPolicyToken]),
             ...(services.subagents === undefined ? [] : [SubagentRunnerToken]),
@@ -147,6 +161,9 @@ export async function runtimeWithLoop(
             context.provide(ContextManagerToken, services.contextManager ?? passthroughContext);
             context.provide(AgentLoopToken, loop);
             if (services.approval !== undefined) context.provide(ToolApprovalPolicyToken, services.approval);
+            if (services.beforeCallHooks !== undefined) {
+              context.provide(BeforeToolCallHookRegistryToken, services.beforeCallHooks);
+            }
             if (services.compaction !== undefined) context.provide(CompactionPolicyToken, services.compaction);
             if (services.providerPolicy !== undefined) context.provide(ProviderPolicyToken, services.providerPolicy);
             if (services.subagents !== undefined) context.provide(SubagentRunnerToken, services.subagents);

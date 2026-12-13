@@ -1,8 +1,13 @@
 import { definePlugin, EvolutionManagerToken, SystemEvolutionManager, VibeHarnessError } from "@vibeharness/system";
 import type { PluginDefinition, SystemEvolutionManager as EvolutionRegistry } from "@vibeharness/system";
-import { ToolCatalogToken, ToolExecutionMiddlewareRegistryToken } from "@vibeharness/tool";
+import {
+  BeforeToolCallHookRegistryToken,
+  ToolCatalogToken,
+  ToolExecutionMiddlewareRegistryToken,
+} from "@vibeharness/tool";
 import type { Tool, ToolCatalog, ToolExecutionContext, ToolObservation, ToolRegistrationOwner, ToolResult } from "@vibeharness/tool";
 import { createToolExecutionMiddlewareRegistry } from "./toolMiddleware.js";
+import { createBeforeToolCallHookRegistry } from "./beforeToolCallHooks.js";
 
 interface Registration {
   readonly tool: Tool<unknown>;
@@ -196,7 +201,12 @@ export function createToolCatalog(options: DefaultToolCatalogOptions): PluginDef
   return definePlugin({
     name: options.name,
     version: options.version,
-    provides: [ToolCatalogToken, EvolutionManagerToken, ToolExecutionMiddlewareRegistryToken],
+    provides: [
+      ToolCatalogToken,
+      EvolutionManagerToken,
+      ToolExecutionMiddlewareRegistryToken,
+      BeforeToolCallHookRegistryToken,
+    ],
   }, (context) => {
     const evolution = new SystemEvolutionManager();
     context.provide(ToolCatalogToken, new DefaultToolCatalog(evolution));
@@ -204,6 +214,10 @@ export function createToolCatalog(options: DefaultToolCatalogOptions): PluginDef
     context.provide(
       ToolExecutionMiddlewareRegistryToken,
       createToolExecutionMiddlewareRegistry(),
+    );
+    context.provide(
+      BeforeToolCallHookRegistryToken,
+      createBeforeToolCallHookRegistry(),
     );
   });
 }
