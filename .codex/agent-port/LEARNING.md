@@ -840,3 +840,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Added assertions for event identity and file-change-before-result ordering, plus desktop folding. `bun run test` passed 765 / 0 / 3,028 across 144 files after the event change; build, GUI bundle, and source artifact guard passed. The final extra ordering assertion then passed with the focused ReAct/desktop tests (41 / 0 / 143), and `git diff --check` passed.
 - The event now triggers an immediate checkpoint refresh, and refreshes Git status when the Git view is open. GUI typecheck and the focused ReAct/desktop tests passed after this host wiring.
 - Remaining fidelity boundary: file changes are computed at each tool's completion/checkpoint boundary rather than emitted from inside every individual filesystem write. Continue auditing the reference timeline's exact row placement and search behavior.
+
+## Iteration — trajectory search (2026-12-14)
+
+- Re-read MeowCode `TrajectoryView.tsx`: its filter searches label, summary, and detail sections, and filters rows while retaining nonempty turn groups. VibeHarness's execution ledger had no way to search a long tool transcript.
+- Added a case-insensitive filter over tool labels, summaries, arguments, text/results, errors, and file-change paths. Existing turn grouping and all-history lane totals remain stable; unmatched queries show an explicit empty state.
+- Added row-search unit coverage. `bun run build` passed (GUI typecheck, production bundle, source artifact guard) and the focused trajectory/event tests passed 12 / 0 / 34. The bundle still exceeds Vite's 500 kB notice threshold.
+- Remaining trajectory parity: tool Schema in the inspector, exact persisted marker placement/sequence, and timestamp details for historical events. The current runtime stream carries each event in exact order, but the session transcript only reconstructs order from messages and checkpoint/compaction journals.

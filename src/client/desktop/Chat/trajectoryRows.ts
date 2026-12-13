@@ -16,6 +16,37 @@ export type TrajectoryRow = {
   readonly durationMs?: number;
 };
 
+export function matchesTrajectoryQuery(row: TrajectoryRow, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const event = row.event;
+  const input = safeSerialize(event.input);
+  const fileChanges = Array.isArray(event.fileChanges)
+    ? event.fileChanges.map((change) => safeSerialize(change)).join(" ")
+    : "";
+  const error = event.error && typeof event.error === "object"
+    ? text((event.error as { message?: unknown }).message)
+    : text(event.error);
+  return [
+    row.label,
+    row.summary,
+    text(event.tool),
+    text(event.result),
+    text(event.text),
+    input,
+    fileChanges,
+    error,
+  ].join(" ").slice(0, 60_000).toLocaleLowerCase().includes(needle);
+}
+
+function safeSerialize(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export type TrajectoryTurn = {
   readonly runId: string;
   readonly startedAt: string;

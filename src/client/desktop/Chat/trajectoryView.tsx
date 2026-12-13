@@ -4,6 +4,7 @@ import { ToolEventCard } from "./toolEventCard.js";
 import {
   buildPersistedTrajectoryRows,
   buildTrajectoryRows,
+  matchesTrajectoryQuery,
   type TrajectoryLane,
   type TrajectoryCompaction,
   type TrajectoryCheckpoint,
@@ -119,6 +120,7 @@ export function TrajectoryView({
     return result;
   }, [rows]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
   const followTailRef = useRef(true);
   useEffect(() => {
@@ -131,6 +133,13 @@ export function TrajectoryView({
     else next.add(key);
     return next;
   });
+
+  const visibleGroups = groups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => matchesTrajectoryQuery(row, query)),
+    }))
+    .filter((group) => group.rows.length > 0);
 
   if (rows.length === 0) {
     return <p className="muted-note">发送消息后，这里会记录会话内容和实时工具调用。</p>;
@@ -145,6 +154,16 @@ export function TrajectoryView({
       </div>)}
       <span className="trajectory-summary__total">{toolCount} 次工具调用</span>
     </div>
+    <label className="trajectory-filter">
+      <span>筛选轨迹</span>
+      <input
+        type="search"
+        value={query}
+        aria-label="筛选轨迹"
+        placeholder="搜索工具、路径、输入和结果…"
+        onChange={(event) => setQuery(event.currentTarget.value)}
+      />
+    </label>
     <div
       className="trajectory-list"
       aria-live="polite"
@@ -154,7 +173,9 @@ export function TrajectoryView({
         followTailRef.current = list.scrollHeight - list.clientHeight - list.scrollTop < 32;
       }}
     >
-      {groups.map((group, groupIndex) => <section className="trajectory-turn" key={group.turnIndex ?? `run-${groupIndex}`}>
+      {visibleGroups.length === 0
+        ? <p className="muted-note">{query ? "没有匹配的轨迹记录。" : "暂无轨迹记录。"}</p>
+        : visibleGroups.map((group, groupIndex) => <section className="trajectory-turn" key={group.turnIndex ?? `run-${groupIndex}`}>
         {group.turnIndex !== undefined ? <header className="trajectory-turn__header">
           <strong>第 {group.turnIndex} 轮</strong>
           {group.rows[0]?.turnStatus ? <span>{turnStatusLabel(group.rows[0].turnStatus)}</span> : null}

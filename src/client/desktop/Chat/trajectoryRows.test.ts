@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { buildPersistedTrajectoryRows, buildTrajectoryRows } from "./trajectoryRows.js";
+import {
+  buildPersistedTrajectoryRows,
+  buildTrajectoryRows,
+  matchesTrajectoryQuery,
+} from "./trajectoryRows.js";
 
 test("builds live model and tool rows with elapsed tool time", () => {
   const rows = buildTrajectoryRows([
@@ -40,6 +44,23 @@ test("attributes streamed file change statistics to the originating tool call", 
     added: 2,
     removed: 1,
   }]);
+});
+
+test("filters trajectory rows by tool, arguments, results, and file paths", () => {
+  const [row] = buildTrajectoryRows([
+    { type: "tool_start", callId: "read-1", tool: "read", input: { path: "src/main.ts" } },
+    {
+      type: "tool_result",
+      callId: "read-1",
+      result: "export const answer = 42;",
+    },
+  ]);
+
+  expect(matchesTrajectoryQuery(row!, "READ")).toBe(true);
+  expect(matchesTrajectoryQuery(row!, "src/main.ts")).toBe(true);
+  expect(matchesTrajectoryQuery(row!, "answer = 42")).toBe(true);
+  expect(matchesTrajectoryQuery(row!, "no matching text")).toBe(false);
+  expect(matchesTrajectoryQuery(row!, "  ")).toBe(true);
 });
 
 test("keeps unfinished calls running and marks tool and loop errors", () => {
