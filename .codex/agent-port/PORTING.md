@@ -252,8 +252,8 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - [~] `Source` — `snapshot-store.ts` — PARTIAL adaptation in `context/Checkpoints/checkpoints.ts`; session-owned content-addressed pre/post images, multi-path transactional capture, file/symlink identity, conflict-checked crash-resumable restore, and before/after workspace observation around sandboxed exec are implemented; base/index lifecycle, GC, rollback-to-postimage journal, automatic restart recovery, metadata fidelity, and scanner limits remain.
 - [ ] `Test` — `speech-style.test.ts` — TODO
 - [ ] `Source` — `speech-style.ts` — TODO
-- [ ] `Test` — `sse.test.ts` — TODO
-- [ ] `Source` — `sse.ts` — TODO
+- [~] `Test` — `sse.test.ts` — Provider SSE reader coverage in `src/kernel/providers/Stream/sse.test.ts` and the DeepSeek Messages/OpenAI Responses adapter tests covers split UTF-8/frame assembly, multiline and `[DONE]` behavior, abort, first-content/no-progress deadlines, continued slow output, and unchanged provider event mapping. MeowCode's retry/reconnect integration behavior remains open.
+- [~] `Source` — `sse.ts` — Shared progress-aware reader in `src/kernel/providers/Stream/sse.ts` replaces unbounded reads for DeepSeek Messages and OpenAI Responses. It preserves provider-specific event mapping, handles cancellation, first-content and post-content idle deadlines, and stops streams with no content progress. MeowCode's broader reconnect/retry policy and other providers' SSE adoption remain.
 - [ ] `Test` — `stage.test.ts` — TODO
 - [ ] `Source` — `stage.ts` — TODO
 - [ ] `Test` — `thinking-budget.test.ts` — TODO
