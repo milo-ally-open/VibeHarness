@@ -25,10 +25,12 @@ import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@
 import {
   ToolApprovalPolicyToken,
   ToolCatalogToken,
+  ToolExecutionMiddlewareRegistryToken,
   type Tool,
   type ToolApprovalPolicy,
   type ToolCatalog,
   type ToolExecutionContext,
+  type ToolExecutionMiddlewareRegistry,
   type ToolObservation,
   type ToolResult,
   type ToolSurface,
@@ -61,6 +63,7 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
   readonly #onExecute: (() => void) | undefined;
   readonly #approval: ToolApprovalPolicy | undefined;
   readonly #onUsage: ((usage: Usage) => void) | undefined;
+  readonly #middlewares: ToolExecutionMiddlewareRegistry | undefined;
 
   constructor(
     inner: ToolCatalog,
@@ -68,12 +71,14 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
     onExecute?: () => void,
     approval?: ToolApprovalPolicy,
     onUsage?: (usage: Usage) => void,
+    middlewares?: ToolExecutionMiddlewareRegistry,
   ) {
     this.#inner = inner;
     this.#surface = surface;
     this.#onExecute = onExecute;
     this.#approval = approval;
     this.#onUsage = onUsage;
+    this.#middlewares = middlewares;
   }
 
   get surface(): ToolSurface {
@@ -114,7 +119,26 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
     }
     this.#onExecute?.();
     // The inner catalog validates again; passing the raw arguments keeps that validation authoritative.
-    const result = await this.#inner.execute(name, args, context, this.#surface);
+    const toolContext = {
+      tool: name,
+      arguments: parsed.data,
+      context,
+      surface: this.#surface,
+    } as const;
+    let execute = () => this.#inner.execute(name, args, context, this.#surface);
+    for (const middleware of [...(this.#middlewares?.list() ?? [])].reverse()) {
+      const next = execute;
+      execute = () => middleware(toolContext, next);
+    }
+    let result: ToolResult;
+    try {
+      result = await execute();
+    } catch (error) {
+      result = {
+        content: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
+    }
     if (result.usage) this.#onUsage?.(result.usage);
     return result;
   }
@@ -167,6 +191,9 @@ export class AgentRuntime implements ReloadablePluginRuntime {
       ? this.get(ModelFallbackPolicyToken)
       : undefined;
     const approval = this.has(ToolApprovalPolicyToken) ? this.get(ToolApprovalPolicyToken) : undefined;
+    const middlewares = this.has(ToolExecutionMiddlewareRegistryToken)
+      ? this.get(ToolExecutionMiddlewareRegistryToken)
+      : undefined;
     const compaction = this.has(CompactionPolicyToken) ? this.get(CompactionPolicyToken) : undefined;
     const subagents = this.has(SubagentRunnerToken) ? this.get(SubagentRunnerToken) : undefined;
     // `ProviderPolicy.overflow: "compact"` is only actionable with a registered compaction policy.
@@ -201,6 +228,7 @@ export class AgentRuntime implements ReloadablePluginRuntime {
         guard,
         approval,
         (usage) => meter.add(usage),
+        middlewares,
       ),
       metaTools: new SurfaceScopedToolCatalog(
         catalog,
@@ -208,6 +236,7 @@ export class AgentRuntime implements ReloadablePluginRuntime {
         guard,
         approval,
         (usage) => meter.add(usage),
+        middlewares,
       ),
       sessions,
       context,

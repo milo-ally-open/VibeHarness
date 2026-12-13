@@ -392,9 +392,19 @@
 }
 
 .tool-card__diagnostic-file {
+  padding: 0;
+  border: 0;
+  background: transparent;
   margin-bottom: 4px;
   color: var(--fg-muted, #999);
   font: 12px ui-monospace, Consolas, monospace;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-card__diagnostic-file:hover {
+  color: var(--fg, #eee);
+  text-decoration: underline;
 }
 
 .tool-card__diagnostic {

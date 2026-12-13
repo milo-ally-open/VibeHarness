@@ -4,13 +4,15 @@ import {
   definePlugin,
   defineTool,
   ToolCatalogToken,
+  ToolExecutionMiddlewareRegistryToken,
   createNumericToolProgram,
   type ToolCatalog,
+  type ToolExecutionMiddlewareRegistry,
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { resolveWorkspacePath } from "../../workspace/Files/workspacePath.js";
 import { loadLspConfig, supportedExtensions } from "../../lsp/Config/config.js";
-import { formatToolDiagnostics } from "../../lsp/Format/format.js";
+import { formatLspFeedback, formatToolDiagnostics } from "../../lsp/Format/format.js";
 import { LspManager } from "../../lsp/Runtime/manager.js";
 
 const MAX_SCAN_FILES = 20;
@@ -68,12 +70,16 @@ export const diagnostics = definePlugin({
   name: "@vibeharness/agent.diagnostics",
   version: "0.1.0",
   configSchema,
-  inject: [ToolCatalogToken],
+  inject: [ToolCatalogToken, ToolExecutionMiddlewareRegistryToken],
 }, async (context) => {
   const workspace = resolve(context.config.workspaceRoot);
   const protectedRoot = resolve(context.config.protectedRoot);
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
+  const middlewareRegistry: ToolExecutionMiddlewareRegistry = context.get(
+    ToolExecutionMiddlewareRegistryToken,
+  );
   const manager = new LspManager();
+  const feedbackCounts = new Map<string, number>();
   const resultLimitProgram = createNumericToolProgram({
     toolId: "diagnostics",
     operation: "set_result_limit",
@@ -156,9 +162,79 @@ export const diagnostics = definePlugin({
     instanceId: context.plugin.instanceId,
     isActive: () => context.isActive,
   });
+  const feedbackMiddleware = middlewareRegistry.register(async (call, next) => {
+    const result = await next();
+    if (
+      result.isError
+      || !["write", "edit", "multi_edit"].includes(call.tool)
+      || call.context.signal?.aborted
+    ) return result;
+
+    const feedbackCount = feedbackCounts.get(call.context.runId) ?? 0;
+    if (feedbackCount >= 2) return result;
+
+    const args = typeof call.arguments === "object" && call.arguments !== null
+      ? call.arguments as Record<string, unknown>
+      : {};
+    const requestedPaths = call.tool === "multi_edit" && Array.isArray(args.edits)
+      ? args.edits.flatMap((edit) => {
+          if (typeof edit !== "object" || edit === null) return [];
+          const target = (edit as Record<string, unknown>).path ?? args.path;
+          return typeof target === "string" && target.trim() ? [target] : [];
+        })
+      : typeof args.path === "string" && args.path.trim()
+        ? [args.path]
+        : [];
+    if (!requestedPaths.length) return result;
+
+    try {
+      const files = await Promise.all(requestedPaths.map(async (target) => {
+        const resolved = await resolveWorkspacePath(workspace, protectedRoot, target);
+        if (resolved.symbolicLink) return undefined;
+        return resolved.path;
+      }));
+      const diagnosticsResult = await manager.diagnose({
+        cwd: workspace,
+        files: [...new Set(files.filter((file): file is string => file !== undefined))],
+        ...(call.context.signal ? { signal: call.context.signal } : {}),
+        timeoutMs: 6_000,
+      });
+      if (call.context.signal?.aborted || !diagnosticsResult.diagnostics.length) return result;
+
+      const feedback = formatLspFeedback(diagnosticsResult, workspace);
+      if (!feedback) return result;
+
+      feedbackCounts.set(call.context.runId, feedbackCount + 1);
+      if (feedbackCounts.size > 128) {
+        const oldestRun = feedbackCounts.keys().next().value;
+        if (oldestRun !== undefined) feedbackCounts.delete(oldestRun);
+      }
+
+      return {
+        ...result,
+        content: [
+          result.content,
+          feedback,
+          "[Automatic verification feedback. Fix these errors in this turn before finishing.]",
+        ].filter(Boolean).join("\n\n"),
+      };
+    } catch (error) {
+      console.warn(
+        `[vibeharness] post-write LSP diagnostics skipped: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return result;
+    }
+  }, {
+    pluginName: context.plugin.name,
+    instanceId: context.plugin.instanceId,
+    isActive: () => context.isActive,
+  });
 
   return () => {
     registration.dispose();
+    feedbackMiddleware.dispose();
     manager.disposeAll();
   };
 });

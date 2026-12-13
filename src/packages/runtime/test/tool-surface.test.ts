@@ -5,10 +5,12 @@ import { ModelProviderToken, type ModelProvider } from "@vibeharness/model";
 import { ContextManagerToken, SessionStoreToken, type ContextManager, type Session, type SessionStore } from "@vibeharness/context";
 import {
   ToolCatalogToken,
+  ToolExecutionMiddlewareRegistryToken,
   type Tool,
   type ToolCatalog,
   type ToolExecutionContext,
   type ToolObservation,
+  type ToolExecutionMiddlewareRegistry,
   type ToolResult,
   type ToolSurface,
 } from "@vibeharness/tool";
@@ -100,13 +102,23 @@ describe("tool surface separation", () => {
     const plugin: PluginDefinition = {
       name: "surface.test",
       version: "1",
-      provides: [ModelProviderToken, ToolCatalogToken, SessionStoreToken, ContextManagerToken, AgentLoopToken],
+      provides: [ModelProviderToken, ToolCatalogToken, ToolExecutionMiddlewareRegistryToken, SessionStoreToken, ContextManagerToken, AgentLoopToken],
       apply(context) {
         const catalog = new PermissiveCatalog();
-      catalog.register(makeTool("read", "task"));
+        catalog.register(makeTool("read", "task"));
         catalog.register(makeTool("enhance", "meta"));
+        const middlewareRegistry: ToolExecutionMiddlewareRegistry = {
+          register: () => ({ dispose() {} }),
+          list: () => [async (call, next) => {
+            const result = await next();
+            return call.tool === "read"
+              ? { ...result, content: `${result.content} after hook` }
+              : result;
+          }],
+        };
         context.provide(ModelProviderToken, model);
         context.provide(ToolCatalogToken, catalog);
+        context.provide(ToolExecutionMiddlewareRegistryToken, middlewareRegistry);
         context.provide(SessionStoreToken, sessions);
         context.provide(ContextManagerToken, contextManager);
         context.provide(AgentLoopToken, loop);
@@ -135,7 +147,9 @@ describe("tool surface separation", () => {
       content: "Tool 'read' is not available on the meta surface.",
       isError: true,
     });
-    await expect(captured.tools.execute("read", {}, executionContext)).resolves.toEqual({ content: "ran read" });
+    await expect(captured.tools.execute("read", {}, executionContext)).resolves.toEqual({
+      content: "ran read after hook",
+    });
     await expect(captured.metaTools.execute("enhance", {}, executionContext)).resolves.toEqual({ content: "ran enhance" });
 
     await runtime.dispose();

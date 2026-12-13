@@ -3,7 +3,15 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ToolCatalogToken, createRuntime, createToolCatalog } from "@vibeharness/sdk";
+import {
+  ToolCatalogToken,
+  ToolExecutionMiddlewareRegistryToken,
+  createRuntime,
+  createToolCatalog,
+  defineTool,
+} from "@vibeharness/sdk";
+import { SurfaceScopedToolCatalog } from "@vibeharness/runtime";
+import { z } from "zod";
 import { diagnostics } from "./diagnosticsTool.js";
 
 const temporaryDirectories: string[] = [];
@@ -48,6 +56,39 @@ test("diagnostics tool reads workspace LSP config and returns grouped diagnostic
   });
 
   try {
+    const catalog = runtime.get(ToolCatalogToken);
+    catalog.register(defineTool({
+      definition: {
+        name: "write",
+        description: "Write a test file.",
+        inputSchema: z.object({ path: z.string() }),
+      },
+      execute: async ({ path }) => {
+        await writeFile(join(workspace, path), "BAD\n", "utf8");
+        return {
+          content: `Wrote workspace file ${path}.`,
+          fileChanges: [{ path, operation: "write_file" }],
+        };
+      },
+    }));
+
+    const taskTools = new SurfaceScopedToolCatalog(
+      catalog,
+      "task",
+      undefined,
+      undefined,
+      undefined,
+      runtime.get(ToolExecutionMiddlewareRegistryToken),
+    );
+    const writeResult = await taskTools.execute(
+      "write",
+      { path: "source.fake" },
+      { runId: "diagnostics-write-test", sessionId: "diagnostics-test" },
+    );
+    expect(writeResult.content).toContain("Wrote workspace file source.fake.");
+    expect(writeResult.content).toContain("--- lsp diagnostics: 1 error");
+    expect(writeResult.content).toContain("source.fake(1,1): error FAKE1: fake semantic error");
+
     const result = await runtime.get(ToolCatalogToken).execute(
       "diagnostics",
       { path: "source.fake" },

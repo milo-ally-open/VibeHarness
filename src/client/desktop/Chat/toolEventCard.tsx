@@ -676,7 +676,15 @@ function renderStructuredBody(
 
     return <div className="tool-card__diagnostics">
       {[...groups].map(([file, diagnostics]) => <section key={file}>
-        <div className="tool-card__diagnostic-file">{file}</div>
+        <button
+          className="tool-card__diagnostic-file"
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent("vibe-request-workspace-file", {
+            detail: { path: file },
+          }))}
+        >
+          {file}
+        </button>
         {diagnostics.map((diagnostic, index) => <div
           className={`tool-card__diagnostic tool-card__diagnostic--${diagnostic.severity}`}
           key={`${diagnostic.line}-${diagnostic.column}-${index}`}

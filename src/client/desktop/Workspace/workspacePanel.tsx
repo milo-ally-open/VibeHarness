@@ -92,7 +92,15 @@ export function WorkspacePanel() {
       });
     };
     window.addEventListener("vibe-workspace-changed", refresh);
-    return () => window.removeEventListener("vibe-workspace-changed", refresh);
+    const openDiagnosticFile = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: unknown }>).detail?.path;
+      if (typeof path === "string" && path.trim()) void openFile(path);
+    };
+    window.addEventListener("vibe-open-workspace-file", openDiagnosticFile);
+    return () => {
+      window.removeEventListener("vibe-workspace-changed", refresh);
+      window.removeEventListener("vibe-open-workspace-file", openDiagnosticFile);
+    };
   }, [directory, preview?.path]);
 
   const breadcrumbs = directory ? directory.split("/") : [];

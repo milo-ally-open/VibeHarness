@@ -117,6 +117,14 @@ export interface ToolCallContext {
  */
 export type ToolExecutionMiddleware = (call: ToolCallContext, next: () => Promise<ToolResult>) => Promise<ToolResult>;
 
+export interface ToolExecutionMiddlewareRegistry {
+  register(
+    middleware: ToolExecutionMiddleware,
+    owner?: ToolRegistrationOwner,
+  ): { dispose(): void };
+  list(): readonly ToolExecutionMiddleware[];
+}
+
 /**
  * Three-state verdict. A runtime that supports approval reads `ToolApprovalPolicyToken` and
  * awaits `decide()` before executing a tool, then forwards the verdict; resolving `ask`
@@ -165,4 +173,6 @@ export interface ToolRegistrationOwner {
 }
 
 export const ToolCatalogToken: ServiceToken<ToolCatalog> = createServiceToken("tool.catalog");
+export const ToolExecutionMiddlewareRegistryToken: ServiceToken<ToolExecutionMiddlewareRegistry> =
+  createServiceToken("tool.execution-middleware-registry");
 export const ToolApprovalPolicyToken: ServiceToken<ToolApprovalPolicy> = createServiceToken("tool.approval-policy");

@@ -467,6 +467,22 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const openDiagnosticFile = (event: Event) => {
+      const path = (event as CustomEvent<{ path?: unknown }>).detail?.path;
+      if (typeof path !== "string" || !path.trim()) return;
+      setInspector(true);
+      setInspectorTab("workspace");
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent("vibe-open-workspace-file", {
+          detail: { path },
+        }));
+      }, 0);
+    };
+    window.addEventListener("vibe-request-workspace-file", openDiagnosticFile);
+    return () => window.removeEventListener("vibe-request-workspace-file", openDiagnosticFile);
+  }, []);
+
+  useEffect(() => {
     let current = true;
     setApprovalRulesLoading(true);
     void api<{ rules: ApprovalRule[] }>("/api/approval-rules")
