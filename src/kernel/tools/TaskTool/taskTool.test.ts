@@ -57,6 +57,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
 
   const childBudgets: Array<{ maxTokens?: number; maxToolCalls?: number }> = [];
   const parentCallIds: Array<string | undefined> = [];
+  const waitedFor: string[] = [];
   let childResult: ChildResult = {
     status: "completed",
     summary: "Implemented the assigned change.",
@@ -83,6 +84,14 @@ test("task tool applies a gate from the child's host-verified result", async () 
           toolCalls: 2,
           childResult,
         } as Awaited<ReturnType<SubagentRunner["run"]>> & { readonly childResult: ChildResult };
+      },
+      async waitFor(sessionId, options) {
+        waitedFor.push(`${sessionId}:${options.parentSessionId}`);
+        return {
+          summary: "Background task completed.",
+          sessionId,
+          status: "completed",
+        };
       },
     };
     context.provide(SubagentRunnerToken, runner);
@@ -122,6 +131,15 @@ test("task tool applies a gate from the child's host-verified result", async () 
     expect(parentCallIds[0]).toBe("delegate-review-1");
     const workflow = await runtime.get(WorkflowSessionToken).get("parent-session");
     expect(workflow.frontier()).toContain("await G5");
+
+    const waited = await catalog.execute("task", {
+      mode: "wait",
+      agent_id: "subagent-background-1",
+      timeout_ms: 5_000,
+    }, context);
+    expect(waited.isError).toBeUndefined();
+    expect(waited.content).toBe("Background task completed.");
+    expect(waitedFor).toEqual(["subagent-background-1:parent-session"]);
 
     childResult = {
       status: "failed",

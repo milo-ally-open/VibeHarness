@@ -25,6 +25,7 @@ export interface PersistedChildRun {
   readonly task: string;
   readonly startedAt: string;
   readonly status: "running" | "completed" | "failed" | "aborted" | "interrupted";
+  readonly background: boolean;
   readonly endedAt?: string;
   readonly durationMs?: number;
   readonly summary?: string;
@@ -44,6 +45,7 @@ const childRunSchema = z.object({
   task: z.string().max(1_200),
   startedAt: z.string().datetime(),
   status: z.enum(["running", "completed", "failed", "aborted", "interrupted"]),
+  background: z.boolean().default(false),
   endedAt: z.string().datetime().optional(),
   durationMs: z.number().finite().nonnegative().max(86_400_000).optional(),
   summary: z.string().max(1_200).optional(),
@@ -81,7 +83,8 @@ const childContextSchema = z.object({
 const MAX_CHILD_CONTEXTS = 2_000;
 const MAX_CONTEXT_BYTES = 256_000;
 const MAX_CHILD_RUNS = 5;
-type NewChildRun = Pick<PersistedChildRun, "runId" | "task" | "startedAt">;
+type NewChildRun = Pick<PersistedChildRun, "runId" | "task" | "startedAt">
+  & Partial<Pick<PersistedChildRun, "background">>;
 
 export async function writeChildContext(
   directory: string,
@@ -107,7 +110,13 @@ export async function startChildRun(
     ...context,
     runs: [
       ...context.runs,
-      { ...run, task: run.task.slice(0, 1_200), status: "running", toolCalls: 0 },
+      {
+        ...run,
+        task: run.task.slice(0, 1_200),
+        background: run.background ?? false,
+        status: "running",
+        toolCalls: 0,
+      },
     ].slice(-MAX_CHILD_RUNS),
   });
   await persistRecord(directory, updated);
@@ -117,7 +126,8 @@ export async function finishChildRun(
   directory: string,
   sessionId: string,
   runId: string,
-  update: Omit<PersistedChildRun, "runId" | "startedAt" | "task">,
+  update: Omit<PersistedChildRun, "runId" | "startedAt" | "task" | "background">
+    & Partial<Pick<PersistedChildRun, "background">>,
 ): Promise<void> {
   const context = await readChildContext(directory, sessionId);
   if (!context) throw new Error("Child role context is unavailable for run history.");
@@ -247,6 +257,7 @@ function normalizeContext(
     task: run.task,
     startedAt: run.startedAt,
     status: run.status,
+    background: run.background,
     ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
     ...(run.durationMs === undefined ? {} : { durationMs: run.durationMs }),
     ...(run.summary === undefined ? {} : { summary: run.summary }),

@@ -765,6 +765,7 @@ export async function startServer(options: {
               role: child.roleName,
               task: latest?.task ?? child.task,
               status: latest?.status ?? "interrupted",
+              background: latest?.background ?? false,
               startedAt: latest?.startedAt ?? child.createdAt,
               output: latest?.summary ?? "",
               toolCalls: latest?.toolCalls ?? 0,

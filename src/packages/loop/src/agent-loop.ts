@@ -68,6 +68,10 @@ export interface SubagentRequest {
   /** Session the child runs in; a host may reuse the parent session or fork a child session. */
   readonly sessionId: string;
   readonly task: string;
+  /** Start independently of the parent turn and return an address for later `wait`. */
+  readonly background?: boolean;
+  /** Host-assigned child identity used when the runner starts work asynchronously. */
+  readonly childSessionId?: string;
   /** 0 for a direct child of the top-level run; the host decides how deep delegation may go. */
   readonly depth: number;
   readonly budget?: TurnBudgetLimits;
@@ -76,6 +80,7 @@ export interface SubagentRequest {
 /** What the parent gets back: a text summary plus optional accounting, never the child transcript. */
 export interface SubagentResult {
   readonly summary: string;
+  readonly status?: "running" | "completed" | "failed" | "aborted" | "interrupted";
   readonly usage?: Usage;
   readonly sessionId?: string;
   readonly runId?: string;
@@ -90,6 +95,15 @@ export interface SubagentRunner {
   run(request: SubagentRequest, options?: { readonly signal?: AbortSignal }): Promise<SubagentResult>;
   /** True only while the host retains this child session's role-scoped execution context. */
   isChildSession?(sessionId: string): boolean;
+  /** Wait for a background child; timeout returns its current running state. */
+  waitFor?(
+    sessionId: string,
+    options: {
+      readonly parentSessionId: string;
+      readonly timeoutMs?: number;
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<SubagentResult>;
   /** Continue a known child session with the same role-scoped policy used for its first turn. */
   continueSession?(
     sessionId: string,

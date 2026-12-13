@@ -308,6 +308,116 @@ describe("subagent delegation", () => {
     }
   });
 
+  it("starts background children independently and returns their result through wait", async () => {
+    const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+    const previousWorkspace = process.env.VIBEHARNESS_WORKSPACE_ROOT;
+    const configDir = await mkdtemp(join(tmpdir(), "vibeharness-child-background-"));
+    const workspace = join(configDir, "workspace");
+    const sessionDirectory = join(configDir, "sessions");
+    await mkdir(workspace);
+    await mkdir(sessionDirectory);
+    process.env.VIBEHARNESS_CONFIG_DIR = configDir;
+    process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+
+    let releaseChild = (): void => {};
+    const childGate = new Promise<void>((resolve) => { releaseChild = resolve; });
+    let childSignal: AbortSignal | undefined;
+    let runtime!: AgentRuntime;
+    const fakeRuntime = {
+      run(input: { readonly runId: string; readonly signal?: AbortSignal }) {
+        childSignal = input.signal;
+        return (async function* () {
+          await childGate;
+          if (input.signal?.aborted) throw input.signal.reason;
+          yield { type: "text_delta", text: "Background report complete." };
+          yield { type: "done", runId: input.runId };
+        })();
+      },
+      usage() {
+        return { inputTokens: 8, outputTokens: 2 };
+      },
+    } as unknown as AgentRuntime;
+    runtime = await createRuntime({
+      plugins: [
+        {
+          plugin: definePlugin({
+            name: "test.background-session-directory",
+            version: "1.0.0",
+            provides: [SessionDirectoryToken],
+          }, (context) => {
+            context.provide(SessionDirectoryToken, sessionDirectory);
+          }),
+        },
+        { plugin: subagentRunnerPlugin(fakeRuntime) },
+      ],
+    });
+    const parentController = new AbortController();
+
+    try {
+      await saveAgentArchitecture({
+        maxDepth: 2,
+        maxChildrenPerRun: 4,
+        roles: [{
+          id: "general",
+          name: "General",
+          instructions: "Complete the task.",
+          maxTokens: 3_000,
+          maxToolCalls: 4,
+        }],
+      });
+      const runner = runtime.get(SubagentRunnerToken);
+      const started = await runner.run({
+        parentRunId: "parent-run",
+        parentCallId: "background-call-1",
+        sessionId: "parent-session",
+        task: "Collect a background report.",
+        depth: 0,
+        background: true,
+      }, { signal: parentController.signal });
+      expect(started.status).toBe("running");
+      expect(started.sessionId).toMatch(/^subagent-/);
+      const childSessionId = started.sessionId!;
+      const deadline = Date.now() + 2_000;
+      while (!runner.isChildSession?.(childSessionId) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      expect(runner.isChildSession?.(childSessionId)).toBe(true);
+      expect(childSignal?.aborted).toBe(false);
+      parentController.abort(new DOMException("Parent stopped", "AbortError"));
+      expect(childSignal?.aborted).toBe(false);
+
+      await expect(runner.waitFor!(childSessionId, {
+        parentSessionId: "another-parent",
+        timeoutMs: 0,
+      })).rejects.toThrow("background child Agent");
+      expect(await runner.waitFor!(childSessionId, {
+        parentSessionId: "parent-session",
+        timeoutMs: 0,
+      })).toMatchObject({ status: "running", sessionId: childSessionId });
+
+      releaseChild();
+      const completed = await runner.waitFor!(childSessionId, {
+        parentSessionId: "parent-session",
+        timeoutMs: 5_000,
+      });
+      expect(completed).toMatchObject({
+        status: "completed",
+        sessionId: childSessionId,
+        summary: "Background report complete.",
+      });
+      expect((await readChildContext(sessionDirectory, childSessionId))?.runs[0])
+        .toMatchObject({ background: true, status: "completed" });
+    } finally {
+      releaseChild();
+      await runtime.dispose();
+      if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+      else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
+      if (previousWorkspace === undefined) delete process.env.VIBEHARNESS_WORKSPACE_ROOT;
+      else process.env.VIBEHARNESS_WORKSPACE_ROOT = previousWorkspace;
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
   it("enforces a hard nesting limit even when children request more children", async () => {
     let runtime: AgentRuntime;
     let depthError = "";

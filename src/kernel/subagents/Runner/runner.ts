@@ -15,6 +15,7 @@ import {
 } from "../../context/Sessions/sessions.js";
 import {
   recoverInterruptedChildRuns,
+  readChildContext,
   finishChildRun,
   startChildRun,
   writeChildContext,
@@ -45,7 +46,10 @@ import {
 
 const MAX_TRACKED_PARENTS = 2_000;
 const MAX_TRACKED_CHILDREN = 2_000;
+const MAX_BACKGROUND_SUBAGENTS = 4;
 const TRACKING_TTL_MS = 30 * 60_000;
+const DEFAULT_BACKGROUND_WAIT_MS = 30_000;
+const MAX_BACKGROUND_WAIT_MS = 60_000;
 
 export interface SubagentHostOptions {
   readonly linkSession?: (
@@ -69,6 +73,7 @@ export type SubagentProgressEvent =
       readonly runId: string;
       readonly role: string;
       readonly task: string;
+      readonly background: boolean;
       readonly startedAt: string;
     }
   | {
@@ -126,6 +131,9 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
   const activityByParent = new Map<string, ParentActivity>();
   const childContexts = new Map<string, ChildExecutionContext>();
   const activeContinuations = new Set<string>();
+  const backgroundCompletions = new Map<string, Promise<SubagentResult>>();
+  const backgroundParents = new Map<string, string>();
+  const activeBackgrounds = new Set<string>();
   const toolPolicy = createSubagentToolPolicy();
   let workflows: WorkflowSessionService | undefined;
   let sessionsDirectory: string | undefined;
@@ -138,6 +146,30 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       request: SubagentRequest,
       runOptions?: { readonly signal?: AbortSignal },
     ): Promise<SubagentResult> {
+      if (request.background && !request.childSessionId) {
+        if (activeBackgrounds.size >= MAX_BACKGROUND_SUBAGENTS) {
+          throw new Error(
+            `Background subagent limit reached: at most ${MAX_BACKGROUND_SUBAGENTS} may run at once.`,
+          );
+        }
+        const childSessionId = `subagent-${randomUUID()}`;
+        const childRequest = { ...request, childSessionId };
+        const completion = runner.run(childRequest);
+        backgroundCompletions.set(childSessionId, completion);
+        backgroundParents.set(childSessionId, request.sessionId);
+        activeBackgrounds.add(childSessionId);
+        pruneBackgroundRuns(backgroundCompletions, activeBackgrounds, backgroundParents);
+        void completion.then(
+          () => activeBackgrounds.delete(childSessionId),
+          () => activeBackgrounds.delete(childSessionId),
+        );
+        return {
+          summary: `Background subagent started. [agent id: ${childSessionId}] Call task mode "wait" with this agent_id when its result is needed.`,
+          sessionId: childSessionId,
+          status: "running",
+        };
+      }
+
       pruneActivity(activityByParent);
       const architecture = await readAgentArchitecture();
       const workflow = await workflows?.get(request.sessionId);
@@ -169,7 +201,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       activity.touchedAt = Date.now();
       activityByParent.set(request.parentRunId, activity);
 
-      const sessionId = `subagent-${randomUUID()}`;
+      const sessionId = request.childSessionId ?? `subagent-${randomUUID()}`;
       const runId = randomUUID();
       if (sessionsDirectory) {
         const traceId = await readPersistentSessionTraceId(
@@ -214,6 +246,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           runId,
           task,
           startedAt: new Date().toISOString(),
+          background: request.background === true,
         });
       }
       const childController = new AbortController();
@@ -250,6 +283,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         runId,
         role: workflowRole?.name ?? role.name,
         task,
+        background: request.background === true,
         startedAt: new Date(startedAt).toISOString(),
       });
 
@@ -318,7 +352,14 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         usage: runtime.usage(runId),
         ...(childResult ? { childResult } : {}),
       };
-      await persistChildRunResult(sessionsDirectory, sessionId, runId, result, startedAt);
+      await persistChildRunResult(
+        sessionsDirectory,
+        sessionId,
+        runId,
+        result,
+        startedAt,
+        request.background === true,
+      );
       if (turnStatus === "completed") {
         notify(options.onProgress, {
           phase: "completed",
@@ -350,6 +391,55 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         });
       }
       return result;
+    },
+    async waitFor(
+      sessionId: string,
+      waitOptions: {
+        readonly parentSessionId: string;
+        readonly timeoutMs?: number;
+        readonly signal?: AbortSignal;
+      },
+    ): Promise<SubagentResult> {
+      const context = sessionsDirectory
+        ? await readChildContext(sessionsDirectory, sessionId)
+        : undefined;
+      const child = context ?? childContexts.get(sessionId);
+      const latest = context?.runs.at(-1);
+      const hasCompletion = backgroundCompletions.has(sessionId);
+      if ((!child && !hasCompletion)
+        || (!child && backgroundParents.get(sessionId) !== waitOptions.parentSessionId)
+        || (child && child.parentSessionId !== waitOptions.parentSessionId)
+        || (child && !latest?.background && !hasCompletion)) {
+        throw new Error("Only a known background child Agent can be waited on.");
+      }
+
+      const completion = backgroundCompletions.get(sessionId);
+      if (completion) {
+        const outcome = await waitForBackgroundCompletion(
+          completion,
+          clampBackgroundWait(waitOptions.timeoutMs),
+          waitOptions.signal,
+        );
+        if (outcome !== "timeout" && outcome !== "aborted") return outcome;
+        return {
+          summary: outcome === "aborted"
+            ? "Waiting was cancelled; the background child is still running."
+            : "The background child is still running. Wait again when its result is needed.",
+          sessionId,
+          ...(latest?.runId === undefined ? {} : { runId: latest.runId }),
+          status: "running",
+        };
+      }
+
+      if (!latest) throw new Error("Background child run history is unavailable.");
+      return {
+        summary: latest.summary ?? "Background child run has no saved summary.",
+        sessionId,
+        runId: latest.runId,
+        status: latest.status,
+        toolCalls: latest.toolCalls,
+        ...(latest.usage === undefined ? {} : { usage: latest.usage }),
+      };
     },
     async continueSession(
       sessionId: string,
@@ -410,6 +500,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         runId,
         role: child.roleName,
         task,
+        background: false,
         startedAt: new Date(startedAt).toISOString(),
       });
 
@@ -481,7 +572,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         usage: runtime.usage(runId),
         ...(childResult ? { childResult } : {}),
       };
-      await persistChildRunResult(sessionsDirectory, sessionId, runId, result, startedAt);
+      await persistChildRunResult(sessionsDirectory, sessionId, runId, result, startedAt, false);
       if (turnStatus === "completed") {
         notify(options.onProgress, {
           phase: "completed",
@@ -544,6 +635,9 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
     return () => {
       childContexts.clear();
       activeContinuations.clear();
+      backgroundCompletions.clear();
+      backgroundParents.clear();
+      activeBackgrounds.clear();
       depthByRun.clear();
       activityByParent.clear();
     };
@@ -556,11 +650,13 @@ async function persistChildRunResult(
   runId: string,
   result: AgentSubagentResult,
   startedAt: number,
+  background: boolean,
 ): Promise<void> {
   if (!directory) return;
   const endedAt = new Date().toISOString();
   await finishChildRun(directory, sessionId, runId, {
     status: result.status,
+    background,
     endedAt,
     durationMs: Math.max(0, Date.now() - startedAt),
     summary: result.summary.slice(0, 1_200),
@@ -585,6 +681,56 @@ async function persistChildRunResult(
       },
     }),
   }).catch(() => undefined);
+}
+
+async function waitForBackgroundCompletion(
+  completion: Promise<SubagentResult>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<SubagentResult | "timeout" | "aborted"> {
+  if (signal?.aborted) return "aborted";
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => finish("timeout"), timeoutMs);
+    const finish = (result: SubagentResult | "timeout" | "aborted"): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const onAbort = (): void => finish("aborted");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    void completion.then(
+      (result) => finish(result),
+      (error: unknown) => finish({
+        summary: error instanceof Error ? error.message : String(error),
+        status: "failed",
+      }),
+    );
+    if (signal?.aborted) onAbort();
+  });
+}
+
+function clampBackgroundWait(timeoutMs: number | undefined): number {
+  if (!Number.isFinite(timeoutMs)) return DEFAULT_BACKGROUND_WAIT_MS;
+  return Math.max(0, Math.min(MAX_BACKGROUND_WAIT_MS, Math.trunc(timeoutMs ?? 0)));
+}
+
+function pruneBackgroundRuns(
+  completions: Map<string, Promise<SubagentResult>>,
+  active: ReadonlySet<string>,
+  parents: Map<string, string>,
+): void {
+  while (completions.size > MAX_TRACKED_CHILDREN) {
+    const completed = [...completions.keys()].find((sessionId) => !active.has(sessionId));
+    if (completed) {
+      completions.delete(completed);
+      parents.delete(completed);
+      continue;
+    }
+    break;
+  }
 }
 
 function isAbortError(error: unknown): boolean {

@@ -501,3 +501,11 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added `GET /api/sessions/:id/subagents`; desktop session selection restores the parent's child list from this route, including interrupted state and prior result details. The panel offers Continue for interrupted children.
 - Verification: focused integration covered the subagent history BFF route, task-call association, restart recovery, and Runner continuation. Full `bun run test` passed (594 / 0 / 2,343 across 103 files), including type checks, GUI production build, and the source-output guard. `git diff --check` passed.
 - Live event streaming is still transient by design; durable snapshots are written at run start/end. Full MeowCode parity and pixel-level GUI audit remain active.
+
+## Iteration status — background child Agent tasks (2026-12-13)
+
+- Added background spawn and bounded wait support to the reusable Loop `SubagentRunner` contract, kernel runner, TaskTool, BFF child history response, and desktop activity panel. The host limits active background children to four, validates that waits come from the owning parent session, detaches background work from parent-turn cancellation, and caps waits at 60 seconds.
+- Child run records persist their background flag and terminal result; startup recovery marks unfinished work interrupted. The returned child id is passed back through TaskTool and can be polled with `mode: "wait"`.
+- Added integration coverage for immediate background start, independent cancellation, wait ownership, timeout/re-wait completion, persisted status, and TaskTool's wait mode.
+- Verification: `bun run build` passed; `bun run test` passed 595 / 0 / 2,355 across 103 files. Build guard confirms there is no compiled output under `src/`. `git diff --check` passed. Existing Vite chunk-size warning remains (~503.59 kB).
+- Scope remains partial MeowCode parity: interrupted background tasks are reported after restart but are not auto-resumed; full GUI pixel parity and other Agent features are still active.

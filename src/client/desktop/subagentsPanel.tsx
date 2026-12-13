@@ -19,6 +19,7 @@ export interface SubagentActivity {
   readonly runId: string;
   readonly role: string;
   readonly task: string;
+  readonly background?: boolean;
   readonly status: "running" | "completed" | "failed" | "aborted" | "interrupted";
   readonly startedAt: string;
   readonly output: string;
@@ -117,6 +118,7 @@ export function SubagentsPanel({
               : <LuCircleX size={15} />}
           <strong>{run.role}</strong>
           <span>{statusLabel(run.status)}</span>
+          {run.background && <span>后台</span>}
         </header>
         <p className="subagents-panel__task">{run.task}</p>
         <div className="subagents-panel__actions">

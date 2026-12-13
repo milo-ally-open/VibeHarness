@@ -16,9 +16,32 @@ import {
 import type { ChildResult } from "../../subagents/Results/childResult.js";
 
 const inputSchema = z.object({
-  task: z.string().trim().min(1).max(8_000),
+  mode: z.enum(["spawn", "wait"]).optional(),
+  task: z.string().trim().min(1).max(8_000).optional(),
+  background: z.boolean().optional(),
+  agent_id: z.string().trim().min(1).max(500).optional(),
+  timeout_ms: z.number().int().min(0).max(60_000).optional(),
   role: z.string().trim().min(1).max(40).optional(),
   laneId: z.string().trim().min(1).max(41).optional(),
+}).superRefine((input, refinement) => {
+  if (input.mode === "wait") {
+    if (!input.agent_id) {
+      refinement.addIssue({
+        code: "custom",
+        path: ["agent_id"],
+        message: "agent_id is required in wait mode.",
+      });
+    }
+    if (input.background || input.role || input.laneId || input.task) {
+      refinement.addIssue({ code: "custom", message: "Wait mode accepts agent_id and timeout_ms only." });
+    }
+  } else if (!input.task) {
+    refinement.addIssue({
+      code: "custom",
+      path: ["task"],
+      message: "task is required when starting a child Agent.",
+    });
+  }
 });
 
 export const taskTool = definePlugin({
@@ -46,6 +69,7 @@ export const taskTool = definePlugin({
       name: "task",
       description: [
         "Delegate a bounded task to a child Agent and return its concise report.",
+        "Set background=true to start independent work and return an agent_id immediately; use mode=wait with that id when its result is needed.",
         "Optionally set role to a registered Agent role or a role type from the active workflow; omit it to use the general role.",
         "For an active governed workflow, dispatch the role named by the current gate; include laneId for T2 lanes.",
       ].join(" "),
@@ -54,8 +78,33 @@ export const taskTool = definePlugin({
       permissions: ["agent:delegate"],
       maxOutputBytes: 16_000,
     },
-    execute: async ({ task: assignedTask, role: requestedRole, laneId }, execution) => {
+    execute: async ({
+      mode,
+      task: assignedTask,
+      background,
+      agent_id: agentId,
+      timeout_ms: timeoutMs,
+      role: requestedRole,
+      laneId,
+    }, execution) => {
       try {
+        if (mode === "wait") {
+          if (!runner.waitFor) {
+            throw new Error("This Agent runtime does not support background task waiting.");
+          }
+          const result = await runner.waitFor(agentId!, {
+            parentSessionId: execution.sessionId,
+            ...(timeoutMs === undefined ? {} : { timeoutMs }),
+            ...(execution.signal === undefined ? {} : { signal: execution.signal }),
+          });
+          return {
+            content: result.summary,
+            ...(result.status === "failed" || result.status === "aborted"
+              ? { isError: true }
+              : {}),
+          };
+        }
+        if (!assignedTask) throw new Error("A child task description is required.");
         if (assignedTask.length > taskSizeProgram.value()) {
           throw new Error(
             `Child task exceeds the configured ${taskSizeProgram.value()}-character limit.`,
@@ -77,6 +126,7 @@ export const taskTool = definePlugin({
             ? {}
             : { parentCallId: execution.toolCallId }),
           sessionId: execution.sessionId,
+          background: background === true,
           task: [
             `[vibeharness-role:${roleId}]`,
             ...(laneId ? [`[vibeharness-lane:${laneId}]`] : []),
@@ -90,9 +140,7 @@ export const taskTool = definePlugin({
           },
         }, { ...(execution.signal === undefined ? {} : { signal: execution.signal }) });
         const report = result.summary.trim() || "The child Agent returned no text summary.";
-        const childStatus = (result as typeof result & {
-          readonly status?: "completed" | "failed" | "aborted";
-        }).status;
+        const childStatus = result.status;
         const childResult = (result as typeof result & { readonly childResult?: ChildResult })
           .childResult;
         let gateMessage: string | undefined;
@@ -126,7 +174,7 @@ export const taskTool = definePlugin({
             result.usage === undefined ? undefined : `Token usage: ${result.usage.inputTokens} input, ${result.usage.outputTokens} output`,
             gateMessage,
           ].filter(Boolean).join("\n\n"),
-          ...((childStatus && childStatus !== "completed")
+          ...((childStatus && childStatus !== "completed" && childStatus !== "running")
             || (childResult && childResult.status !== "completed")
             ? { isError: true }
             : {}),
