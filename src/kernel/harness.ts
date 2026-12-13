@@ -1,0 +1,145 @@
+import {
+  definePlugin,
+  loadRuntimeBundle,
+  ToolApprovalPolicyToken,
+  type AgentRuntime,
+  type LoadRuntimeBundleOptions,
+  type ToolApprovalRequest,
+} from "@vibeharness/sdk";
+import {
+  subagentRunnerPlugin,
+  type SubagentProgressEvent,
+} from "./subagents/module.js";
+import { access } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRuntimeManifest } from "./manifest.js";
+import {
+  OpenAISubscriptionModelToken,
+  type ChatGPTPlanModelProvider,
+} from "./providers/module.js";
+import {
+  askUserInteractionPlugin,
+  type AskUserInteraction,
+} from "./tools/AskUserTool/askUserTool.js";
+
+export interface AgentHarnessOptions {
+  readonly manifestPath?: string;
+  readonly watch?: boolean;
+  readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
+  readonly requestUserInput?: AskUserInteraction["request"];
+  readonly linkSubagentSession?: (
+    childSessionId: string,
+    parentSessionId: string,
+    controller: AbortController,
+  ) => () => void;
+  readonly onSubagentProgress?: (event: SubagentProgressEvent) => void;
+  readonly runtime?: LoadRuntimeBundleOptions["runtime"];
+  readonly reload?: LoadRuntimeBundleOptions["reload"];
+}
+
+export interface AgentHarness {
+  readonly runtime: AgentRuntime;
+  readonly openAI: ChatGPTPlanModelProvider;
+  dispose(): Promise<void>;
+}
+
+function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
+  return definePlugin({
+    name: "@vibeharness/agent.host-approval",
+    version: "0.1.0",
+    provides: [ToolApprovalPolicyToken],
+  }, (context) => {
+    context.provide(ToolApprovalPolicyToken, {
+      async decide(request) {
+        if (
+          [
+            "read",
+            "read_many",
+            "list_dir",
+            "glob",
+            "grep",
+            "calculate",
+            "spec",
+            "admit",
+            "ask_user",
+            "memory_read",
+            "memory_write",
+            "memory_delete",
+            "web_fetch",
+            "web_search",
+          ]
+            .includes(request.tool)
+        ) return "allow";
+        if (request.tool === "git") {
+          const action = (request.arguments as { action?: unknown } | undefined)?.action;
+          if (["status", "diff", "log", "branches"].includes(String(action))) return "allow";
+        }
+        if (!approveTool) return "deny";
+        return (await approveTool(request)) ? "allow" : "deny";
+      },
+    });
+  });
+}
+
+export async function createAgentHarness(options: AgentHarnessOptions = {}): Promise<AgentHarness> {
+  const manifestPath = options.manifestPath === undefined
+    ? await findManifestPath(dirname(fileURLToPath(import.meta.url)))
+    : resolve(options.manifestPath);
+  const runtimeManifest = await createRuntimeManifest(manifestPath);
+  let bundle: Awaited<ReturnType<typeof loadRuntimeBundle>> | undefined;
+  try {
+    bundle = await loadRuntimeBundle(runtimeManifest.path, {
+      ...(options.watch === undefined ? {} : { watch: options.watch }),
+      ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+      ...(options.reload === undefined ? {} : { reload: options.reload }),
+    });
+    await bundle.runtime.addPlugin(subagentRunnerPlugin(bundle.runtime, {
+      ...(options.linkSubagentSession === undefined ? {} : { linkSession: options.linkSubagentSession }),
+      ...(options.onSubagentProgress === undefined ? {} : { onProgress: options.onSubagentProgress }),
+    }));
+    await bundle.runtime.addPlugin(approvalPlugin(options.approveTool));
+    await bundle.runtime.addPlugin(askUserInteractionPlugin(
+      options.requestUserInput ?? (async () => {
+        throw new Error("The host does not provide an interactive user-input channel.");
+      }),
+    ));
+  } catch (error) {
+    try {
+      await bundle?.dispose();
+    } finally {
+      await runtimeManifest.cleanup();
+    }
+    throw error;
+  }
+  return {
+    runtime: bundle.runtime,
+    openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
+    async dispose() {
+      try {
+        await bundle.dispose();
+      } finally {
+        await runtimeManifest.cleanup();
+      }
+    },
+  };
+}
+
+async function findManifestPath(moduleDirectory: string): Promise<string> {
+  const candidates = [
+    resolve(moduleDirectory, "vibeharness.agent.json"),
+    resolve(moduleDirectory, "../vibeharness.agent.json"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      await access(candidate);
+      return candidate;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+        throw error;
+      }
+    }
+  }
+  throw new Error(`Could not find vibeharness.agent.json from ${moduleDirectory}.`);
+}
+

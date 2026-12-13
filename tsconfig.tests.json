@@ -2,22 +2,24 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "composite": true, "noEmit": true },
   "include": [
-    "kernel/system/test/**/*.test.ts",
-    "kernel/runtime/test/**/*.ts",
-    "src/agents/**/*.test.ts",
-    "src/server/**/*.test.ts"
+    "src/packages/system/test/**/*.test.ts",
+    "src/packages/runtime/test/**/*.ts",
+    "src/packages/sdk/src/**/*.test.ts",
+    "src/kernel/**/*.test.ts",
+    "src/server/**/*.test.ts",
+    "src/client/desktop/**/*.test.ts",
+    "src/client/desktop/sessionSearchRows.ts"
   ],
   "references": [
-    { "path": "./kernel/system" },
-    { "path": "./kernel/model" },
-    { "path": "./kernel/tool" },
-    { "path": "./kernel/context" },
-    { "path": "./kernel/loop" },
-    { "path": "./kernel/runtime" },
-    { "path": "./kernel/sdk" },
-    { "path": "./examples/vibe-coder-agent" },
-    { "path": "./src/agents/vibe-coder-agent" },
-    { "path": "./src/server/vibe-coder-agent" },
+    { "path": "./src/packages/system" },
+    { "path": "./src/packages/model" },
+    { "path": "./src/packages/tool" },
+    { "path": "./src/packages/context" },
+    { "path": "./src/packages/loop" },
+    { "path": "./src/packages/runtime" },
+    { "path": "./src/packages/sdk" },
+    { "path": "./src/kernel" },
+    { "path": "./src/server" },
     { "path": "./src" }
   ]
 }

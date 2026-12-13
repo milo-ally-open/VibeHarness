@@ -1,0 +1,20 @@
+{
+  "name": "@vibeharness/runtime",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": { "build": "bun ../../../node_modules/typescript/bin/tsc -b" },
+  "dependencies": {
+    "@vibeharness/system": "workspace:*",
+    "@vibeharness/loop": "workspace:*",
+    "@vibeharness/model": "workspace:*",
+    "@vibeharness/tool": "workspace:*",
+    "@vibeharness/context": "workspace:*"
+  }
+}

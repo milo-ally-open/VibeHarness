@@ -1,16 +1,15 @@
 {
   "files": [],
   "references": [
-    { "path": "./kernel/system" },
-    { "path": "./kernel/model" },
-    { "path": "./kernel/tool" },
-    { "path": "./kernel/context" },
-    { "path": "./kernel/loop" },
-    { "path": "./kernel/runtime" },
-    { "path": "./kernel/sdk" },
-    { "path": "./src/agents/vibe-coder-agent" },
-    { "path": "./src/server/vibe-coder-agent" },
-    { "path": "./src" },
-    { "path": "./examples/vibe-coder-agent" }
+    { "path": "./src/packages/system" },
+    { "path": "./src/packages/model" },
+    { "path": "./src/packages/tool" },
+    { "path": "./src/packages/context" },
+    { "path": "./src/packages/loop" },
+    { "path": "./src/packages/runtime" },
+    { "path": "./src/packages/sdk" },
+    { "path": "./src/kernel" },
+    { "path": "./src/server" },
+    { "path": "./src" }
   ]
 }

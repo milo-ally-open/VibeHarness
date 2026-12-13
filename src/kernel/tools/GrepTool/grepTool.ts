@@ -1,0 +1,162 @@
+import {
+  definePlugin,
+  defineTool,
+  ToolCatalogToken,
+  createNumericToolProgram,
+  type ToolCatalog,
+} from "@vibeharness/sdk";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
+import { z } from "zod";
+import {
+  resolveSearchRoot,
+  runRipgrep,
+  SEARCH_MAX_RESULTS,
+  searchIgnoreArgs,
+} from "../../workspace/Search/search.js";
+
+const MAX_CONTEXT_LINES = 10;
+const MAX_MATCH_LINE_CHARS = 500;
+
+const configSchema = z.object({
+  workspaceRoot: z.string().min(1),
+  protectedRoot: z.string().min(1),
+});
+
+const inputSchema = z.object({
+  pattern: z.string().min(1).max(512),
+  path: z.string().trim().min(1).optional(),
+  fixed: z.boolean().default(false),
+  caseSensitive: z.boolean().default(true),
+  contextLines: z.number().int().min(0).max(MAX_CONTEXT_LINES).default(0),
+  maxResults: z.number().int().min(1).max(SEARCH_MAX_RESULTS).default(100),
+});
+
+interface RipgrepEvent {
+  readonly type?: string;
+  readonly data?: {
+    readonly path?: { readonly text?: string };
+    readonly line_number?: number;
+    readonly lines?: { readonly text?: string };
+  };
+}
+
+function formatLine(event: RipgrepEvent, root: string): string | undefined {
+  const data = event.data;
+  const path = data?.path?.text;
+  if (!path || data?.line_number === undefined) return undefined;
+  const text = data.lines?.text?.replace(/\r?\n$/, "") ?? "";
+  const bounded = text.length <= MAX_MATCH_LINE_CHARS
+    ? text
+    : `${text.slice(0, MAX_MATCH_LINE_CHARS)}…[+${text.length - MAX_MATCH_LINE_CHARS} chars]`;
+  const displayPath = (isAbsolute(path) ? relative(root, path) : path)
+    .replace(/^\.([\\/])/, "");
+  return `${displayPath.replace(/\\/g, "/")}:${data.line_number}: ${bounded}`;
+}
+
+export const grep = definePlugin({
+  name: "@vibeharness/agent.grep",
+  version: "0.1.0",
+  configSchema,
+  inject: [ToolCatalogToken],
+}, async (context) => {
+  const workspaceRoot = await realpath(resolve(context.config.workspaceRoot));
+  const protectedRoot = await realpath(resolve(context.config.protectedRoot));
+  const catalog: ToolCatalog = context.get(ToolCatalogToken);
+  const resultLimitProgram = createNumericToolProgram({
+    toolId: "grep",
+    operation: "set_result_limit",
+    setting: "maxResults",
+    initialValue: SEARCH_MAX_RESULTS,
+    minimum: 1,
+    maximum: SEARCH_MAX_RESULTS,
+    constraints: [
+      "The result limit must be between 1 and 500 matches.",
+      "Lower limits reduce output volume; workspace and ignore rules cannot be changed.",
+    ],
+  });
+  const tool = defineTool({
+    definition: {
+      name: "grep",
+      description: "Search workspace text with a literal or regular expression; "
+        + "show matching paths and line numbers.",
+      inputSchema,
+      permissions: ["workspace:read"],
+      readOnly: true,
+      parallelSafe: true,
+      taskWorkspace: true,
+    },
+    execute: async ({
+      pattern,
+      path = ".",
+      fixed,
+      caseSensitive,
+      contextLines,
+      maxResults,
+    }, execution) => {
+      try {
+        const resultLimit = Math.min(maxResults, resultLimitProgram.value());
+        const searchRoot = await resolveSearchRoot(workspaceRoot, protectedRoot, path);
+        const matches: string[] = [];
+        let matchCount = 0;
+        const args = [
+          "--json",
+          "--no-messages",
+          "--color=never",
+          "--no-require-git",
+          "--sort",
+          "path",
+          ...searchIgnoreArgs(workspaceRoot, protectedRoot),
+          ...(caseSensitive ? [] : ["--ignore-case"]),
+          ...(fixed ? ["--fixed-strings"] : []),
+          ...(contextLines === 0 ? [] : ["--context", String(contextLines)]),
+          "--",
+          pattern,
+          searchRoot,
+        ];
+        const result = await runRipgrep(workspaceRoot, args, execution.signal, (line) => {
+          let event: RipgrepEvent;
+          try {
+            event = JSON.parse(line) as RipgrepEvent;
+          } catch {
+            return;
+          }
+
+          if (event.type === "match") {
+            if (matchCount >= resultLimit) return false;
+            matchCount += 1;
+          }
+          if (event.type !== "match" && event.type !== "context") return;
+          const formatted = formatLine(event, workspaceRoot);
+          if (formatted) matches.push(formatted);
+        });
+
+        if (result.timedOut) throw new Error("Content search timed out.");
+        if (result.code !== 0 && result.code !== 1 && !result.stoppedEarly) {
+          throw new Error(result.stderr.trim() || "Content search failed.");
+        }
+
+        const content = matches.length === 0 ? "(no matches)" : matches.join("\n");
+        return {
+          content: matchCount >= resultLimit
+            ? `${content}\n... results limited to ${resultLimit}; narrow the pattern or ask to raise the tool limit.`
+            : content,
+        };
+      } catch (error) {
+        return {
+          content: error instanceof Error ? error.message : String(error),
+          isError: true,
+        };
+      }
+    },
+    program: resultLimitProgram.program,
+    commitCandidate: resultLimitProgram.commitCandidate,
+  });
+
+  const registration = catalog.register(tool, {
+    pluginName: context.plugin.name,
+    instanceId: context.plugin.instanceId,
+    isActive: () => context.isActive,
+  });
+  return () => registration.dispose();
+});

@@ -1,0 +1,160 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  SubagentRunnerToken,
+  ToolCatalogToken,
+  createRuntime,
+  createToolCatalog,
+  definePlugin,
+  type SubagentRunner,
+} from "@vibeharness/sdk";
+import { admitTool } from "../AdmitTool/admitTool.js";
+import { taskTool } from "./taskTool.js";
+import {
+  WorkflowSessionToken,
+  workflowSessions,
+} from "../../architecture/Workflow/workflowSessions.js";
+import {
+  createWorkflowSeed,
+  saveWorkflowDocument,
+} from "../../architecture/Workflow/workflowDocument.js";
+import type { ChildResult } from "../../subagents/Results/childResult.js";
+import { enhance } from "../EnhanceTool/enhanceTool.js";
+import { spec } from "../SpecTool/specTool.js";
+
+const temporaryDirectories: string[] = [];
+const environmentKeys = ["VIBEHARNESS_CONFIG_DIR", "VIBEHARNESS_WORKSPACE_ROOT"] as const;
+const previousEnvironment = new Map(environmentKeys.map((key) => [key, process.env[key]]));
+
+afterEach(async () => {
+  for (const key of environmentKeys) {
+    const value = previousEnvironment.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+});
+
+test("task tool applies a gate from the child's host-verified result", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-workflow-task-"));
+  temporaryDirectories.push(root);
+  const workspace = join(root, "workspace");
+  await mkdir(workspace);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  const workflowDocument = createWorkflowSeed();
+  await saveWorkflowDocument({
+    ...workflowDocument,
+    nodes: workflowDocument.nodes.map((node) => node.id === "implementer"
+      ? {
+          ...node,
+          data: { ...node.data, maxTokens: 11_000, maxToolCalls: 7 },
+        }
+      : node),
+  }, workspace);
+
+  const childBudgets: Array<{ maxTokens?: number; maxToolCalls?: number }> = [];
+  let childResult: ChildResult = {
+    status: "completed",
+    summary: "Implemented the assigned change.",
+    findings: [],
+    checked: [],
+    filesChanged: ["src/feature.ts"],
+    commands: [],
+    blockMissing: false,
+    valid: true,
+  };
+  let childSessionId = "child-implementer-1";
+  const subagent = definePlugin({
+    name: "task-tool-gate-test.subagent",
+    version: "1",
+    provides: [SubagentRunnerToken],
+  }, (context) => {
+    const runner: SubagentRunner = {
+      async run(request) {
+        childBudgets.push(request.budget ?? {});
+        return {
+          summary: "Child implementation report.",
+          sessionId: childSessionId,
+          toolCalls: 2,
+          childResult,
+        } as Awaited<ReturnType<SubagentRunner["run"]>> & { readonly childResult: ChildResult };
+      },
+    };
+    context.provide(SubagentRunnerToken, runner);
+  });
+
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "task-tool-gate-test.catalog", version: "1" }) },
+      { plugin: workflowSessions, config: { workspaceRoot: workspace } },
+      { plugin: subagent },
+      { plugin: admitTool },
+      { plugin: taskTool },
+      { plugin: spec },
+      { plugin: enhance },
+    ],
+  });
+
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { runId: "parent-run", sessionId: "parent-session" };
+    await catalog.execute("admit", {
+      tier: "T1",
+      taskShape: "Implement and independently verify a feature.",
+    }, context);
+    const result = await catalog.execute("task", {
+      task: "Implement the feature.",
+      role: "implementer",
+    }, context);
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("Gate 'G4' passed");
+    expect(childBudgets[0]).toMatchObject({ maxTokens: 11_000, maxToolCalls: 7 });
+    const workflow = await runtime.get(WorkflowSessionToken).get("parent-session");
+    expect(workflow.frontier()).toContain("await G5");
+
+    childResult = {
+      status: "failed",
+      summary: "The independent review found a major issue.",
+      findings: [{ severity: "major", message: "The change is not safe." }],
+      checked: [],
+      filesChanged: [],
+      commands: [],
+      blockMissing: false,
+      valid: true,
+    };
+    childSessionId = "child-reviewer-1";
+    const failedReview = await catalog.execute("task", {
+      task: "Review the implementation.",
+      role: "reviewer",
+    }, context);
+
+    expect(failedReview.isError).toBe(true);
+    expect(failedReview.content).toContain("Gate 'G5' failed");
+    expect(workflow.frontier()).toContain("await G4");
+
+    const enhanced = await catalog.execute("enhance", {
+      tool: "task",
+      change: { operation: "set_max_task_characters", value: 5 },
+    }, context, "meta");
+    const inspected = await catalog.execute("spec", { tool: "task" }, context, "meta");
+    const rejected = await catalog.execute("task", {
+      task: "Review the change.",
+      role: "reviewer",
+    }, context);
+
+    expect(enhanced.isError).not.toBe(true);
+    expect(JSON.parse(inspected.content)).toMatchObject({
+      programmable: true,
+      state: { maxTaskCharacters: 5 },
+    });
+    expect(rejected.isError).toBe(true);
+    expect(rejected.content).toContain("5-character limit");
+    expect(childBudgets).toHaveLength(2);
+  } finally {
+    await runtime.dispose();
+  }
+});

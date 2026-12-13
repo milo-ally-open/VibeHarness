@@ -1,0 +1,163 @@
+import {
+  createNumericToolProgram,
+  SubagentRunnerToken,
+  ToolCatalogToken,
+  definePlugin,
+  defineTool,
+} from "@vibeharness/sdk";
+import type { Tool, ToolCatalog } from "@vibeharness/sdk";
+import { z } from "zod";
+import {
+  findAgentRole,
+  findCustomRoleBase,
+  readAgentArchitecture,
+  WorkflowSessionToken,
+} from "../../architecture/module.js";
+import type { ChildResult } from "../../subagents/Results/childResult.js";
+
+const inputSchema = z.object({
+  task: z.string().trim().min(1).max(8_000),
+  role: z.string().trim().min(1).max(40).optional(),
+  laneId: z.string().trim().min(1).max(41).optional(),
+});
+
+export const taskTool = definePlugin({
+  name: "@vibeharness/agent.task-tool",
+  version: "0.1.0",
+  inject: [ToolCatalogToken, SubagentRunnerToken],
+  optionalInject: [WorkflowSessionToken],
+}, (context) => {
+  const catalog: ToolCatalog = context.get(ToolCatalogToken);
+  const runner = context.get(SubagentRunnerToken);
+  const taskSizeProgram = createNumericToolProgram({
+    toolId: "task",
+    operation: "set_max_task_characters",
+    setting: "maxTaskCharacters",
+    initialValue: 8_000,
+    minimum: 1,
+    maximum: 8_000,
+    constraints: [
+      "A child assignment is limited to 1 through 8000 characters.",
+      "Role selection, workflow gates, child budgets, nesting limits, and host result validation cannot be changed.",
+    ],
+  });
+  const task = defineTool({
+    definition: {
+      name: "task",
+      description: [
+        "Delegate a bounded task to a child Agent and return its concise report.",
+        "Optionally set role to a registered Agent role or a role type from the active workflow; omit it to use the general role.",
+        "For an active governed workflow, dispatch the role named by the current gate; include laneId for T2 lanes.",
+      ].join(" "),
+      inputSchema,
+      timeoutMs: 6 * 60_000,
+      permissions: ["agent:delegate"],
+      maxOutputBytes: 16_000,
+    },
+    execute: async ({ task: assignedTask, role: requestedRole, laneId }, execution) => {
+      try {
+        if (assignedTask.length > taskSizeProgram.value()) {
+          throw new Error(
+            `Child task exceeds the configured ${taskSizeProgram.value()}-character limit.`,
+          );
+        }
+        const architecture = await readAgentArchitecture();
+        const roleId = requestedRole ?? "general";
+        const role = roleId === "custom"
+          ? findCustomRoleBase(architecture)
+          : findAgentRole(architecture, roleId);
+        const workflowRole = context.has(WorkflowSessionToken)
+          ? await context.get(WorkflowSessionToken)
+            .get(execution.sessionId)
+            .then((workflow) => workflow.roleOverride(roleId))
+          : undefined;
+        const result = await runner.run({
+          parentRunId: execution.runId,
+          sessionId: execution.sessionId,
+          task: [
+            `[vibeharness-role:${roleId}]`,
+            ...(laneId ? [`[vibeharness-lane:${laneId}]`] : []),
+            assignedTask,
+          ].join("\n"),
+          depth: 0,
+          budget: {
+            maxTokens: workflowRole?.maxTokens ?? role.maxTokens,
+            maxToolCalls: workflowRole?.maxToolCalls ?? role.maxToolCalls,
+            deadlineMs: 5 * 60_000,
+          },
+        }, { ...(execution.signal === undefined ? {} : { signal: execution.signal }) });
+        const report = result.summary.trim() || "The child Agent returned no text summary.";
+        const childStatus = (result as typeof result & {
+          readonly status?: "completed" | "failed" | "aborted";
+        }).status;
+        const childResult = (result as typeof result & { readonly childResult?: ChildResult })
+          .childResult;
+        let gateMessage: string | undefined;
+        if (childResult && context.has(WorkflowSessionToken)) {
+          const workflow = await context.get(WorkflowSessionToken).get(execution.sessionId);
+          if (workflow.active) {
+            const outcome = workflow.applyGate({
+              ...(laneId === undefined ? {} : { laneId }),
+              role: roleId,
+              agentId: result.sessionId ?? execution.runId,
+              evidence: {
+                valid: childResult.valid,
+                status: childResult.status === "blocked" ? "cancelled" : childResult.status,
+                summary: childResult.summary,
+                filesChanged: childResult.filesChanged,
+                commands: childResult.commands,
+                findings: childResult.findings,
+                ...(childResult.invalidReason === undefined
+                  ? {}
+                  : { invalidReason: childResult.invalidReason }),
+              },
+            });
+            gateMessage = outcome.message;
+          }
+        }
+        return {
+          content: [
+            report.slice(0, 12_000),
+            `Child session: ${result.sessionId ?? "unavailable"}`,
+            `Tool calls: ${result.toolCalls ?? 0}`,
+            result.usage === undefined ? undefined : `Token usage: ${result.usage.inputTokens} input, ${result.usage.outputTokens} output`,
+            gateMessage,
+          ].filter(Boolean).join("\n\n"),
+          ...((childStatus && childStatus !== "completed")
+            || (childResult && childResult.status !== "completed")
+            ? { isError: true }
+            : {}),
+        };
+      } catch (error) {
+        return {
+          content: error instanceof Error ? error.message : String(error),
+          isError: true,
+        };
+      }
+    },
+    program: taskSizeProgram.program,
+    commitCandidate: taskSizeProgram.commitCandidate,
+  });
+  const registeredTool: Tool<unknown> = {
+    id: task.id,
+    definition: task.definition,
+    program: task.program,
+    ...(task.commitCandidate === undefined
+      ? {}
+      : { commitCandidate: task.commitCandidate }),
+    execute: async (args, execution) => {
+      const release = context.acquireOperation();
+      try {
+        return await task.execute(args, execution);
+      } finally {
+        release();
+      }
+    },
+  };
+  const registration = catalog.register(registeredTool, {
+    pluginName: context.plugin.name,
+    instanceId: context.plugin.instanceId,
+    isActive: () => context.isActive,
+  });
+  return () => registration.dispose();
+});

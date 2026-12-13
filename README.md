@@ -30,20 +30,9 @@ bun run server
 ```sh
 bun install
 bun run build
-bun examples/vibe-coder-agent/main.ts --self-check
 ```
 
-`--self-check` 不联网、不需要登录，只验证工具面隔离与工具演化流程。启动交互式终端会话：
-
-```sh
-bun run example
-```
-
-首次运行会打开浏览器完成 ChatGPT 登录；之后在 `You>` 提示符输入消息，`/help` 查看命令，`/exit` 退出。也可以在命令行直接给第一条消息：
-
-```sh
-bun run example "检查并改进 calculate 工具"
-```
+构建通过后运行 `bun run gui` 启动 Electron 桌面端，或运行 `bun run server` 单独启动本地服务。
 
 ### 从零组装一个最小 Agent
 
@@ -224,7 +213,7 @@ try {
 
 运行结果是 `Hello, Ada!`。循环是示例自己的策略；可以独立替换模型、工具、上下文插件或 Loop，而 runtime 继续负责组合、用量和事件信封。
 
-## 内核包（`kernel/`）
+## 内核包（`src/packages/`）
 
 | 包 | 提供什么 |
 | --- | --- |
@@ -236,7 +225,7 @@ try {
 | `@vibeharness/runtime` | `AgentRuntime`、bundle 加载、用量记账、预算硬停、会话并发锁 |
 | `@vibeharness/sdk` | 开发者入口：契约再导出、`defineTool`/`defineTools`、默认实现（catalog、会话、上下文窗口）、telemetry |
 
-依赖方向是单向的：`system ← model/tool/context/loop ← runtime ← sdk`，由 `kernel/system/test/deps.test.ts` 守着。
+依赖方向是单向的：`system ← model/tool/context/loop ← runtime ← sdk`，由 `src/packages/system/test/deps.test.ts` 守着。
 
 几条已经固定的约定：
 
@@ -248,31 +237,25 @@ try {
 ## 目录结构
 
 ```text
-kernel/                       内核包（system/model/tool/context/loop/runtime/sdk）
-src/agents/vibe-coder-agent/   独立的 Agent Runtime package
-src/server/vibe-coder-agent/   对应 Agent 的 BFF 服务
-src/gui/desktop/vibe-coder-agent/ Electron 主进程、preload、renderer 与桌面 UI
-examples/                      可运行的示例 Agent
-docs/                           教程
+src/packages/  可复用的运行时契约与默认实现
+src/kernel/    Agent 实现：context、git、loop、platform、providers、tools、workspace 等领域
+src/server/    对应 Agent 的 BFF 服务
+src/client/desktop/ Electron 主进程、preload、renderer 与桌面 UI
 ```
 
-产品源码收敛在 `src/agents`、`src/server` 与 `src/gui` 三个边界。每个 Agent 是可独立构建和替换的 package；它的 BFF 单独位于 `src/server/<agent>/`，负责把 GUI 请求编排到该 Agent Runtime。GUI 是产品壳，不把 Agent 策略塞进内核。桌面版由 Electron 承载；`bun run server` 只启动同一 renderer 对应的本地 Web 服务。
+产品代码按职责直接放在 `src/packages`、`src/kernel`、`src/server` 和 `src/client/desktop`。Agent 策略由 `src/kernel` 实现，BFF 编排该运行时，Electron 桌面端通过本地服务访问它。
 
 ## 学习路径
 
-[`examples/vibe-coder-agent`](examples/vibe-coder-agent) 是一个完整的教学 Agent：自带 ReAct 循环、ChatGPT 模型适配、会话与上下文策略、工具集，以及受控的工具演化流程。
-
-[教程 1](docs/tutorial1.md) 从内核契约出发，一步步讲到可运行的终端会话：模型接入、工具与 `ToolProgram`、上下文管理、插件组合与热更新。示例自己的 [README](examples/vibe-coder-agent/README.md) 提供最简运行命令。
+Agent 运行时的组成和开发约定见 [`src/kernel/README.md`](src/kernel/README.md)。内核契约位于 `src/packages`，服务端和桌面端分别位于 `src/server` 与 `src/client/desktop`。
 
 ## 常用命令
 
 ```sh
-bun run build        # 编译所有内核包与示例
+bun run build        # 编译内核包、Agent、服务端和桌面界面
 bun run check:types  # 构建 + 测试代码类型检查
 bun run test         # 上述检查 + 全量测试
 bun run test:watch   # 监听模式跑测试
-bun run example      # 启动示例 Agent
-bun run dev          # 启动示例并监听源码（HMR）
 ```
 
 ## 设计原则

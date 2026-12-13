@@ -1,0 +1,16 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "../../../build/packages/loop",
+    "tsBuildInfoFile": "../../../build/.tsbuildinfo/loop.tsbuildinfo"
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    { "path": "../system" },
+    { "path": "../model" },
+    { "path": "../tool" },
+    { "path": "../context" }
+  ]
+}

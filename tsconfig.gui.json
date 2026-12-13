@@ -7,10 +7,12 @@
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
-    "types": ["vite/client"]
+    "types": ["vite/client", "node", "bun"]
   },
   "include": [
-    "src/gui/desktop/vibe-coder-agent/**/*.ts",
-    "src/gui/desktop/vibe-coder-agent/**/*.tsx"
-  ]
+    "src/client/desktop/**/*.ts",
+    "src/client/desktop/**/*.tsx",
+    "src/kernel/**/*.d.ts"
+  ],
+  "exclude": ["src/client/desktop/**/*.test.ts"]
 }

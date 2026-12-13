@@ -1,0 +1,578 @@
+import {
+  SubagentRunnerToken,
+  SessionStoreToken,
+  definePlugin,
+  type AgentRuntime,
+  type AgentEvent,
+  type SubagentRequest,
+  type SubagentResult,
+} from "@vibeharness/sdk";
+import { randomUUID } from "node:crypto";
+import {
+  SessionDirectoryToken,
+  readPersistentSessionTraceId,
+  writePersistentSessionTraceId,
+} from "../../context/Sessions/sessions.js";
+import {
+  findAgentRole,
+  findCustomRoleBase,
+  readAgentArchitecture,
+} from "../../architecture/module.js";
+import {
+  buildChildResult,
+  CHILD_RESULT_CONTRACT,
+  CHILD_RESULT_ROLES,
+  renderChildResult,
+  type ChildObservations,
+  type ChildResult,
+  type WorkflowRole,
+} from "../Results/childResult.js";
+import {
+  createSubagentToolPolicy,
+  SubagentToolPolicyToken,
+} from "./toolPolicy.js";
+import {
+  WorkflowSessionToken,
+  type WorkflowSessionService,
+} from "../../architecture/Workflow/workflowSessions.js";
+
+const MAX_TRACKED_PARENTS = 2_000;
+const MAX_TRACKED_CHILDREN = 2_000;
+const TRACKING_TTL_MS = 30 * 60_000;
+
+export interface SubagentHostOptions {
+  readonly linkSession?: (
+    childSessionId: string,
+    parentSessionId: string,
+    controller: AbortController,
+  ) => () => void;
+  readonly onProgress?: (event: SubagentProgressEvent) => void;
+}
+
+interface AgentSubagentResult extends SubagentResult {
+  readonly status: "completed" | "failed" | "aborted";
+  readonly childResult?: ChildResult;
+}
+
+export type SubagentProgressEvent =
+  | {
+      readonly phase: "started";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly role: string;
+      readonly task: string;
+      readonly startedAt: string;
+    }
+  | {
+      readonly phase: "event";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly event: AgentEvent;
+    }
+  | {
+      readonly phase: "completed";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly summary: string;
+      readonly toolCalls: number;
+      readonly usage: SubagentResult["usage"];
+      readonly childResult?: ChildResult;
+      readonly durationMs: number;
+    }
+  | {
+      readonly phase: "failed";
+      readonly parentSessionId: string;
+      readonly childSessionId: string;
+      readonly runId: string;
+      readonly status: "failed" | "aborted";
+      readonly error: { readonly name: string; readonly message: string };
+      readonly summary: string;
+      readonly toolCalls: number;
+      readonly usage: SubagentResult["usage"];
+      readonly childResult?: ChildResult;
+      readonly durationMs: number;
+    };
+
+function notify(
+  callback: SubagentHostOptions["onProgress"],
+  event: SubagentProgressEvent,
+): void {
+  try {
+    callback?.(event);
+  } catch {
+    // Host observers must not change the child Agent's result.
+  }
+}
+
+interface ParentActivity {
+  count: number;
+  touchedAt: number;
+}
+
+interface ChildExecutionContext {
+  readonly parentSessionId: string;
+  readonly roleId: string;
+  readonly roleName: string;
+  readonly laneId?: string;
+  readonly instructions: string;
+  readonly maxTokens: number;
+  readonly maxToolCalls: number;
+  readonly depth: number;
+  readonly tools?: readonly string[];
+}
+
+export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHostOptions = {}) {
+  const depthByRun = new Map<string, number>();
+  const activityByParent = new Map<string, ParentActivity>();
+  const childContexts = new Map<string, ChildExecutionContext>();
+  const activeContinuations = new Set<string>();
+  const toolPolicy = createSubagentToolPolicy();
+  let workflows: WorkflowSessionService | undefined;
+
+  const runner = {
+    isChildSession(sessionId: string): boolean {
+      return childContexts.has(sessionId);
+    },
+    async run(
+      request: SubagentRequest,
+      runOptions?: { readonly signal?: AbortSignal },
+    ): Promise<SubagentResult> {
+      pruneActivity(activityByParent);
+      const architecture = await readAgentArchitecture();
+      const workflow = await workflows?.get(request.sessionId);
+      const workflowLimits = workflow?.agentLimits;
+      const parentDepth = depthByRun.get(request.parentRunId) ?? 0;
+      const depth = parentDepth + 1;
+      const maxDepth = workflowLimits?.maxDepth ?? architecture.maxDepth;
+      if (depth > maxDepth) {
+        throw new Error(`Subagent depth limit reached (maximum depth: ${maxDepth}).`);
+      }
+
+      const activity = activityByParent.get(request.parentRunId) ?? { count: 0, touchedAt: Date.now() };
+      const maxChildrenPerRun = workflowLimits?.maxChildrenPerRun
+        ?? architecture.maxChildrenPerRun;
+      if (activity.count >= maxChildrenPerRun) {
+        throw new Error(`A run may start at most ${maxChildrenPerRun} child agents.`);
+      }
+      const roleMatch = /^\[vibeharness-role:([a-z0-9-]+)\]\n/.exec(request.task);
+      const roleId = roleMatch?.[1] ?? "general";
+      const role = roleId === "custom"
+        ? findCustomRoleBase(architecture)
+        : findAgentRole(architecture, roleId);
+      const workflowRole = workflow?.roleOverride(roleId);
+      const withoutRole = roleMatch ? request.task.slice(roleMatch[0].length) : request.task;
+      const laneMatch = /^\[vibeharness-lane:([a-z0-9_-]+)\]\n/.exec(withoutRole);
+      const laneId = laneMatch?.[1];
+      const task = laneMatch ? withoutRole.slice(laneMatch[0].length) : withoutRole;
+      activity.count += 1;
+      activity.touchedAt = Date.now();
+      activityByParent.set(request.parentRunId, activity);
+
+      const sessionId = `subagent-${randomUUID()}`;
+      const runId = randomUUID();
+      if (typeof (runtime as unknown as { readonly has?: unknown }).has === "function"
+        && runtime.has(SessionDirectoryToken)) {
+        const sessionsDirectory = runtime.get(SessionDirectoryToken);
+        const traceId = await readPersistentSessionTraceId(
+          sessionsDirectory,
+          request.sessionId,
+        );
+        await writePersistentSessionTraceId(sessionsDirectory, sessionId, traceId);
+      }
+      const childController = new AbortController();
+      const signal = runOptions?.signal
+        ? AbortSignal.any([runOptions.signal, childController.signal])
+        : childController.signal;
+      const unlink = options.linkSession?.(
+        sessionId,
+        request.sessionId,
+        childController,
+      );
+      const unlinkWorkflow = workflows?.linkSubagent(sessionId, request.sessionId);
+      toolPolicy.begin(sessionId, roleId, workflowRole?.tools);
+      depthByRun.set(runId, depth);
+      const instructions = [
+        "You are a delegated child Agent.",
+        `Your assigned role is '${workflowRole?.name ?? role.name}'. ${workflowRole?.systemPrompt ?? role.instructions}`,
+        ...(laneId ? [`You are assigned to governed workflow lane '${laneId}'.`] : []),
+        "Complete only the assigned task and return a concise, evidence-based report to the parent Agent.",
+        "The host enforces tool permissions and a strict per-child budget.",
+        ...(CHILD_RESULT_ROLES.has(role.id as WorkflowRole)
+          ? [CHILD_RESULT_CONTRACT]
+          : []),
+      ].join(" ");
+      const budget = {
+        maxTokens: workflowRole?.maxTokens ?? role.maxTokens,
+        maxToolCalls: workflowRole?.maxToolCalls ?? role.maxToolCalls,
+        deadlineMs: 5 * 60_000,
+      };
+      childContexts.delete(sessionId);
+      childContexts.set(sessionId, {
+        parentSessionId: request.sessionId,
+        roleId,
+        roleName: workflowRole?.name ?? role.name,
+        ...(laneId === undefined ? {} : { laneId }),
+        instructions,
+        maxTokens: budget.maxTokens,
+        maxToolCalls: budget.maxToolCalls,
+        ...(workflowRole?.tools === undefined ? {} : { tools: workflowRole.tools }),
+        depth,
+      });
+      while (childContexts.size > MAX_TRACKED_CHILDREN) {
+        const oldest = childContexts.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        childContexts.delete(oldest);
+      }
+      const summary: string[] = [];
+      let toolCalls = 0;
+      let budgetNote = "";
+      let turnStatus = "failed";
+      let errorMessage: string | undefined;
+      let errorName: string | undefined;
+      const startedAt = Date.now();
+
+      notify(options.onProgress, {
+        phase: "started",
+        parentSessionId: request.sessionId,
+        childSessionId: sessionId,
+        runId,
+        role: workflowRole?.name ?? role.name,
+        task,
+        startedAt: new Date(startedAt).toISOString(),
+      });
+
+      try {
+        for await (const event of runtime.run({
+          sessionId,
+          runId,
+          message: task,
+          instructions,
+          budget,
+          signal,
+        })) {
+          notify(options.onProgress, {
+            phase: "event",
+            parentSessionId: request.sessionId,
+            childSessionId: sessionId,
+            runId,
+            event,
+          });
+          if (event.type === "text_delta") summary.push(event.text);
+          if (event.type === "tool_start") toolCalls += 1;
+          if (event.type === "budget_exhausted") {
+            budgetNote = `The child Agent stopped because its ${event.reason} budget was exhausted.`;
+          }
+          if (event.type === "done") turnStatus = "completed";
+          if (event.type === "error") throw event.error;
+        }
+      } catch (error) {
+        errorMessage = error instanceof Error ? error.message : String(error);
+        errorName = error instanceof Error ? error.name : "Error";
+        turnStatus = runOptions?.signal?.aborted || isAbortError(error)
+          ? "aborted"
+          : "failed";
+      } finally {
+        depthByRun.delete(runId);
+        toolPolicy.finish(sessionId);
+        unlinkWorkflow?.();
+        unlink?.();
+      }
+
+      const text = summary.join("").trim();
+      const childResult = CHILD_RESULT_ROLES.has(role.id as WorkflowRole)
+        ? buildChildResult({
+            role: role.id as WorkflowRole,
+            report: text,
+            turnStatus,
+            ...(errorMessage ? { errorMessage } : {}),
+            observations: await collectChildObservations(runtime, sessionId),
+          }) ?? undefined
+        : undefined;
+      const result: AgentSubagentResult = {
+        summary: [
+          text,
+          budgetNote,
+          ...(!childResult && errorMessage ? [`Subagent ${turnStatus}: ${errorMessage}`] : []),
+          ...(childResult ? [renderChildResult(childResult)] : []),
+        ].filter(Boolean).join("\n\n"),
+        status: turnStatus === "completed"
+          ? "completed"
+          : turnStatus === "aborted" || turnStatus === "interrupted"
+            ? "aborted"
+            : "failed",
+        sessionId,
+        runId,
+        toolCalls,
+        usage: runtime.usage(runId),
+        ...(childResult ? { childResult } : {}),
+      };
+      if (turnStatus === "completed") {
+        notify(options.onProgress, {
+          phase: "completed",
+          parentSessionId: request.sessionId,
+          childSessionId: sessionId,
+          runId,
+          summary: result.summary,
+          toolCalls,
+          usage: result.usage,
+          ...(result.childResult === undefined ? {} : { childResult: result.childResult }),
+          durationMs: Date.now() - startedAt,
+        });
+      } else {
+        notify(options.onProgress, {
+          phase: "failed",
+          parentSessionId: request.sessionId,
+          childSessionId: sessionId,
+          runId,
+          status: result.status === "aborted" ? "aborted" : "failed",
+          error: {
+            name: errorName ?? "Error",
+            message: errorMessage ?? `Child Agent ${turnStatus} before completing.`,
+          },
+          summary: result.summary,
+          toolCalls,
+          usage: result.usage,
+          ...(result.childResult === undefined ? {} : { childResult: result.childResult }),
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      return result;
+    },
+    async continueSession(
+      sessionId: string,
+      message: string,
+      runOptions?: { readonly runId?: string; readonly signal?: AbortSignal },
+    ): Promise<SubagentResult> {
+      const child = childContexts.get(sessionId);
+      if (!child) {
+        throw new Error(
+          "This child Agent's role context is unavailable; it cannot be continued safely.",
+        );
+      }
+      const task = message.trim();
+      if (!task) throw new Error("A non-empty continuation message is required.");
+      if (task.length > 8_000) {
+        throw new Error("Child continuation messages are limited to 8000 characters.");
+      }
+      if (activeContinuations.has(sessionId)) {
+        throw new Error("This child Agent already has an active continuation.");
+      }
+
+      const runId = runOptions?.runId ?? randomUUID();
+      const controller = new AbortController();
+      const signal = runOptions?.signal
+        ? AbortSignal.any([runOptions.signal, controller.signal])
+        : controller.signal;
+      const unlink = options.linkSession?.(
+        sessionId,
+        child.parentSessionId,
+        controller,
+      );
+      const unlinkWorkflow = workflows?.linkSubagent(
+        sessionId,
+        child.parentSessionId,
+      );
+      activeContinuations.add(sessionId);
+      toolPolicy.begin(sessionId, child.roleId, child.tools);
+      depthByRun.set(runId, child.depth);
+      const startedAt = Date.now();
+      const summary: string[] = [];
+      let toolCalls = 0;
+      let budgetNote = "";
+      let turnStatus = "failed";
+      let errorMessage: string | undefined;
+      let errorName: string | undefined;
+
+      notify(options.onProgress, {
+        phase: "started",
+        parentSessionId: child.parentSessionId,
+        childSessionId: sessionId,
+        runId,
+        role: child.roleName,
+        task,
+        startedAt: new Date(startedAt).toISOString(),
+      });
+
+      try {
+        for await (const event of runtime.run({
+          sessionId,
+          runId,
+          message: task,
+          instructions: child.instructions,
+          budget: {
+            maxTokens: child.maxTokens,
+            maxToolCalls: child.maxToolCalls,
+            deadlineMs: 5 * 60_000,
+          },
+          signal,
+        })) {
+          notify(options.onProgress, {
+            phase: "event",
+            parentSessionId: child.parentSessionId,
+            childSessionId: sessionId,
+            runId,
+            event,
+          });
+          if (event.type === "text_delta") summary.push(event.text);
+          if (event.type === "tool_start") toolCalls += 1;
+          if (event.type === "budget_exhausted") {
+            budgetNote = `The child Agent stopped because its ${event.reason} budget was exhausted.`;
+          }
+          if (event.type === "done") turnStatus = "completed";
+          if (event.type === "error") throw event.error;
+        }
+      } catch (error) {
+        errorMessage = error instanceof Error ? error.message : String(error);
+        errorName = error instanceof Error ? error.name : "Error";
+        turnStatus = signal.aborted || isAbortError(error) ? "aborted" : "failed";
+      } finally {
+        depthByRun.delete(runId);
+        toolPolicy.finish(sessionId);
+        unlinkWorkflow?.();
+        unlink?.();
+        activeContinuations.delete(sessionId);
+      }
+
+      const text = summary.join("").trim();
+      const childResult = CHILD_RESULT_ROLES.has(child.roleId as WorkflowRole)
+        ? buildChildResult({
+            role: child.roleId as WorkflowRole,
+            report: text,
+            turnStatus,
+            ...(errorMessage ? { errorMessage } : {}),
+            observations: await collectChildObservations(runtime, sessionId),
+          }) ?? undefined
+        : undefined;
+      const result: AgentSubagentResult = {
+        summary: [
+          text,
+          budgetNote,
+          ...(!childResult && errorMessage ? [`Subagent ${turnStatus}: ${errorMessage}`] : []),
+          ...(childResult ? [renderChildResult(childResult)] : []),
+        ].filter(Boolean).join("\n\n"),
+        status: turnStatus === "completed"
+          ? "completed"
+          : turnStatus === "aborted" || turnStatus === "interrupted"
+            ? "aborted"
+            : "failed",
+        sessionId,
+        runId,
+        toolCalls,
+        usage: runtime.usage(runId),
+        ...(childResult ? { childResult } : {}),
+      };
+      if (turnStatus === "completed") {
+        notify(options.onProgress, {
+          phase: "completed",
+          parentSessionId: child.parentSessionId,
+          childSessionId: sessionId,
+          runId,
+          summary: result.summary,
+          toolCalls,
+          usage: result.usage,
+          ...(result.childResult === undefined ? {} : { childResult: result.childResult }),
+          durationMs: Date.now() - startedAt,
+        });
+      } else {
+        notify(options.onProgress, {
+          phase: "failed",
+          parentSessionId: child.parentSessionId,
+          childSessionId: sessionId,
+          runId,
+          status: result.status === "aborted" ? "aborted" : "failed",
+          error: {
+            name: errorName ?? "Error",
+            message: errorMessage ?? `Child Agent ${turnStatus} before completing.`,
+          },
+          summary: result.summary,
+          toolCalls,
+          usage: result.usage,
+          ...(result.childResult === undefined ? {} : { childResult: result.childResult }),
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      return result;
+    },
+  };
+
+  return definePlugin({
+    name: "@vibeharness/agent.subagent-runner",
+    version: "0.1.0",
+    optionalInject: [WorkflowSessionToken],
+    provides: [SubagentRunnerToken, SubagentToolPolicyToken],
+  }, (context) => {
+    workflows = context.has(WorkflowSessionToken)
+      ? context.get(WorkflowSessionToken)
+      : undefined;
+    context.provide(SubagentRunnerToken, runner);
+    context.provide(SubagentToolPolicyToken, toolPolicy);
+  });
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+async function collectChildObservations(
+  runtime: AgentRuntime,
+  sessionId: string,
+): Promise<ChildObservations> {
+  if (typeof (runtime as unknown as { readonly has?: unknown }).has !== "function"
+    || !runtime.has(SessionStoreToken)) {
+    return { filesChanged: [], commands: [] };
+  }
+  const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
+  const calls = new Map<string, { readonly name: string; readonly arguments: unknown }>();
+  for (const message of session.messages) {
+    if (message.role !== "assistant") continue;
+    for (const call of message.toolCalls ?? []) {
+      calls.set(call.id, { name: call.name, arguments: call.arguments });
+    }
+  }
+
+  const filesChanged = new Set<string>();
+  const commands: Array<{ argv: string; exitCode: number }> = [];
+  for (const message of session.messages) {
+    if (message.role !== "tool" || message.isError || !message.toolCallId) continue;
+    const call = calls.get(message.toolCallId);
+    if (!call) continue;
+    const args = asRecord(call.arguments);
+    if ((call.name === "write" || call.name === "edit") && typeof args.path === "string") {
+      filesChanged.add(args.path);
+      continue;
+    }
+    if (call.name !== "exec" || typeof args.command !== "string") continue;
+    try {
+      const result: unknown = JSON.parse(message.content);
+      if (isRecord(result) && typeof result.exitCode === "number" && Number.isFinite(result.exitCode)) {
+        commands.push({ argv: args.command, exitCode: result.exitCode });
+      }
+    } catch {
+      // An unstructured tool response is not command evidence.
+    }
+  }
+  return { filesChanged: [...filesChanged], commands };
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {};
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function pruneActivity(activityByParent: Map<string, ParentActivity>): void {
+  const now = Date.now();
+  for (const [runId, activity] of activityByParent) {
+    if (now - activity.touchedAt > TRACKING_TTL_MS) activityByParent.delete(runId);
+  }
+  while (activityByParent.size > MAX_TRACKED_PARENTS) {
+    const oldest = activityByParent.keys().next().value;
+    if (oldest === undefined) break;
+    activityByParent.delete(oldest);
+  }
+}

@@ -1,0 +1,949 @@
+import {
+  AgentLoopToken,
+  ContextManagerToken,
+  createServiceToken,
+  ModelProviderToken,
+  SessionStoreToken,
+  ToolCatalogToken,
+  definePlugin,
+  type AgentCapabilities,
+  type AgentEventPayload,
+  type AgentInput,
+  type AgentLoop,
+  type ConversationMessage,
+  type ModelEvent,
+  type ModelRequest,
+  type ModelToolCall,
+  type ServiceToken,
+  type ToolResult,
+  type Usage,
+} from "@vibeharness/sdk";
+import { z } from "zod";
+import { WorkspaceInstructionProviderToken } from "../../context/Instructions/module.js";
+import { CacheDiagnosticsToken } from "../../context/Cache/cacheDiagnostics.js";
+import { buildFileMentionContext } from "../../context/FileMentions/fileMentions.js";
+import { formatToolRejection, serializeToolArguments } from "./toolFeedback.js";
+import { applyReadCoverage } from "../../context/ReadState/readCoverage.js";
+import { boundToolOutput } from "../../context/ToolOutput/toolOutput.js";
+import { MemoryExtractionServiceToken } from "../../context/Memory/module.js";
+import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
+import {
+  appendPersistentSessionUsage,
+  readPersistentSessionModel,
+} from "../../context/Sessions/sessions.js";
+import { DeepSeekModelToken } from "../../providers/DeepSeek/deepSeek.js";
+import { OpenAISubscriptionModelToken } from "../../providers/OpenAI/openAISubscription.js";
+import {
+  clearPartialResponse,
+  MAX_PARTIAL_RESPONSE_CHARS,
+  writePartialResponse,
+} from "../../context/Turns/partialResponse.js";
+import { settleQueuedPrompt } from "../../context/Turns/turnJournal.js";
+import { WorkflowSessionToken } from "../../architecture/module.js";
+import { SubagentToolPolicyToken } from "../../subagents/Runner/toolPolicy.js";
+import { LoopGuard } from "./loopGuard.js";
+
+export interface SteeringQueue {
+  begin(sessionId: string): void;
+  enqueue(sessionId: string, message: string, id?: string): "accepted" | "inactive" | "full";
+  takeNext(sessionId: string): QueuedSteer | undefined;
+  discard(sessionId: string, id: string): "removed" | "inactive" | "missing";
+  subscribe(sessionId: string, listener: () => void): () => void;
+  finish(sessionId: string): void;
+}
+
+export interface QueuedSteer {
+  readonly id?: string;
+  readonly message: string;
+}
+
+export const SteeringQueueToken: ServiceToken<SteeringQueue> = createServiceToken(
+  "vibeharness.agent.steering-queue",
+);
+
+const MAX_STEERING_MESSAGES = 20;
+const MAX_PARALLEL_TOOL_CALLS = 2;
+interface ActivePartialDraft {
+  readonly runId: string;
+  readonly iteration: number;
+  content: string;
+  lastWriteAt: number;
+  lastWriteLength: number;
+  writeChain: Promise<void>;
+}
+
+function createSteeringQueue(): SteeringQueue {
+  const queues = new Map<string, QueuedSteer[]>();
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    begin(sessionId) { queues.set(sessionId, []); },
+    enqueue(sessionId, message, id) {
+      const queue = queues.get(sessionId);
+      if (!queue) return "inactive";
+      if (id && queue.some((item) => item.id === id)) return "accepted";
+      if (queue.length >= MAX_STEERING_MESSAGES) return "full";
+      queue.push({ message, ...(id === undefined ? {} : { id }) });
+      for (const listener of listeners.get(sessionId) ?? []) listener();
+      return "accepted";
+    },
+    takeNext(sessionId) {
+      const queue = queues.get(sessionId);
+      if (!queue) return undefined;
+      return queue.shift();
+    },
+    discard(sessionId, id) {
+      const queue = queues.get(sessionId);
+      if (!queue) return "inactive";
+      const index = queue.findIndex((item) => item.id === id);
+      if (index < 0) return "missing";
+      queue.splice(index, 1);
+      return "removed";
+    },
+    subscribe(sessionId, listener) {
+      const sessionListeners = listeners.get(sessionId) ?? new Set<() => void>();
+      sessionListeners.add(listener);
+      listeners.set(sessionId, sessionListeners);
+      return () => {
+        sessionListeners.delete(listener);
+        if (sessionListeners.size === 0) listeners.delete(sessionId);
+      };
+    },
+    finish(sessionId) {
+      queues.delete(sessionId);
+      listeners.delete(sessionId);
+    },
+  };
+}
+
+const configSchema = z.object({
+  maxIterations: z.number().int().min(1).max(64).default(10),
+  instructions: z.string().default([
+    "You are a coding agent. Use task tools only in the user workspace.",
+    "Delegate independent or substantial work with task when useful.",
+    "Ask the user with ask_user when unresolved ambiguity could materially change the result.",
+    "Use spec to inspect tool interfaces and recent outcomes.",
+    "Use enhance only for structured changes supported by a tool's own ToolProgram.",
+    "When workflow policy is active, call admit before any mutating or delegation tool.",
+    "Never treat workspace tools as a way to modify the Agent implementation.",
+  ].join(" ")),
+});
+type ReactLoopConfig = z.infer<typeof configSchema>;
+
+function toolsForModel(
+  runtime: AgentCapabilities,
+  allowedTools?: ReadonlySet<string>,
+  includeWebSearch = true,
+) {
+  return [...runtime.tools.list("task"), ...runtime.metaTools.list("meta")]
+    .filter((tool) => includeWebSearch || tool.definition.name !== "web_search")
+    .filter((tool) => allowedTools === undefined || allowedTools.has(tool.definition.name))
+    .map((tool) => {
+      const schema = z.toJSONSchema(tool.definition.inputSchema) as Record<string, unknown>;
+      if (tool.definition.name === "ask_user") {
+        const properties = schema.properties as Record<string, unknown> | undefined;
+        if (properties) {
+          const modelProperties = { ...properties };
+          delete modelProperties.callId;
+          schema.properties = modelProperties;
+        }
+        if (Array.isArray(schema.required)) {
+          schema.required = schema.required.filter((field) => field !== "callId");
+        }
+      }
+      return {
+        name: tool.definition.name,
+        description: tool.definition.description,
+        jsonSchema: schema,
+      };
+    });
+}
+
+function catalogForTool(runtime: AgentCapabilities, name: string) {
+  const isMetaTool = runtime.metaTools
+    .list("meta")
+    .some((tool) => tool.definition.name === name);
+
+  return isMetaTool ? runtime.metaTools : runtime.tools;
+}
+
+function canRunTogether(runtime: AgentCapabilities, calls: readonly ModelToolCall[]): boolean {
+  const availableTools = [
+    ...runtime.tools.list("task"),
+    ...runtime.metaTools.list("meta"),
+  ];
+
+  return calls.every((call) => {
+    const tool = availableTools.find((candidate) => candidate.definition.name === call.name);
+
+    return tool?.definition.readOnly === true
+      && tool.definition.parallelSafe === true;
+  });
+}
+
+function canChangeWorkspace(runtime: AgentCapabilities, name: string): boolean {
+  const tools = [
+    ...runtime.tools.list("task"),
+    ...runtime.metaTools.list("meta"),
+  ];
+  const tool = tools.find((candidate) => candidate.definition.name === name);
+  return tool?.definition.readOnly !== true;
+}
+
+export const reactLoop = definePlugin<ReactLoopConfig>({
+  name: "@vibeharness/agent.react-loop",
+  version: "0.1.0",
+  configSchema,
+  inject: [
+    ModelProviderToken,
+    ToolCatalogToken,
+    SessionStoreToken,
+    ContextManagerToken,
+  ],
+  optionalInject: [
+    WorkspaceInstructionProviderToken,
+    MemoryExtractionServiceToken,
+    WorkflowSessionToken,
+    SubagentToolPolicyToken,
+    SessionDirectoryToken,
+    CacheDiagnosticsToken,
+    DeepSeekModelToken,
+    OpenAISubscriptionModelToken,
+  ],
+  provides: [AgentLoopToken, SteeringQueueToken],
+}, (context) => {
+  const activeRuns = new Map<string, AbortController>();
+  const activeSessions = new Set<string>();
+  const steeringQueue = createSteeringQueue();
+  const supportsWebSearch = async (model: string | undefined): Promise<boolean> => {
+    const selection = model?.split("/", 2)[0];
+    const provider = selection === "deepseek" || selection === "openai" || selection === "custom"
+      ? selection
+      : process.env.VIBEHARNESS_DEFAULT_PROVIDER === "openai" ? "openai" : "deepseek";
+    try {
+      if (provider === "deepseek" && context.has(DeepSeekModelToken)) {
+        return context.get(DeepSeekModelToken).supportsWebSearch();
+      }
+      if (provider === "openai" && context.has(OpenAISubscriptionModelToken)) {
+        return context.get(OpenAISubscriptionModelToken).supportsWebSearch();
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+  context.provide(SteeringQueueToken, steeringQueue);
+  const loop: AgentLoop = {
+    id: "react",
+    run(input, runtime) {
+      return execute(input, runtime);
+    },
+    async cancel(runId) {
+      activeRuns.get(runId)?.abort(new DOMException("Run cancelled.", "AbortError"));
+    },
+    async dispose() {
+      for (const controller of activeRuns.values()) {
+        controller.abort(new DOMException("Agent loop disposed.", "AbortError"));
+      }
+      for (const sessionId of activeSessions) steeringQueue.finish(sessionId);
+    },
+  };
+
+  async function* execute(input: AgentInput, runtime: AgentCapabilities): AsyncIterable<AgentEventPayload> {
+    const release = context.acquireOperation();
+    const loopGuard = new LoopGuard();
+    const runId = input.runId ?? crypto.randomUUID();
+    const persistUsage = async (
+      usage: Usage,
+      source: "chat" | "web_search" | "tool" | "compaction",
+      roundId: string,
+      model: string,
+      toolName?: string,
+      requests?: number,
+      tokensPerSecond?: number,
+    ): Promise<void> => {
+      if (!context.has(SessionDirectoryToken)) return;
+      await appendPersistentSessionUsage(
+        context.get(SessionDirectoryToken),
+        input.sessionId,
+        {
+          source,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          ...(usage.cacheReadTokens === undefined
+            ? {}
+            : { cacheReadTokens: usage.cacheReadTokens }),
+          ...(usage.cacheWriteTokens === undefined
+            ? {}
+            : { cacheWriteTokens: usage.cacheWriteTokens }),
+          runId,
+          roundId,
+          providerId: runtime.model.id,
+          model,
+          ...(toolName === undefined ? {} : { toolName }),
+          ...(requests === undefined ? {} : { requests }),
+          ...(tokensPerSecond === undefined ? {} : { tokensPerSecond }),
+        },
+      ).catch(() => undefined);
+    };
+    const startCompactionWarmup = async (
+      request: ModelRequest,
+      usage: Usage | undefined,
+    ): Promise<void> => {
+      if (!usage || !runtime.compaction?.warmup) return;
+      const latest = await runtime.sessions.getOrCreate(input.sessionId);
+      await runtime.compaction.warmup({
+        session: latest,
+        messages: latest.messages,
+        ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
+        ...(request.tools === undefined ? {} : { tools: request.tools }),
+        ...(request.model === undefined ? {} : { model: request.model }),
+        provider: runtime.model,
+        signal: controller.signal,
+        usage,
+        onUsage: async (compactionUsage) => {
+          await persistUsage(
+            compactionUsage,
+            "compaction",
+            `${runId}:${String(request.metadata?.iteration ?? "warmup")}:compaction`,
+            request.model ?? runtime.model.id,
+          );
+        },
+      }).catch(() => undefined);
+    };
+    let activePartial: ActivePartialDraft | undefined;
+    const recoverActivePartial = async (): Promise<void> => {
+      const draft = activePartial;
+      if (!draft) return;
+      await draft.writeChain.catch(() => undefined);
+      activePartial = undefined;
+      let recovered = false;
+      try {
+        if (draft.content.trim()) {
+          const latest = await runtime.sessions.getOrCreate(input.sessionId);
+          let lastUserIndex = -1;
+          for (const [index, message] of latest.messages.entries()) {
+            if (message.role === "user") lastUserIndex = index;
+          }
+          const alreadyPersisted = latest.messages
+            .slice(lastUserIndex + 1)
+            .some((message) => message.role === "assistant" && message.content === draft.content);
+          if (!alreadyPersisted) {
+            await runtime.sessions.append(input.sessionId, {
+              role: "assistant",
+              content: draft.content,
+            });
+          }
+        }
+        recovered = true;
+      } finally {
+        if (recovered && context.has(SessionDirectoryToken)) {
+          await clearPartialResponse(context.get(SessionDirectoryToken), input.sessionId)
+            .catch(() => undefined);
+        }
+      }
+    };
+    const controller = new AbortController();
+    const forwardAbort = (): void => controller.abort(input.signal?.reason);
+    if (input.signal?.aborted) forwardAbort();
+    else input.signal?.addEventListener("abort", forwardAbort, { once: true });
+
+    if (activeSessions.has(input.sessionId)) {
+      input.signal?.removeEventListener("abort", forwardAbort);
+      release();
+      yield { type: "error", error: new Error(`Session '${input.sessionId}' already has a running turn.`) };
+      return;
+    }
+    activeSessions.add(input.sessionId);
+    activeRuns.set(runId, controller);
+    try {
+      await runtime.sessions.getOrCreate(input.sessionId);
+      await runtime.sessions.append(input.sessionId, { role: "user", content: input.message });
+      const workspaceRoot = context.has(WorkspaceInstructionProviderToken)
+        ? context.get(WorkspaceInstructionProviderToken).workspaceRoot
+        : undefined;
+      const loadFileMentionContext = async (): Promise<string | undefined> => {
+        if (!workspaceRoot) return undefined;
+        try {
+          return await buildFileMentionContext(workspaceRoot, input.message);
+        } catch {
+          // File mention failures must not block the user's turn.
+          return undefined;
+        }
+      };
+      let fileMentionContext = await loadFileMentionContext();
+      let fileMentionContextNeedsRefresh = false;
+      const maxIterations = input.maxIterations ?? context.config.maxIterations;
+      let completed = false;
+      const appendSteer = async (steer: QueuedSteer): Promise<void> => {
+        await runtime.sessions.append(input.sessionId, {
+          role: "user",
+          content: steer.message,
+        });
+        if (steer.id && context.has(SessionDirectoryToken)) {
+          await settleQueuedPrompt(context.get(SessionDirectoryToken), input.sessionId, {
+            id: steer.id,
+            outcome: "delivered",
+          });
+        }
+      };
+      const schedulePartialWrite = (force = false): void => {
+        const draft = activePartial;
+        if (!draft || !context.has(SessionDirectoryToken)) return;
+        const now = Date.now();
+        const length = draft.content.length;
+        if (!force && now - draft.lastWriteAt < 1_000
+          && length - draft.lastWriteLength < 2_048) return;
+        draft.lastWriteAt = now;
+        draft.lastWriteLength = length;
+        const snapshot = {
+          runId: draft.runId,
+          iteration: draft.iteration,
+          content: draft.content,
+        };
+        const directory = context.get(SessionDirectoryToken);
+        draft.writeChain = draft.writeChain
+          .then(() => writePartialResponse(directory, input.sessionId, snapshot))
+          .catch(() => undefined);
+      };
+      const clearActivePartial = async (): Promise<void> => {
+        const draft = activePartial;
+        if (!draft) return;
+        activePartial = undefined;
+        await draft.writeChain.catch(() => undefined);
+        if (context.has(SessionDirectoryToken)) {
+          await clearPartialResponse(context.get(SessionDirectoryToken), input.sessionId)
+            .catch(() => undefined);
+        }
+      };
+      for (let iteration = 1; iteration <= maxIterations; iteration++) {
+        if (controller.signal.aborted) {
+          throw controller.signal.reason ?? new DOMException("Run cancelled.", "AbortError");
+        }
+        if (fileMentionContextNeedsRefresh) {
+          fileMentionContext = await loadFileMentionContext();
+          fileMentionContextNeedsRefresh = false;
+        }
+        yield { type: "iteration", index: iteration };
+        const session = await runtime.sessions.getOrCreate(input.sessionId);
+        const selectedModel = input.model
+          ?? (context.has(SessionDirectoryToken)
+            ? await readPersistentSessionModel(
+                context.get(SessionDirectoryToken),
+                input.sessionId,
+              )
+            : undefined);
+        const webSearchAvailable = await supportsWebSearch(selectedModel);
+        const workspaceInstructions = context.has(WorkspaceInstructionProviderToken)
+          ? await context.get(WorkspaceInstructionProviderToken).load()
+          : undefined;
+        const workflowService = context.has(WorkflowSessionToken)
+          ? context.get(WorkflowSessionToken)
+          : undefined;
+        const workflowRuntime = workflowService
+          ? await workflowService.get(input.sessionId)
+          : undefined;
+        const isSubagentSession = workflowService?.isSubagentSession(input.sessionId) ?? false;
+        const workflowInstructions = workflowService
+          ? await workflowService.context(input.sessionId)
+          : undefined;
+        const availableTools = [
+          ...runtime.tools.list("task"),
+          ...runtime.metaTools.list("meta"),
+        ].filter((tool) => webSearchAvailable || tool.definition.name !== "web_search");
+        const subagentTools = context.has(SubagentToolPolicyToken)
+          ? context.get(SubagentToolPolicyToken).allowedTools(
+              input.sessionId,
+              availableTools.map((tool) => tool.definition.name),
+            )
+          : undefined;
+        const rootAgentTools = !isSubagentSession
+          ? workflowRuntime?.rootAgentTools
+          : null;
+        const modelToolAllowlist = rootAgentTools === null || rootAgentTools === undefined
+          ? subagentTools
+          : new Set(availableTools
+              .map((tool) => tool.definition.name)
+              .filter((name) => name === "task" || name === "admit"
+                || (rootAgentTools.has(name) && (subagentTools === undefined || subagentTools.has(name)))));
+        const rootAgentPrompt = !isSubagentSession
+          ? workflowRuntime?.rootAgentPrompt
+          : undefined;
+        const instructions = [
+          input.instructions ?? rootAgentPrompt ?? context.config.instructions,
+          workspaceInstructions,
+          workflowInstructions,
+        ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
+        const prepared = await runtime.context.prepare({
+          session,
+          messages: session.messages,
+          instructions,
+          tools: toolsForModel(runtime, modelToolAllowlist, webSearchAvailable),
+          ...(input.model === undefined ? {} : { model: input.model }),
+          signal: controller.signal,
+          metadata: { runId, iteration },
+        });
+        const text: string[] = [];
+        let firstTextAt: number | undefined;
+        let reportedUsage: Usage | undefined;
+        activePartial = {
+          runId,
+          iteration,
+          content: "",
+          lastWriteAt: 0,
+          lastWriteLength: 0,
+          writeChain: Promise.resolve(),
+        };
+        const toolCalls: ModelToolCall[] = [];
+        let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
+        let sawDone = false;
+        const request = {
+          messages: fileMentionContext
+            ? [...prepared.messages, { role: "user" as const, content: fileMentionContext }]
+            : prepared.messages,
+          tools: prepared.tools,
+          ...(prepared.model === undefined ? {} : { model: prepared.model }),
+          instructions: prepared.instructions,
+          metadata: {
+            ...prepared.metadata,
+            sessionId: input.sessionId,
+            runId,
+            iteration,
+          },
+        };
+        const cacheDiagnostics = context.has(CacheDiagnosticsToken)
+          ? context.get(CacheDiagnosticsToken)
+          : undefined;
+        const cacheRequestId = cacheDiagnostics?.beginRequest({
+          runId,
+          sessionId: input.sessionId,
+          providerId: runtime.model.id,
+          ...(request.model === undefined ? {} : { model: request.model }),
+          ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
+          ...(request.tools === undefined ? {} : { tools: request.tools }),
+        });
+
+        for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
+          if (event.type === "text_delta") {
+            firstTextAt ??= performance.now();
+            text.push(event.text);
+            const draft = activePartial;
+            if (draft && draft.content.length < MAX_PARTIAL_RESPONSE_CHARS) {
+              draft.content = (draft.content + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
+              schedulePartialWrite();
+            }
+            yield { type: "text_delta", text: event.text };
+          } else if (event.type === "tool_call") {
+            toolCalls.push({ id: event.id, name: event.name, arguments: event.arguments });
+          } else if (event.type === "error") {
+            throw event.error;
+          } else if (event.type === "done") {
+            sawDone = true;
+            assistantMetadata = event.metadata;
+          } else if (event.type === "usage") {
+            reportedUsage = event;
+            if (cacheRequestId !== undefined) {
+              cacheDiagnostics?.recordUsage(runId, cacheRequestId, event);
+            }
+          }
+        }
+        if (!sawDone) throw new Error("Model stream ended before its completion event.");
+        if (reportedUsage) {
+          const elapsedSeconds = firstTextAt === undefined
+            ? 0
+            : (performance.now() - firstTextAt) / 1_000;
+          const tokensPerSecond = reportedUsage.outputTokens > 0 && elapsedSeconds > 0
+            ? reportedUsage.outputTokens / elapsedSeconds
+            : undefined;
+          await persistUsage(
+            reportedUsage,
+            "chat",
+            `${runId}:${iteration}`,
+            request.model ?? runtime.model.id,
+            undefined,
+            undefined,
+            tokensPerSecond,
+          );
+        }
+        schedulePartialWrite(true);
+        await activePartial?.writeChain;
+        const assistantText = text.join("");
+        await runtime.sessions.append(input.sessionId, {
+          role: "assistant",
+          content: assistantText,
+          ...(toolCalls.length === 0 ? {} : { toolCalls }),
+          ...(assistantMetadata === undefined ? {} : { metadata: assistantMetadata }),
+        });
+        await clearActivePartial();
+
+        if (toolCalls.length === 0) {
+          const steer = steeringQueue.takeNext(input.sessionId);
+          if (steer !== undefined) {
+            await appendSteer(steer);
+            continue;
+          }
+          await startCompactionWarmup(request, reportedUsage);
+          if (context.has(MemoryExtractionServiceToken)) {
+            const latest = await runtime.sessions.getOrCreate(input.sessionId);
+            const notice = await context.get(MemoryExtractionServiceToken).afterTurn({
+              sessionId: input.sessionId,
+              messages: latest.messages,
+              ...(context.has(SessionDirectoryToken)
+                ? { storageDirectory: context.get(SessionDirectoryToken) }
+                : {}),
+              provider: runtime.model,
+              ...(input.model === undefined ? {} : { model: input.model }),
+              signal: controller.signal,
+            });
+            if (notice) {
+              await runtime.sessions.append(input.sessionId, { role: "user", content: notice });
+            }
+          }
+          completed = true;
+          yield { type: "done", runId };
+          return;
+        }
+
+        const executeToolCall = async (
+          call: ModelToolCall,
+        ): Promise<ToolResult & { readonly loopBlocked?: boolean }> => {
+          const loopBlock = loopGuard.blockNotice(call.name, call.arguments);
+          if (loopBlock) return { content: loopBlock, isError: true, loopBlocked: true };
+
+          const catalog = catalogForTool(runtime, call.name);
+
+          try {
+            if (call.name === "web_search" && !webSearchAvailable) {
+              return {
+                content: "Tool 'web_search' is not available on the task surface for the selected model.",
+                isError: true,
+              };
+            }
+            const subagentBlock = context.has(SubagentToolPolicyToken)
+              ? context.get(SubagentToolPolicyToken).blockReason(
+                  input.sessionId,
+                  call.name,
+                  call.arguments,
+                )
+              : undefined;
+            if (subagentBlock) return { content: subagentBlock, isError: true };
+            const graphToolAllowlist = !isSubagentSession
+              ? workflowRuntime?.rootAgentTools
+              : null;
+            if (graphToolAllowlist
+              && call.name !== "task"
+              && call.name !== "admit"
+              && !graphToolAllowlist.has(call.name)) {
+              return {
+                content: `Tool '${call.name}' is excluded by the workflow root Agent tool policy.`,
+                isError: true,
+              };
+            }
+            const workflowBlock = context.has(WorkflowSessionToken)
+              ? await context.get(WorkflowSessionToken).beforeToolCall(
+                  input.sessionId,
+                  call.name,
+                )
+              : undefined;
+            if (workflowBlock) return { content: workflowBlock, isError: true };
+            const toolArguments = call.name === "ask_user"
+              ? {
+                  ...(typeof call.arguments === "object" && call.arguments !== null
+                    && !Array.isArray(call.arguments)
+                    ? call.arguments as Record<string, unknown>
+                    : {}),
+                  callId: call.id,
+                }
+              : call.arguments;
+            let result = await catalog.execute(call.name, toolArguments, {
+              runId,
+              sessionId: input.sessionId,
+              ...(selectedModel === undefined ? {} : { model: selectedModel }),
+              signal: controller.signal,
+            });
+            const invalidArgumentsPrefix = `Invalid arguments for '${call.name}':`;
+            const unavailablePrefix = `Tool '${call.name}' is not available on the `;
+            const rejectionKind = result.isError
+              ? result.content.startsWith(invalidArgumentsPrefix)
+                ? "invalid_arguments"
+                : result.content.startsWith(unavailablePrefix)
+                  ? "unavailable"
+                  : undefined
+              : undefined;
+            if (rejectionKind) {
+              const rawArguments = serializeToolArguments(call.arguments);
+              result = {
+                ...result,
+                content: formatToolRejection({
+                  tool: call.name,
+                  kind: rejectionKind,
+                  reason: rejectionKind === "invalid_arguments"
+                    ? result.content.slice(invalidArgumentsPrefix.length).trim()
+                    : result.content,
+                  ...(rawArguments === undefined ? {} : { rawArguments }),
+                  availableTools: prepared.tools.map((tool) => tool.name),
+                }),
+              };
+            }
+            if (call.name === "read" && !result.isError && workspaceRoot) {
+              result = {
+                ...result,
+                content: await applyReadCoverage({
+                  sessionId: input.sessionId,
+                  workspaceRoot,
+                  ...(context.has(SessionDirectoryToken)
+                    ? { storageDirectory: context.get(SessionDirectoryToken) }
+                    : {}),
+                  messages: prepared.messages,
+                  input: call.arguments,
+                  callId: call.id,
+                  content: result.content,
+                }),
+              };
+            }
+            if (!result.isError && (call.name === "write" || call.name === "edit")
+              && context.has(WorkflowSessionToken)) {
+              const args = typeof call.arguments === "object" && call.arguments !== null
+                ? call.arguments as Record<string, unknown>
+                : {};
+              const workflowSessions = context.get(WorkflowSessionToken);
+              if (typeof args.path === "string" && !workflowSessions.isSubagentSession(input.sessionId)) {
+                const gateMessage = (await workflowSessions.get(input.sessionId)).noteRootMutation(args.path);
+                if (gateMessage) return { ...result, content: `${result.content}\n${gateMessage}` };
+              }
+            }
+            if (call.name !== "exec") {
+              const bounded = await boundToolOutput(workspaceRoot, call.name, result.content);
+              if (bounded.truncated) result = { ...result, content: bounded.content };
+            }
+            return result;
+          } catch (error) {
+            return {
+              content: error instanceof Error ? error.message : String(error),
+              isError: true,
+            };
+          }
+        };
+
+        const abortedToolResult = () => ({
+          content: "Tool call not executed: the turn was aborted.",
+          isError: true,
+        });
+
+        const appendToolResult = async (
+          call: ModelToolCall,
+          result: Awaited<ReturnType<typeof executeToolCall>>,
+          trackForLoop = true,
+        ): Promise<AgentEventPayload> => {
+          const loopReminder = trackForLoop && !("loopBlocked" in result && result.loopBlocked)
+            ? loopGuard.record(call.name, call.arguments, result.content)
+            : undefined;
+          const content = loopReminder
+            ? `${result.content}\n\n${loopReminder}`
+            : result.content;
+          await runtime.sessions.append(input.sessionId, {
+            role: "tool",
+            name: call.name,
+            toolCallId: call.id,
+            content,
+            ...(result.images === undefined ? {} : { images: result.images }),
+            ...(result.isError === undefined ? {} : { isError: result.isError }),
+          });
+          return {
+            type: "tool_result",
+            tool: call.name,
+            callId: call.id,
+            result: content,
+            ...(result.images === undefined ? {} : { images: result.images }),
+            ...(result.isError === undefined ? {} : { isError: result.isError }),
+          };
+        };
+
+        const appendSkippedToolCalls = async (
+          calls: readonly ModelToolCall[],
+        ): Promise<AgentEventPayload[]> => {
+          const events: AgentEventPayload[] = [];
+          for (const call of calls) {
+            events.push(await appendToolResult(call, {
+              content: "Tool call skipped because new steering input arrived before execution.",
+              isError: true,
+            }, false));
+          }
+          return events;
+        };
+
+        let steeredAtToolBoundary = false;
+
+        if (toolCalls.length > 1 && canRunTogether(runtime, toolCalls)) {
+          let steeringMessage = controller.signal.aborted
+            ? undefined
+            : steeringQueue.takeNext(input.sessionId);
+          let nextIndex = 0;
+          const active = new Map<number, Promise<{
+            index: number;
+            result: Awaited<ReturnType<typeof executeToolCall>>;
+          }>>();
+          const settled = new Map<number, Awaited<ReturnType<typeof executeToolCall>>>();
+          let wakeSteering!: () => void;
+          let steeringWake = new Promise<void>((resolve) => { wakeSteering = resolve; });
+          const unsubscribe = steeringQueue.subscribe(input.sessionId, () => wakeSteering());
+
+          try {
+            while ((nextIndex < toolCalls.length || active.size > 0)
+              && !controller.signal.aborted) {
+              if (steeringMessage === undefined) {
+                steeringMessage = steeringQueue.takeNext(input.sessionId);
+              }
+
+              const startedInWave: ModelToolCall[] = [];
+              while (steeringMessage === undefined
+                && nextIndex < toolCalls.length
+                && active.size < MAX_PARALLEL_TOOL_CALLS
+                && !controller.signal.aborted) {
+                steeringMessage = steeringQueue.takeNext(input.sessionId);
+                if (steeringMessage !== undefined) break;
+
+                const index = nextIndex++;
+                const call = toolCalls[index]!;
+                const result = executeToolCall(call).then((value) => ({ index, result: value }));
+                active.set(index, result);
+                startedInWave.push(call);
+              }
+              for (const call of startedInWave) {
+                yield { type: "tool_start", tool: call.name, callId: call.id };
+              }
+
+              if (active.size === 0) break;
+
+              if (steeringMessage !== undefined || controller.signal.aborted) {
+                const remaining = await Promise.all(active.values());
+                for (const item of remaining) settled.set(item.index, item.result);
+                active.clear();
+                break;
+              }
+
+              const completion = await Promise.race([
+                ...active.values(),
+                steeringWake.then(() => undefined),
+              ]);
+              if (completion !== undefined) {
+                active.delete(completion.index);
+                settled.set(completion.index, completion.result);
+              }
+              steeringWake = new Promise<void>((resolve) => { wakeSteering = resolve; });
+              if (steeringMessage === undefined && !controller.signal.aborted) {
+                steeringMessage = steeringQueue.takeNext(input.sessionId);
+              }
+            }
+          } finally {
+            unsubscribe();
+          }
+
+          if (active.size > 0) {
+            const remaining = await Promise.all(active.values());
+            for (const item of remaining) settled.set(item.index, item.result);
+            active.clear();
+          }
+
+          if (controller.signal.aborted) steeringMessage = undefined;
+          for (const [index, call] of toolCalls.entries()) {
+            const result = settled.get(index);
+            yield await appendToolResult(call, result ?? (controller.signal.aborted
+              ? abortedToolResult()
+              : {
+                  content: "Tool call skipped because new steering input arrived before execution.",
+                  isError: true,
+                }), result !== undefined);
+            if (result) {
+              const usage = "usage" in result ? result.usage : undefined;
+              const requests = "billing" in result ? result.billing?.requests : undefined;
+              if (usage || requests) {
+                const source = call.name === "web_search" ? "web_search" : "tool";
+                await persistUsage(
+                  usage ?? { inputTokens: 0, outputTokens: 0 },
+                  source,
+                  call.id,
+                  request.model ?? runtime.model.id,
+                  call.name,
+                  requests,
+                );
+                if (usage) yield { type: "usage", ...usage };
+              }
+            }
+          }
+
+          if (steeringMessage !== undefined && !controller.signal.aborted) {
+            await appendSteer(steeringMessage);
+            steeredAtToolBoundary = true;
+          }
+        } else {
+          for (const [index, call] of toolCalls.entries()) {
+            if (controller.signal.aborted) {
+              yield await appendToolResult(call, abortedToolResult(), false);
+              continue;
+            }
+
+            const queuedBeforeStart = steeringQueue.takeNext(input.sessionId);
+            if (queuedBeforeStart !== undefined) {
+              for (const event of await appendSkippedToolCalls(toolCalls.slice(index))) yield event;
+              await appendSteer(queuedBeforeStart);
+              steeredAtToolBoundary = true;
+              break;
+            }
+
+            const resultPromise = executeToolCall(call);
+            yield { type: "tool_start", tool: call.name, callId: call.id };
+            const result = await resultPromise;
+            yield await appendToolResult(call, result);
+            const usage = "usage" in result ? result.usage : undefined;
+            const requests = "billing" in result ? result.billing?.requests : undefined;
+            if (usage || requests) {
+              const source = call.name === "web_search" ? "web_search" : "tool";
+              await persistUsage(
+                usage ?? { inputTokens: 0, outputTokens: 0 },
+                source,
+                call.id,
+                request.model ?? runtime.model.id,
+                call.name,
+                requests,
+              );
+              if (usage) yield { type: "usage", ...usage };
+            }
+            if (!result.isError && canChangeWorkspace(runtime, call.name)) {
+              fileMentionContextNeedsRefresh = true;
+            }
+
+            const queuedAfterTool = controller.signal.aborted
+              ? undefined
+              : steeringQueue.takeNext(input.sessionId);
+            if (queuedAfterTool !== undefined) {
+              for (const event of await appendSkippedToolCalls(toolCalls.slice(index + 1))) yield event;
+              await appendSteer(queuedAfterTool);
+              steeredAtToolBoundary = true;
+              break;
+            }
+          }
+        }
+
+        if (steeredAtToolBoundary) continue;
+        await startCompactionWarmup(request, reportedUsage);
+      }
+      if (!completed) throw new Error(`Agent reached its ${maxIterations}-iteration limit.`);
+    } catch (error) {
+      try {
+        await recoverActivePartial();
+      } catch {
+        // Partial-output recovery must not replace the original run error.
+      }
+      yield { type: "error", error: error instanceof Error ? error : new Error(String(error)) };
+    } finally {
+      input.signal?.removeEventListener("abort", forwardAbort);
+      activeRuns.delete(runId);
+      activeSessions.delete(input.sessionId);
+      steeringQueue.finish(input.sessionId);
+      release();
+    }
+  }
+
+  context.provide(AgentLoopToken, loop);
+  return () => loop.dispose();
+});

@@ -1,0 +1,78 @@
+# Agent Runtime
+
+这个目录实现产品 Agent Runtime：它组合 ReAct loop、上下文策略、模型接入和工具插件。它依赖 `src/packages/` 的可复用内核契约；Agent 策略留在本目录。
+
+## 入口与组成
+
+- `harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
+- `loop/module.ts` 暴露 ReAct loop，实现放在 `loop/ReAct/`；`loop/PlanExecute/` 留作后续实现。Steering 队列由 `ReAct/react.ts` 持有并随 ReAct 一起提供，不单独注册 loop 插件。
+- `context/module.ts` 汇总 `Checkpoints/`、`FileMentions/`、`Instructions/`、`Pdf/`、`ReadState/`、`Rules/`、`Sessions/`、`ToolOutput/` 与 `Window/`。
+  Instructions 会将工作区 `AGENTS.md`、`CLAUDE.md`、`.vibeharness/AGENTS.md`、项目规则
+  和受限的 `@path` 引用放入每次模型请求；Rules 将项目规则保存在
+  `.vibeharness/rules/*.md`，支持优先级、启用开关和 Token 预算。
+  Memory 将用户级与项目级事实分别保存在 `.vibeharness/memory/`，并把索引与使用准则
+  注入上下文；`memory_read`、`memory_write`、`memory_delete` 只操作结构化记忆条目。ReAct 在累计三个正常回合或增量达到阈值时，通过无工具模型请求提取候选操作，校验后再写入；模型请求失败不会中断用户回合。
+  对话中的 `@path` 会由 `FileMentions/` 在真实路径校验后读取并作为本轮临时上下文提供给模型；预览限制为每轮最多 8 个引用、单文件 2 MB、每文件 400 行和约 32,000 字符总量。PDF 使用 `pdfjs-dist` 提取最多 20 页文本，每次最多约 16,000 字符；`read` 工具支持 `pages` 参数，例如 `1-5` 或 `1-3,7`，单次最多读取 20 页。按 PDF 内容哈希和页范围缓存解析结果，缓存最多保留 500 项并放在工作区忽略目录中。桌面输入框提供工作区路径补全，引用内容不进入聊天时间线。工作区变更工具执行后会在下一次模型请求前刷新引用内容。
+  大型 `exec` 输出会保存在 `.vibeharness/tool-output/`，模型拿到受限预览和路径后可用 `read` 的 `offset` / `limit` 分页查看；七天前的输出文件会在新输出写入时清理。
+  `read` 也可将工作区内的 PNG、JPEG、GIF、WebP 作为图片附件交给当前视觉模型；附件限制为 4 MiB，校验扩展名与文件签名，并沿用工作区和 Agent bundle 路径保护。DeepSeek Flash 与 Codex Responses 模型都通过各自 Provider 的原生图片格式处理附件。`read_many` 一次读取最多 12 个工作区文件，在文件间公平分配输出预算，并逐文件报告失败；`list_dir` 隐藏构建和依赖目录，并限制目录输出量。`glob` 和 `grep` 通过随包提供的跨平台 ripgrep 搜索文件名与文本，支持结果上限、上下文行、取消和受保护路径过滤。四者都沿用工作区真实路径检查，不能读取 Agent bundle。
+  `write`、`edit`、`multi_edit`、`patch`、`delete_file`、`move_file` 和通过宿主 OS 强制沙箱运行的 `exec` 会按会话及运行轮次记录文件前像与结果；会话检查器提供冲突检测后的恢复入口。`multi_edit` 按序计划并验证多文件替换；`patch` 支持 Codex 风格的新增、更新和删除 hunk，全部预校验通过后才写入；`delete_file` 和 `move_file` 也支持 checkpoint 恢复，包含符号链接本身而不跟随操作链接目标。变更工具都需要宿主审批，且 workflow 模式下须先 `admit`。`exec` 快照扫描跳过 `.git` 和 `node_modules`，单文件超过 4 MiB 会标记为不可恢复，整个工作区扫描上限为 25,000 个文件和 512 MiB。
+- `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/` 与 `git/Git/`。
+- `providers/module.ts` 暴露模型插件；`providers/DeepSeek/`、`providers/OpenAI/` 分别维护 provider 实现，跨 provider 选择逻辑直接放在 `providers/router.ts`。
+- `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。`multi_edit` 支持单次审批下按顺序修改多个文件，所有匹配先在内存校验，写入失败会回滚已写文件；成功时保留原文件 BOM 与 CRLF，并创建可恢复 checkpoint。`ask_user` 在问题含糊且会影响结果时向宿主发出多题澄清请求；Agent 回合挂起等待选择或自定义文本，收到答案后按原 tool call id 作为工具结果恢复。用户中止和转向新指令会结算未回答项；宿主可选配置等待超时，默认持续等待。`read` 采用流式 UTF-8 行读取，默认最多返回 400 行、24,000 字符，支持 `offset` / `limit` 续读，并拒绝二进制内容与 Agent 实现路径。
+- `platform/module.ts` 按当前操作系统选择 `platform/Win/`、`platform/Mac/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
+- `vibeharness.agent.json` 按 `model`、`tool`、`context`、`loop` 四个维度声明插件及配置；harness 在 Agent 包内转换为 kernel bundle loader 所需的运行清单，不改变 kernel 契约。
+
+## Spec 与 Enhance
+
+ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系统指令中要求 Agent 先用 `spec` 查看工具接口与近期调用，再仅通过 `enhance` 请求目标工具明确支持的结构化改动。`spec` 可返回可演化工具的能力、约束、当前状态和调用结果，不读取源码；`enhance` 只调用目标工具自己的 `ToolProgram` 生成候选版本，由 System 校验版本、约束和候选状态后提交。meta 工具自身不注册为可演化目标，任务工具与 meta 工具也不能跨面调用。
+
+当前只有 `calculate` 提供有实际效果的 `ToolProgram`：它能调整表达式长度上限，且提交后会立即改变当前 Runtime 中计算工具的行为。该操作修改结构化内存状态，不编辑源码，也不热重载 Loop、Context 或 Agent。其他工具目前仅受系统提供的不可编程占位接口保护，尚未提供可用的自我改进能力。宿主审批策略不自动放行 `enhance`；只有宿主提供审批回调并批准后，ReAct 运行时才执行该请求。
+
+## 模型、压缩与审批
+
+- DeepSeek 通过 Anthropic Messages 协议调用：`POST /anthropic/v1/messages`。历史中的 assistant 工具调用与后续工具结果会按 Messages 的 `tool_use` / `tool_result` 结构往返。
+- OpenAI 订阅与自定义 Responses Provider 通过 Responses API 调用。启用压缩时先请求 `/responses/compact`，把厂商返回的 opaque compaction item 原样带回同一模型请求；模型或端点不支持时，按 Agent 的上下文策略生成摘要并保留最近消息。DeepSeek Messages 当前走摘要回退。
+- Agent 在上下文接近窗口阈值时压缩；provider 明确报告上下文溢出时，runtime 也会进行一次压缩后重试。压缩请求经过 runtime 的用量计量与预算。摘要投影以原子 sidecar 持久化，后续轮次追加新消息后复用；provider 不透明投影只有在适配器声明稳定回放身份时才会持久化，并在重启后校验 Provider、模型及回放身份。任何一项不匹配都从完整 transcript 重新压缩。
+- 会话 transcript 始终保留完整消息。生产 manifest 将窗口上限配置为 10,000 条，避免默认 80 条窗口在压缩策略前静默裁掉较早历史；真正压缩仍由 Agent 的 Context Window policy 决定。
+- 每次实际压缩会在 Agent 的会话 journal 记录 provider/model、结果模式和状态；重新打开会话时，未结束的压缩会标记为 interrupted。Inspector 展示最近的压缩记录。该日志用于诊断，不是可恢复的 provider 执行 checkpoint。
+- ReAct 流式输出期间会将最多 64,000 字符的 assistant 文本 checkpoint 写入会话目录；完成模型轮次后清理。进程重启后，session GET 会把匹配到中断 run 的部分回答补入 transcript，并用内容比对避免重复；这只是展示已生成文本，不会自动重放模型请求。
+- 宿主对 `read`、`read_many`、`list_dir`、`glob`、`grep`、`calculate`、`spec` 和 Git 只读操作应用 allowlist；其他工具先进入审批回路。桌面端通过 SSE 显示审批卡片，批准一次才执行；拒绝、取消或等待超时都会拒绝本次调用。
+- 澄清问题通过独立的 ask-user 请求/回答通道与工具审批分开处理：宿主 SSE 推送问题，answer API 按 call id 恢复等待中的工具；新 steer 和 abort 会结束等待，重连时可以查询该会话仍待回答的问题。与参考行为一致，默认不设置提问超时；宿主可通过 `startServer({ askUserTimeoutMs })` 显式设置。
+- 记忆工具由 Agent 自己的 host allowlist 管理；名称、scope 和内容长度受 schema/存储契约限制，不能指定任意文件路径。后台蒸馏当前复用所选模型，内核的 ModelRequest 尚无每请求输出 token 上限，也没有持久化蒸馏游标。
+- 对话运行中可以继续输入 steer 指令。BFF 将有界队列项写入 Agent-owned session journal，ReAct loop 在当前工具执行边界或并行工具批次收束后将它作为新的 user 消息继续执行。应用重启后，未投递的指令会作为待发送项展示；不会自动执行，用户可以放回输入框、重新排队或删除。
+
+目录表示职责边界；文件按实际用途命名。模块测试与实现相邻，领域接入文件只负责对外组装。
+
+## 子 Agent 编排
+
+配套 GUI 的“Agent 架构”页配置子 Agent 角色、预算、委派深度和每个 Agent 的子任务数量。配置按工作区保存在用户配置目录下；`task` 工具和子 Agent runner 每次委派都会重新读取，因此保存后立即生效，不需要重启 Runtime。
+
+主 Agent 可调用 `task` 并传入角色 id，例如：
+
+```json
+{
+  "role": "researcher",
+  "task": "检查这个改动可能引入的回归，并提供文件与行号证据。"
+}
+```
+
+省略 `role` 时使用 `general`。每个角色独立定义指令、Token 上限和工具调用上限；所有角色目前共享同一个 Agent Runtime 和工具面。
+
+Agent 的 `git` 工具与桌面 Git 页面共用 [git/module.ts](./git/module.ts) 暴露的工作区操作。状态、差异、日志和分支查询可直接读取；暂存、提交、创建和切换分支由宿主审批策略拦截后执行。
+
+## 使用
+
+在仓库根目录构建该 package：
+
+```sh
+bun install
+bun run build
+```
+
+宿主可以通过 `@vibeharness/agent` 导入 `createAgentHarness`，或直接运行配套的 BFF：
+
+```sh
+bun src/server/server.ts
+```
+
+凭据通过 `VIBEHARNESS_CREDENTIALS_KEY` 加密保存。Agent 自己不拥有 Electron、HTTP server 或 GUI 生命周期。

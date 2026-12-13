@@ -1,0 +1,92 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadWorkspaceInstructions } from "./instructions.js";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+async function makeWorkspace(): Promise<string> {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-instructions-"));
+  temporaryDirectories.push(workspace);
+  return workspace;
+}
+
+test("loads project guidance and referenced files in documented precedence order", async () => {
+  const workspace = await makeWorkspace();
+  await mkdir(join(workspace, ".vibeharness"), { recursive: true });
+  await writeFile(join(workspace, "AGENTS.md"), "Root guidance.\n@style.md");
+  await writeFile(join(workspace, ".vibeharness", "AGENTS.md"), "VibeHarness guidance.");
+  await writeFile(join(workspace, "CLAUDE.md"), "Claude guidance.");
+  await writeFile(join(workspace, "style.md"), "Included formatting guidance.");
+
+  const instructions = await loadWorkspaceInstructions(workspace);
+  expect(instructions).toContain("do not override tool approval");
+  expect(instructions).toContain("## Memory");
+  expect(instructions).toContain("Root guidance.");
+  expect(instructions).toContain("VibeHarness guidance.");
+  expect(instructions).toContain("Claude guidance.");
+  expect(instructions).toContain("Included formatting guidance.");
+  expect(instructions!.indexOf("Root guidance.")).toBeLessThan(
+    instructions!.indexOf("VibeHarness guidance."),
+  );
+  expect(instructions!.indexOf("VibeHarness guidance.")).toBeLessThan(
+    instructions!.indexOf("Claude guidance."),
+  );
+});
+
+test("injects the memory guide when the workspace has no local guidance", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+
+  const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+  expect(instructions).toContain("## Memory");
+  expect(instructions).toContain("memory_write");
+  expect(instructions).not.toContain("<!-- source:");
+});
+
+test("does not load an instruction include that escapes through a symlink", async () => {
+  const workspace = await makeWorkspace();
+  const outside = await mkdtemp(join(tmpdir(), "vibeharness-guidance-outside-"));
+  temporaryDirectories.push(outside);
+  await writeFile(join(outside, "private.md"), "Secret instructions.");
+  await writeFile(join(workspace, "AGENTS.md"), "@linked.md");
+  try {
+    await symlink(join(outside, "private.md"), join(workspace, "linked.md"));
+  } catch {
+    return;
+  }
+
+  const instructions = await loadWorkspaceInstructions(workspace);
+  expect(instructions).not.toContain("Secret instructions.");
+});
+
+test("includes nearby ancestor AGENTS.md files but stops at the supplied home directory", async () => {
+  const parent = await makeWorkspace();
+  const workspace = join(parent, "project");
+  const homeDirectory = await mkdtemp(join(tmpdir(), "vibeharness-home-"));
+  temporaryDirectories.push(homeDirectory);
+  await mkdir(workspace);
+  await writeFile(join(parent, "AGENTS.md"), "Parent guidance.");
+  await writeFile(join(homeDirectory, "AGENTS.md"), "Home guidance must be excluded.");
+
+  const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+  expect(instructions).toContain("Parent guidance.");
+  expect(instructions).not.toContain("Home guidance must be excluded.");
+});
+
+test("caps injected project instructions to the configured token budget", async () => {
+  const workspace = await makeWorkspace();
+  await writeFile(join(workspace, "AGENTS.md"), "规则".repeat(5_000));
+
+  const instructions = await loadWorkspaceInstructions(workspace);
+  expect(instructions).toContain("workspace instructions truncated");
+  expect(instructions!.length).toBeLessThan(5_000);
+});

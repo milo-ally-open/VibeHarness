@@ -1,0 +1,266 @@
+{
+  "name": "@vibeharness/agent",
+  "version": "0.1.0",
+  "model": [
+    {
+      "name": "@vibeharness/agent.deepseek",
+      "entry": "./providers/module.ts",
+      "exportName": "deepSeek",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.openai-subscription",
+      "entry": "./providers/module.ts",
+      "exportName": "openAISubscription",
+      "config": {
+        "appName": "VibeHarness",
+        "credentialsPath": "$localData/VibeHarness/openai-subscription.enc"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.model-router",
+      "entry": "./providers/module.ts",
+      "exportName": "modelRouter"
+    }
+  ],
+  "tool": [
+    {
+      "name": "@vibeharness/agent.tool-catalog",
+      "entry": "./tools/module.ts",
+      "exportName": "toolCatalog"
+    },
+    {
+      "name": "@vibeharness/agent.calculate",
+      "entry": "./tools/module.ts",
+      "exportName": "calculator",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.read",
+      "entry": "./tools/module.ts",
+      "exportName": "read",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.read-many",
+      "entry": "./tools/ReadManyTool/readManyTool.ts",
+      "exportName": "readMany",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.list-directory",
+      "entry": "./tools/ListDirectoryTool/listDirectoryTool.ts",
+      "exportName": "listDirectory",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.glob",
+      "entry": "./tools/GlobTool/globTool.ts",
+      "exportName": "glob",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.grep",
+      "entry": "./tools/GrepTool/grepTool.ts",
+      "exportName": "grep",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.write",
+      "entry": "./tools/module.ts",
+      "exportName": "write",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.edit",
+      "entry": "./tools/module.ts",
+      "exportName": "edit",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.multi-edit",
+      "entry": "./tools/MultiEditTool/multiEditTool.ts",
+      "exportName": "multiEdit",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.patch",
+      "entry": "./tools/PatchTool/patchTool.ts",
+      "exportName": "patchTool",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.delete-file",
+      "entry": "./tools/DeleteFileTool/deleteFileTool.ts",
+      "exportName": "deleteFile",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.move-file",
+      "entry": "./tools/MoveFileTool/moveFileTool.ts",
+      "exportName": "moveFile",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.git",
+      "entry": "./tools/module.ts",
+      "exportName": "git",
+      "config": {
+        "workspaceRoot": "$workspace"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.memory-read",
+      "entry": "./tools/MemoryReadTool/memoryReadTool.ts",
+      "exportName": "memoryRead",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
+      "name": "@vibeharness/agent.memory-write",
+      "entry": "./tools/MemoryWriteTool/memoryWriteTool.ts",
+      "exportName": "memoryWrite",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
+      "name": "@vibeharness/agent.memory-delete",
+      "entry": "./tools/MemoryDeleteTool/memoryDeleteTool.ts",
+      "exportName": "memoryDelete",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
+      "name": "@vibeharness/agent.exec",
+      "entry": "./tools/module.ts",
+      "exportName": "exec",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.spec",
+      "entry": "./tools/module.ts",
+      "exportName": "spec",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.enhance",
+      "entry": "./tools/module.ts",
+      "exportName": "enhance",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.task-tool",
+      "entry": "./tools/module.ts",
+      "exportName": "taskTool"
+    },
+    {
+      "name": "@vibeharness/agent.admit-tool",
+      "entry": "./tools/AdmitTool/admitTool.ts",
+      "exportName": "admitTool"
+    },
+    {
+      "name": "@vibeharness/agent.ask-user",
+      "entry": "./tools/module.ts",
+      "exportName": "askUser"
+    },
+    {
+      "name": "@vibeharness/agent.web-fetch",
+      "entry": "./tools/WebFetchTool/webFetchTool.ts",
+      "exportName": "webFetch"
+    },
+    {
+      "name": "@vibeharness/agent.web-search",
+      "entry": "./tools/WebSearchTool/webSearchTool.ts",
+      "exportName": "webSearch"
+    },
+    {
+      "name": "@vibeharness/agent.browser-tools",
+      "entry": "./tools/BrowserTool/browserTool.ts",
+      "exportName": "browserTool"
+    }
+  ],
+  "context": [
+    {
+      "name": "@vibeharness/agent.sessions",
+      "entry": "./context/module.ts",
+      "exportName": "persistentSessions",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.workflow-sessions",
+      "entry": "./architecture/Workflow/workflowSessions.ts",
+      "exportName": "workflowSessions",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
+      "name": "@vibeharness/agent.workspace-instructions",
+      "entry": "./context/Instructions/module.ts",
+      "exportName": "workspaceInstructions",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.memory-extraction",
+      "entry": "./context/Memory/module.ts",
+      "exportName": "memoryExtraction",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
+      "name": "@vibeharness/agent.context-window",
+      "entry": "./context/module.ts",
+      "exportName": "contextWindow",
+      "config": { "maxMessages": 10000 }
+    },
+    {
+      "name": "@vibeharness/agent.compaction-policy",
+      "entry": "./context/module.ts",
+      "exportName": "compactionPolicy",
+      "config": {}
+    },
+    {
+      "name": "@vibeharness/agent.cache-diagnostics",
+      "entry": "./context/module.ts",
+      "exportName": "cacheDiagnostics"
+    }
+  ],
+  "loop": [
+    {
+      "name": "@vibeharness/agent.react-loop",
+      "entry": "./loop/module.ts",
+      "exportName": "reactLoop",
+      "config": {}
+    }
+  ]
+}

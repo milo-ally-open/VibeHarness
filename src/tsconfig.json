@@ -3,18 +3,20 @@
   "compilerOptions": {
     "composite": true,
     "rootDir": ".",
-    "outDir": "../build/src"
+    "outDir": "../build/src",
+    "tsBuildInfoFile": "../build/.tsbuildinfo/src.tsbuildinfo"
   },
-  "include": ["tui/**/*.ts", "gui/desktop/vibe-coder-agent/launch.ts"],
+  "include": ["client/desktop/launch.ts"],
   "exclude": ["build", "dist", "**/*.test.ts"],
   "references": [
-    { "path": "./agents/vibe-coder-agent" },
-    { "path": "../kernel/system" },
-    { "path": "../kernel/model" },
-    { "path": "../kernel/tool" },
-    { "path": "../kernel/context" },
-    { "path": "../kernel/loop" },
-    { "path": "../kernel/runtime" },
-    { "path": "../kernel/sdk" }
+    { "path": "./packages/system" },
+    { "path": "./packages/model" },
+    { "path": "./packages/tool" },
+    { "path": "./packages/context" },
+    { "path": "./packages/loop" },
+    { "path": "./packages/runtime" },
+    { "path": "./packages/sdk" },
+    { "path": "./kernel" },
+    { "path": "./server" }
   ]
 }

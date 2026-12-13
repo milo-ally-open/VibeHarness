@@ -1,0 +1,45 @@
+import { expect, test } from "bun:test";
+import {
+  estimateConversationTokens,
+  estimateJsonTokens,
+  estimateTextTokens,
+  fitTextToTokenBudget,
+} from "./tokenBudget.js";
+
+test("estimates CJK, prose, structured values, and provider metadata with separate densities", () => {
+  expect(estimateTextTokens("你好世界")).toBe(4);
+  expect(estimateTextTokens("abcdefgh")).toBe(2);
+  expect(estimateJsonTokens({ path: "src/app.ts", line: 12 })).toBeGreaterThan(0);
+
+  const tokens = estimateConversationTokens([{
+    role: "assistant",
+    content: "Done.",
+    toolCalls: [{ id: "call-1", name: "read", arguments: { path: "src/app.ts" } }],
+    metadata: { provider: { endpoint: "https://api.example.test" } },
+  }]);
+  expect(tokens).toBeGreaterThan(estimateTextTokens("Done."));
+});
+
+test("fits serialized history into a token budget while preserving its beginning and end", () => {
+  const input = `Task requirements ${"requirement detail ".repeat(100)}Final error: E_TOOL_FAILED`;
+  const fitted = fitTextToTokenBudget(input, 32);
+
+  expect(estimateTextTokens(fitted)).toBeLessThanOrEqual(32);
+  expect(fitted).toContain("Earlier context omitted");
+  expect(fitted).toContain("Task requirements");
+  expect(fitted).toContain("E_TOOL_FAILED");
+});
+
+test("estimates visual context without counting base64 bytes as text tokens", () => {
+  const image = { mimeType: "image/png", data: "A".repeat(1_000_000) };
+  const tokens = estimateConversationTokens([{
+    role: "tool",
+    name: "browser_screenshot",
+    toolCallId: "screenshot-call",
+    content: "Screenshot captured.",
+    images: [image],
+  }]);
+
+  expect(tokens).toBeGreaterThan(1_700);
+  expect(tokens).toBeLessThan(2_000);
+});

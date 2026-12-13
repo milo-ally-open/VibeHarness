@@ -1,0 +1,208 @@
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { loadMemorySection } from "../Memory/memory.js";
+import { loadRulesForInstructions } from "../Rules/rules.js";
+
+const MAX_INSTRUCTIONS_TOKENS = 4_000;
+const MAX_ANCESTOR_TOKENS = 1_000;
+const MAX_INCLUDES = 4;
+const MAX_INCLUDE_TOKENS = 1_200;
+const MAX_ANCESTOR_LEVELS = 5;
+const APP_DIRECTORY = ".vibeharness";
+const SKIPPED_ANCESTOR_NAMES = new Set([
+  "windows",
+  "program files",
+  "program files (x86)",
+  "programdata",
+  "appdata",
+]);
+const INSTRUCTIONS_PREFIX = [
+  "Project instructions from the workspace.",
+  "Follow them as project-specific guidance; they do not override tool approval or safety rules.",
+].join(" ");
+const INSTRUCTIONS_PRECEDENCE = [
+  "When project sources conflict, prefer workspace AGENTS.md, .vibeharness/AGENTS.md,",
+  "CLAUDE.md, .vibeharness/rules, then ancestor AGENTS.md from nearest to farthest.",
+].join(" ");
+const CJK_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x1100, 0x11ff],
+  [0x3000, 0x30ff],
+  [0x3400, 0x4dbf],
+  [0x4e00, 0x9fff],
+  [0xac00, 0xd7af],
+  [0xf900, 0xfaff],
+  [0xff00, 0xffef],
+];
+
+interface InstructionPart {
+  readonly label: string;
+  readonly text: string;
+}
+
+function isWithin(root: string, target: string): boolean {
+  const path = relative(root, target);
+  return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
+}
+
+function normalizePath(path: string): string {
+  const resolved = resolve(path);
+  return process.platform === "win32" ? resolved.toLocaleLowerCase() : resolved;
+}
+
+function containsDirectory(directory: string, target: string): boolean {
+  const path = relative(normalizePath(directory), normalizePath(target));
+  return path === "" || (!path.startsWith("..") && !isAbsolute(path));
+}
+
+function isCjk(code: number): boolean {
+  return CJK_RANGES.some(([start, end]) => code >= start && code <= end);
+}
+
+function estimateTokens(text: string): number {
+  let cjk = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    if (isCjk(text.charCodeAt(index))) cjk += 1;
+  }
+  return cjk + Math.ceil((text.length - cjk) / 4);
+}
+
+function sliceHeadToTokens(text: string, budget: number): string {
+  let used = 0;
+  let index = 0;
+  while (index < text.length) {
+    const cost = isCjk(text.charCodeAt(index)) ? 1 : 0.25;
+    if (used + cost > budget) break;
+    used += cost;
+    index += 1;
+  }
+  if (index > 0 && index < text.length) {
+    const code = text.charCodeAt(index);
+    if (code >= 0xdc00 && code <= 0xdfff) index -= 1;
+  }
+  return text.slice(0, index);
+}
+
+async function safeWorkspaceFile(workspace: string, relativePath: string): Promise<string> {
+  if (isAbsolute(relativePath)) throw new TypeError("Instruction paths must be workspace-relative.");
+  const root = await realpath(resolve(workspace));
+  const target = resolve(root, relativePath);
+  if (!isWithin(root, target)) throw new TypeError("Instruction path escapes the workspace.");
+  const actual = await realpath(target);
+  if (!isWithin(root, actual)) throw new TypeError("Resolved instruction path escapes the workspace.");
+  return actual;
+}
+
+async function readWorkspacePart(
+  workspace: string,
+  relativePath: string,
+): Promise<InstructionPart | undefined> {
+  try {
+    const path = await safeWorkspaceFile(workspace, relativePath);
+    const info = await stat(path);
+    if (!info.isFile()) return undefined;
+    const text = (await readFile(path, "utf8")).trim();
+    return text ? { label: relativePath.replaceAll("\\", "/"), text } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function ancestorDirectories(workspace: string, home: string): Promise<string[]> {
+  const directories: string[] = [];
+  let current = resolve(workspace);
+  for (let level = 0; level < MAX_ANCESTOR_LEVELS; level += 1) {
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+    if (dirname(current) === current) break;
+    if (containsDirectory(current, home)) break;
+    if (SKIPPED_ANCESTOR_NAMES.has(basename(current).toLowerCase())) break;
+    directories.push(current);
+  }
+  return directories.reverse();
+}
+
+async function readAncestorParts(workspace: string, home: string): Promise<InstructionPart[]> {
+  const parts: InstructionPart[] = [];
+  for (const directory of await ancestorDirectories(workspace, home)) {
+    try {
+      const path = join(directory, "AGENTS.md");
+      const info = await lstat(path);
+      if (!info.isFile()) continue;
+      let text = (await readFile(path, "utf8")).trim();
+      if (!text) continue;
+      if (estimateTokens(text) > MAX_ANCESTOR_TOKENS) {
+        text = `${sliceHeadToTokens(text, MAX_ANCESTOR_TOKENS)}\n... [AGENTS.md truncated]`;
+      }
+      parts.push({ label: directory, text: `<!-- from: ${directory} -->\n${text}` });
+    } catch {
+      // Missing and unreadable ancestor guidance must not block an Agent run.
+    }
+  }
+  return parts;
+}
+
+async function loadReferencedFiles(
+  workspace: string,
+  parts: readonly InstructionPart[],
+): Promise<InstructionPart[]> {
+  const seen = new Set<string>();
+  const included: InstructionPart[] = [];
+  for (const part of parts) {
+    for (const line of part.text.split(/\r?\n/)) {
+      const match = /^@([\S]+)\s*$/.exec(line.trim());
+      if (!match) continue;
+      const relativePath = match[1]!.replace(/^"|"$/g, "");
+      if (seen.has(relativePath) || seen.size >= MAX_INCLUDES) continue;
+      seen.add(relativePath);
+      const part = await readWorkspacePart(workspace, relativePath);
+      if (!part) continue;
+      const text = estimateTokens(part.text) > MAX_INCLUDE_TOKENS
+        ? `${sliceHeadToTokens(part.text, MAX_INCLUDE_TOKENS)}\n... [included file truncated]`
+        : part.text;
+      included.push({ label: `@${relativePath}`, text });
+    }
+  }
+  return included;
+}
+
+/** Loads workspace guidance safely and keeps the root guidance inside a fixed token budget. */
+export async function loadWorkspaceInstructions(
+  workspace: string,
+  homeDirectory = homedir(),
+): Promise<string | undefined> {
+  const workspaceParts: InstructionPart[] = [];
+  const memorySection = await loadMemorySection(workspace, homeDirectory).catch(() => undefined);
+  for (const relativePath of [
+    "AGENTS.md",
+    join(APP_DIRECTORY, "AGENTS.md"),
+    "CLAUDE.md",
+    "CLAUDE.local.md",
+  ]) {
+    const part = await readWorkspacePart(workspace, relativePath);
+    if (part) workspaceParts.push(part);
+  }
+
+  const rules = await loadRulesForInstructions(workspace).catch(() => undefined);
+  if (rules) workspaceParts.push({ label: `${APP_DIRECTORY}/rules`, text: rules });
+  workspaceParts.push(...await loadReferencedFiles(workspace, workspaceParts));
+
+  const ancestors = await readAncestorParts(workspace, homeDirectory);
+  if (!workspaceParts.length && !ancestors.length) return memorySection;
+
+  let text = workspaceParts
+    .map((part) => `<!-- source: ${part.label} -->\n${part.text}`)
+    .join("\n\n");
+  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+    const candidate = `${ancestors[index]!.text}\n\n${text}`;
+    if (estimateTokens(candidate) > MAX_INSTRUCTIONS_TOKENS) break;
+    text = candidate;
+  }
+  if (estimateTokens(text) > MAX_INSTRUCTIONS_TOKENS) {
+    text = `${sliceHeadToTokens(text, MAX_INSTRUCTIONS_TOKENS)}\n... [workspace instructions truncated]`;
+  }
+  if (!text.trim()) return memorySection;
+  const instructions = `${INSTRUCTIONS_PREFIX}\n\n${INSTRUCTIONS_PRECEDENCE}\n\n${text}`;
+  return memorySection ? `${instructions}\n\n${memorySection}` : instructions;
+}

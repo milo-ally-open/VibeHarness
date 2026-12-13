@@ -1,0 +1,23 @@
+{
+  "name": "@vibeharness/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./server.ts",
+      "import": "./server.ts"
+    }
+  },
+  "scripts": {
+    "build": "bun ../../node_modules/typescript/bin/tsc -b",
+    "start": "bun server.ts"
+  },
+  "dependencies": {
+    "@vibeharness/sdk": "workspace:*",
+    "@vibeharness/system": "workspace:*",
+    "@vibeharness/agent": "workspace:*",
+    "zod": "^4.1.0",
+    "cron-parser": "^4.0.0"
+  }
+}

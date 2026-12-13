@@ -1,0 +1,380 @@
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { startServer } from "./server.js";
+import { appendPersistentSessionUsage } from "../kernel/context/Sessions/sessions.js";
+import {
+  appendApprovalRequested,
+  appendApprovalResolved,
+  appendCompactionStarted,
+  appendTurnStarted,
+  appendQueuedPrompt,
+} from "../kernel/context/Turns/turnJournal.js";
+import { readPartialResponse, writePartialResponse } from "../kernel/context/Turns/partialResponse.js";
+
+const temporaryDirectories: string[] = [];
+const environmentKeys = [
+  "VIBEHARNESS_WORKSPACE_ROOT",
+  "VIBEHARNESS_CONFIG_DIR",
+  "XDG_DATA_HOME",
+] as const;
+const previousEnvironment = new Map(
+  environmentKeys.map((key) => [key, process.env[key]]),
+);
+
+afterEach(async () => {
+  for (const key of environmentKeys) {
+    const value = previousEnvironment.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  await Promise.all(
+    temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+test("session routes delete a chat and replace the active chat", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-session-api-"));
+  temporaryDirectories.push(root);
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    expect(created.status).toBe(201);
+    const { session } = await created.json() as { session: { id: string } };
+    const pendingAsks = await fetch(
+      `${baseUrl}/api/ask-user/pending?sessionId=${encodeURIComponent(session.id)}`,
+    );
+    expect(pendingAsks.status).toBe(200);
+    expect(await pendingAsks.json()).toEqual({ asks: [] });
+    const malformedAskAnswer = await fetch(`${baseUrl}/api/ask-user/answer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ callId: "", answers: [] }),
+    });
+    expect(malformedAskAnswer.status).toBe(400);
+    const unknownAskAnswer = await fetch(`${baseUrl}/api/ask-user/answer`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ callId: "missing-ask", answers: ["A"] }),
+    });
+    expect(unknownAskAnswer.status).toBe(404);
+    const listedCreatedSession = await fetch(`${baseUrl}/api/sessions`);
+    expect(listedCreatedSession.status).toBe(200);
+    expect(await listedCreatedSession.json()).toMatchObject({
+      sessions: [expect.objectContaining({ id: session.id })],
+    });
+    const steerWithoutActiveRun = await fetch(
+      `${baseUrl}/api/sessions/${session.id}/steer`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Add a follow-up." }),
+      },
+    );
+    expect(steerWithoutActiveRun.status).toBe(409);
+    const continueUnscopedSession = await fetch(
+      `${baseUrl}/api/sessions/${session.id}/subagent-continue`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Continue this child." }),
+      },
+    );
+    expect(continueUnscopedSession.status).toBe(409);
+    expect(await continueUnscopedSession.json()).toMatchObject({
+      error: expect.stringContaining("role context is unavailable"),
+    });
+    const ordinaryRunOnUnknownChild = await fetch(
+      `${baseUrl}/api/sessions/subagent-unknown/run`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: "Do something unrestricted." }),
+      },
+    );
+    expect(ordinaryRunOnUnknownChild.status).toBe(409);
+    expect(await ordinaryRunOnUnknownChild.json()).toMatchObject({
+      error: expect.stringContaining("role context is unavailable"),
+    });
+    const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT!);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspace.toLocaleLowerCase()
+      : workspace;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(
+      process.env.XDG_DATA_HOME!,
+      "VibeHarness",
+      "workspaces",
+      workspaceKey,
+      "sessions",
+    );
+    const sessionFile = `${createHash("sha256").update(session.id).digest("hex")}.json`;
+    await mkdir(sessionDirectory, { recursive: true });
+    await writeFile(join(sessionDirectory, sessionFile), JSON.stringify({
+      id: session.id,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messages: [{ role: "user", content: "Please improve calculator behavior." }],
+    }));
+    await appendPersistentSessionUsage(sessionDirectory, session.id, {
+      source: "chat",
+      inputTokens: 120,
+      outputTokens: 24,
+      cacheReadTokens: 80,
+      runId: "interrupted-run",
+      roundId: "interrupted-run:1",
+      providerId: "openai.responses",
+      model: "openai/gpt-6-luna",
+    });
+    await appendPersistentSessionUsage(sessionDirectory, session.id, {
+      source: "web_search",
+      inputTokens: 12,
+      outputTokens: 3,
+      runId: "interrupted-run",
+      roundId: "search-call",
+      providerId: "openai.responses",
+      model: "openai/gpt-6-luna",
+      toolName: "web_search",
+      requests: 1,
+    });
+    await appendTurnStarted(sessionDirectory, session.id, {
+      runId: "interrupted-run",
+      model: "openai/gpt-6-luna",
+    });
+    await appendApprovalRequested(sessionDirectory, session.id, {
+      runId: "interrupted-run",
+      approvalId: "approval-allowed",
+      tool: "write",
+    });
+    await appendApprovalResolved(sessionDirectory, session.id, {
+      runId: "interrupted-run",
+      approvalId: "approval-allowed",
+      approved: true,
+      reason: "user",
+    });
+    await appendApprovalRequested(sessionDirectory, session.id, {
+      runId: "interrupted-run",
+      approvalId: "approval-pending",
+      tool: "exec",
+    });
+    await appendQueuedPrompt(sessionDirectory, session.id, {
+      id: "queued-after-restart",
+      text: "Continue from the saved checkpoint.",
+    });
+    await appendCompactionStarted(sessionDirectory, session.id, {
+      id: "compaction-after-restart",
+      providerId: "openai-chatgpt-plan",
+      model: "openai/gpt-6-luna",
+    });
+    await writePartialResponse(sessionDirectory, session.id, {
+      runId: "interrupted-run",
+      iteration: 2,
+      content: "The provider stopped halfway through this answer.",
+    });
+
+    const recovered = await fetch(`${baseUrl}/api/sessions/${session.id}`);
+    const recoveredBody = await recovered.json() as {
+      session: {
+        messages: Array<{ role: string; content: string }>;
+        turns: unknown[];
+      };
+    };
+    expect(recoveredBody).toMatchObject({
+      session: {
+        traceId: session.id,
+        usage: {
+          inputTokens: 132,
+          outputTokens: 27,
+          cacheReadTokens: 80,
+          cacheReported: true,
+          calls: 2,
+          bySource: {
+            chat: { calls: 1, inputTokens: 120, outputTokens: 24, cacheReadTokens: 80 },
+            web_search: { calls: 1, inputTokens: 12, outputTokens: 3, requests: 1 },
+          },
+          recent: [
+            expect.objectContaining({ source: "web_search", roundId: "search-call" }),
+            expect.objectContaining({ source: "chat", roundId: "interrupted-run:1" }),
+          ],
+        },
+        queuedPrompts: [{
+          id: "queued-after-restart",
+          text: "Continue from the saved checkpoint.",
+        }],
+        compactions: [{
+          id: "compaction-after-restart",
+          status: "interrupted",
+          providerId: "openai-chatgpt-plan",
+        }],
+      },
+    });
+    expect(recoveredBody.session.turns).toHaveLength(2);
+    expect(recoveredBody.session.turns[0]).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("role context is unavailable"),
+    });
+    expect(recoveredBody.session.turns[1]).toMatchObject({
+      runId: "interrupted-run",
+      model: "openai/gpt-6-luna",
+      approvals: [
+        expect.objectContaining({ approvalId: "approval-allowed", approved: true }),
+        expect.objectContaining({
+          approvalId: "approval-pending",
+          approved: false,
+          reason: "interrupted",
+        }),
+      ],
+      status: "interrupted",
+      recovered: true,
+    });
+    expect(recoveredBody.session.messages.at(-1)).toEqual({
+      role: "assistant",
+      content: "The provider stopped halfway through this answer.",
+    });
+    expect(await readPartialResponse(sessionDirectory, session.id)).toBeUndefined();
+    await writePartialResponse(sessionDirectory, session.id, {
+      runId: "interrupted-run",
+      iteration: 2,
+      content: "The provider stopped halfway through this answer.",
+    });
+    const reopened = await fetch(`${baseUrl}/api/sessions/${session.id}`);
+    const reopenedBody = await reopened.json() as {
+      session: { messages: Array<{ role: string; content: string }> };
+    };
+    expect(reopenedBody.session.messages.filter((message) =>
+      message.role === "assistant"
+      && message.content === "The provider stopped halfway through this answer.")).toHaveLength(1);
+    expect(await readPartialResponse(sessionDirectory, session.id)).toBeUndefined();
+
+    const discardedQueuedPrompt = await fetch(
+      `${baseUrl}/api/sessions/${session.id}/queued-prompts/queued-after-restart`,
+      { method: "DELETE" },
+    );
+    expect(discardedQueuedPrompt.status).toBe(200);
+    const afterDiscard = await fetch(`${baseUrl}/api/sessions/${session.id}`);
+    expect(await afterDiscard.json()).toMatchObject({ session: { queuedPrompts: [] } });
+
+    const renamed = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Parser implementation" }),
+    });
+    expect(renamed.status).toBe(200);
+    const listed = await fetch(`${baseUrl}/api/sessions`);
+    expect(listed.status).toBe(200);
+    const listResult = await listed.json() as {
+      sessions: Array<{ id: string; title?: string }>;
+    };
+    expect(listResult.sessions).toEqual([
+      expect.objectContaining({
+        id: session.id,
+        title: "Parser implementation",
+        preview: "Please improve calculator behavior.",
+      }),
+    ]);
+    expect(listResult.sessions[0]).not.toHaveProperty("messages");
+
+    const savedModel = await fetch(`${baseUrl}/api/sessions/${session.id}/model`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "openai/gpt-6-luna" }),
+    });
+    expect(savedModel.status).toBe(200);
+    expect(await savedModel.json()).toEqual({ model: "openai/gpt-6-luna" });
+    const invalidModel = await fetch(`${baseUrl}/api/sessions/${session.id}/model`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: " " }),
+    });
+    expect(invalidModel.status).toBe(400);
+    const loadedSession = await fetch(`${baseUrl}/api/sessions/${session.id}`);
+    expect(await loadedSession.json()).toMatchObject({
+      session: { id: session.id, model: "openai/gpt-6-luna" },
+    });
+
+    const search = await fetch(`${baseUrl}/api/sessions/search?q=calculator`);
+    expect(search.status).toBe(200);
+    const searchResult = await search.json() as {
+      hits: Array<{
+        sessionId: string;
+        title: string;
+        titleMatch: boolean;
+        snippets: Array<{
+          messageIndex: number;
+          ranges: Array<{ start: number; end: number }>;
+        }>;
+        totalMatches: number;
+      }>;
+    };
+    expect(searchResult.hits).toEqual([
+      expect.objectContaining({
+        sessionId: session.id,
+        title: "Parser implementation",
+        titleMatch: false,
+        snippets: [expect.objectContaining({
+          messageIndex: 0,
+          ranges: [{ start: 15, end: 25 }],
+        })],
+        totalMatches: 1,
+      }),
+    ]);
+
+    const exported = await fetch(`${baseUrl}/api/sessions/${session.id}/export`);
+    expect(exported.status).toBe(200);
+    const exportResult = await exported.json() as { filename: string; content: string };
+    expect(exportResult.filename).toBe("Parser implementation.md");
+    expect(exportResult.content).toContain("# Parser implementation");
+    expect(exportResult.content).toContain("Please improve calculator behavior.");
+
+    const branched = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(branched.status).toBe(201);
+    const branch = await branched.json() as {
+      session: {
+        id: string;
+        messages: Array<{ role: string; content: string }>;
+        title?: string;
+        model?: string;
+        traceId?: string;
+      };
+    };
+    expect(branch.session.id).not.toBe(session.id);
+    expect(branch.session.messages).toEqual([
+      { role: "user", content: "Please improve calculator behavior." },
+      { role: "assistant", content: "The provider stopped halfway through this answer." },
+    ]);
+    expect(branch.session.title).toBe("Parser implementation（分支）");
+    expect(branch.session.model).toBe("openai/gpt-6-luna");
+    expect(branch.session.traceId).toBe(session.id);
+
+    const deleted = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ activeSessionId: session.id }),
+    });
+    expect(deleted.status).toBe(200);
+    const result = await deleted.json() as { deleted: boolean; activeSessionId: string };
+    expect(result.deleted).toBe(true);
+    expect(result.activeSessionId).not.toBe(session.id);
+
+    const removedSession = await fetch(`${baseUrl}/api/sessions/${session.id}`);
+    expect(removedSession.status).toBe(404);
+    const replacement = await fetch(`${baseUrl}/api/sessions/${result.activeSessionId}`);
+    expect(replacement.status).toBe(200);
+  } finally {
+    await server.close();
+  }
+});

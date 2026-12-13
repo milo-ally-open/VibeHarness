@@ -1,0 +1,66 @@
+import { expect, test } from "bun:test";
+import { openAIWebSearch } from "./openAIWebSearch.js";
+
+test("OpenAI Responses search parses provider sources and URL citations", async () => {
+  let requestUrl = "";
+  let requestHeaders: Headers | undefined;
+  let body: Record<string, unknown> | undefined;
+  const output = "A short cited excerpt.";
+  const result = await openAIWebSearch("access-token", "gpt-test", "current release", {}, async (input, init) => {
+    requestUrl = String(input);
+    requestHeaders = new Headers(init?.headers);
+    body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json({
+      output: [
+        {
+          type: "web_search_call",
+          action: { type: "search", sources: [{ url: "https://example.com/a" }] },
+        },
+        {
+          type: "message",
+          content: [{
+            type: "output_text",
+            text: output,
+            annotations: [{
+              type: "url_citation",
+              url: "https://example.com/a",
+              title: "Release notes",
+              start_index: 0,
+              end_index: output.length,
+            }],
+          }],
+        },
+      ],
+      usage: {
+        input_tokens: 120,
+        output_tokens: 30,
+        input_tokens_details: { cached_tokens: 20 },
+      },
+    });
+  });
+
+  expect(requestUrl).toBe("https://api.openai.com/v1/responses");
+  expect(requestHeaders?.get("authorization")).toBe("Bearer access-token");
+  expect(body).toMatchObject({
+    model: "gpt-test",
+    tools: [{ type: "web_search" }],
+    include: ["web_search_call.action.sources"],
+    store: false,
+  });
+  expect(result.sources).toEqual([{
+    url: "https://example.com/a",
+    title: "Release notes",
+    snippet: output,
+  }]);
+  expect(result.usage).toEqual({
+    inputTokens: 100,
+    outputTokens: 30,
+    cacheReadTokens: 20,
+  });
+});
+
+test("OpenAI Responses search rejects empty queries and unusable sources", async () => {
+  await expect(openAIWebSearch("token", "model", "  ")).rejects.toThrow(/non-empty/);
+  await expect(openAIWebSearch("token", "model", "query", {}, async () =>
+    Response.json({ output: [] }))).rejects.toThrow(/no usable sources/);
+});

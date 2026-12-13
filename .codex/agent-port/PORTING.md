@@ -1,0 +1,488 @@
+# MeowCode Agent capability port ledger
+
+## Objective and hard boundaries
+
+- Port the complete Agent capability set from `.references/MeowCode/src/agent` into `src/kernel`, implemented against existing VibeHarness kernel contracts.
+- Keep the kernel thin; extend its contracts only when an Agent feature cannot be expressed cleanly through the current contracts and the need is demonstrated.
+- This is a capability port, not a file copy. Preserve behavior and safety invariants while using VibeHarness names, package boundaries, APIs, and tests.
+- Keep Agent-specific policy in `src/kernel`. The requested full port also includes the GUI workflow editor and BFF-facing behavior; track those separately after the Agent capability pass.
+- Follow repository naming: PascalCase domain folders, lowerCamel implementation files, sibling `*.test.ts`, and `module.ts` at each integration boundary.
+- Work iteratively: inspect reference implementation and tests, record behavior/invariants here, implement one coherent unit, add tests, verify, then update status and next gap.
+
+## Inventory snapshot
+
+Reference directory: `.references/MeowCode/src/agent`.
+Captured on 2026-12-12 using the current checkout. Full per-file checklist follows below. A checked file means its behavior was reviewed and either ported or deliberately mapped with evidence; merely having a similarly named VibeHarness file does not count.
+
+Existing VibeHarness coverage is partial: Messages/Responses model adapters, provider-native OpenAI compaction with local fallback, context-window policy, tool approval broker, ReAct with boundary-aware steering and repeated-call guard, persistent sessions, workspace and Git tools, tool meta-programming, subagent report validation and role-scoped tools, and initial graph-driven workflow gates. These are not evidence of full parity. Major known gaps include instruction parity beyond the baseline, durable/configurable memory extraction, snapshots/checkpoints/recovery, read/output budgets and spill files, complete browser host integration, remaining provider-native search adapters, media workflows beyond image attachments, complete workflow orchestration and editable GUI parity, learning, richer run-loop resilience/hooks, session tracing, and many provider/session policies. Re-audit against the source files below before declaring any area complete.
+
+## Current work unit
+
+- Source layout was consolidated per user direction: `src/packages/` contains reusable kernel packages, `src/kernel/` contains the concrete Agent implementation, `src/server/` contains its BFF, and `src/client/desktop/` contains Electron. The old `vibe-coder-agent` wrapper names were removed from package identities and imports. Keep this structure while continuing the capability audit.
+
+- Project rules and workspace instruction loading are implemented; the instruction file remains partial pending skills, learned preferences, settings, and signature caching.
+- Long-term memory storage, cold-start context guidance, and the three scoped memory tools are implemented. Automatic post-turn extraction is wired into ReAct with an atomic session-sidecar cursor, prefix validation, output-limit retry, and session-delete cleanup. The reference utility provider keeps the selected model/provider and strips reasoning controls; VibeHarness currently has no inherited reasoning controls or separate utility-model setting, so the active model is retained by design.
+- Spec/Enhance are wired into ReAct's actual meta-tool surface. `spec` returns definition, input schema, ToolProgram capabilities/state, and observations for every active task tool; meta tools remain excluded. `enhance` proposes, validates, and commits only through the selected tool's interface, behind the host approval callback. Nine task tools currently have meaningful bounded ToolPrograms (`calculate`, `git`, `glob`, `grep`, `list_dir`, `read`, `read_many`, `web_fetch`, `web_search`); the rest are inspectable placeholders. State is process-local and source HMR is not part of this interface. Real-harness tests cover per-tool inspection and approved activation, while SDK tests cover candidate rejection.
+- The Electron host now starts the isolated browser controller before launching the Agent BFF and injects its loopback URL and random token into the child process. The controller owns a hidden fixed-viewport BrowserWindow, the eight browser operations, local HTML preview serving and native image shrinking. Preview paths and served resources are checked by realpath against the active workspace. `browserHost.test.ts` verifies authenticated host requests, preview loading, traversal rejection and symlink escape rejection where the platform permits symlink creation.
+- Learning port now includes data contracts, the zero-model-call signal observer, artifact guards, and durable storage in `context/Learning`. Profiles, triggered guidelines, learned skills with revisions/rollback, inert proposals, effect ledgers, daily budgets, turn outcomes, journals, and watermarks are implemented. Root and nested storage symlinks are rejected. Model learning, recall/evaluation, and ReAct lifecycle integration are still open.
+- Learning artifact guards now reject VibeHarness control-plane/configuration instructions, verification bypasses, oversized content, unsafe names and paths, and redact recognized credentials. Skills also get the reference's lossy-shortening check and bounded trigger-regex validation. The guard reuses the Agent Memory name contract but remains a separate Learning policy module.
+- Steering state and queue implementation are now owned by `loop/ReAct/react.ts`; there is no separate Steering plugin. The loop root is limited to `ReAct/` and `PlanExecute/`.
+- Workflow graph contract, profile persistence, baseline state machine, GET/PUT BFF routes, first editable GUI canvas, Agent-side `admit`/pre-mutation gate, child-result contract, host observation collection, task-result gate closure, role-scoped child tool surfaces, and graph-driven root/role/tier policies now exist across the Agent package. Per-session profile selection is persisted with session metadata and read back into the GUI. Child runtime failures and aborts now produce host-verified failed/blocked results and are submitted to workflow gates; deeper blocked-run recovery and full editor parity remain open.
+- The checkpoint slice captures/restores write/edit/delete/move/patch and OS-sandboxed `exec` mutations, handles both source and destination as one move checkpoint, preserves file/symlink entry identity, checks restore conflicts, and can resume a multi-file restore after interruption. It is exposed through session BFF routes and the inspector UI; automatic restart recovery, rollback-to-postimage after an error, cleanup/GC and full timeline parity remain open.
+- `ReadTool` streams line-numbered UTF-8 slices with bounded output and `offset`/`limit` continuation; PDFs support bounded text extraction, `pages` ranges and a content-addressed parse cache. It attaches bounded PNG/JPEG/GIF/WebP workspace images after selected-model vision capability and file-signature checks, and uses the Electron host to downscale images above 4 MiB or a 1,568-pixel long edge. DeepSeek Flash capability is inferred from its model id with an explicit config override, and Codex Responses models advertise vision. `ReadState` hashes original image bytes at read time; `edit` warns if the disk version changed, and successful `write`/`edit` refresh the baseline. `exec` spills oversized stdout/stderr to a realpath-checked `.vibeharness/tool-output/` artifact and returns a bounded preview. ReAct trims/short-circuits repeated line reads when the source version and original result remain valid in model context. Image attachments cross the generic ToolResult → ReAct/session/event → provider request path; vision-capable models receive provider-formatted images, and old screenshot outputs are digested before compaction removes their image payloads. Shared token-aware slicing and spill integration for every tool remain.
+- DeepSeek Messages now reports only terminal `message_delta.usage` to the runtime meter. Its initial `message_start.usage` snapshot is intentionally ignored because the official API defines the terminal usage as the final billed total. Context caching is automatic and has no request-side cache key or cache-control field.
+- Custom OpenAI Responses passes a stable hashed session affinity key only to the official API host. It does not send a long-retention option; model-specific cache TTL semantics require a fresh policy audit before implementation. Usage cache reads are forwarded by OpenAI Responses and subscription adapters.
+- Provider usage is normalized into disjoint buckets: uncached input, cache reads, and cache writes. OpenAI's reported `input_tokens` includes its cache buckets, so adapters subtract them; DeepSeek Messages already reports uncached input. Runtime max-token budgets still count all prompt buckets, and SDK cache-hit ratios use total prompt tokens as the denominator.
+- Full Agent parity remains active. Do not treat this iteration as completion.
+
+## Per-file audit
+
+Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must include rationale). Update the row only after verifying source behavior and VibeHarness evidence.
+
+- [ ] `Other` — `__snapshots__/request-snapshot.test.ts.snap` — TODO
+- [ ] `Test` — `agent-definition.test.ts` — TODO
+- [ ] `Source` — `agent-definition.ts` — TODO
+- [ ] `Test` — `agent-loop.test.ts` — TODO
+- [ ] `Source` — `agent-loop.ts` — TODO
+- [ ] `Test` — `agent-profiles.test.ts` — TODO
+- [ ] `Source` — `agent-profiles.ts` — TODO
+- [ ] `Test` — `anthropic.test.ts` — TODO
+- [ ] `Source` — `anthropic.ts` — TODO
+- [~] `Test` — `approval-rules.test.ts` — Agent adaptation in `permissions/ApprovalRules/approvalRules.test.ts`; persistence, exact/prefix matching, path versions, prefix narrowing, and symlink refusal are covered; reference-specific ask/allow/deny policy cases remain.
+- [~] `Source` — `approval-rules.ts` — Agent adaptation in `permissions/ApprovalRules/approvalRules.ts`; workspace-local safe storage, command/path matching, and list/revoke/clear are implemented; the full reference rule kinds and policy configurability remain.
+- [~] `Test` — `ask-questions.test.ts` — PARTIAL in `tools/AskUserTool/askUserTool.test.ts`, `loop/ReAct/askUserLoop.test.ts`, `server/askUserBroker.test.ts`, and session-route coverage; option normalization, bounds, call-id correlation, suspension/resume, cancellation, timeout, and pending-answer validation are covered. GUI interaction parity still needs end-to-end verification.
+- [~] `Source` — `ask-questions.ts` — Adapted in `tools/AskUserTool/askUserTool.ts` with normalized question data, private call-id injection, host interaction token, and formatted tool result. The BFF broker and GUI answer card are implemented; exact visual and interaction parity remains open.
+- [x] `Source` — `atomic-json.ts` — Adapted in `context/Persistence/persistence.ts`: same-directory exclusive temp file, file sync, atomic rename, bounded Windows sharing-error retries, text/JSON helpers, and ENOENT-only missing-file handling. Tests live beside the helper; Memory files and extraction cursors now reuse it.
+- [~] `Test` — `browser-host.test.ts` — Agent HTTP client tests in `tools/BrowserTool/browserHost.test.ts` cover loopback-only endpoint parsing, typed commands, token header, invalid response envelope, caller abort and timeout. Desktop controller integration is covered by `client/desktop/browser/browserHost.test.ts` for authentication, workspace preview, traversal rejection and symlink escape rejection where supported; native BrowserWindow behavior is tested through an injected fake.
+- [~] `Source` — `browser-host.ts` — Agent-side client adaptation in `tools/BrowserTool/browserHost.ts`; typed command/result contract, loopback-only HTTP client, VibeHarness environment configuration, timeout/cancellation and image-shrink request are implemented. Electron controller is implemented in `client/desktop/browser/browserHost.cjs`; real Electron visual interaction is not yet exercised by an end-to-end desktop test.
+- [~] `Test` — `browser-tools.test.ts` — Agent adaptation in `tools/BrowserTool/browserTool.test.ts`; conditional registration, host command mapping, navigation validation, screenshot decoding/size bounds and preview input validation are covered. A real Electron browser interaction test remains.
+- [~] `Source` — `browser-tools.ts` — Agent adaptation in `tools/BrowserTool/browserTool.ts`; registers navigate/click/type/screenshot/back/reload/preview only when a configured host client exists; validates HTTP(S)/about:blank navigation and screenshot/preview payloads. Desktop control server and hidden browser host are connected; visual interaction parity remains to verify with Electron itself.
+- [~] `Test` — `cache-diagnostics.test.ts` — PARTIAL in `context/Cache/Cache.test.ts` plus ReAct integration coverage; stable-prefix comparison, changed instruction/tool attribution, warm/cold/no-hit/unreported usage, and no raw prompt retention are covered; TTL/eviction and broader provider granularity cases remain.
+- [~] `Source` — `cache-diagnostics.ts` — PARTIAL in `context/Cache/cacheDiagnostics.ts`; Agent context service records hashed stable-prefix deltas and usage per model request, with bounded state and BFF/UI summary; no eviction claim without a known provider TTL, and model-specific minimum-cache granularity remains.
+- [~] `Test` — `cache-profile.test.ts` — PARTIAL adapter coverage in `providers/OpenAI/openAIResponses.test.ts` verifies stable per-session cache-key derivation and omission for compatible gateways; cache-plan policy/breakpoint behavior remains TODO.
+- [~] `Source` — `cache-profile.ts` — PARTIAL in provider metadata forwarding and `OpenAIResponsesProvider`; only official endpoint session affinity is implemented. Cache diagnostics, policy profiles, breakpoint planning, and model-specific TTL/retention remain TODO.
+- [~] `Test` — `child-result.test.ts` — PARTIAL adaptation in `subagents/Results/childResult.test.ts`; core parsing, evidence merge, fail-closed role checks, and rendering covered; remaining reference edge cases need audit.
+- [~] `Source` — `child-result.ts` — PARTIAL adaptation in `subagents/Results/childResult.ts`; child contract, host-evidence merge, role validation, and render helper implemented.
+- [ ] `Test` — `code-mode.bridge.test.ts` — TODO
+- [ ] `Test` — `code-mode.test.ts` — TODO
+- [ ] `Source` — `code-mode.ts` — TODO
+- [x] `Test` — `command-risk.test.ts` — Adapted in `permissions/CommandRisk/commandRisk.test.ts`; covers every risk category, high/medium aggregation, wrapped shell commands, dangerous system/outside paths, safe workspace commands, and deletion false positives. 116 focused cases pass.
+- [x] `Source` — `command-risk.ts` — Adapted in `permissions/CommandRisk/commandRisk.ts`; risk classification is an approval-preview signal, not an execution sandbox. Fixed the reference-compatible `remove.exe` deletion detector edge case; actual process isolation remains the responsibility of the configured OS-enforced sandbox.
+- [ ] `Test` — `commit-message.test.ts` — TODO
+- [ ] `Source` — `commit-message.ts` — TODO
+- [~] `Test` — `compaction.test.ts` — PARTIAL in `context/Window/window.test.ts`, `tokenBudget.test.ts`, `compactionState.test.ts`, `loop/ReAct/react.test.ts`, and `context/Sessions/sessions.test.ts`; native/local compaction, recent-turn retention, spill-aware shrinking, token-estimated summary budgets, older-tool-output digests, durable portable and provider-bound projections, stale-prefix rejection, provider/model/endpoint affinity, aborted lifecycle status, usage-threshold warmup scheduling, exact-prefix warmup adoption, persistent compaction usage attribution, and repeated-failure cooldown are covered; staged overflow recovery and full turn-level recovery parity remain.
+- [~] `Source` — `compaction.ts` — PARTIAL in `context/Window/window.ts` and `compactionState.ts`; provider-native compaction, local summary fallback, spill-aware shrinking, older-tool-output digests through the runtime-metered provider, estimated token budgets, atomic projection persistence, suffix replay, adapter-declared provider/model/endpoint binding, and journaled lifecycle/recovery are implemented. ReAct schedules background summary warmup from real provider usage, and the policy waits for/adopts a valid warmup against its exact source prefix; adaptive deterministic projections and exact tokenizer accounting remain.
+- [ ] `Test` — `context.test.ts` — TODO
+- [ ] `Source` — `context.ts` — TODO
+- [ ] `Test` — `diff.test.ts` — TODO
+- [ ] `Source` — `diff.ts` — TODO
+- [~] `Test` — `edit-content.test.ts` — Partial coverage in `workspace/Files/textEdit.test.ts` and `workspace/Files/textFile.test.ts`; CRLF/BOM preservation, line-number prefixes, re-indentation, ambiguity, replace-all, Unicode quote/dash/NBSP/ellipsis tolerance, and binary/UTF-8/size failures are covered. Other reference-specific write-shaping cases remain.
+- [~] `Source` — `edit-content.ts` — Partial Agent adaptation in `workspace/Files/textEdit.ts` and `workspace/Files/textFile.ts`; strict matching, LF/CRLF normalization, line-number prefix stripping, trailing whitespace/indentation tolerance, Unicode quote/dash/NBSP/ellipsis matching, ambiguity reporting, explicit replace-all, and strict bounded UTF-8 reads are implemented. Less common reference write-shaping cases remain.
+- [ ] `Test` — `exec/ansi.test.ts` — TODO
+- [ ] `Source` — `exec/ansi.ts` — TODO
+- [ ] `Test` — `exec/capture.test.ts` — TODO
+- [ ] `Source` — `exec/capture.ts` — TODO
+- [ ] `Source` — `exec/encoding.ts` — TODO
+- [ ] `Source` — `exec/env.ts` — TODO
+- [ ] `Source` — `exec/index.ts` — TODO
+- [ ] `Test` — `exec/posix-shell.test.ts` — TODO
+- [ ] `Source` — `exec/posix-shell.ts` — TODO
+- [ ] `Source` — `exec/powershell.ts` — TODO
+- [ ] `Source` — `exec/process-tree.ts` — TODO
+- [ ] `Source` — `exec/shell-guidance.ts` — TODO
+- [ ] `Source` — `exec/shell.ts` — TODO
+- [ ] `Source` — `exec/types.ts` — TODO
+- [~] `Test` — `file-mentions.test.ts` — PARTIAL in `context/FileMentions/fileMentions.test.ts`, `context/Pdf/pdf.test.ts`, and ReAct integration coverage; quoted-path parsing, shared token-budgeted previews, symlink/traversal rejection, binary fallback, directory tree, PDF text extraction, ephemeral model-context injection, and refresh after workspace-changing tools are covered; deduplication and explicit outside-workspace attachments remain.
+- [~] `Source` — `file-mentions.ts` — PARTIAL in `context/FileMentions/fileMentions.ts`; bounded workspace-only `@path` and directory references, including PDF text previews, are injected into prepared model messages and refreshed after successful workspace-changing tools; previews share the Agent line slicer and use token budgets; reference seen-path tracking and explicit outside-workspace attachments remain.
+- [ ] `Test` — `git-tools.test.ts` — TODO
+- [ ] `Source` — `git-tools.ts` — TODO
+- [~] `Test` — `harness-document.test.ts` — PARTIAL coverage in `architecture/Workflow/workflowDocument.test.ts` and `server/workflowRoutes.test.ts`; profile/custom-document API lifecycle cases remain.
+- [~] `Source` — `harness-document.ts` — PARTIAL adaptation in `architecture/Workflow/workflowDocument.ts`; graph contract, three builtin seeds, validation, profile persistence, and GET/PUT routes exist; custom architecture lifecycle and runtime consumers remain.
+- [ ] `Test` — `http.test.ts` — TODO
+- [ ] `Source` — `http.ts` — TODO
+- [~] `Test` — `instructions.test.ts` — PARTIAL: baseline, memory cold-start, and safety cases ported; skills/cache-specific cases remain.
+- [~] `Source` — `instructions.ts` — PARTIAL: workspace/ancestor guidance, CLAUDE, bounded @includes, rules and memory index injection; skills, learned preferences, settings and cache signatures remain.
+- [ ] `Test` — `job-tools.test.ts` — TODO
+- [ ] `Source` — `job-tools.ts` — TODO
+- [ ] `Test` — `job-watch.test.ts` — TODO
+- [ ] `Source` — `job-watch.ts` — TODO
+- [ ] `Test` — `jobs.test.ts` — TODO
+- [ ] `Source` — `jobs.ts` — TODO
+- [x] `Test` — `learning/guard.test.ts` — Adapted as `context/Learning/guard.test.ts`; covers control-plane and config rejection, bypass guidance, safe text, secret redaction, per-kind limits, names/paths, lossy updates, and trigger regex validation.
+- [x] `Source` — `learning/guard.ts` — Adapted as `context/Learning/guard.ts`; maps MeowCode guardrails to `enhance`/`spec`, `vibeharness.agent.json`, `.vibeharness`, and `VIBEHARNESS_*`; recognized secrets are redacted, and path/name/size checks are shared with Agent Memory where appropriate.
+- [ ] `Test` — `learning/index.test.ts` — TODO
+- [ ] `Source` — `learning/index.ts` — TODO
+- [ ] `Test` — `learning/learner.test.ts` — TODO
+- [ ] `Source` — `learning/learner.ts` — TODO
+- [ ] `Test` — `learning/recall.test.ts` — TODO
+- [ ] `Source` — `learning/recall.ts` — TODO
+- [x] `Test` — `learning/signals.test.ts` — Adapted as `context/Learning/signals.test.ts`; tests multilingual corrections, explicit save, zero-token gate, repeated failures/recovery, skill reads, error signatures, implicit score, outcome construction, cross-platform paths, and deterministic holdout behavior (11 tests, 36 expectations).
+- [x] `Source` — `learning/signals.ts` — Adapted as `context/Learning/signals.ts`; maps `run_command`/`read_file` and `.meowcode` paths to Agent `exec`/`read` and `.vibeharness` paths. This is currently a pure observation layer and is not yet wired into ReAct.
+- [x] `Test` — `learning/store.test.ts` — Adapted as `context/Learning/store.test.ts`; covers scope isolation, trait/guideline merging, skill revisions and rollback, retirement, storage symlink refusal, effect thresholds, daily budget, bounded outcomes, journal order, mixed operations, and capacity protection.
+- [x] `Source` — `learning/store.ts` — Adapted as `context/Learning/store.ts`; persists the learning artifacts under VibeHarness roots, uses the shared atomic persistence utility, versions and snapshots skills, caps outcome history, and validates root/subdirectory/file symlinks before access. Runtime lifecycle wiring is still TODO.
+- [x] `Source` — `learning/types.ts` — Adapted as `context/Learning/types.ts`; covers profile traits, triggered guidelines, effect ledger, turn outcomes, audit journal, idle watermarks, structured learning operations, quotas, and lifecycle identifiers. Persistence and behavior remain unimplemented.
+- [ ] `Test` — `logging.test.ts` — TODO
+- [ ] `Source` — `logging.ts` — TODO
+- [~] `Test` — `loop-guard.test.ts` — PARTIAL in `loop/ReAct/loopGuard.test.ts`, `context/ReadState/readCoverage.test.ts`, and ReAct integration coverage; repeated-call warnings/block, read-range stubs/trimming, visible-result gating, changed-file invalidation, persisted restore, and cross-turn read reuse are covered. `read_many` now exists; generic cross-tool deduplication and coverage reuse from batch reads remain.
+- [~] `Source` — `loop-guard.ts` — PARTIAL in `loop/ReAct/loopGuard.ts` and `context/ReadState/readCoverage.ts`; ReAct warns at 3/5/8 identical results, blocks the next exact call, and avoids re-sending visible unchanged read ranges with version-checked snapshots. Bounded cross-turn result deduplication remains.
+- [ ] `Test` — `lsp-feedback.runtime.test.ts` — TODO
+- [~] `Test` — `memory-extraction.test.ts` — PARTIAL coverage in `context/Memory/memoryExtraction.test.ts`; full source cases still need parity audit.
+- [x] `Source` — `memory-extraction.ts` — PORTED into `context/Memory/memoryExtraction.ts`; bounded transcript serialization, synthetic/direct-memory exclusions, validated JSON operations, same-selected-model utility request without tools, 2-tier output budget retry, durable validated cursor, safe apply, notice, and session-delete cleanup are represented. No separate utility model is selected by the reference; reasoning controls are absent from the VibeHarness model contract.
+- [x] `Test` — `memory.test.ts` — PORTED coverage in `context/Memory/memory.test.ts`.
+- [x] `Source` — `memory.ts` — PORTED into `context/Memory/memory.ts`; user/project roots and index storage are implemented.
+- [ ] `Test` — `models-list.test.ts` — TODO
+- [ ] `Source` — `models-list.ts` — TODO
+- [~] `Source` — `multi-edit.ts` — Partial Agent adaptation in `tools/MultiEditTool/multiEditTool.ts`; ordered per-file planning, prevalidation before writes, atomic writes, rollback, BOM/line-ending preservation and checkpoint integration are implemented. Injected write-failure rollback and the reference's exact receipt format remain.
+- [~] `Test` — `native-compaction.test.ts` — PARTIAL in `providers/OpenAI/openAIResponses.test.ts` and `openAISubscription.test.ts`; compact endpoint response and opaque item replay are covered. Anthropic in-band compaction is not supported by the current Agent providers.
+- [~] `Source` — `native-compaction.ts` — PARTIAL in `providers/OpenAI/openAIResponses.ts`, `providers/OpenAI/openAISubscription.ts` and `context/Window/window.ts`; OpenAI Responses native compact plus Agent-owned summary fallback are implemented. The current DeepSeek Messages adapter exposes no native compact method and uses summary fallback.
+- [ ] `Test` — `output-budget.test.ts` — TODO
+- [ ] `Source` — `output-budget.ts` — TODO
+- [~] `Test` — `patch.test.ts` — Agent coverage in `workspace/Patch/patch.test.ts` and `tools/PatchTool/patchTool.test.ts`; parser validation, CRLF updates, add/update/delete planning, path/protected-root checks, strict encoding, no writes on late validation failure, checkpoint restore, workflow admission, host approval default-deny, and read-only subagent exclusion are covered. Injected commit-phase failure rollback remains.
+- [~] `Source` — `patch.ts` — Agent adaptation in `workspace/Patch/patch.ts` and `tools/PatchTool/patchTool.ts`; bounded Codex-style patch parsing, three-level hunk matching, canonical path protection, whole-patch prevalidation, atomic writes, rollback, read-state updates, host approval, workflow admission, and session checkpoint integration are implemented. Injected commit-phase failure rollback and reference-specific diagnostics remain.
+- [ ] `Test` — `paths.test.ts` — TODO
+- [ ] `Source` — `paths.ts` — TODO
+- [~] `Test` — `pdf.test.ts` — PARTIAL in `context/Pdf/pdf.test.ts` and `tools/ReadTool/readTool.test.ts`; real parser fixture, bounded extraction, page ranges/cap, scan detection, cache hits/invalidation, symlink rejection, and read-tool integration covered; cache corruption and parser failures remain.
+- [~] `Source` — `pdf.ts` — PARTIAL in `context/Pdf/pdf.ts`; lazy `pdfjs-dist` text-layer extraction, page ranges, content-addressed bounded disk cache, cache-path symlink protection, output bounds and scanned-PDF detection implemented and exposed by `ReadTool`; native document fallback remains.
+- [ ] `Test` — `plan-freshness.test.ts` — TODO
+- [ ] `Source` — `plan-freshness.ts` — TODO
+- [ ] `Test` — `promoted-jobs.test.ts` — TODO
+- [ ] `Source` — `promoted-jobs.ts` — TODO
+- [ ] `Test` — `prompt-budget.test.ts` — TODO
+- [ ] `Test` — `prompt-cache-prefix.test.ts` — TODO
+- [ ] `Source` — `prompt-optimize/candidate.ts` — TODO
+- [ ] `Source` — `prompt-optimize/evaluate.ts` — TODO
+- [ ] `Test` — `prompt-optimize/prompt-optimize.test.ts` — TODO
+- [ ] `Test` — `prompt-polish.test.ts` — TODO
+- [ ] `Source` — `prompt-polish.ts` — TODO
+- [ ] `Test` — `prompt-segments.test.ts` — TODO
+- [ ] `Source` — `prompt-segments.ts` — TODO
+- [ ] `Test` — `prompt-suggestion.test.ts` — TODO
+- [ ] `Source` — `prompt-suggestion.ts` — TODO
+- [ ] `Test` — `prompt-trajectory.test.ts` — TODO
+- [ ] `Source` — `prompt-trajectory.ts` — TODO
+- [ ] `Source` — `provider-error.ts` — TODO
+- [ ] `Test` — `provider-fallback.test.ts` — TODO
+- [ ] `Source` — `provider-fallback.ts` — TODO
+- [ ] `Test` — `provider.test.ts` — TODO
+- [ ] `Source` — `provider.ts` — TODO
+- [ ] `Test` — `proxy.test.ts` — TODO
+- [ ] `Source` — `proxy.ts` — TODO
+- [x] `Test` — `read-coverage-persistence.test.ts` — PORTED coverage in `context/ReadState/readCoverage.test.ts` and ReAct integration tests; snapshot restore after cleared in-memory state, changed-file invalidation, visible-result gating, range trim/stub, path containment and tool-flow integration are covered.
+- [x] `Test` — `read-slice.test.ts` — PORTED in `workspace/Files/lineSlice.test.ts`; token-budgeted CJK/prose slicing, numbered lines, continuation offsets and past-end behavior are covered.
+- [~] `Source` — `read-slice.ts` — PARTIAL adaptation in `workspace/Files/lineSlice.ts`, `tools/ReadTool/readTool.ts`, and `context/FileMentions/fileMentions.ts`; both streaming reads and @mention previews use the same token-aware line formatting, line numbers, continuation offsets, and bounded output. Reference tool invocation-envelope formatting remains intentionally Agent-specific.
+- [~] `Source` — `read-state.ts` — PARTIAL adaptation in `context/ReadState/readState.ts` and `readCoverage.ts`; SHA-256 versions, bounded line ranges, context-visibility checks, atomic version-checked coverage snapshots, repeated-read stubs and covered-prefix trimming are implemented. Durable baseline hashes and cross-turn output deduplication remain.
+- [ ] `Test` — `reasoning-catalog.test.ts` — TODO
+- [ ] `Source` — `reasoning-catalog.ts` — TODO
+- [ ] `Test` — `redact.test.ts` — TODO
+- [ ] `Source` — `redact.ts` — TODO
+- [ ] `Test` — `request-projection.test.ts` — TODO
+- [ ] `Source` — `request-projection.ts` — TODO
+- [ ] `Test` — `request-snapshot.test.ts` — TODO
+- [ ] `Source` — `request-snapshot.ts` — TODO
+- [ ] `Test` — `responses.test.ts` — TODO
+- [ ] `Source` — `responses.ts` — TODO
+- [x] `Test` — `rules.test.ts` — PORTED coverage in `context/Rules/rules.test.ts`.
+- [x] `Source` — `rules.ts` — PORTED into `context/Rules/rules.ts`; `.vibeharness/rules` path; budgets and symlink guards are covered.
+- [ ] `Test` — `run-command.test.ts` — TODO
+- [ ] `Test` — `runtime.agent-profile.test.ts` — TODO
+- [ ] `Test` — `runtime.approval.test.ts` — TODO
+- [ ] `Test` — `runtime.cache-keepalive.test.ts` — TODO
+- [ ] `Test` — `runtime.checkpoint.test.ts` — TODO
+- [ ] `Test` — `runtime.delete-confirm.test.ts` — TODO
+- [ ] `Test` — `runtime.native-compaction.test.ts` — TODO
+- [ ] `Test` — `runtime.plan-nudge.test.ts` — TODO
+- [ ] `Test` — `runtime.plan-retire.test.ts` — TODO
+- [ ] `Test` — `runtime.plugins.test.ts` — TODO
+- [ ] `Test` — `runtime.prompt-segments.test.ts` — TODO
+- [ ] `Test` — `runtime.provider-policy.test.ts` — TODO
+- [ ] `Test` — `runtime.ptc-bridge.test.ts` — TODO
+- [ ] `Test` — `runtime.sandbox.test.ts` — TODO
+- [ ] `Test` — `runtime.speech-style.test.ts` — TODO
+- [ ] `Test` — `runtime.stability.test.ts` — TODO
+- [ ] `Test` — `runtime.subagent-modes.test.ts` — TODO
+- [ ] `Test` — `runtime.subagent.test.ts` — TODO
+- [ ] `Test` — `runtime.test.ts` — TODO
+- [ ] `Test` — `runtime.tool-feedback.test.ts` — TODO
+- [ ] `Test` — `runtime.trace.test.ts` — TODO
+- [ ] `Source` — `runtime.ts` — TODO
+- [ ] `Test` — `runtime.workflow.test.ts` — TODO
+- [ ] `Test` — `sandbox/denial.test.ts` — TODO
+- [ ] `Source` — `sandbox/denial.ts` — TODO
+- [ ] `Test` — `sandbox/e2e.test.ts` — TODO
+- [ ] `Source` — `sandbox/errors.ts` — TODO
+- [ ] `Test` — `sandbox/policy.test.ts` — TODO
+- [ ] `Source` — `sandbox/policy.ts` — TODO
+- [ ] `Test` — `sandbox/runner-args.test.ts` — TODO
+- [ ] `Source` — `sandbox/runner-args.ts` — TODO
+- [ ] `Source` — `sandbox/runner-client.ts` — TODO
+- [ ] `Source` — `sandbox/types.ts` — TODO
+- [ ] `Test` — `sandbox/windows/abi.test.ts` — TODO
+- [ ] `Source` — `sandbox/windows/abi.ts` — TODO
+- [ ] `Source` — `sandbox/windows/acl.ts` — TODO
+- [ ] `Source` — `sandbox/windows/errors.ts` — TODO
+- [ ] `Source` — `sandbox/windows/ffi.ts` — TODO
+- [ ] `Source` — `sandbox/windows/index.ts` — TODO
+- [ ] `Source` — `sandbox/windows/job.ts` — TODO
+- [ ] `Source` — `sandbox/windows/path-boundary.ts` — TODO
+- [ ] `Source` — `sandbox/windows/probe.ts` — TODO
+- [ ] `Source` — `sandbox/windows/runner.ts` — TODO
+- [ ] `Test` — `sandbox/windows/sid.test.ts` — TODO
+- [ ] `Source` — `sandbox/windows/sid.ts` — TODO
+- [ ] `Source` — `sandbox/windows/spawn.ts` — TODO
+- [ ] `Source` — `sandbox/windows/token.ts` — TODO
+- [~] `Test` — `search.stream.test.ts` — Partial coverage in `workspace/Search/search.test.ts` and `tools/{GlobTool,GrepTool}/*.test.ts`; bundled binary, UTF-8/path handling, abort-before-spawn, filtering, result/context limits, and tool integration are covered. Chunk-boundary decoding, live cancellation, and timeout/output-cap behavior need dedicated tests.
+- [~] `Test` — `search.test.ts` — Partial coverage in `workspace/Search/search.test.ts` and Glob/Grep integration tests; workspace/protected-root checks, ignored folders, literal and regex matching, context lines, and result caps are covered. Reference full search error/overflow cases remain.
+- [~] `Source` — `search.ts` — Agent utility in `workspace/Search/search.ts` plus `GlobTool` and `GrepTool`; packaged ripgrep, workspace/protected-root validation, ignored paths, cancellation, timeout/output bounds, glob results, and grep context are implemented. GUI file listing diagnostics and full spill semantics remain separate/incomplete.
+- [ ] `Source` — `session-export-html.ts` — TODO
+- [ ] `Source` — `session-export-markdown.ts` — TODO
+- [ ] `Test` — `session-export.test.ts` — TODO
+- [ ] `Source` — `session-export.ts` — TODO
+- [~] `Test` — `session-recovery.test.ts` — PARTIAL adaptation in `context/Sessions/sessions.test.ts`, `context/Turns/turnJournal.test.ts`, `context/Turns/partialResponse.test.ts` and session route tests; unmatched call recovery, torn journal tail repair, pending approval denial, bounded partial output recovery and duplicate avoidance, and interrupted compaction closure are covered.
+- [~] `Source` — `session-recovery.ts` — PARTIAL Agent adaptation in `context/Sessions/sessions.ts`, `context/Turns/turnJournal.ts` and `context/Turns/partialResponse.ts`; repairs transcript tool pairs, journals turns/approvals/prompts/compaction lifecycle, and restores matching partial assistant output through session GET. Provider execution itself is not resumed after interruption.
+- [~] `Test` — `session-search.test.ts` — Agent/session route tests cover grouped session hits, repeated-match ranges, bounded snippets, title-first ranking, context hydration, corrupt-file tolerance, and GUI row ordering. Reference scan diagnostics and large-corpus index behavior remain.
+- [~] `Source` — `session-search.ts` — JSON session scan in `context/Sessions/sessions.ts` returns grouped session hits, bounded multi-occurrence snippets, match ranking, optional context, and `excludeSessionId`; UI renders selectable session headers and message rows. Reference LRU/shadow index and scan diagnostics remain; shadow-index format was not copied because this store uses atomic JSON snapshots rather than append-only JSONL.
+- [ ] `Test` — `session-store.native.test.ts` — TODO
+- [~] `Test` — `session-store.test.ts` — PARTIAL Agent adaptation coverage in `context/Sessions/sessions.test.ts`, `context/Turns/turnJournal.test.ts`, `context/Turns/partialResponse.test.ts` and BFF session route tests; persistent transcripts, recovery normalization, search/export, title/workflow/model metadata, per-session model selection, recovered turn lifecycle, trace inheritance, approval history, queued prompts, partial output recovery, and compaction recovery are covered.
+- [~] `Test` — `session-store.trace.test.ts` — PARTIAL Agent coverage in `context/Sessions/sessions.test.ts`, `subagents/Runner/runner.test.ts`, and `sessionRoutes.test.ts`; defaults, explicit trace assignment, branch and subagent inheritance, and BFF exposure are covered; trace query/filter behavior remains.
+- [~] `Source` — `session-store.ts` — PARTIAL Agent implementation in `context/Sessions/sessions.ts`, `context/Turns/turnJournal.ts` and `context/Turns/partialResponse.ts`; persistent JSON transcripts, atomic metadata, per-session model resolution, trace identity, turn/approval/queue journaling, and bounded partial output recovery are implemented. Settings history and broader recovery semantics remain.
+- [~] `Test` — `snapshot-store.test.ts` — PARTIAL adaptation in `context/Checkpoints/checkpoints.test.ts`, Delete/Move tool tests, `tools/ExecTool/execTool.test.ts`, and `checkpointRoutes.test.ts`; content-addressed blobs, multi-path move snapshots, symlink identity, write/edit/delete/move/patch and sandboxed exec run grouping, restore conflicts, resumable multi-file restore, size limit, deletion cleanup, and BFF route are covered; GC/reference lifecycle and rollback-to-postimage failure recovery remain.
+- [~] `Source` — `snapshot-store.ts` — PARTIAL adaptation in `context/Checkpoints/checkpoints.ts`; session-owned content-addressed pre/post images, multi-path transactional capture, file/symlink identity, conflict-checked crash-resumable restore, and before/after workspace observation around sandboxed exec are implemented; base/index lifecycle, GC, rollback-to-postimage journal, automatic restart recovery, metadata fidelity, and scanner limits remain.
+- [ ] `Test` — `speech-style.test.ts` — TODO
+- [ ] `Source` — `speech-style.ts` — TODO
+- [ ] `Test` — `sse.test.ts` — TODO
+- [ ] `Source` — `sse.ts` — TODO
+- [ ] `Test` — `stage.test.ts` — TODO
+- [ ] `Source` — `stage.ts` — TODO
+- [ ] `Test` — `thinking-budget.test.ts` — TODO
+- [ ] `Source` — `thinking-budget.ts` — TODO
+- [~] `Test` — `title-generator.provider.test.ts` — Agent adapter tests in `providers/{DeepSeek,OpenAI}/*.test.ts` verify the request output-token cap reaches Messages and Responses; provider-utility and reasoning retry parity are not implemented.
+- [~] `Test` — `title-generator.test.ts` — `context/Sessions/titleGenerator.test.ts` covers bounded isolated requests, JSON/fenced output, answer-like fallback rejection, and input caps; display-width and provider failure edge cases remain.
+- [~] `Source` — `title-generator.ts` — Agent implementation in `context/Sessions/titleGenerator.ts`, launched as a non-blocking first-user-message sidecar by the BFF, persisted without overwriting manual titles, and broadcast to the GUI; provider-specific utility selection, request usage accounting, retry, and live-subagent deferral remain.
+- [~] `Test` — `tool-budget.test.ts` — PARTIAL in `context/ToolOutput/toolOutput.test.ts`; CJK-aware size estimates, head/tail retention, omitted-token reporting, and UTF-16 boundary safety are covered; exported head-only/tail-only helpers from the reference are not required by current call sites.
+- [~] `Source` — `tool-budget.ts` — PARTIAL in `context/ToolOutput/toolOutput.ts`; shared estimated-token truncation keeps output head/tail and reports original/omitted counts, while oversized raw output is persisted for paging. Token counts are heuristic and the reference's separate head-only/tail-only helpers are not ported.
+- [ ] `Test` — `tool-catalog.test.ts` — TODO
+- [ ] `Source` — `tool-catalog.ts` — TODO
+- [ ] `Test` — `tool-contract.test.ts` — TODO
+- [ ] `Source` — `tool-contract.ts` — TODO
+- [~] `Test` — `tool-feedback.test.ts` — PARTIAL in `loop/ReAct/toolFeedback.test.ts` and ReAct integration tests; bounded raw arguments, invalid-schema correction guidance, unavailable-tool surface listing, and feedback visibility in the next model request are covered; other rejection classes remain.
+- [~] `Source` — `tool-feedback.ts` — PARTIAL in `loop/ReAct/toolFeedback.ts` and `react.ts`; invalid arguments and unavailable task/meta tools receive structured feedback using the current prepared tool list. Provider/plugin/tool runtime failures retain their original errors; deferred tool discovery is not advertised because this Agent has no `tool_search` capability.
+- [ ] `Test` — `tool-input.test.ts` — TODO
+- [ ] `Source` — `tool-input.ts` — TODO
+- [~] `Test` — `tool-output.test.ts` — PARTIAL coverage in `context/ToolOutput/toolOutput.test.ts` and `tools/ExecTool/execTool.test.ts`; inline passthrough, full artifact contents, estimated-token preview, CJK sizing, and exec wiring are covered; seven-day cleanup retention is exercised, while cleanup edge cases remain.
+- [~] `Source` — `tool-output.ts` — PARTIAL in `context/ToolOutput/toolOutput.ts`; workspace-contained artifact creation, token-budgeted head/tail preview, original/omitted token notice, path pointer and seven-day cleanup are implemented; cleanup edge cases and provider-exact token accounting remain.
+- [ ] `Test` — `tool-progress.test.ts` — TODO
+- [ ] `Source` — `tool-progress.ts` — TODO
+- [ ] `Test` — `tool-sets.test.ts` — TODO
+- [~] `Test` — `tools.file-ops.test.ts` — Partial per-tool coverage in Read/Write/Edit/MultiEdit/Patch/DeleteFile/MoveFile tests; workspace containment, source protection, snapshots, symlink handling, stale reads, CRLF/BOM, ordered multi-file edits, prevalidation and checkpoint restore are covered. Injected mid-commit failure/rollback and reference approval-preview details remain.
+- [ ] `Test` — `tools.sandbox.test.ts` — TODO
+- [~] `Test` — `tools.test.ts` — PARTIAL across the individual Agent tool tests, including vision reads, automatic desktop downscaling and oversized-image fallback in `tools/ReadTool/readTool.test.ts`; reference tests for remaining file/search/media tools are not ported.
+- [~] `Source` — `tools.ts` — PARTIAL adaptation across `tools/`, `workspace/`, and `git/`; `read_many`, `list_dir`, `glob`, `grep`, `multi_edit`, `patch`, `delete_file`, `move_file`, and vision-gated image reading with optional Electron downscaling via `ReadTool` now join read/write/edit/exec/git/memory/meta/subagent operations. Batch-read coverage reuse, video/web/MCP tools, and remaining reference tools are open.
+- [ ] `Test` — `trace.test.ts` — TODO
+- [ ] `Source` — `trace.ts` — TODO
+- [ ] `Test` — `turn-budget.test.ts` — TODO
+- [ ] `Source` — `turn-budget.ts` — TODO
+- [ ] `Source` — `turndown-plugin-gfm.d.ts` — TODO
+- [ ] `Source` — `types.ts` — TODO
+- [ ] `Test` — `verify.runtime.test.ts` — TODO
+- [ ] `Test` — `verify.test.ts` — TODO
+- [ ] `Source` — `verify.ts` — TODO
+- [ ] `Test` — `video.test.ts` — TODO
+- [ ] `Source` — `video.ts` — TODO
+- [~] `Test` — `web-fetch.test.ts` — PARTIAL in `tools/WebFetchTool/webFetchTool.test.ts`; HTML-to-Markdown, trust notice, same-origin redirects, private/loopback IP blocks, schemes, credentials, content type/size caps and cancellation are covered; timeout, DNS rebinding and provider-specific fetch remain.
+- [~] `Source` — `web-fetch.ts` — PARTIAL in `tools/WebFetchTool/webFetchTool.ts`; bounded anonymous HTTP fetch, same-origin redirect policy, private-host rejection, HTML-to-GFM Markdown, untrusted-content notice and cancellation are integrated; DeepSeek Fetch API and runtime settings are not yet ported.
+- [~] `Test` — `web-search.test.ts` — PARTIAL in provider adapters, `WebSearchTool/webSearchTool.test.ts`, and ReAct integration tests for request mapping, routing, citations, provider filtering, token usage, request billing, and durable session attribution; broader provider coverage remains.
+- [~] `Source` — `web-search.ts` — PARTIAL in `providers/webSearch.ts`, `providers/DeepSeek/deepSeekSearch.ts`, and `providers/OpenAI/openAIWebSearch.ts`; provider adapters live in their provider folders, and ReAct hides the tool when the selected provider has no configured backend. Search/model token usage and generated-speed samples are persisted per session, exposed by the session API, and summarized in the session inspector. The generic tool result also carries side-request counts, including the successful DeepSeek search request. Anthropic-native paths, configurable backend policy, full pricing calculation, and pixel-level UI parity remain.
+- [~] `Test` — `web-tools.runtime.test.ts` — PARTIAL in `harness.test.ts` and `loop/ReAct/react.test.ts`; manifest loading, `web_fetch`/`web_search` task-surface registration, read-only/parallel-safe declarations, host approval, reviewer-role exposure, and provider-capability filtering are checked.
+- [~] `Test` — `web-tools.test.ts` — PARTIAL in WebFetch, provider adapter, and WebSearchTool tests; generic HTTP fetch, provider-native request shapes, DeepSeek/OpenAI routing, unsupported-provider behavior, result filtering, citations, token usage forwarding, and session persistence are covered. DeepSeek request-cost accounting remains.
+- [~] `Test` — `workflow-runtime.test.ts` — PARTIAL adaptation in `architecture/Workflow/workflowRuntime.test.ts`; admission, gates, evidence, lane DAG, graph freeze, root/role prompt and tool overrides, subagent limits/budgets, and tier instructions are covered; broader host lifecycle and editor integration remain.
+- [~] `Source` — `workflow-runtime.ts` — PARTIAL adaptation in `architecture/Workflow/workflowRuntime.ts`; graph drives gate order, root prompt/tool policy and delegation limits, role prompt/tool/budget overrides, tier instructions, and evidence-based admission; broader host evidence, role lifecycle, and snapshot semantics remain.
+- [~] `Source` — `child-result.ts` — PARTIAL adaptation in `subagents/Results/childResult.ts`; tests pass for core contract behavior, but evidence capture from more tool types and source edge-case parity remain.
+- [~] `Test` — `child-result.test.ts` — PARTIAL adaptation in `subagents/Results/childResult.test.ts`; 13 tests / 37 assertions currently cover key cases.
+- [x] `Test` — `workspace-watcher.test.ts` — PORTED in `workspace/Watcher/workspaceWatcher.test.ts` plus BFF SSE coverage; batching, ignored directories, Git metadata signaling, close cleanup, and live event delivery are asserted.
+- [x] `Source` — `workspace-watcher.ts` — PORTED in `workspace/Watcher/workspaceWatcher.ts`; recursive watch with root-only fallback, bounded path batching, ignored generated/VCS directories, separate `.git` signal, and deterministic close. The server broadcasts `workspace-changed`; the desktop refreshes affected workspace listings/previews and the active Git view.
+
+## Iteration log — 2026-12-12
+
+1. Audited the reference Agent inventory: 258 files total; 131 `*.test.ts`; 126 non-test files, including implementation modules and one snapshot/other artifact. The checklist above is the source of truth; statuses remain TODO until a reviewed behavior has corresponding implementation/test evidence.
+2. Studied reference `rules.ts` and `rules.test.ts`. Preserved the rule contract: lower kebab-case names, markdown CRUD, heading-derived titles, bounded file bytes, `priority`/`enabled`/`budget` frontmatter, descending priority order, per-rule and aggregate token budgets, and workspace realpath containment. Renamed `.meowcode/rules` to `.vibeharness/rules` to keep product data names owned by VibeHarness.
+3. Studied reference `instructions.ts`. First port covers workspace `AGENTS.md`, `.vibeharness/AGENTS.md`, `CLAUDE.md`/`CLAUDE.local.md`, nearby ancestor `AGENTS.md`, bounded `@relative/path` includes, provenance labels, precedence text, memory guidance/index, safe realpath checks, symlink rejection for ancestor rules, and a 4k-token cap. Full parity is not claimed: skills, learned preferences, source toggles, and signature-based reload/cache behavior remain open.
+4. Integrated instruction loading as an Agent-owned context plugin and an optional ReAct dependency. Optional injection is intentional: standalone loop compositions must keep working; the complete Agent manifest provides the plugin. A first full-suite run caught mandatory-injection failures in synthetic loop hosts. Changed only Agent plugin wiring (no kernel changes), then added a ReAct test proving guidance reaches the model request.
+5. Verification this iteration: `bun run build` passed; `bun run test` passed with 115 tests, 0 failures, 468 expectations across 30 files. Focused rules/instructions/ReAct tests also passed with 15 tests and 43 expectations. The full suite includes the Agent harness manifest check and the ReAct model-request injection test.
+6. Next study/implementation: compare MeowCode's multi-stage overflow escalation and durable tool-digest recovery with the current Agent-owned compaction projection. Preserve opaque provider payloads and keep provider protocol handling in Agent adapters. Recheck warmup cancellation/failure backoff and side-call accounting against the reference before claiming lifecycle parity.
+
+
+
+## Iteration log — memory study started
+
+- Read the complete reference `memory.ts` plus `memory.test.ts` cases. Storage API surface: `MemoryScope` (`user`/`project`), four memory types, kebab-case fact names (reserving `memory` to avoid Windows collision), markdown `MEMORY.md` index, fact-file YAML-subset frontmatter, list/read/write/save/delete/clear, index reconciliation that preserves human notes, and a cold-start guide even when no memories exist.
+- Read the extraction API and tests to map the next boundary. Extraction is a separate follow-up: serialize recent unsynthetic messages under a token budget; request JSON-only operations through a utility model channel; validate/clip every op before writes; skip distillation after direct memory tool writes; apply each operation independently; notify the following turn without narrating to the user.
+- Adapt storage roots to VibeHarness-owned locations: user memory under `~/.vibeharness/memory`; project memory under `<workspace>/.vibeharness/memory`. Agent memory content must never use `.meowcode` paths.
+
+## Iteration log — memory storage implemented
+
+- Ported `memory.ts` plus the observable behaviors in `memory.test.ts` into `context/Memory/`; each user/project fact lives in its own markdown file, `MEMORY.md` is a recoverable index, updates preserve creation date/type, index rewrites retain human notes, and list/clear operations preserve unrelated files.
+- Used VibeHarness paths (`~/.vibeharness/memory`, `<workspace>/.vibeharness/memory`), added realpath/symlink checks around the app-owned memory directories and fact files, and kept the reference tool schema separate from raw filesystem paths.
+- Connected the cold-start Memory guide and the two scope indexes into every prepared workspace instruction block. Added `memory_read`, `memory_write`, and `memory_delete` as separate PascalCase tool folders, each with a sibling integration test, and added them to the Agent manifest and host policy.
+- Automatic post-turn extraction is implemented partially; see the checked status entries and the latest memory extraction iteration in `LEARNING.md` for limits and verification.
+- Focused verification after this work: `bun run build` passed; 23 tests/108 expectations passed across Memory, Instructions, memory tools, and the Agent harness. Full repository suite is pending final pass for this iteration.
+
+
+## Latest verified increment — ReAct Steer scheduling and workflow roles
+
+- ReAct parallel Steer scheduling: queued Steer stops pending launches, active tools drain, started results remain in original call order, skipped calls receive paired result records, and Steer is consumed before the next model request. Regression tests cover ordinary parallel/serial behavior, interruption and cancellation.
+- Workflow roles: BFF role metadata feeds the editor's role selector and default prompt; a restore-default action clears the prompt override. Well-formed role ids are persisted, and a graph `custom` role executes through the registered general role, or the first available role if general is absent, while preserving the graph node name, prompt, explicit tool allowlist and limits.
+- Verification: focused role tests passed (14 tests / 116 expectations); `bun run build` and `bun run test` passed; full suite: 268 tests / 1,132 expectations. Kernel unchanged.
+- Continue auditing reference workflow role lifecycle and GUI behavior. Arbitrary role creation/registration, multiple distinct custom-role semantics, full workflow recovery, and pixel-level editor comparison remain open.
+
+## Iteration — parallel Steer boundary and workspace discovery tools
+
+- Rechecked `loop/ReAct/react.ts`: the bounded scheduler keeps the existing `readOnly && parallelSafe` gate and maximum concurrency, races active tool completion against the synchronous SteeringQueue notification, stops launching pending calls once Steer is observed, drains already-started calls, persists results in original model order, writes paired skipped results, then appends Steer before requesting the model again. Cancellation still takes priority. Regression tests exercise normal parallel completion and the Steer boundary.
+- Added the Agent-owned `read_many` tool. It accepts 1–12 paths, deduplicates normalized paths, splits an estimated token budget across files, reuses ReadTool realpath/protected-root/PDF/UTF-8 checks, and reports per-file failures without failing the full batch. It is registered in the manifest and catalog, allowed by the host read-only approval policy, and included in reviewer subagent read-only capabilities. Cross-turn read-coverage reuse from its per-file sections is still open.
+- Added `list_dir` with workspace realpath containment, ignored build/dependency/VCS entries, stable case-insensitive ordering and bounded output. It is registered with the same approval and reviewer policies; large results report an omitted-entry count. Reference artifact spill for oversized listings is not implemented yet.
+- Focused tests passed: 35 tests / 165 expectations covering ReAct parallel/Steer/cancel behavior, both discovery tools, tool manifest and approval, and reviewer policy. Full `bun run test` then passed: 327 tests / 1,391 expectations across 75 files, including TypeScript checks and desktop GUI production build. One earlier full-suite run had a workflow tools-list expectation failure (updated for the new read-only tools) and a Git route timeout under parallel load; workflow passed on focused rerun and the Git test passed in isolation.
+
+## Iteration — cross-platform file and content search
+
+- Reference `search.ts` uses a packaged ripgrep binary rather than assuming a system executable. Added `@vscode/ripgrep` as a declared dependency of both the Agent package and root host so dynamically loaded plugin modules can resolve the bundled executable from the runtime cache on Windows/macOS/Linux.
+- Added `workspace/Search/search.ts` with realpath workspace/protected-root checks, ignored VCS/build/dependency patterns, UTF-8 chunk decoding, abort forwarding, a 30-second process timeout and a 16 MiB output ceiling. Search tools never execute a shell command.
+- Added `glob` and `grep` as independent tool packages. They support sorted glob paths, regular-expression or fixed-string content matching, case sensitivity, bounded context lines, bounded results, and workflow/reviewer read-only policies. The protected Agent path is passed as a final ripgrep exclusion so a broad workspace search cannot enumerate it.
+- Verification: focused search/manifest/workflow tests passed (13 tests / 118 expectations). Full `bun run test` passed: 334 tests / 1,421 expectations across 78 files, including TypeScript checks and desktop GUI production build. Kernel unchanged.
+
+## Iteration — resilient multi-edit
+
+- Added the Agent-owned `workspace/Files/textEdit.ts` and wired it into single-file `edit` plus the new `MultiEditTool`. Match order prefers exact text, then line-ending normalization, copied read line-number prefixes, trailing whitespace, and indentation. Multiple hits fail closed unless the request explicitly chooses `replaceAll`.
+- `multi_edit` groups requests by canonical path, applies same-file requests in input order, checks every path/read/match before the first write, and uses same-directory temporary files plus rename for each commit. It captures each workspace mutation in the existing per-run checkpoint. If a later commit fails or cancellation is observed between files, it restores prior bytes and updates the checkpoint where the session store remains available.
+- Strict UTF-8 decoding, binary and 4 MiB guards, BOM preservation, and per-match CRLF/LF preservation are covered. Unicode quote/dash normalization and injected mid-write failure tests remain open; the text edit utility is deliberately marked partial.
+- Verification at this point: `bun run build` passed; focused edit tests passed (12 tests / 115 expectations). Full `bun run test` passed: 342 tests / 1,456 expectations across 80 files, including the GUI production build. No kernel changes in this increment.
+
+## Iteration — Unicode-tolerant text edits
+
+- Rechecked the reference's final edit matching tier: straight and typographic quote families, ASCII and typographic dashes, and regular/NBSP spaces can match while replacement uses the original byte span. This must run after exact/EOL and whitespace matching so exact edits remain preferred.
+- Added a Unicode-flexible matcher to `workspace/Files/textEdit.ts`, including multi-line CRLF-aware matching and `replaceAll`; it returns offsets into the original content, so typographic characters outside the edited span remain untouched. `EditTool` and `MultiEditTool` share this behavior and report the tolerance level.
+- Focused edit tests pass (16 tests / 49 expectations): typographic quotes, em dash, NBSP, Unicode ellipsis, strict UTF-8/binary/size handling, BOM/CRLF preservation, ambiguity and replace-all. The shared strict reader/shaper is now used by `EditTool` and `WriteTool`; their previous replacement path decoded invalid bytes lossily.
+- Final verification: `bun run test` passed (350 tests / 1,482 expectations across 81 files), including type checks and desktop GUI build. `git diff --check` exited 0 with line-ending notices only. No kernel package edits were made in this iteration.
+
+## Iteration — transactional workspace patch tool
+
+- Studied MeowCode `patch.ts` and tests. The reference accepts `*** Begin/End Patch` blocks with add/update/delete sections, applies context hunks using exact → trailing-whitespace → trimmed matching, preserves line endings, and plans all operations before writing so a bad later hunk cannot leave earlier files changed.
+- Added `workspace/Patch/patch.ts` and `tools/PatchTool/patchTool.ts`. Patch size and file count are bounded; paths are canonicalized and limited to the task workspace; protected Agent paths, duplicate targets, unsafe text encodings and binary updates are rejected. All hunks are validated before the first write. Each operation records a workspace checkpoint; a commit-phase failure or cancellation rolls back applied operations.
+- Registered `patch` as an Agent tool requiring `workspace:edit` approval, added it to workflow admission requirements and ensured read-only child policies exclude it. Added parser/planner and runtime integration tests, including checkpoint restoration and fail-closed multi-file prevalidation.
+- Focused patch/harness/workflow/subagent tests passed (20 tests / 144 expectations). Full `bun run test` passed (357 tests / 1,515 expectations across 83 files), including type checks and GUI production build. `git diff --check` exited 0 with only Git line-ending notices. Commit-phase injected-failure rollback and richer hunk diagnostics remain gaps.
+
+## Iteration — checkpoint-safe delete and move tools
+
+- Studied `tools.ts` delete/move call sites and runtime snapshot behavior. `delete_file` must remove a symlink itself rather than its referent. `move_file` supports optional overwrite and has to checkpoint both source and destination as a single filesystem operation.
+- Added shared `workspace/Files/workspacePath.ts` resolution that checks lexical workspace containment and canonicalizes parent paths while preserving a final symlink entry. Registered separate `DeleteFileTool/` and `MoveFileTool/` plugins with default-deny host approval, workflow `admit` requirements, subagent read-only exclusion, manifest entries, and sibling integration tests.
+- Extended Agent checkpoints with multi-path capture and symlink-aware content-addressed snapshots/restoration. Fixed a first-preimage bug: a path created earlier in a run must retain its original null preimage across later writes; null preimages and null postimages are now preserved rather than replaced by the skipped sentinel.
+- Focused checkpoint/tool/harness/workflow/subagent tests passed (28 tests / 189 expectations), including regular file restore, overwrite restore, symlink delete/move restore, protected paths, escape paths, and directory refusal. Full `bun run test` passed (366 tests / 1,563 expectations across 85 files), including type checks and desktop GUI production build. `git diff --check` exited 0; no touched file has lines over 120 characters.
+
+## Latest verified increment — generic tool output bounds
+
+- `ReAct` now bounds every non-`exec` tool result through the Agent's `context/ToolOutput/toolOutput.ts`. Oversized output is saved intact under the workspace-owned artifact directory and returned with a paging hint; if workspace storage is unavailable, output is still capped with a narrow-the-result hint. `exec` retains its structured result and specialized spill path.
+- Focused ToolOutput/ReAct/Exec/Read tests passed (25 tests / 102 expectations). Full `bun run test` passed: 270 tests / 1,141 expectations across 64 files, including TypeScript checks and GUI production build.
+- Remaining output/context gaps: character rather than token-aware limits, retention-cleanup edge cases, and spilling old outputs before history compaction.
+
+## Latest verified increment — spill-aware context compaction
+
+- `context/Window` spills oversized older tool results before provider-native compaction or summary fallback, while retaining recent messages and `write`/`edit` outputs. It reuses artifacts by session/call id plus content digest and rewrites the cache entry when the source output changes or artifact disappears.
+- Focused Window/ToolOutput tests passed (10 tests / 35 expectations). Full `bun run test` passed: 274 tests / 1,155 expectations across 64 files, including type checks and GUI production build. `git diff --check` passed.
+- Remaining: character-based rather than token-based shrink limits; cleanup-retention edge cases and full provider cache/session recovery parity need more coverage.
+
+## Iteration log — 2026-12-13 compaction projection
+
+- `context/Window` now stores versioned, atomic portable compaction snapshots bound to the complete source-message prefix. It reuses the projection across runtime recreation and appends only later session messages. Stale prefixes are ignored. Compaction snapshots are removed with their session.
+- Provider-bound opaque projections are persisted only when their adapter declares a stable replay identity. Provider id, selected model, endpoint identity, and source transcript prefix are checked after restart; mismatches use the complete transcript and compact again.
+- Production `context-window` manifest config now allows 10,000 messages; the previous 80-message cap could drop older context before token-based compaction inspected it. Full raw session history remains durable.
+- Verification at the projection slice: 46 focused context/session/ReAct/OpenAI tests passed (188 expectations); `bun run check:types` passed including GUI build. The full suite reached 298/299 and timed out one ReAct workflow test at 5 seconds; isolated rerun passed in 30 ms. Do not count the full suite as green. Compaction lifecycle journaling and interrupted-compaction recovery are now implemented.
+
+## Iteration log — 2026-12-13 compaction lifecycle and parallel Steer
+
+- ReAct's bounded parallel scheduler is in `loop/ReAct/react.ts`: on Steer, it stops launching pending safe calls, drains started calls, persists all paired results in original model order, emits explicit skipped results, then adds Steer before the next provider request. Cancellation takes priority. Existing read-only/parallel-safe gating and serial fallback are unchanged.
+- The Agent session journal now records compaction start/end with provider, optional model, completion mode, status, and bounded error. On session recovery, a start without an end is closed as `interrupted`; cancellation is also recorded as `interrupted`, while other errors are `failed`. The GUI session inspector shows recent compaction records. These records are diagnostics, not resumable provider checkpoints.
+- Focused ReAct regression tests passed: 21 tests / 78 expectations, including normal parallel order, Steer during a batch, serial boundary handling, and cancellation. Focused context/journal/session-route tests passed: 18 tests / 103 expectations before adding the explicit abort-status case; rerun after that test is pending. `bun run check:types` passed before the abort-status assertion was added. Full suite has not been rerun.
+- No kernel changes were made in this increment. Remaining: verify provider-specific compact checkpoint behavior, native projection restart semantics, and token-aware shrink limits.
+
+## Iteration log — 2026-12-13 provider-bound compaction replay
+
+- Added optional `ModelProvider.getCompactionReplayIdentity(modelId)`. OpenAI Responses adapters return a stable non-secret binding for provider id, endpoint and model. The kernel carries the hook; it does not interpret provider metadata or identity contents.
+- Context snapshots can now persist opaque provider projections only when the adapter opts in. Restart replay checks provider id, model, identity, and full source-prefix digest; mismatch ignores the projection and recompacts from the preserved transcript. Regression tests cover restart reuse and endpoint mismatch, plus adapter identities.
+- The runtime metering wrapper and model router preserve the optional replay identity, including for provider/model selections routed by the Agent.
+- Verification: focused tests passed (47 tests / 230 expectations across ReAct, turn journal, compaction state/window/runtime, both OpenAI adapters, router and session routes); `bun run check:types` passed including GUI production build. Full suite not rerun.
+
+## Iteration log — 2026-12-13 token budgets and tool-output digests
+
+- Studied MeowCode's compaction fallback ladder: retain the newest conversation units, first shorten oversized old tool outputs, then ask the selected/auxiliary provider for per-output digests while leaving user/assistant text verbatim, and finally summarize the old transcript. Full raw tool output remains in the session; persisted digest entries affect only effective model context.
+- VibeHarness now estimates request size with separate text, JSON, message-envelope, and opaque metadata densities. Summary input is fitted to a model-aware budget and output is capped by the resolved model limit. Estimates are heuristic, not tokenizer-exact.
+- Before native or local compaction, `context/Window` now sends eligible old tool outputs in one bounded digest request through the runtime-metered provider. It only replaces outputs with recognized call-id digests, leaves conversation text and recent units intact, treats digest failures as best-effort, and propagates cancellation. The resulting projection is durably source-prefix-bound; raw session messages stay unchanged.
+- Focused Window/token-budget/runtime-compaction tests passed: 13 tests / 65 expectations. Full `bun run test` after these changes passed: 307 tests / 1,307 expectations across 71 files, including type checks and GUI production build. Parallel Steer scheduling tests passed in the same full run.
+- Remaining: MeowCode's asynchronous warmup/adoption stages and separately journaled durable tool-digest entries are not yet ported. Current VibeHarness persists the compacted projection as a whole and recomputes it if its source/provider binding changes.
+
+## Iteration log — 2026-12-13 shared token-aware file slicing
+
+- Studied MeowCode `read-slice.ts` and its file-mention call site. The important shared behavior is consistent line numbering and continuation offsets, with a caller-supplied token-cost function for previews; an `@mention` should look like a read result so the model can continue from the same offset instead of rereading.
+- Added `workspace/Files/lineSlice.ts`. `ReadTool` still streams and hashes the entire file for change tracking, but buffers only the bounded requested line range and delegates output fitting/continuation formatting to the shared slicer. `@file` previews use the same slicer and divide an 8k estimated-token budget across up to eight references. PDF previews are also bounded by an estimated token budget.
+- Read output keeps a 6k estimated-token ceiling plus its existing character/line caps. `@mention` previews have an 8k estimated-token total budget; estimates use the shared CJK/prose heuristic and are not tokenizer-exact. Existing workspace realpath guards, binary checks, PDF handling, and line-based continuation remain in place.
+- Focused line-slice/read/@mention tests passed: 15 tests / 46 expectations before adding the dedicated CJK budget assertions. The full repository command `bun run test` then passed: 312 tests / 1,324 expectations across 72 files, including TypeScript checks, GUI production build, and parallel Steer regressions. `git diff --check` exited 0; Git emitted only its usual LF-to-CRLF notices.
+
+## Iteration log — 2026-12-13 actionable tool rejection feedback
+
+- Studied MeowCode `tool-feedback.ts` and its runtime call sites. Invalid schema arguments and unavailable tool names are returned as tool messages, with cause, bounded raw arguments, corrective instructions and the actual active tool list so the model can recover within the same turn.
+- Added a ReAct-local formatter and wired it only to the kernel catalog's explicit invalid-arguments and unavailable-surface responses. Available names come from `prepared.tools`, so workflow/subagent restrictions are reflected. Approval denials and tool execution errors are not relabeled as schema failures. The reference mentions `tool_search`; VibeHarness does not expose it, so feedback does not suggest that nonexistent capability.
+- Unit and ReAct integration tests passed (26 tests / 99 expectations). Full `bun run test` passed: 317 tests / 1,345 expectations across 73 files, including type checks, GUI production build, parallel Steer and shared file-slice tests. `git diff --check` exited 0 with line-ending notices only.
+
+## Iteration log — 2026-12-13 token-budgeted tool output
+
+- Studied MeowCode `tool-budget.ts`: output estimates CJK at about one token per character, other text at about four characters per token, preserves useful head/tail regions, and reports original/omitted token estimates so the model can decide whether paging is needed.
+- `context/ToolOutput` now uses the Agent's shared text-token heuristic and retains both ends of oversized output. The full result is still written to a workspace-owned artifact; if that fails or no workspace exists, the bounded preview still instructs the model to narrow its request. Existing path containment, cleanup retention, and `exec` wiring remain.
+- Added checks for estimated size reporting, CJK output budgets, both excerpt ends, and not splitting UTF-16 surrogate pairs. Full `bun run test` passed: 320 tests / 1,358 expectations across 73 files, including type checks and GUI production build. `git diff --check` exited 0 with LF/CRLF notices only.
+
+## Iteration log — 2026-12-13 parallel Steer and web fetch
+
+- Revalidated the bounded ReAct scheduler and made the parallel Steer test complete the second started tool before the first. It verifies that the scheduler drains every started operation and still persists paired tool results in model-call order before the Steer.
+- Added `tools/WebFetchTool` with the reference's anonymous HTTP behavior: only HTTP(S), no URL credentials, same-origin redirects, private/loopback host rejection, a 10-second overall timeout, 5 MB byte cap, 100k character cap, and HTML-to-GFM Markdown conversion. Fetched content is explicitly marked untrusted. The registered tool is read-only and parallel-safe, allowed by host approval, and visible to read-only subagents.
+- The reference's provider-native web search and DeepSeek Search/Fetch APIs are not part of this increment; `web_search` remains unavailable. DNS resolution is not pinned, matching the reference's hostname-based private-address check but leaving DNS rebinding hardening for a later security pass.
+
+## Iteration log — provider-native web search
+
+- Read MeowCode `web-search.ts`, its tests, and the runtime tool-availability/usage call sites. Its important behavior is provider-specific routing, no third-party search key, bounded and deduplicated public citations, untrusted-source framing, and hiding `web_search` when the selected provider has no native backend.
+- Added a VibeHarness `web_search` tool backed by the DeepSeek Search API or OpenAI Responses `web_search`, selected from the persisted session model. DeepSeek uses its existing API key and enforces the API's 128-character query limit; OpenAI reuses its subscription OAuth token. Search results are capped, deduplicated, URL-validated, and formatted as Markdown citations. The tool is read-only/parallel-safe and is available to read-only subagents.
+- Provider adapters are maintained under `providers/DeepSeek` and `providers/OpenAI`. Shared result formatting/shape is a flat `providers/webSearch.ts` file; there is no standalone `providers/Search` domain. ReAct filters the schema by selected model and credential availability. A small generic `ToolExecutionContext.model` field now carries the opaque selected model to provider-aware tools; the kernel does not parse it.
+- OpenAI search token usage flows through the reusable `ToolResult.usage` contract, runtime usage meter/budget, ReAct event, and durable session usage journal. DeepSeek standalone Search API billing is per successful request rather than tokens, so it still needs a separate cost/request accounting model. Anthropic-native search and configurable backend policy remain open.
+- The WebSearchTool integration tests verify DeepSeek routing carries the selected model and original user question, OpenAI routing strips the provider prefix and forwards token usage, and custom providers fail without silently falling back.
+- Verification after adding the WebSearchTool integration tests: `bun run test` passed, 386 tests / 1,632 expectations across 91 files, including type checks and GUI production build.
+- Added an Agent-owned append-only session usage journal alongside the existing session sidecars. ReAct records model rounds and tool-side usage with run/round, provider, selected model, and source (`chat`, `web_search`, or `tool`); the journal is removed with its session. The session API returns source totals and recent records, and the desktop inspector restores cumulative input/output/cache/search figures plus recent generation speed after switching sessions. ToolResult carries request counts separately from token usage; this records DeepSeek Search API's successful request count without putting it into token budgets. Persistence is best-effort so a local disk error does not fail the user turn. Exact provider cost calculation and subagent-specific aggregation remain.
+- Focused Steer/preview tests passed earlier (31 tests / 117 expectations); WebFetch/harness/role-policy tests passed (10 tests / 83 expectations). Full `bun run test` passed for the combined state: 375 tests / 1,594 expectations across 87 files, including TypeScript and GUI builds. The first full run caught and fixed a stale workflow reviewer-tool fixture.
+
+- 2026-12-13 regression follow-up: ReadTool now lists BrowserHostToken under optionalInject, since CLI/headless compositions legitimately lack Electron. Added an assertion that the headless EditTool integration's initial read succeeds before changing the file. Focused EditTool + ReadTool tests pass (14 tests / 54 expectations); full suite is running.
+ - Verification after optional BrowserHost injection: `bun run test` passed with 579 tests, 0 failures, and 2,228 expectations across 102 files; includes TypeScript checks and the desktop production build.
+- 2026-12-13 subagent panel increment: runner completion progress now includes child usage and the optional host-validated ChildResult. The desktop panel shows elapsed time while running, input/output tokens, validated/unvalidated result status and an expandable finished group. `bun run build`, focused runner tests (4 / 37 expectations), and full `bun run test` passed (579 tests / 2,231 expectations across 102 files). Still missing from reference parity: open child transcript, stop action, richer aborted/interrupted states, status grouping for needs-human states, and component-level GUI tests.
+- 2026-12-13 output-boundary update: all package, Agent, server, GUI, and TypeScript build metadata now target repository-root `build/`; workspace package exports point to in-package TS source because Node exports cannot legally point outside the package root. Added `scripts/assertSourceTreeClean.ts`, run by `bun run build`, with a guarded `--clean` mode for stale generated outputs. Removed the pre-existing package `dist/`, server `build/`, and package `.tsbuildinfo` from `src/`. Updated the HMR watcher fixture to import the model contract source directly. Verification: `bun run build` passes, the watcher test passes (1 / 2 expectations), and `bun run test` passes (579 tests / 2,231 expectations across 102 files). A post-test clean-source check confirms no build/dist folders or TypeScript build metadata remain under `src/`.
+- 2026-12-13 child controls: SubagentRunner now gives each child an independent controller composed with its parent signal; the host registers that controller under the child session id, so the existing `/api/sessions/:id/abort` endpoint stops one child. Terminal progress includes completed/failed/aborted status, summary, usage, and validated result. The desktop panel can open a child transcript and stop a running child. Focused Runner + ActiveRuns tests passed (7 tests / 56 expectations); full `bun run test` passed (580 tests / 2,237 expectations across 102 files). Build source-clean assertion passed.
+
+## Iteration status — ToolProgram coverage and source output boundary (2026-12-13)
+
+- Expanded real, runtime-effective ToolProgram support from 9 to 12 task tools with bounded `write`, `edit`, and `multi_edit` settings. Each tool's setting changes actual execution and is validated/activated via EnhanceTool's existing system path. The safety invariants stay fixed.
+- The executable Spec registry confirms 22 task tools; 10 still need an intentionally designed ToolProgram or a documented reason they are immutable: `patch`, `delete_file`, `move_file`, `memory_read`, `memory_write`, `memory_delete`, `exec`, `admit`, `task`, `ask_user`. Both meta tools remain excluded from the task catalog and evolution target set.
+- Verification: `bun run build` exit 0; full `bun run test` 583 pass / 0 fail / 2,251 expectations across 102 files; source-output guard reports no compiled output under `src/`.
+- Broader MeowCode feature/UI parity remains in progress; this iteration does not claim completion.
+
+## Iteration status — ToolProgram coverage (continued, 2026-12-13)
+
+- Current live Spec registry: 22 task tools; 18 have real ToolPrograms: `calculate`, `read`, `read_many`, `list_dir`, `glob`, `grep`, `write`, `edit`, `multi_edit`, `patch`, `delete_file`, `move_file`, `git`, `memory_read`, `memory_write`, `memory_delete`, `web_fetch`, `web_search`. Pending: `exec`, `admit`, `task`, `ask_user`. `spec` and `enhance` remain meta-only and non-programmable.
+- Added file mutation and memory ToolPrograms with constrained operational settings. Real behavior is verified through Enhance->Spec->execution tests; security invariants remain outside candidate state.
+- Verification: full `bun run test` passed (587 / 0 / 2,279, 102 files); includes type check, desktop build and source-output guard. Active-catalog audit confirmed the 18/4 split.
+- The overall MeowCode feature and pixel-level GUI parity goal remains active and incomplete.
+
+## Iteration status — task tools and child Steer (2026-12-13)
+
+- ToolProgram audit closed for task tools: live Spec catalog confirms all 22/22 task tools have a real ToolProgram and system commit hook. Both meta tools remain nonprogrammable and are not evolution targets. The task wrapper must forward both `program` and `commitCandidate` to preserve evolution activation.
+- Reference `SubagentTab` includes live Steer and stop controls. VibeHarness subagent panel now exposes live Steer through the child session's existing server route; server/ReAct already consume it at the tool execution boundary. Continue/resume of completed children still requires a role-preserving server/runner design before it can be exposed safely.
+- Verification: `bun run test` passed 588 / 0 / 2,303 across 102 files before the UI-only follow-up; latest `bun run build` passed TypeScript, GUI check/build, and no-compiled-output-under-`src` assertion. GUI bundle is 502.49 kB (existing warning).
+- Full MeowCode parity remains unverified/incomplete; continue with child transcript controls and pixel-level GUI comparison.
+
+## Iteration status — role-preserving child continuation (2026-12-13)
+
+- Added a dedicated BFF child-continuation route and Runner operation. Continuation uses the same child session and retained role instructions, role tool allowlist, budgets, nesting depth, workflow linkage, progress events, cancellation link, and usage reporting. The panel shows Continue for ended child runs and keeps Steer for active runs.
+- Generic `/run` rejects child-session identifiers, and continuation rejects ordinary sessions or child ids whose host-retained role context is unavailable. This is fail-closed after a server restart; durable role-context persistence remains open before restart-safe Continue parity can be claimed.
+- Runner tests verify same-session role constraints and fail-closed unknown children. BFF route tests verify regular sessions cannot use the child continuation route and unknown child IDs cannot enter the generic run path. Focused tests passed (7 / 103 expectations); full `bun run test` passed (589 / 0 / 2,323 across 102 files), including build, type checks, desktop build, and source-output guard. `git diff --check` exited 0.
+- Full Agent feature parity and pixel-level GUI parity remain incomplete. The workflow editor and child run persistence/recovery still require additional source-by-source review.

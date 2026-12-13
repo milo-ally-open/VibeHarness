@@ -1,0 +1,418 @@
+import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  branchPersistentSession,
+  appendPersistentSessionUsage,
+  deletePersistentSession,
+  recoverSessionMessages,
+  readPersistentWorkflowProfile,
+  readPersistentSessionTitle,
+  readPersistentSessionModel,
+  readPersistentSessionTraceId,
+  readPersistentSessionUsage,
+  searchPersistentSessions,
+  summarizePersistentSessionUsage,
+  writePersistentSessionTitle,
+  writePersistentSessionTitleIfMissing,
+  writePersistentSessionModel,
+  writePersistentSessionTraceId,
+  writePersistentWorkflowProfile,
+} from "./sessions.js";
+import { listWorkspaceCheckpoints } from "../Checkpoints/checkpoints.js";
+import { writeCompactionSnapshot } from "../Window/compactionState.js";
+
+const temporaryDirectories: string[] = [];
+
+test("persists session usage with provider attribution and removes it with the session", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-usage-"));
+  temporaryDirectories.push(directory);
+  const sessionId = "usage-session";
+
+  await Promise.all([
+    appendPersistentSessionUsage(directory, sessionId, {
+      source: "chat",
+      inputTokens: 20,
+      outputTokens: 4,
+      cacheReadTokens: 8,
+      runId: "run-a",
+      roundId: "run-a:1",
+      providerId: "openai.responses",
+      model: "openai/gpt-test",
+    }),
+    appendPersistentSessionUsage(directory, sessionId, {
+      source: "web_search",
+      inputTokens: 5,
+      outputTokens: 2,
+      runId: "run-a",
+      roundId: "call-search",
+      providerId: "openai.responses",
+      model: "openai/gpt-test",
+      toolName: "web_search",
+      requests: 1,
+    }),
+    appendPersistentSessionUsage(directory, sessionId, {
+      source: "compaction",
+      inputTokens: 40,
+      outputTokens: 12,
+      runId: "run-a",
+      roundId: "run-a:2:compaction",
+      providerId: "openai.responses",
+      model: "openai/gpt-test",
+    }),
+  ]);
+
+  expect(await readPersistentSessionUsage(directory, sessionId)).toEqual([
+    expect.objectContaining({
+      source: "chat",
+      inputTokens: 20,
+      cacheReadTokens: 8,
+      roundId: "run-a:1",
+      model: "openai/gpt-test",
+    }),
+    expect.objectContaining({
+      source: "web_search",
+      inputTokens: 5,
+      roundId: "call-search",
+      toolName: "web_search",
+    }),
+    expect.objectContaining({
+      source: "compaction",
+      inputTokens: 40,
+      outputTokens: 12,
+      roundId: "run-a:2:compaction",
+    }),
+  ]);
+  expect(await summarizePersistentSessionUsage(directory, sessionId)).toMatchObject({
+    calls: 3,
+    bySource: {
+      chat: { calls: 1, cacheReported: true },
+      web_search: { calls: 1, requests: 1, cacheReported: false },
+      compaction: { calls: 1, inputTokens: 40, outputTokens: 12 },
+    },
+  });
+
+  const sessionPath = join(directory, `${createHash("sha256").update(sessionId).digest("hex")}.json`);
+  await writeFile(sessionPath, JSON.stringify({
+    id: sessionId,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messages: [],
+  }));
+  expect(await deletePersistentSession(directory, sessionId)).toBe(true);
+  expect(await readPersistentSessionUsage(directory, sessionId)).toEqual([]);
+});
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
+  );
+});
+
+test("session recovery repairs incomplete tool calls and orphan results deterministically", () => {
+  const messages = [
+    {
+      role: "assistant" as const,
+      content: "",
+      toolCalls: [
+        { id: "call-a", name: "read", arguments: {} },
+        { id: "call-b", name: "exec", arguments: {} },
+      ],
+    },
+    { role: "user" as const, content: "A later turn was already saved." },
+    {
+      role: "tool" as const,
+      name: "exec",
+      toolCallId: "call-b",
+      content: "exit code 0",
+    },
+    {
+      role: "tool" as const,
+      name: "stale-tool",
+      toolCallId: "missing-call",
+      content: "unmatched legacy result",
+    },
+  ];
+
+  const recovered = recoverSessionMessages(messages);
+
+  expect(recovered.map((message) => message.role)).toEqual([
+    "assistant",
+    "tool",
+    "tool",
+    "user",
+    "assistant",
+  ]);
+  expect(recovered[1]).toMatchObject({
+    toolCallId: "call-a",
+    isError: true,
+    content: "Tool call not executed: the app restarted before it completed.",
+  });
+  expect(recovered[2]).toMatchObject({ toolCallId: "call-b", content: "exit code 0" });
+  expect(recovered[4]?.content).toContain("Recovered orphaned tool result");
+  expect(recoverSessionMessages(recovered)).toEqual(recovered);
+});
+
+test("deletes only the requested persistent session", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-sessions-"));
+  temporaryDirectories.push(directory);
+  const sessionId = "session-to-delete";
+  const otherSessionId = "keep-this-session";
+  const fileName = (id: string) => `${createHash("sha256").update(id).digest("hex")}.json`;
+  const extractionCursorName = `${createHash("sha256").update(sessionId).digest("hex")}.memory-extraction.json`;
+  const checkpointDirectory = join(
+    directory,
+    "checkpoints",
+    createHash("sha256").update(sessionId).digest("hex"),
+  );
+  await writeFile(join(directory, fileName(sessionId)), "{}");
+  await writeFile(join(directory, fileName(otherSessionId)), "{}");
+  await writeFile(join(directory, extractionCursorName), "{}");
+  await writeCompactionSnapshot(directory, sessionId, {
+    sourceMessageCount: 1,
+    sourceDigest: createHash("sha256").update("[]").digest("hex"),
+    providerId: "provider-a",
+    providerBound: false,
+    messages: [{ role: "user", content: "Summary." }],
+  });
+  await mkdir(checkpointDirectory, { recursive: true });
+  await writeFile(join(checkpointDirectory, "checkpoint.json"), "{}");
+  await Promise.all([
+    writePersistentSessionTitle(directory, sessionId, "Temporary title"),
+    writePersistentWorkflowProfile(directory, sessionId, "minimal"),
+    writePersistentSessionModel(directory, sessionId, "openai/gpt-6-luna"),
+    writePersistentSessionTraceId(directory, sessionId, "trace-to-delete"),
+  ]);
+
+  expect(await deletePersistentSession(directory, sessionId)).toBe(true);
+  expect(await deletePersistentSession(directory, sessionId)).toBe(false);
+  expect(await readPersistentSessionTitle(directory, sessionId)).toBeUndefined();
+  expect(await readPersistentWorkflowProfile(directory, sessionId)).toBeUndefined();
+  expect(await readPersistentSessionModel(directory, sessionId)).toBeUndefined();
+  expect(await readPersistentSessionTraceId(directory, sessionId)).toBe(sessionId);
+  expect(await listWorkspaceCheckpoints(directory, sessionId)).toEqual([]);
+  expect((await readdir(directory)).some((name) => name.endsWith(".context.compaction.json")))
+    .toBe(false);
+  expect((await readdir(directory)).sort()).toEqual([fileName(otherSessionId)]);
+});
+
+test("generated session titles do not overwrite a manually saved title", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-title-"));
+  temporaryDirectories.push(directory);
+  const sessionId = "session-title-race";
+
+  expect(await writePersistentSessionTitleIfMissing(directory, sessionId, "Generated title"))
+    .toBe(true);
+  await writePersistentSessionTitle(directory, sessionId, "User title");
+  expect(await writePersistentSessionTitleIfMissing(directory, sessionId, "Late generated title"))
+    .toBe(false);
+  expect(await readPersistentSessionTitle(directory, sessionId)).toBe("User title");
+});
+
+test("branches a persistent session into an independent history copy", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-branch-"));
+  temporaryDirectories.push(directory);
+  const source = {
+    id: "source-session",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:01:00.000Z"),
+    messages: [
+      { role: "user" as const, content: "Implement a parser." },
+      { role: "assistant" as const, content: "I will inspect the current format." },
+    ],
+  };
+  await Promise.all([
+    writePersistentSessionTitle(directory, source.id, "Parser implementation"),
+    writePersistentWorkflowProfile(directory, source.id, "complex"),
+    writePersistentSessionModel(directory, source.id, "openai/gpt-6-luna"),
+  ]);
+
+  const branch = await branchPersistentSession(directory, source);
+
+  expect(branch.id).not.toBe(source.id);
+  expect(branch.messages).toEqual(source.messages);
+  expect(branch.createdAt.getTime()).toBeGreaterThan(source.createdAt.getTime());
+  expect(await readPersistentSessionTitle(directory, branch.id)).toBe("Parser implementation（分支）");
+  expect(await readPersistentWorkflowProfile(directory, branch.id)).toBe("complex");
+  expect(await readPersistentSessionModel(directory, branch.id)).toBe("openai/gpt-6-luna");
+  expect(await readPersistentSessionTraceId(directory, branch.id)).toBe(source.id);
+  expect(await readdir(directory)).toHaveLength(3);
+});
+
+test("trace identity defaults to the session id and can be shared by child sessions", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-trace-"));
+  temporaryDirectories.push(directory);
+
+  expect(await readPersistentSessionTraceId(directory, "parent-session")).toBe("parent-session");
+  await writePersistentSessionTraceId(directory, "child-session", "parent-session");
+  expect(await readPersistentSessionTraceId(directory, "child-session")).toBe("parent-session");
+  await expect(writePersistentSessionTraceId(directory, "child-session", " "))
+    .rejects.toThrow(/trace id/i);
+});
+
+test("persists a validated model choice independently for each session", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-model-"));
+  temporaryDirectories.push(directory);
+
+  await writePersistentSessionModel(directory, "session-a", "  deepseek/deepseek-chat  ");
+  await writePersistentSessionModel(directory, "session-b", "openai/gpt-6-luna");
+
+  expect(await readPersistentSessionModel(directory, "session-a")).toBe("deepseek/deepseek-chat");
+  expect(await readPersistentSessionModel(directory, "session-b")).toBe("openai/gpt-6-luna");
+  await expect(writePersistentSessionModel(directory, "session-a", " ")).rejects.toThrow(/model id/i);
+  await expect(writePersistentSessionModel(directory, "session-a", "x".repeat(301)))
+    .rejects.toThrow(/model id/i);
+});
+
+test("searches saved message history and returns safe excerpts with message positions", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-search-"));
+  temporaryDirectories.push(directory);
+  const session = {
+    id: "searchable-session",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:03:00.000Z"),
+    messages: [
+      { role: "user" as const, content: "Please improve the calculator." },
+      { role: "assistant" as const, content: "I will inspect its tests." },
+      { role: "tool" as const, name: "read", content: "calculator.test.ts" },
+    ],
+  };
+  const fileName = `${createHash("sha256").update(session.id).digest("hex")}.json`;
+  await writeFile(join(directory, fileName), JSON.stringify(session));
+  await writePersistentSessionTitle(directory, session.id, "Calculator improvements");
+
+  const hits = await searchPersistentSessions(directory, "CALCULATOR");
+
+  expect(hits).toHaveLength(1);
+  expect(hits[0]).toMatchObject({
+    sessionId: session.id,
+    title: "Calculator improvements",
+    titleMatch: true,
+    totalMatches: 3,
+  });
+  expect(hits[0]?.snippets.find((snippet) => snippet.role === "user" && snippet.messageIndex === 0))
+    .toMatchObject({
+      text: "Please improve the calculator.",
+      messageIndex: 0,
+      role: "user",
+      prefix: false,
+      suffix: false,
+    });
+  expect(hits[0]?.snippets.find((snippet) => snippet.messageIndex === 0)?.ranges).toEqual([
+    { start: 19, end: 29 },
+  ]);
+
+  const titleHits = await searchPersistentSessions(directory, "calculator improvements");
+  expect(titleHits).toHaveLength(1);
+  expect(titleHits[0]).toMatchObject({
+    sessionId: session.id,
+    titleMatch: true,
+    snippets: [],
+  });
+});
+
+test("merges repeated search occurrences and hydrates a bounded conversation context", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-search-context-"));
+  temporaryDirectories.push(directory);
+  const session = {
+    id: "search-context-session",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:03:00.000Z"),
+    messages: [
+      { role: "user" as const, content: "First prompt." },
+      { role: "assistant" as const, content: "First response." },
+      { role: "user" as const, content: `Match ${"x".repeat(12)} match` },
+      { role: "assistant" as const, content: "Follow-up response." },
+      { role: "user" as const, content: "Last prompt." },
+    ],
+  };
+  const fileName = `${createHash("sha256").update(session.id).digest("hex")}.json`;
+  await writeFile(join(directory, fileName), JSON.stringify(session));
+
+  const hits = await searchPersistentSessions(directory, "MATCH", { hydrate: 1 });
+  const contentHit = hits[0];
+
+  expect(contentHit).toMatchObject({
+    sessionId: session.id,
+    totalMatches: 2,
+  });
+  expect(contentHit?.snippets).toEqual([{
+    text: "Match xxxxxxxxxxxx match",
+    ranges: [
+      { start: 0, end: 5 },
+      { start: 19, end: 24 },
+    ],
+    prefix: false,
+    suffix: false,
+    messageIndex: 2,
+    role: "user",
+  }]);
+  expect(contentHit?.context).toHaveLength(5);
+  expect(contentHit?.context?.find((message) => message.matched)).toMatchObject({
+    role: "user",
+    messageIndex: 2,
+    text: "Match xxxxxxxxxxxx match",
+  });
+});
+
+test("ranks title matches before repeated message matches and caps session snippets", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-search-rank-"));
+  temporaryDirectories.push(directory);
+  const repeatedId = "repeated-search-session";
+  const titleId = "title-search-session";
+  const writeSession = async (
+    id: string,
+    text: string,
+    updatedAt: string,
+    followUp?: string,
+  ) => {
+    const session = {
+      id,
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      updatedAt: new Date(updatedAt),
+      messages: [
+        { role: "user" as const, content: text },
+        ...(followUp ? [{ role: "assistant" as const, content: followUp }] : []),
+      ],
+    };
+    const fileName = `${createHash("sha256").update(id).digest("hex")}.json`;
+    await writeFile(join(directory, fileName), JSON.stringify(session));
+  };
+  await writeSession(
+    repeatedId,
+    Array.from({ length: 7 }, () => `needle${"x".repeat(180)}`).join(" "),
+    "2026-01-03T00:00:00.000Z",
+    "needle in the follow-up",
+  );
+  await writeSession(titleId, "Body has no match.", "2026-01-02T00:00:00.000Z");
+  await writePersistentSessionTitle(directory, titleId, "needle title");
+
+  const hits = await searchPersistentSessions(directory, "needle", { limit: 2 });
+  expect(hits[0]?.sessionId).toBe(titleId);
+  expect(hits[0]?.titleMatch).toBe(true);
+  expect(hits.find((hit) => hit.sessionId === repeatedId)?.snippets).toHaveLength(3);
+  expect(hits.find((hit) => hit.sessionId === repeatedId)?.totalMatches).toBe(8);
+});
+
+test("skips one corrupt session file without aborting the history search", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-search-corrupt-"));
+  temporaryDirectories.push(directory);
+  const validSession = {
+    id: "valid-search-session",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:03:00.000Z"),
+    messages: [{ role: "user" as const, content: "Findable phrase." }],
+  };
+  const validFile = `${createHash("sha256").update(validSession.id).digest("hex")}.json`;
+  const brokenId = "broken-search-session";
+  const brokenFile = `${createHash("sha256").update(brokenId).digest("hex")}.json`;
+  await writeFile(join(directory, validFile), JSON.stringify(validSession));
+  await writeFile(join(directory, brokenFile), "{broken");
+
+  const hits = await searchPersistentSessions(directory, "findable");
+
+  expect(hits).toHaveLength(1);
+  expect(hits[0]?.sessionId).toBe(validSession.id);
+});

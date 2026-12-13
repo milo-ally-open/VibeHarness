@@ -1,0 +1,264 @@
+import { BudgetExceededError } from "@vibeharness/system";
+import type { BudgetReason, RunBudget as RunBudgetView, TurnBudgetLimits } from "@vibeharness/loop";
+import { classifyProviderError, RETRYABLE_KINDS } from "@vibeharness/model";
+import { CompactionUnavailableError } from "@vibeharness/model";
+import type {
+  ConversationMessage,
+  ModelEvent,
+  ModelCompactionResult,
+  ModelInfo,
+  ModelProvider,
+  ModelRequest,
+  ModelRequestOptions,
+  ProviderPolicy,
+  Usage,
+} from "@vibeharness/model";
+import type { OverflowCompactor } from "./policies.js";
+
+/** Accumulates provider-reported usage for one run. Cache fields keep "not reported" distinct from zero. */
+export class UsageMeter {
+  #inputTokens = 0;
+  #outputTokens = 0;
+  #cacheReadTokens = 0;
+  #cacheWriteTokens = 0;
+  #sawCacheRead = false;
+  #sawCacheWrite = false;
+
+  add(usage: Usage): void {
+    this.#inputTokens += usage.inputTokens;
+    this.#outputTokens += usage.outputTokens;
+    if (usage.cacheReadTokens !== undefined) {
+      this.#cacheReadTokens += usage.cacheReadTokens;
+      this.#sawCacheRead = true;
+    }
+    if (usage.cacheWriteTokens !== undefined) {
+      this.#cacheWriteTokens += usage.cacheWriteTokens;
+      this.#sawCacheWrite = true;
+    }
+  }
+
+  get totalTokens(): number {
+    return this.#inputTokens
+      + this.#cacheReadTokens
+      + this.#cacheWriteTokens
+      + this.#outputTokens;
+  }
+
+  snapshot(): Usage {
+    return {
+      inputTokens: this.#inputTokens,
+      outputTokens: this.#outputTokens,
+      ...(this.#sawCacheRead ? { cacheReadTokens: this.#cacheReadTokens } : {}),
+      ...(this.#sawCacheWrite ? { cacheWriteTokens: this.#cacheWriteTokens } : {}),
+    };
+  }
+}
+
+export interface BudgetReport {
+  readonly reason: BudgetReason;
+  readonly used: number;
+  readonly limit: number;
+}
+
+/**
+ * Per-run spending limits. Accounting lives here so loops never have to trust their own counters;
+ * enforcement happens at model-call and tool-call boundaries.
+ */
+export class RunBudget implements RunBudgetView {
+  readonly limits: TurnBudgetLimits;
+  readonly #meter: UsageMeter;
+  readonly #startedAt = Date.now();
+  #toolCalls = 0;
+
+  constructor(limits: TurnBudgetLimits, meter: UsageMeter) {
+    this.limits = limits;
+    this.#meter = meter;
+  }
+
+  get usedTokens(): number {
+    return this.#meter.totalTokens;
+  }
+
+  get usedToolCalls(): number {
+    return this.#toolCalls;
+  }
+
+  countToolCall(): void {
+    this.#toolCalls += 1;
+  }
+
+  exhausted(): BudgetReason | undefined {
+    return this.describe()?.reason;
+  }
+
+  describe(): BudgetReport | undefined {
+    const { maxTokens, maxToolCalls, deadlineMs } = this.limits;
+    if (maxTokens !== undefined && this.usedTokens >= maxTokens) {
+      return { reason: "tokens", used: this.usedTokens, limit: maxTokens };
+    }
+    if (maxToolCalls !== undefined && this.#toolCalls >= maxToolCalls) {
+      return { reason: "tool_calls", used: this.#toolCalls, limit: maxToolCalls };
+    }
+    if (deadlineMs !== undefined) {
+      const elapsed = Date.now() - this.#startedAt;
+      if (elapsed >= deadlineMs) return { reason: "deadline", used: elapsed, limit: deadlineMs };
+    }
+    return undefined;
+  }
+}
+
+/** Read through a helper: the answer must be re-read after every `await`, never narrowed once. */
+function cancelled(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
+/**
+ * Waits before a retry. Returns false when the run was cancelled, so cancellation is never held
+ * up by the retry ladder and the caller surfaces the original provider error instead.
+ */
+async function pause(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+  if (cancelled(signal)) return false;
+  if (ms <= 0) return true;
+  if (signal === undefined) {
+    await new Promise<void>((resolve) => setTimeout(resolve, ms));
+    return true;
+  }
+  return new Promise<boolean>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(false);
+    };
+    timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Retry policy input is host supplied, so keep the total provider calls bounded. */
+const MAX_PROVIDER_ATTEMPTS = 8;
+
+function normalizeAttempts(attempts: number | undefined): number {
+  if (attempts === undefined || !Number.isFinite(attempts)) return 1;
+  return Math.min(MAX_PROVIDER_ATTEMPTS, Math.max(1, Math.trunc(attempts)));
+}
+
+/**
+ * Wraps the provider the loop sees: every reported `usage` event is counted, and a spent budget
+ * stops the run at the next model call even when the loop never consults it.
+ *
+ * The wrapper is also where `ProviderPolicy` becomes behaviour: `retry` re-calls the provider for
+ * clean transient failures, and `overflow: "compact"` summarizes the conversation once and retries
+ * the call. Both paths refuse to retry after output was streamed, because the loop has already
+ * seen it and a second attempt would duplicate the content.
+ */
+export class MeteredModelProvider implements ModelProvider {
+  readonly id: string;
+  readonly #inner: ModelProvider;
+  readonly #meter: UsageMeter;
+  readonly #budget: RunBudget | undefined;
+  readonly #policy: ProviderPolicy | undefined;
+  readonly #overflow: OverflowCompactor | undefined;
+  readonly #retryWait: (ms: number, signal: AbortSignal | undefined) => Promise<boolean>;
+
+  constructor(
+    inner: ModelProvider,
+    meter: UsageMeter,
+    budget?: RunBudget,
+    policy?: ProviderPolicy,
+    overflow?: OverflowCompactor,
+    retryWait: (ms: number, signal: AbortSignal | undefined) => Promise<boolean> = pause,
+  ) {
+    this.id = inner.id;
+    this.#inner = inner;
+    this.#meter = meter;
+    this.#budget = budget;
+    this.#policy = policy;
+    this.#overflow = overflow;
+    this.#retryWait = retryWait;
+  }
+
+  listModels(): Promise<readonly ModelInfo[]> {
+    return this.#inner.listModels();
+  }
+
+  resolveModel(modelId: string): Promise<ModelInfo> {
+    return this.#inner.resolveModel(modelId);
+  }
+
+  getCompactionReplayIdentity(modelId?: string): string | undefined | Promise<string | undefined> {
+    return this.#inner.getCompactionReplayIdentity?.(modelId);
+  }
+
+  async compact(request: ModelRequest, options?: ModelRequestOptions): Promise<ModelCompactionResult> {
+    if (!this.#inner.compact) {
+      throw new CompactionUnavailableError();
+    }
+    const report = this.#budget?.describe();
+    if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
+    const result = await this.#inner.compact(request, options);
+    if (result.usage) this.#meter.add(result.usage);
+    const exhausted = this.#budget?.describe();
+    if (exhausted) {
+      throw new BudgetExceededError(exhausted.reason, exhausted.used, exhausted.limit);
+    }
+    return result;
+  }
+
+  async *generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent> {
+    const attempts = normalizeAttempts(this.#policy?.retry?.attempts);
+    // The one place the overflow policy is read. Only `"compact"` paired with a registered
+    // compactor changes behaviour: the default `"error"` (and a host with no compaction policy,
+    // which the runtime wires as no compactor) surfaces the classified overflow unchanged.
+    const overflow = this.#policy?.overflow === "compact" ? this.#overflow : undefined;
+    const signal = options?.signal;
+    let current = request;
+    let recovered = false;
+    for (let attempt = 1; ; attempt += 1) {
+      const report = this.#budget?.describe();
+      if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
+      let emitted = false;
+      try {
+        for await (const event of this.#inner.generate(current, options)) {
+          emitted = true;
+          if (event.type === "usage") this.#meter.add(event);
+          yield event;
+        }
+        return;
+      } catch (error) {
+        const kind = classifyProviderError(error);
+        // A thrown overflow means the prompt did not fit: summarize once and retry the call with
+        // the compacted messages. `recovered` is the loop guard (a second overflow ends the run
+        // instead of compacting forever) and streamed output blocks recovery like any retry.
+        // A provider that reports through a yielded `error` event is not recovered here: the loop
+        // already received that event, so a silent second attempt would contradict what it saw.
+        if (overflow !== undefined && kind === "overflow" && !emitted && !recovered && !cancelled(signal)) {
+          recovered = true;
+          let compacted: readonly ConversationMessage[] | undefined;
+          try {
+            compacted = await overflow.compact(current, signal);
+          } catch {
+            // Compaction is a recovery attempt. Keep the provider's classified overflow as the
+            // actionable error if a policy itself fails while trying to recover it.
+            throw error;
+          }
+          // An unchanged message list cannot fit where the original did not, and a run cancelled
+          // while compaction ran must not pay for another call: both surface the provider error.
+          if (compacted !== undefined && compacted !== current.messages && !cancelled(signal)) {
+            current = { ...current, messages: compacted };
+            continue;
+          }
+        }
+        const retryable = RETRYABLE_KINDS.has(kind);
+        // Retrying after partial output would duplicate streamed content, so only clean failures retry.
+        if (emitted || !retryable || attempt >= attempts) throw error;
+        const delays = this.#policy?.retry?.delaysMs ?? [];
+        const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
+        const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;
+        if (!(await this.#retryWait(safeDelay, signal))) throw error;
+      }
+    }
+  }
+}

@@ -1,0 +1,88 @@
+import { afterEach, expect, it } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { estimateTextTokens } from "../Window/tokenBudget.js";
+import { buildFileMentionContext, extractFileMentions } from "./fileMentions.js";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((path) =>
+    rm(path, { recursive: true, force: true })));
+});
+
+async function makeWorkspace(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mentions-"));
+  temporaryDirectories.push(root);
+  return root;
+}
+
+it("extracts quoted and bare mentions without duplicates or email matches", () => {
+  expect(extractFileMentions('Review @src/app.ts and @"docs/agent notes.md"; @src/app.ts me@example.com'))
+    .toEqual(["src/app.ts", "docs/agent notes.md"]);
+});
+
+it("adds bounded, line-numbered file content to the model context", async () => {
+  const workspace = await makeWorkspace();
+  const lines = Array.from({ length: 450 }, (_, index) => `value ${index + 1}`);
+  await writeFile(join(workspace, "large.txt"), lines.join("\n"), "utf8");
+
+  const context = await buildFileMentionContext(workspace, "Please inspect @large.txt");
+
+  expect(context).toContain("The user referenced these workspace files");
+  expect(context).toContain("1: value 1");
+  expect(context).toContain("400: value 400");
+  expect(context).toContain("50 more lines of 450; use offset=401");
+  expect(context).not.toContain("450: value 450");
+});
+
+it("uses the shared token budget for CJK-heavy file mentions", async () => {
+  const workspace = await makeWorkspace();
+  await writeFile(join(workspace, "chinese.txt"), "中文内容".repeat(10_000), "utf8");
+
+  const context = await buildFileMentionContext(workspace, "Please inspect @chinese.txt");
+
+  expect(context).toContain("1: ");
+  expect(context).toContain("line truncated");
+  expect(estimateTextTokens(context ?? "")).toBeLessThanOrEqual(5_100);
+});
+
+it("keeps paths inside the workspace and skips binary files", async () => {
+  const root = await makeWorkspace();
+  const workspace = join(root, "workspace");
+  await mkdir(workspace);
+  await writeFile(join(root, "secret.txt"), "secret", "utf8");
+  await writeFile(join(workspace, "image.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+  const escaped = await buildFileMentionContext(workspace, "@../secret.txt");
+  expect(escaped).toBeUndefined();
+
+  const binary = await buildFileMentionContext(workspace, "@image.png");
+  expect(binary).toContain("Attached non-text file");
+  expect(binary).not.toContain("secret");
+});
+
+it("shows a bounded tree for a mentioned directory", async () => {
+  const workspace = await makeWorkspace();
+  await mkdir(join(workspace, "src"));
+  await mkdir(join(workspace, "node_modules"));
+  await writeFile(join(workspace, "src", "main.ts"), "export {};", "utf8");
+  await writeFile(join(workspace, "node_modules", "ignored.js"), "ignored", "utf8");
+
+  const context = await buildFileMentionContext(workspace, "Inspect @src");
+
+  expect(context).toContain("main.ts");
+  expect(context).not.toContain("ignored.js");
+});
+
+it("rejects a symlink that resolves outside the workspace", async () => {
+  const root = await makeWorkspace();
+  const workspace = join(root, "workspace");
+  await mkdir(workspace);
+  await writeFile(join(root, "outside.ts"), "outside", "utf8");
+  await symlink(join(root, "outside.ts"), join(workspace, "escape.ts"));
+
+  const context = await buildFileMentionContext(workspace, "@escape.ts");
+  expect(context).toBeUndefined();
+});

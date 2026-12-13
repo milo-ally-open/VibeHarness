@@ -1,0 +1,31 @@
+import { createServiceToken, definePlugin, type ServiceToken } from "@vibeharness/sdk";
+import { z } from "zod";
+import { loadWorkspaceInstructions } from "./instructions.js";
+
+export interface WorkspaceInstructionProvider {
+  readonly workspaceRoot?: string;
+  load(): Promise<string | undefined>;
+}
+
+export const WorkspaceInstructionProviderToken: ServiceToken<WorkspaceInstructionProvider> =
+  createServiceToken("vibeharness.agent.workspace-instructions");
+
+const configSchema = z.object({ workspaceRoot: z.string().min(1).optional() });
+type InstructionsConfig = z.infer<typeof configSchema>;
+
+export const workspaceInstructions = definePlugin<InstructionsConfig>({
+  name: "@vibeharness/agent.workspace-instructions",
+  version: "0.1.0",
+  configSchema,
+  provides: [WorkspaceInstructionProviderToken],
+}, (context) => {
+  const workspace = context.config.workspaceRoot
+    ?? process.env.VIBEHARNESS_WORKSPACE_ROOT
+    ?? process.cwd();
+  context.provide(WorkspaceInstructionProviderToken, {
+    workspaceRoot: workspace,
+    load: () => loadWorkspaceInstructions(workspace),
+  });
+});
+
+export * from "./instructions.js";

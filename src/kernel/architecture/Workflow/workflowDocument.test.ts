@@ -1,0 +1,171 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createWorkflowSeed,
+  createWorkflowProfile,
+  deleteWorkflowProfile,
+  listWorkflowProfiles,
+  renameWorkflowProfile,
+  readWorkflowDocument,
+  saveWorkflowDocument,
+  validateWorkflowDocument,
+  workflowDocumentPath,
+} from "./workflowDocument.js";
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((directory) =>
+    rm(directory, { recursive: true, force: true })));
+});
+
+async function makeDirectory(prefix = "vibeharness-workflow-"): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), prefix));
+  temporaryDirectories.push(directory);
+  return directory;
+}
+
+test("built-in workflow seeds are valid and provide editable canvas positions", () => {
+  for (const profile of ["standard", "minimal", "complex"] as const) {
+    const document = createWorkflowSeed(profile);
+    expect(validateWorkflowDocument(document)).toEqual({ valid: true, errors: [] });
+    expect(document.nodes.every((node) => node.position !== undefined)).toBe(true);
+  }
+  expect(createWorkflowSeed("minimal").nodes.some((node) => node.type === "gate")).toBe(false);
+  const standard = createWorkflowSeed("standard");
+  expect(standard.nodes.some((node) => node.id === "planner")).toBe(true);
+  expect(standard.nodes.filter((node) => node.type === "gate").map((node) => node.id))
+    .toEqual(["G4", "G5", "G6"]);
+  const complex = createWorkflowSeed("complex");
+  expect(complex.nodes.filter((node) => node.type === "gate").map((node) => node.id))
+    .toEqual(["G0", "G1", "G2", "G3.5", "G4", "G5", "G6", "G7", "sweep", "goal-check"]);
+  expect(complex.edges.filter((edge) => edge.type === "tier-gate" && edge.source === "T2")
+    .sort((left, right) => (left.order ?? 0) - (right.order ?? 0))
+    .map((edge) => edge.target))
+    .toEqual(["G0", "G1", "G2", "G3.5", "G4", "G5", "G6", "G7", "sweep", "goal-check"]);
+});
+
+test("validates ids, edge endpoints, node data, loop targets, and finite canvas coordinates", () => {
+  const document = createWorkflowSeed();
+  const invalid = {
+    ...document,
+    nodes: [
+      ...document.nodes,
+      { ...document.nodes[0]!, position: { x: Number.NaN, y: 0 } },
+      {
+        id: "bad-gate",
+        type: "gate",
+        data: { id: "bad-gate", name: "Bad", onFail: "loop-to:missing" },
+      },
+    ],
+    edges: [...document.edges, { id: "broken", source: "main", target: "missing" }],
+  };
+  const validation = validateWorkflowDocument(invalid);
+  expect(validation.valid).toBe(false);
+  expect(validation.errors.some((error) => error.includes("Duplicate node id"))).toBe(true);
+  expect(validation.errors.some((error) => error.includes("finite numeric"))).toBe(true);
+  expect(validation.errors.some((error) => error.includes("loop-to target"))).toBe(true);
+  expect(validation.errors.some((error) => error.includes("target that does not exist"))).toBe(true);
+});
+
+test("validates workflow-level subagent limits and role budgets", () => {
+  const document = createWorkflowSeed();
+  const invalid = {
+    ...document,
+    nodes: document.nodes.map((node) => node.id === "main"
+      ? { ...node, data: { ...node.data, maxDepth: 6 } }
+      : node.id === "general"
+        ? { ...node, data: { ...node.data, maxTokens: 12.5 } }
+        : node),
+  };
+
+  const validation = validateWorkflowDocument(invalid);
+  expect(validation.valid).toBe(false);
+  expect(validation.errors.some((error) => error.includes("maxDepth"))).toBe(true);
+  expect(validation.errors.some((error) => error.includes("maxTokens"))).toBe(true);
+});
+
+test("accepts registered custom role ids while rejecting malformed role ids", () => {
+  const document = createWorkflowSeed();
+  const withRegisteredRole = {
+    ...document,
+    nodes: document.nodes.map((node) => node.type === "role"
+      ? { ...node, data: { ...node.data, role: "workspace-reviewer" } }
+      : node),
+  };
+  expect(validateWorkflowDocument(withRegisteredRole)).toEqual({ valid: true, errors: [] });
+
+  const malformed = {
+    ...withRegisteredRole,
+    nodes: withRegisteredRole.nodes.map((node) => node.type === "role"
+      ? { ...node, data: { ...node.data, role: "Workspace Reviewer" } }
+      : node),
+  };
+  expect(validateWorkflowDocument(malformed).errors.some((error) =>
+    error.includes("invalid role id"))).toBe(true);
+});
+
+test("graph structure permits removing gates because the edited graph defines policy", () => {
+  const document = createWorkflowSeed();
+  const pruned = {
+    ...document,
+    nodes: document.nodes.filter((node) => node.id !== "G6" && node.id !== "verifier"),
+    edges: document.edges.filter((edge) => edge.source !== "G6" && edge.target !== "G6" && edge.target !== "verifier"),
+  };
+  expect(validateWorkflowDocument(pruned)).toEqual({ valid: true, errors: [] });
+});
+
+test("loads a default seed then saves separate documents per workspace profile", async () => {
+  const workspace = await makeDirectory();
+  const defaultDocument = await readWorkflowDocument(workspace, "standard");
+  const minimal = createWorkflowSeed("minimal");
+  const saved = await saveWorkflowDocument(minimal, workspace, "minimal");
+
+  expect(saved.metadata?.createdAt).toBeTruthy();
+  expect(await readWorkflowDocument(workspace, "minimal")).toEqual(saved);
+  const standardAfterSave = await readWorkflowDocument(workspace, "standard");
+  expect(standardAfterSave.nodes).toEqual(defaultDocument.nodes);
+  expect(standardAfterSave.edges).toEqual(defaultDocument.edges);
+  expect(workflowDocumentPath(workspace, "minimal")).toContain(join("harness", "minimal.json"));
+  expect(JSON.parse(await readFile(workflowDocumentPath(workspace, "minimal"), "utf8"))).toEqual(saved);
+});
+
+test("custom workflow profiles clone, list, rename, and delete without changing built-ins", async () => {
+  const workspace = await makeDirectory();
+  const created = await createWorkflowProfile(workspace, "My Review Flow", "complex");
+  expect(created.profile).toMatch(/^custom-my-review-flow-[a-f0-9]{8}$/);
+  expect(created.document.nodes.some((node) => node.id === "goal-check")).toBe(true);
+
+  expect(await listWorkflowProfiles(workspace)).toContainEqual({
+    id: created.profile,
+    name: "My Review Flow",
+    builtin: false,
+  });
+  await renameWorkflowProfile(workspace, created.profile, "Team Approval Flow");
+  expect(await listWorkflowProfiles(workspace)).toContainEqual({
+    id: created.profile,
+    name: "Team Approval Flow",
+    builtin: false,
+  });
+
+  await expect(deleteWorkflowProfile(workspace, "standard")).rejects.toThrow("Built-in");
+  expect(await deleteWorkflowProfile(workspace, created.profile)).toBe(true);
+  await expect(readWorkflowDocument(workspace, created.profile)).rejects.toThrow("does not exist");
+  expect(await listWorkflowProfiles(workspace).then((items) => items.map((item) => item.id)))
+    .toEqual(["standard", "minimal", "complex"]);
+});
+
+test("rejects symlinked workflow directories and symlinked documents", async () => {
+  const workspace = await makeDirectory();
+  const outside = await makeDirectory("vibeharness-workflow-outside-");
+  await symlink(outside, join(workspace, ".vibeharness"), "junction");
+  await expect(readWorkflowDocument(workspace)).rejects.toThrow("cannot be symbolic links");
+
+  const secondWorkspace = await makeDirectory();
+  const documentDirectory = join(secondWorkspace, ".vibeharness", "harness");
+  await mkdir(documentDirectory, { recursive: true });
+  await symlink(join(outside, "external.json"), join(documentDirectory, "standard.json"));
+  await expect(readWorkflowDocument(secondWorkspace)).rejects.toThrow();
+});
