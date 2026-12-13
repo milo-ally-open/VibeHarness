@@ -355,7 +355,14 @@ it("schedules learned turn processing in the background after completion", async
   const learningGate = new Promise<void>((resolve) => { finishLearning = resolve; });
   let receivedMessages: readonly ConversationMessage[] = [];
   let learningStarted = false;
+  let endedTurnStatus: "completed" | "error" | "aborted" | undefined;
   const learningService: LearningService = {
+    async beginTurn() {
+      return { turnIndex: 1, holdout: false };
+    },
+    async endTurn(input) {
+      endedTurnStatus = input.status;
+    },
     async afterTurn(input) {
       learningStarted = true;
       receivedMessages = input.messages;
@@ -391,6 +398,7 @@ it("schedules learned turn processing in the background after completion", async
     }
     expect(events).toContainEqual(expect.objectContaining({ type: "done" }));
     expect(learningStarted).toBe(true);
+    expect(endedTurnStatus).toBe("completed");
     expect(receivedMessages.some((message) =>
       message.role === "user" && message.content === "Remember that this turn completed.",
     )).toBe(true);

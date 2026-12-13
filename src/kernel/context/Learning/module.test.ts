@@ -13,7 +13,14 @@ import {
 import { createTurnTrace, recordToolCall } from "./signals.js";
 import { learning, LearningServiceToken } from "./module.js";
 import { cleanLearningOps } from "./learner.js";
-import { learningRootFor, readGuidelines, readProfile } from "./store.js";
+import {
+  learningRootFor,
+  readGuidelines,
+  readLedger,
+  readOutcomes,
+  readProfile,
+  readState,
+} from "./store.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -165,6 +172,63 @@ test("does not spend a model call when a turn has no learning signal", async () 
     });
     expect(result).toBeUndefined();
     expect(calls).toBe(0);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("persists turn outcomes and attributes corrections to recalled items per session", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-outcomes-"));
+  const homeDirectory = join(workspace, "home");
+  temporaryDirectories.push(workspace);
+  await mkdir(homeDirectory);
+  const runtime = await createLearningRuntime(createProvider(() => "[]"), workspace, homeDirectory);
+  const service = runtime.get(LearningServiceToken);
+  const projectRoot = learningRootFor("project", workspace, homeDirectory);
+  const userRoot = learningRootFor("user", workspace, homeDirectory);
+  const recalledIds = ["project:guideline:build-check", "user:guideline:formatting"];
+  const trace = createTurnTrace();
+  trace.userTexts.push("Implement this feature.");
+
+  try {
+    const first = await service.beginTurn({
+      sessionId: "outcome-session",
+      userText: "Implement this feature.",
+    });
+    expect(first.turnIndex).toBe(1);
+
+    await service.endTurn({
+      sessionId: "outcome-session",
+      turnIndex: first.turnIndex,
+      status: "completed",
+      trace,
+      recalledIds,
+      holdout: first.holdout,
+    });
+
+    const correction = await service.beginTurn({
+      sessionId: "outcome-session",
+      userText: "不对，我是说应该检查类型而不是构建。",
+    });
+    expect(correction.turnIndex).toBe(2);
+    expect(await readOutcomes(projectRoot)).toHaveLength(1);
+    expect(Object.values((await readState(projectRoot)).watermarks)).toContain(2);
+    expect(await readLedger(projectRoot)).toMatchObject({
+      perAdaptation: {
+        "project:guideline:build-check": { helped: 1, hurt: 1 },
+      },
+    });
+    expect(await readLedger(userRoot)).toMatchObject({
+      perAdaptation: {
+        "user:guideline:formatting": { helped: 1, hurt: 1 },
+      },
+    });
+
+    const otherSession = await service.beginTurn({
+      sessionId: "independent-session",
+      userText: "Continue with another task.",
+    });
+    expect(otherSession.turnIndex).toBe(1);
   } finally {
     await runtime.dispose();
   }

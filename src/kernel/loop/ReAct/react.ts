@@ -356,6 +356,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       }
     };
     const controller = new AbortController();
+    let completed = false;
+    let learningTurnIndex = 0;
+    let learningHoldout = false;
     const forwardAbort = (): void => controller.abort(input.signal?.reason);
     if (input.signal?.aborted) forwardAbort();
     else input.signal?.addEventListener("abort", forwardAbort, { once: true });
@@ -372,6 +375,18 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       const initialSession = await runtime.sessions.getOrCreate(input.sessionId);
       const turnStartIndex = initialSession.messages.length;
       await runtime.sessions.append(input.sessionId, { role: "user", content: input.message });
+      if (context.has(LearningServiceToken)) {
+        try {
+          const learningTurn = await context.get(LearningServiceToken).beginTurn({
+            sessionId: input.sessionId,
+            userText: input.message,
+          });
+          learningTurnIndex = learningTurn.turnIndex;
+          learningHoldout = learningTurn.holdout;
+        } catch {
+          // Outcome tracking must not interrupt the user's turn.
+        }
+      }
       const workspaceRoot = context.has(WorkspaceInstructionProviderToken)
         ? context.get(WorkspaceInstructionProviderToken).workspaceRoot
         : undefined;
@@ -387,7 +402,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       let fileMentionContext = await loadFileMentionContext();
       let fileMentionContextNeedsRefresh = false;
       const maxIterations = input.maxIterations ?? context.config.maxIterations;
-      let completed = false;
       const appendSteer = async (steer: QueuedSteer): Promise<void> => {
         await runtime.sessions.append(input.sessionId, {
           role: "user",
@@ -460,7 +474,10 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         };
         for (const scope of ["project", "user"] as const) {
           const file = await readGuidelines(learningStorage[scope]);
-          for (const item of matchGuidelines(file.items, recallContext)) {
+          const candidates = learningHoldout
+            ? file.items.filter((item) => item.status === "active")
+            : file.items;
+          for (const item of matchGuidelines(candidates, recallContext)) {
             const id = adaptationId(scope, "guideline", item.id);
             if (recalledGuidelines.has(id)) continue;
             recalledGuidelines.set(id, item);
@@ -1012,6 +1029,18 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       }
       yield { type: "error", error: error instanceof Error ? error : new Error(String(error)) };
     } finally {
+      if (learningTurnIndex > 0 && context.has(LearningServiceToken)) {
+        await context.get(LearningServiceToken).endTurn({
+          sessionId: input.sessionId,
+          turnIndex: learningTurnIndex,
+          status: controller.signal.aborted
+            ? "aborted"
+            : completed ? "completed" : "error",
+          trace: learningTrace,
+          recalledIds: [...recalledGuidelines.keys()],
+          holdout: learningHoldout,
+        }).catch(() => undefined);
+      }
       input.signal?.removeEventListener("abort", forwardAbort);
       activeRuns.delete(runId);
       activeSessions.delete(input.sessionId);

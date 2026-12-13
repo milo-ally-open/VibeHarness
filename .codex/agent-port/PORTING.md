@@ -525,3 +525,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added tests for no-signal zero-call behavior, operation safety and persistence, parser rejection, background scheduling, usage attribution and the manifest/runtime build.
 - Verification: `bun run build` passed with source-output assertion; `bun run test` passed 605 / 0 / 2,388 across 105 files. Existing Vite chunk warning remains (~503.79 kB).
 - Not yet ported: durable learning turn outcomes, helped/hurt attribution, holdout groups, idle consolidation, progress UI/settings, and learned skill discovery/index. Full Agent feature and pixel-level GUI parity remain active.
+
+## Iteration status — durable learning outcome attribution (2026-12-13)
+
+- Added `LearningService.beginTurn/endTurn`: per-session indexes and deterministic holdouts, prior recalled-item correction attribution, durable outcome rows, and scope-correct helped/hurt ledger updates. ReAct filters tentative lessons during holdout turns and records completed/error/aborted outcomes on exit.
+- Turn indexes are persisted as hashed per-session watermarks in the project learning state file because the outcome log is capped at 500 records. Learning storage errors remain best-effort and do not fail task execution.
+- Tests cover outcome persistence, project/user ledger attribution, session isolation, watermarks, and ReAct turn completion. Full `bun run test` passed 606 / 0 / 2,396 across 105 files; `bun run build` and the source-output guard passed. Vite continues to report the existing ~503.79 kB chunk-size warning.
+- Still open: interrupted-turn attribution recovery/expiry, idle consolidation, progress/settings UI, learned-skill discovery/index. Full Agent behavior and pixel-level GUI parity remain incomplete.

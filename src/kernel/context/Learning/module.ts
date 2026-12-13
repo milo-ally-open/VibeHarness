@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   ModelProviderToken,
   createServiceToken,
@@ -8,8 +9,36 @@ import {
 import { homedir } from "node:os";
 import { z } from "zod";
 import { learnFromTurn, type LearningTurnInput, type LearningTurnResult } from "./learner.js";
+import {
+  appendOutcome,
+  learningRootFor,
+  learningRoots,
+  readOutcomes,
+  readState,
+  recordEffect,
+  writeState,
+} from "./store.js";
+import {
+  buildOutcomeRecord,
+  computeImplicitScore,
+  isControlGroupHoldout,
+  isUserCorrection,
+  type TurnTrace,
+} from "./signals.js";
 
 export interface LearningService {
+  beginTurn(input: { readonly sessionId: string; readonly userText: string }): Promise<{
+    readonly turnIndex: number;
+    readonly holdout: boolean;
+  }>;
+  endTurn(input: {
+    readonly sessionId: string;
+    readonly turnIndex: number;
+    readonly status: "completed" | "error" | "aborted";
+    readonly trace: TurnTrace;
+    readonly recalledIds: readonly string[];
+    readonly holdout: boolean;
+  }): Promise<void>;
   afterTurn(input: Omit<LearningTurnInput, "provider"> & {
     readonly provider?: ModelProvider;
   }): Promise<LearningTurnResult | undefined>;
@@ -41,7 +70,91 @@ export const learning = definePlugin({
   const provider = context.get(ModelProviderToken);
   let busy = false;
 
+  const attribute = async (
+    workspaceRoot: string,
+    homeDirectory: string,
+    ids: readonly string[],
+    effect: "helped" | "hurt",
+  ): Promise<void> => {
+    for (const scope of ["project", "user"] as const) {
+      const scopedIds = ids.filter((id) => id.startsWith(`${scope}:`));
+      if (scopedIds.length === 0) continue;
+      await recordEffect(
+        learningRootFor(scope, workspaceRoot, homeDirectory),
+        [...scopedIds],
+        effect,
+      );
+    }
+  };
+
   context.provide(LearningServiceToken, {
+    async beginTurn(input) {
+      if (!context.config.enabled) return { turnIndex: 0, holdout: false };
+      const roots = learningRoots(workspace, homeDirectory);
+      const outcomes = await readOutcomes(roots.project);
+      const previous = outcomes
+        .filter((outcome) => outcome.sessionId === input.sessionId)
+        .at(-1);
+      const state = await readState(roots.project);
+      const sessionKey = createHash("sha256")
+        .update(input.sessionId)
+        .digest("hex")
+        .slice(0, 32);
+      const watermarkKey = `turn:${sessionKey}`;
+      const lastOutcomeTurn = previous
+        && Number.isSafeInteger(previous.turnIndex)
+        && previous.turnIndex >= 0
+        ? previous.turnIndex
+        : 0;
+      const savedWatermark = state.watermarks[watermarkKey];
+      const lastSavedTurn = savedWatermark !== undefined
+        && Number.isSafeInteger(savedWatermark)
+        && savedWatermark >= 0
+        ? savedWatermark
+        : 0;
+      const turnIndex = Math.max(
+        lastOutcomeTurn,
+        lastSavedTurn,
+      ) + 1;
+      await writeState(roots.project, {
+        ...state,
+        watermarks: { ...state.watermarks, [watermarkKey]: turnIndex },
+      }).catch(() => undefined);
+
+      if (previous?.recalledIds.length && isUserCorrection(input.userText)) {
+        await attribute(workspace, homeDirectory, previous.recalledIds, "hurt")
+          .catch(() => undefined);
+      }
+
+      return {
+        turnIndex,
+        holdout: isControlGroupHoldout(input.sessionId, turnIndex),
+      };
+    },
+    async endTurn(input) {
+      if (!context.config.enabled || input.turnIndex < 1) return;
+      const roots = learningRoots(workspace, homeDirectory);
+      const userCorrected = input.trace.userTexts.some(isUserCorrection);
+      const outcome = buildOutcomeRecord({ ...input, userCorrected });
+
+      try {
+        await appendOutcome(roots.project, outcome);
+        const score = computeImplicitScore({
+          status: input.status,
+          toolErrors: input.trace.toolErrors,
+          userCorrected,
+        });
+        if (input.recalledIds.length > 0) {
+          if (score > 0) {
+            await attribute(workspace, homeDirectory, input.recalledIds, "helped");
+          } else if (score < 0 && !input.holdout) {
+            await attribute(workspace, homeDirectory, input.recalledIds, "hurt");
+          }
+        }
+      } catch {
+        // Learning outcomes must never fail a user turn.
+      }
+    },
     async afterTurn(input) {
       if (!context.config.enabled || busy || input.signal?.aborted) return undefined;
       busy = true;
