@@ -56,6 +56,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
   }, workspace);
 
   const childBudgets: Array<{ maxTokens?: number; maxToolCalls?: number }> = [];
+  const parentCallIds: Array<string | undefined> = [];
   let childResult: ChildResult = {
     status: "completed",
     summary: "Implemented the assigned change.",
@@ -75,6 +76,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
     const runner: SubagentRunner = {
       async run(request) {
         childBudgets.push(request.budget ?? {});
+        parentCallIds.push(request.parentCallId);
         return {
           summary: "Child implementation report.",
           sessionId: childSessionId,
@@ -100,7 +102,11 @@ test("task tool applies a gate from the child's host-verified result", async () 
 
   try {
     const catalog = runtime.get(ToolCatalogToken);
-    const context = { runId: "parent-run", sessionId: "parent-session" };
+    const context = {
+      runId: "parent-run",
+      sessionId: "parent-session",
+      toolCallId: "delegate-review-1",
+    };
     await catalog.execute("admit", {
       tier: "T1",
       taskShape: "Implement and independently verify a feature.",
@@ -113,6 +119,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
     expect(result.isError).toBeUndefined();
     expect(result.content).toContain("Gate 'G4' passed");
     expect(childBudgets[0]).toMatchObject({ maxTokens: 11_000, maxToolCalls: 7 });
+    expect(parentCallIds[0]).toBe("delegate-review-1");
     const workflow = await runtime.get(WorkflowSessionToken).get("parent-session");
     expect(workflow.frontier()).toContain("await G5");
 

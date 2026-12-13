@@ -657,6 +657,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             let result = await catalog.execute(call.name, toolArguments, {
               runId,
               sessionId: input.sessionId,
+              toolCallId: call.id,
               ...(selectedModel === undefined ? {} : { model: selectedModel }),
               signal: controller.signal,
             });

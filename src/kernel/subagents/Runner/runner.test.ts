@@ -31,6 +31,7 @@ import {
   SessionDirectoryToken,
   readPersistentSessionTraceId,
 } from "../../context/Sessions/sessions.js";
+import { readChildContext } from "../Contexts/childContextStore.js";
 
 describe("subagent delegation", () => {
   it("allows the host to stop one child without cancelling its parent run", async () => {
@@ -270,11 +271,17 @@ describe("subagent delegation", () => {
       activeRuntime = await createHost();
       const first = await activeRuntime.get(SubagentRunnerToken).run({
         parentRunId: "parent-run",
+        parentCallId: "delegate-1",
         sessionId: "parent-session",
         task: "[vibeharness-role:reviewer]\nInspect the patch.",
         depth: 0,
       });
       const original = inputs[0];
+      expect(await readChildContext(sessionDirectory, first.sessionId!)).toMatchObject({
+        parentCallId: "delegate-1",
+        task: "Inspect the patch.",
+        runs: [{ status: "completed", runId: first.runId }],
+      });
       await activeRuntime.dispose();
 
       activeRuntime = await createHost();

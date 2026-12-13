@@ -49,6 +49,8 @@ export interface ToolResult {
 export interface ToolExecutionContext {
   readonly runId: string;
   readonly sessionId: string;
+  /** Model call identity for durable tool and child-run attribution. */
+  readonly toolCallId?: string;
   /** Selected opaque model id for provider-aware tools; the kernel does not interpret it. */
   readonly model?: string;
   readonly signal?: AbortSignal;

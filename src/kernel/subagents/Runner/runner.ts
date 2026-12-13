@@ -14,7 +14,9 @@ import {
   writePersistentSessionTraceId,
 } from "../../context/Sessions/sessions.js";
 import {
-  readChildContexts,
+  recoverInterruptedChildRuns,
+  finishChildRun,
+  startChildRun,
   writeChildContext,
   type PersistedChildContext,
 } from "../Contexts/childContextStore.js";
@@ -117,7 +119,7 @@ interface ParentActivity {
   touchedAt: number;
 }
 
-type ChildExecutionContext = Omit<PersistedChildContext, "sessionId" | "createdAt">;
+type ChildExecutionContext = Omit<PersistedChildContext, "sessionId" | "createdAt" | "runs">;
 
 export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHostOptions = {}) {
   const depthByRun = new Map<string, number>();
@@ -193,6 +195,10 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       };
       const childContext: ChildExecutionContext = {
         parentSessionId: request.sessionId,
+        ...(request.parentCallId === undefined
+          ? {}
+          : { parentCallId: request.parentCallId }),
+        task,
         roleId,
         roleName: workflowRole?.name ?? role.name,
         ...(laneId === undefined ? {} : { laneId }),
@@ -204,6 +210,11 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       };
       if (sessionsDirectory) {
         await writeChildContext(sessionsDirectory, { sessionId, ...childContext });
+        await startChildRun(sessionsDirectory, sessionId, {
+          runId,
+          task,
+          startedAt: new Date().toISOString(),
+        });
       }
       const childController = new AbortController();
       const signal = runOptions?.signal
@@ -307,6 +318,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         usage: runtime.usage(runId),
         ...(childResult ? { childResult } : {}),
       };
+      await persistChildRunResult(sessionsDirectory, sessionId, runId, result, startedAt);
       if (turnStatus === "completed") {
         notify(options.onProgress, {
           phase: "completed",
@@ -360,6 +372,14 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       }
 
       const runId = runOptions?.runId ?? randomUUID();
+      const startedAt = Date.now();
+      if (sessionsDirectory) {
+        await startChildRun(sessionsDirectory, sessionId, {
+          runId,
+          task,
+          startedAt: new Date(startedAt).toISOString(),
+        }).catch(() => undefined);
+      }
       const controller = new AbortController();
       const signal = runOptions?.signal
         ? AbortSignal.any([runOptions.signal, controller.signal])
@@ -376,7 +396,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       activeContinuations.add(sessionId);
       toolPolicy.begin(sessionId, child.roleId, child.tools);
       depthByRun.set(runId, child.depth);
-      const startedAt = Date.now();
       const summary: string[] = [];
       let toolCalls = 0;
       let budgetNote = "";
@@ -462,6 +481,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         usage: runtime.usage(runId),
         ...(childResult ? { childResult } : {}),
       };
+      await persistChildRunResult(sessionsDirectory, sessionId, runId, result, startedAt);
       if (turnStatus === "completed") {
         notify(options.onProgress, {
           phase: "completed",
@@ -509,8 +529,8 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       ? context.get(SessionDirectoryToken)
       : undefined;
     if (sessionsDirectory) {
-      for (const child of await readChildContexts(sessionsDirectory)) {
-        const { sessionId, createdAt: _createdAt, ...executionContext } = child;
+      for (const child of await recoverInterruptedChildRuns(sessionsDirectory)) {
+        const { sessionId, createdAt: _createdAt, runs: _runs, ...executionContext } = child;
         childContexts.set(sessionId, executionContext);
       }
       while (childContexts.size > MAX_TRACKED_CHILDREN) {
@@ -528,6 +548,43 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       activityByParent.clear();
     };
   });
+}
+
+async function persistChildRunResult(
+  directory: string | undefined,
+  sessionId: string,
+  runId: string,
+  result: AgentSubagentResult,
+  startedAt: number,
+): Promise<void> {
+  if (!directory) return;
+  const endedAt = new Date().toISOString();
+  await finishChildRun(directory, sessionId, runId, {
+    status: result.status,
+    endedAt,
+    durationMs: Math.max(0, Date.now() - startedAt),
+    summary: result.summary.slice(0, 1_200),
+    ...(result.status === "failed" || result.status === "aborted"
+      ? { error: result.summary.slice(0, 1_000) }
+      : {}),
+    toolCalls: result.toolCalls ?? 0,
+    ...(result.usage === undefined ? {} : {
+      usage: {
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+      },
+    }),
+    ...(result.childResult === undefined ? {} : {
+      childResult: {
+        valid: result.childResult.valid,
+        summary: result.childResult.summary,
+        ...(result.childResult.invalidReason === undefined
+          ? {}
+          : { invalidReason: result.childResult.invalidReason }),
+        findings: result.childResult.findings.map(({ severity }) => ({ severity })),
+      },
+    }),
+  }).catch(() => undefined);
 }
 
 function isAbortError(error: unknown): boolean {

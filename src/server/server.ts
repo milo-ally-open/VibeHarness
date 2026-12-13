@@ -82,6 +82,7 @@ import {
   type WorkflowProfile,
   createWorkspaceWatcher,
   previewToolDiff,
+  readChildContexts,
 } from "@vibeharness/agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./approvalBroker.js";
 import { AskUserBroker } from "./askUserBroker.js";
@@ -741,6 +742,44 @@ export async function startServer(options: {
           };
         }));
         sendJson(response, 200, { sessions: sessionsWithTitles });
+        return;
+      }
+      const subagentHistoryMatch = /^\/api\/sessions\/([^/]+)\/subagents$/.exec(url.pathname);
+      if (request.method === "GET" && subagentHistoryMatch) {
+        const parentSessionId = decodeURIComponent(subagentHistoryMatch[1]!);
+        const parentSession = await runtime.get(SessionStoreToken).get(parentSessionId);
+        if (!parentSession) {
+          sendJson(response, 404, { error: "Parent session not found." });
+          return;
+        }
+        const contexts = await readChildContexts(runtime.get(SessionDirectoryToken));
+        const runs = contexts
+          .filter((child) => child.parentSessionId === parentSessionId)
+          .flatMap((child) => {
+            const latest = child.runs.at(-1);
+            return [{
+              parentSessionId,
+              parentCallId: child.parentCallId,
+              childSessionId: child.sessionId,
+              runId: latest?.runId ?? "",
+              role: child.roleName,
+              task: latest?.task ?? child.task,
+              status: latest?.status ?? "interrupted",
+              startedAt: latest?.startedAt ?? child.createdAt,
+              output: latest?.summary ?? "",
+              toolCalls: latest?.toolCalls ?? 0,
+              ...(latest?.durationMs === undefined
+                ? {}
+                : { durationMs: latest.durationMs }),
+              ...(latest?.error === undefined ? {} : { error: latest.error }),
+              ...(latest?.usage === undefined ? {} : { usage: latest.usage }),
+              ...(latest?.childResult === undefined
+                ? {}
+                : { childResult: latest.childResult }),
+            }];
+          })
+          .sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+        sendJson(response, 200, { runs });
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/sessions/search") {

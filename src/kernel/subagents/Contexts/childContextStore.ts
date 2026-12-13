@@ -6,6 +6,8 @@ import { z } from "zod";
 export interface PersistedChildContext {
   readonly sessionId: string;
   readonly parentSessionId: string;
+  readonly parentCallId?: string;
+  readonly task: string;
   readonly roleId: string;
   readonly roleName: string;
   readonly laneId?: string;
@@ -14,12 +16,56 @@ export interface PersistedChildContext {
   readonly maxToolCalls: number;
   readonly depth: number;
   readonly tools?: readonly string[];
+  readonly runs: readonly PersistedChildRun[];
   readonly createdAt: string;
 }
+
+export interface PersistedChildRun {
+  readonly runId: string;
+  readonly task: string;
+  readonly startedAt: string;
+  readonly status: "running" | "completed" | "failed" | "aborted" | "interrupted";
+  readonly endedAt?: string;
+  readonly durationMs?: number;
+  readonly summary?: string;
+  readonly error?: string;
+  readonly toolCalls: number;
+  readonly usage?: { readonly inputTokens: number; readonly outputTokens: number };
+  readonly childResult?: {
+    readonly valid: boolean;
+    readonly summary: string;
+    readonly invalidReason?: string;
+    readonly findings: readonly { readonly severity: string }[];
+  };
+}
+
+const childRunSchema = z.object({
+  runId: z.string().min(1).max(200),
+  task: z.string().max(1_200),
+  startedAt: z.string().datetime(),
+  status: z.enum(["running", "completed", "failed", "aborted", "interrupted"]),
+  endedAt: z.string().datetime().optional(),
+  durationMs: z.number().finite().nonnegative().max(86_400_000).optional(),
+  summary: z.string().max(1_200).optional(),
+  error: z.string().max(1_000).optional(),
+  toolCalls: z.number().int().nonnegative().max(100_000),
+  usage: z.object({
+    inputTokens: z.number().finite().nonnegative(),
+    outputTokens: z.number().finite().nonnegative(),
+  }).strict().optional(),
+  childResult: z.object({
+    valid: z.boolean(),
+    summary: z.string().max(600),
+    invalidReason: z.string().max(200).optional(),
+    findings: z.array(z.object({ severity: z.string().max(20) }).strict()).max(20),
+  }).strict().optional(),
+}).strict();
 
 const childContextSchema = z.object({
   sessionId: z.string().min(1).max(500),
   parentSessionId: z.string().min(1).max(500),
+  parentCallId: z.string().min(1).max(200).optional(),
+  task: z.string().max(8_000).default(""),
   roleId: z.string().min(1).max(100),
   roleName: z.string().min(1).max(200),
   laneId: z.string().min(1).max(100).optional(),
@@ -28,25 +74,100 @@ const childContextSchema = z.object({
   maxToolCalls: z.number().int().positive().max(100_000),
   depth: z.number().int().nonnegative().max(100),
   tools: z.array(z.string().min(1).max(100)).max(200).optional(),
+  runs: z.array(childRunSchema).max(20).default([]),
   createdAt: z.string().datetime(),
 }).strict();
 
 const MAX_CHILD_CONTEXTS = 2_000;
-const MAX_CONTEXT_BYTES = 64_000;
+const MAX_CONTEXT_BYTES = 256_000;
+const MAX_CHILD_RUNS = 5;
+type NewChildRun = Pick<PersistedChildRun, "runId" | "task" | "startedAt">;
 
 export async function writeChildContext(
   directory: string,
-  context: Omit<PersistedChildContext, "createdAt">,
+  context: Omit<PersistedChildContext, "createdAt" | "runs">,
 ): Promise<PersistedChildContext> {
   const record = childContextSchema.parse({
     ...context,
+    runs: [],
     createdAt: new Date().toISOString(),
   });
-  const target = contextPath(directory, context.sessionId);
+  await persistRecord(directory, record);
+  return normalizeContext(record);
+}
+
+export async function startChildRun(
+  directory: string,
+  sessionId: string,
+  run: NewChildRun,
+): Promise<void> {
+  const context = await readChildContext(directory, sessionId);
+  if (!context) throw new Error("Child role context is unavailable for run history.");
+  const updated = childContextSchema.parse({
+    ...context,
+    runs: [
+      ...context.runs,
+      { ...run, task: run.task.slice(0, 1_200), status: "running", toolCalls: 0 },
+    ].slice(-MAX_CHILD_RUNS),
+  });
+  await persistRecord(directory, updated);
+}
+
+export async function finishChildRun(
+  directory: string,
+  sessionId: string,
+  runId: string,
+  update: Omit<PersistedChildRun, "runId" | "startedAt" | "task">,
+): Promise<void> {
+  const context = await readChildContext(directory, sessionId);
+  if (!context) throw new Error("Child role context is unavailable for run history.");
+  const runs = context.runs.map((run) => run.runId === runId
+    ? childRunSchema.parse({ ...run, ...update, runId, task: run.task, startedAt: run.startedAt })
+    : run);
+  await persistRecord(directory, childContextSchema.parse({ ...context, runs }));
+}
+
+export async function recoverInterruptedChildRuns(
+  directory: string,
+): Promise<readonly PersistedChildContext[]> {
+  const contexts = await readChildContexts(directory);
+  const recovered: PersistedChildContext[] = [];
+  for (const context of contexts) {
+    const now = new Date();
+    const runs = context.runs.map((run) => run.status === "running"
+      ? {
+          ...run,
+          status: "interrupted" as const,
+          endedAt: now.toISOString(),
+          durationMs: Math.max(0, now.getTime() - Date.parse(run.startedAt)),
+          summary: run.summary ?? "子 Agent 在应用关闭时中断。",
+        }
+      : run);
+    const changed = runs.some((run, index) => run.status !== context.runs[index]?.status);
+    if (changed) {
+      const updated = childContextSchema.parse({ ...context, runs });
+      await persistRecord(directory, updated);
+      recovered.push(normalizeContext(updated));
+    } else {
+      recovered.push(context);
+    }
+  }
+  return recovered;
+}
+
+async function persistRecord(
+  directory: string,
+  record: z.infer<typeof childContextSchema>,
+): Promise<void> {
+  const target = contextPath(directory, record.sessionId);
+  const content = JSON.stringify(record);
+  if (Buffer.byteLength(content, "utf8") > MAX_CONTEXT_BYTES) {
+    throw new Error("Child context exceeds the persistent record size limit.");
+  }
   await mkdir(dirname(target), { recursive: true, mode: 0o700 });
   const temporary = `${target}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporary, JSON.stringify(record), {
+    await writeFile(temporary, content, {
       encoding: "utf8",
       mode: 0o600,
       flag: "wx",
@@ -55,7 +176,6 @@ export async function writeChildContext(
   } finally {
     await unlink(temporary).catch(() => undefined);
   }
-  return normalizeContext(record);
 }
 
 export async function readChildContext(
@@ -122,9 +242,33 @@ function contextPath(directory: string, sessionId: string): string {
 function normalizeContext(
   value: z.infer<typeof childContextSchema>,
 ): PersistedChildContext {
+  const runs: PersistedChildRun[] = value.runs.map((run) => ({
+    runId: run.runId,
+    task: run.task,
+    startedAt: run.startedAt,
+    status: run.status,
+    ...(run.endedAt === undefined ? {} : { endedAt: run.endedAt }),
+    ...(run.durationMs === undefined ? {} : { durationMs: run.durationMs }),
+    ...(run.summary === undefined ? {} : { summary: run.summary }),
+    ...(run.error === undefined ? {} : { error: run.error }),
+    toolCalls: run.toolCalls,
+    ...(run.usage === undefined ? {} : { usage: { ...run.usage } }),
+    ...(run.childResult === undefined ? {} : {
+      childResult: {
+        valid: run.childResult.valid,
+        summary: run.childResult.summary,
+        ...(run.childResult.invalidReason === undefined
+          ? {}
+          : { invalidReason: run.childResult.invalidReason }),
+        findings: run.childResult.findings.map(({ severity }) => ({ severity })),
+      },
+    }),
+  }));
   return {
     sessionId: value.sessionId,
     parentSessionId: value.parentSessionId,
+    ...(value.parentCallId === undefined ? {} : { parentCallId: value.parentCallId }),
+    task: value.task,
     roleId: value.roleId,
     roleName: value.roleName,
     ...(value.laneId === undefined ? {} : { laneId: value.laneId }),
@@ -133,6 +277,7 @@ function normalizeContext(
     maxToolCalls: value.maxToolCalls,
     depth: value.depth,
     ...(value.tools === undefined ? {} : { tools: value.tools }),
+    runs,
     createdAt: value.createdAt,
   };
 }

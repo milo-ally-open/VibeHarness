@@ -73,6 +73,9 @@ export const taskTool = definePlugin({
           : undefined;
         const result = await runner.run({
           parentRunId: execution.runId,
+          ...(execution.toolCallId === undefined
+            ? {}
+            : { parentCallId: execution.toolCallId }),
           sessionId: execution.sessionId,
           task: [
             `[vibeharness-role:${roleId}]`,

@@ -689,6 +689,32 @@ function App() {
     else setCheckpointLoading(false);
   }, [session?.id]);
 
+  useEffect(() => {
+    const sessionId = session?.id;
+    if (!sessionId) return;
+    let current = true;
+    void api<{ runs: SubagentActivity[] }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/subagents`,
+    ).then(({ runs }) => {
+      if (!current) return;
+      setSubagentRuns((existing) => {
+        const parentRuns = existing.filter((run) => run.parentSessionId === sessionId);
+        const liveRuns = new Map(parentRuns
+          .filter((run) => run.status === "running")
+          .map((run) => [run.childSessionId, run]));
+        const restored = runs.map((run) => liveRuns.get(run.childSessionId) ?? run);
+        const restoredIds = new Set(restored.map((run) => run.childSessionId));
+        return [
+          ...existing.filter((run) => run.parentSessionId !== sessionId),
+          ...restored,
+          ...parentRuns.filter((run) => run.status === "running"
+            && !restoredIds.has(run.childSessionId)),
+        ];
+      });
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [session?.id]);
+
   async function refreshSessions(selectId?: string) {
     try {
       const result = await api<{ sessions: Session[] }>("/api/sessions");

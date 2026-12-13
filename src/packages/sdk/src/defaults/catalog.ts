@@ -148,6 +148,7 @@ class DefaultToolCatalog implements ToolCatalog {
       const result = await tool.execute(parsed.data, {
         runId: context.runId,
         sessionId: context.sessionId,
+        ...(context.toolCallId === undefined ? {} : { toolCallId: context.toolCallId }),
         ...(context.model === undefined ? {} : { model: context.model }),
         signal: controller.signal,
       });

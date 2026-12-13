@@ -13,6 +13,7 @@ import {
   appendQueuedPrompt,
 } from "../kernel/context/Turns/turnJournal.js";
 import { readPartialResponse, writePartialResponse } from "../kernel/context/Turns/partialResponse.js";
+import { finishChildRun, startChildRun, writeChildContext } from "../kernel/subagents/Contexts/childContextStore.js";
 
 const temporaryDirectories: string[] = [];
 const environmentKeys = [
@@ -374,6 +375,91 @@ test("session routes delete a chat and replace the active chat", async () => {
     expect(removedSession.status).toBe(404);
     const replacement = await fetch(`${baseUrl}/api/sessions/${result.activeSessionId}`);
     expect(replacement.status).toBe(200);
+  } finally {
+    await server.close();
+  }
+});
+
+test("subagent history route restores child run summaries for a parent session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-subagent-history-api-"));
+  temporaryDirectories.push(root);
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    const { session } = await created.json() as { session: { id: string } };
+    const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT!);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspace.toLocaleLowerCase()
+      : workspace;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(
+      process.env.XDG_DATA_HOME!,
+      "VibeHarness",
+      "workspaces",
+      workspaceKey,
+      "sessions",
+    );
+    const childSessionId = "subagent-history-child";
+    const startedAt = new Date().toISOString();
+    await writeChildContext(sessionDirectory, {
+      sessionId: childSessionId,
+      parentSessionId: session.id,
+      parentCallId: "task-call-1",
+      task: "Inspect the workspace.",
+      roleId: "reviewer",
+      roleName: "Reviewer",
+      instructions: "Review only.",
+      maxTokens: 3_000,
+      maxToolCalls: 4,
+      depth: 1,
+    });
+    await startChildRun(sessionDirectory, childSessionId, {
+      runId: "child-run-1",
+      task: "Inspect the workspace.",
+      startedAt,
+    });
+    await finishChildRun(sessionDirectory, childSessionId, "child-run-1", {
+      status: "completed",
+      endedAt: new Date().toISOString(),
+      durationMs: 450,
+      summary: "No issues found.",
+      toolCalls: 2,
+      usage: { inputTokens: 12, outputTokens: 3 },
+      childResult: {
+        valid: true,
+        summary: "No issues found.",
+        findings: [],
+      },
+    });
+
+    const response = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/subagents`,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      runs: [{
+        parentSessionId: session.id,
+        parentCallId: "task-call-1",
+        childSessionId,
+        runId: "child-run-1",
+        role: "Reviewer",
+        task: "Inspect the workspace.",
+        status: "completed",
+        output: "No issues found.",
+        toolCalls: 2,
+        durationMs: 450,
+        usage: { inputTokens: 12, outputTokens: 3 },
+        childResult: { valid: true, summary: "No issues found." },
+      }],
+    });
   } finally {
     await server.close();
   }

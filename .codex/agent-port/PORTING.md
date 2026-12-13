@@ -493,3 +493,11 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added store round-trip/corruption tests, session deletion cleanup coverage, and a runtime-recreation integration test proving a reviewer child remains read-only after restart.
 - Verification: focused persistence/Runner/session tests passed (20 / 122 expectations). Full `bun run test` passed (592 / 0 / 2,337 across 103 files), including type checks, desktop build, and the no-compiled-output-under-`src/` guard. `git diff --check` passed. Vite still reports the existing ~503 kB JavaScript chunk warning.
 - Remaining subagent parity work includes durable parent/child history consistency, recovery of a continuation interrupted during process shutdown, and broader comparison against MeowCode's workflow/subagent lifecycle. Full feature and pixel-level GUI parity remain incomplete.
+
+## Iteration status — durable parent/child history (2026-12-13)
+
+- Extended child sidecars with parent tool-call identity and up to five recent run summaries: task, status, timestamps, duration, tool-call count, token usage, error, and host-validated child-result summary. The record has strict per-field bounds and a 256 KB serialized size limit.
+- ReAct now carries model tool-call ids through ToolExecutionContext; the SDK default catalog preserves the optional id and TaskTool passes it into SubagentRunner. Startup converts unresolved `running` child records to `interrupted` once.
+- Added `GET /api/sessions/:id/subagents`; desktop session selection restores the parent's child list from this route, including interrupted state and prior result details. The panel offers Continue for interrupted children.
+- Verification: focused integration covered the subagent history BFF route, task-call association, restart recovery, and Runner continuation. Full `bun run test` passed (594 / 0 / 2,343 across 103 files), including type checks, GUI production build, and the source-output guard. `git diff --check` passed.
+- Live event streaming is still transient by design; durable snapshots are written at run start/end. Full MeowCode parity and pixel-level GUI audit remain active.

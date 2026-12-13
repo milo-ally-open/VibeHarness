@@ -63,6 +63,8 @@ export interface AgentCapabilities {
  */
 export interface SubagentRequest {
   readonly parentRunId: string;
+  /** Tool call that delegated this child, when the loop can provide one. */
+  readonly parentCallId?: string;
   /** Session the child runs in; a host may reuse the parent session or fork a child session. */
   readonly sessionId: string;
   readonly task: string;

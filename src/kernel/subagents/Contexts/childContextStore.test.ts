@@ -7,6 +7,8 @@ import {
   deleteChildContext,
   readChildContext,
   readChildContexts,
+  recoverInterruptedChildRuns,
+  startChildRun,
   writeChildContext,
 } from "./childContextStore.js";
 
@@ -16,6 +18,8 @@ test("child role context survives reload and is removed with its session", async
     const context = await writeChildContext(directory, {
       sessionId: "subagent-reviewer-1",
       parentSessionId: "parent-session",
+      parentCallId: "task-call-1",
+      task: "Review the patch.",
       roleId: "reviewer",
       roleName: "Reviewer",
       instructions: "Review only.",
@@ -30,6 +34,41 @@ test("child role context survives reload and is removed with its session", async
     await deleteChildContext(directory, context.sessionId);
     expect(await readChildContext(directory, context.sessionId)).toBeUndefined();
     expect(await readdir(directory)).toEqual([]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("running child history is recovered as interrupted exactly once", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-child-context-recovery-"));
+  try {
+    const context = await writeChildContext(directory, {
+      sessionId: "subagent-interrupted-1",
+      parentSessionId: "parent-session",
+      task: "Inspect the patch.",
+      roleId: "reviewer",
+      roleName: "Reviewer",
+      instructions: "Review only.",
+      maxTokens: 3_000,
+      maxToolCalls: 4,
+      depth: 1,
+    });
+    await startChildRun(directory, context.sessionId, {
+      runId: "child-run-1",
+      task: "Inspect the patch.",
+      startedAt: new Date(Date.now() - 1_000).toISOString(),
+    });
+
+    const recovered = await recoverInterruptedChildRuns(directory);
+    expect(recovered[0]?.runs[0]).toMatchObject({
+      runId: "child-run-1",
+      status: "interrupted",
+      summary: "子 Agent 在应用关闭时中断。",
+      durationMs: expect.any(Number),
+    });
+    const endedAt = recovered[0]?.runs[0]?.endedAt;
+    const recoveredAgain = await recoverInterruptedChildRuns(directory);
+    expect(recoveredAgain[0]?.runs[0]?.endedAt).toBe(endedAt);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

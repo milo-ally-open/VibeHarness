@@ -354,3 +354,19 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Added store round-trip/corruption tests, session deletion cleanup coverage, and a runtime-recreation integration test proving a reviewer child remains read-only after restart.
 - Verification: focused persistence/Runner/session tests passed (20 / 122 expectations). Full `bun run test` passed (592 / 0 / 2,337 across 103 files), including type checks, desktop build, and the no-compiled-output-under-`src/` guard. `git diff --check` passed. Vite still reports the existing ~503 kB JavaScript chunk warning.
 - Remaining subagent parity work includes durable parent/child history consistency, recovery of a continuation interrupted during process shutdown, and broader comparison against MeowCode's workflow/subagent lifecycle. Full feature and pixel-level GUI parity remain incomplete.
+
+## Study: durable parent/child run history
+
+- MeowCode indexes each child under its parent by child id and parent tool-call id, with description, latest lifecycle status, start/end times, duration, usage, and a separate child transcript. The parent UI can rebuild its child list from that durable record after reload.
+- VibeHarness stores each child transcript as its own Session. The child context sidecar now also keeps the initial parent/tool-call relation and a bounded list of recent child runs; terminal summaries and validated result status are durable, while token-by-token live text remains an SSE concern.
+- A persisted `running` record at process startup is evidence of an interrupted child run, not a still-live task. Convert it once to `interrupted`; continuation starts a new run in the same child Session.
+- Preserve the originating model tool-call id through the kernel `ToolExecutionContext` and default SDK catalog. Without this metadata, TaskTool cannot durably tie the child back to its parent tool invocation.
+- Bound both record size and retained run count. Validate serialized byte size before atomic replacement so a long history cannot create a file that the bounded reader later refuses to load.
+
+## Iteration status — durable parent/child history (2026-12-13)
+
+- Extended child sidecars with parent tool-call identity and up to five recent run summaries: task, status, timestamps, duration, tool-call count, token usage, error, and host-validated child-result summary. The record has strict per-field bounds and a 256 KB serialized size limit.
+- ReAct now carries model tool-call ids through ToolExecutionContext; the SDK default catalog preserves the optional id and TaskTool passes it into SubagentRunner. Startup converts unresolved `running` child records to `interrupted` once.
+- Added `GET /api/sessions/:id/subagents`; desktop session selection restores the parent's child list from this route, including interrupted state and prior result details. The panel offers Continue for interrupted children.
+- Verification: focused integration covered the subagent history BFF route, task-call association, restart recovery, and Runner continuation. Full `bun run test` passed (594 / 0 / 2,343 across 103 files), including type checks, GUI production build, and the source-output guard. `git diff --check` passed.
+- Live event streaming is still transient by design; durable snapshots are written at run start/end. Full MeowCode parity and pixel-level GUI audit remain active.

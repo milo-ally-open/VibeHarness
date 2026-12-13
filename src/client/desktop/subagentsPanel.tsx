@@ -19,7 +19,7 @@ export interface SubagentActivity {
   readonly runId: string;
   readonly role: string;
   readonly task: string;
-  readonly status: "running" | "completed" | "failed" | "aborted";
+  readonly status: "running" | "completed" | "failed" | "aborted" | "interrupted";
   readonly startedAt: string;
   readonly output: string;
   readonly toolCalls: number;
@@ -41,6 +41,7 @@ function statusLabel(status: SubagentActivity["status"]): string {
   if (status === "running") return "运行中";
   if (status === "completed") return "已完成";
   if (status === "aborted") return "已停止";
+  if (status === "interrupted") return "应用关闭时中断";
   return "失败";
 }
 
