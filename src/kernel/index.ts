@@ -3,6 +3,7 @@ export * from "./architecture/module.js";
 export * from "./context/module.js";
 export * from "./git/module.js";
 export * from "./loop/module.js";
+export * from "./mcp/module.js";
 export * from "./platform/module.js";
 export * from "./permissions/module.js";
 export * from "./providers/module.js";

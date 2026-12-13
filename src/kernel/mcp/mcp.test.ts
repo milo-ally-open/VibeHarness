@@ -9,19 +9,18 @@ import {
   createToolCatalog,
   type ToolExecutionContext,
 } from "@vibeharness/sdk";
-import { enhance } from "../EnhanceTool/enhanceTool.js";
-import { spec } from "../SpecTool/specTool.js";
+import { enhance } from "../tools/EnhanceTool/enhanceTool.js";
+import { spec } from "../tools/SpecTool/specTool.js";
+import { mcpToolName } from "../tools/MCPTool/mcpTool.js";
 import {
   McpManager,
-  createMcpTool,
-  mcpToolName,
-  type McpClient,
 } from "./mcp.js";
 import {
   readMcpConfig,
   writeWorkspaceMcpConfig,
   type McpServerConfig,
 } from "./mcpConfig.js";
+import type { McpClient } from "./mcpTypes.js";
 
 const roots: string[] = [];
 
@@ -33,51 +32,6 @@ const executionContext: ToolExecutionContext = {
   runId: "mcp-test-run",
   sessionId: "mcp-test-session",
 };
-
-test("MCP tools expose a bounded ToolProgram and preserve remote JSON Schema", async () => {
-  const calls: Array<{ name: string; args: Record<string, unknown>; timeout: number }> = [];
-  const tool = createMcpTool({
-    serverName: "docs",
-    tool: {
-      name: "lookup",
-      description: "Look up a documentation page.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "A query", minLength: 2 },
-        },
-        required: ["query"],
-        $schema: "https://json-schema.org/draft/2020-12/schema",
-      },
-    },
-    timeoutMs: 30_000,
-    call: async (_server, name, args, options) => {
-      calls.push({ name, args, timeout: options.timeout });
-      return {
-        content: [
-          { type: "text", text: "Found it." },
-          { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
-        ],
-      };
-    },
-  });
-
-  expect(tool.definition.inputJsonSchema).toEqual({
-    type: "object",
-    properties: { query: { type: "string", description: "A query", minLength: 2 } },
-    required: ["query"],
-  });
-  expect(tool.program.describe().capabilities).toEqual(["set_timeout_ms"]);
-  const rejected = await tool.program.propose({ timeoutMs: 500 });
-  expect((await tool.program.validate(rejected)).valid).toBe(false);
-
-  const result = await tool.execute({ query: "agent" }, executionContext);
-  expect(result.content).toBe("Found it.");
-  expect(result.images).toEqual([{ mimeType: "image/png", data: "aW1hZ2U=" }]);
-  expect(calls).toHaveLength(1);
-  expect(calls[0]).toEqual({ name: "lookup", args: { query: "agent" }, timeout: 30_000 });
-  expect(mcpToolName("docs", "lookup")).toMatch(/^mcp__docs__lookup_[a-f0-9]{10}$/);
-});
 
 test("MCP manager registers, spec-inspects, evolves, restarts, and removes remote tools", async () => {
   const runtime = await createRuntime({

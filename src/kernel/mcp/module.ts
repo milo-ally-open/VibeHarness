@@ -1,10 +1,6 @@
 export {
   McpManager,
-  clipMcpDescription,
   createMcpClient,
-  createMcpTool,
-  mcpToolName,
-  sanitizeMcpSchema,
 } from "./mcp.js";
 export {
   expandMcpEnvironment,
@@ -16,5 +12,8 @@ export type {
   McpClient,
   McpClientFactory,
   McpServerStatus,
-} from "./mcp.js";
+  McpToolInfo,
+  McpToolCall,
+  McpCallResult,
+} from "./mcpTypes.js";
 export type { McpServerConfig, McpServerMap } from "./mcpConfig.js";
