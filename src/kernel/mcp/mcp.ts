@@ -292,6 +292,7 @@ export class McpManager {
       serverName: name,
       serverUrl: url,
       homeDirectory: this.#homeDirectory,
+      probeCimd: true,
       ...(config.auth?.scopes ? { scopes: config.auth.scopes } : {}),
       ...(config.auth?.clientId !== undefined ? { clientId: config.auth.clientId } : {}),
       ...(config.auth?.clientMetadataUrl !== undefined

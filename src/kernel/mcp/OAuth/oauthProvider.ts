@@ -15,6 +15,13 @@ const OAUTH_DIRECTORY = join(".vibeharness", "mcp-oauth");
 const DEFAULT_CALLBACK_PORT = 53683;
 const CALLBACK_PATH = "/callback";
 const DEFAULT_AUTHORIZATION_TIMEOUT_MS = 5 * 60_000;
+const DEFAULT_CLIENT_METADATA_URL =
+  "https://raw.githubusercontent.com/milo-ally-open/VibeHarness/main/resources/well-known/oauth-client.json";
+const DEFAULT_CLIENT_METADATA_CANDIDATES = [
+  process.env.VIBEHARNESS_MCP_CIMD_URL ?? DEFAULT_CLIENT_METADATA_URL,
+  "https://cdn.jsdelivr.net/gh/milo-ally-open/VibeHarness@main/resources/well-known/oauth-client.json",
+  DEFAULT_CLIENT_METADATA_URL,
+];
 
 type StoredOAuthState = {
   readonly issuer?: string;
@@ -32,6 +39,8 @@ export type McpOAuthOptions = {
   readonly clientMetadataUrl?: string;
   readonly openBrowser?: (url: string) => void;
   readonly authorizationTimeoutMs?: number;
+  readonly probeCimd?: boolean;
+  readonly cimdCandidates?: readonly string[];
 };
 
 export function browserOpenCommand(
@@ -59,7 +68,7 @@ function safeServerName(name: string): string {
 }
 
 export class McpOAuthProvider implements OAuthClientProvider {
-  readonly clientMetadataUrl?: string;
+  clientMetadataUrl?: string;
   readonly #options: McpOAuthOptions;
   readonly #stateFile: string;
   #stored: StoredOAuthState = {};
@@ -69,6 +78,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   #authorizationState = "";
   #pendingVerifier: string | undefined;
   #browserLaunched = false;
+  #authorizationTask: Promise<void> | undefined;
   #pendingCode: Promise<string> | undefined;
   #pendingTimer: ReturnType<typeof setTimeout> | undefined;
   #resolveCode: ((code: string) => void) | undefined;
@@ -112,6 +122,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async prepare(): Promise<void> {
+    await this.#prepareClientMetadata();
     await this.#ensureCallbackServer();
   }
 
@@ -181,7 +192,17 @@ export class McpOAuthProvider implements OAuthClientProvider {
     await this.#persist();
   }
 
-  async ensureAuthorized(): Promise<void> {
+  ensureAuthorized(): Promise<void> {
+    if (this.#authorizationTask) return this.#authorizationTask;
+    const task = this.#ensureAuthorized();
+    const tracked = task.finally(() => {
+      if (this.#authorizationTask === tracked) this.#authorizationTask = undefined;
+    });
+    this.#authorizationTask = tracked;
+    return tracked;
+  }
+
+  async #ensureAuthorized(): Promise<void> {
     await this.#load();
     if (this.#stored.tokens) return;
     await this.#ensureCallbackServer();
@@ -239,6 +260,57 @@ export class McpOAuthProvider implements OAuthClientProvider {
       .then((text) => JSON.parse(text) as StoredOAuthState)
       .catch(() => undefined);
     this.#stored = stored?.issuer === this.#options.serverUrl ? stored : {};
+  }
+
+  async #prepareClientMetadata(): Promise<void> {
+    if (!this.#options.probeCimd || this.clientMetadataUrl
+      || this.#options.clientMetadataUrl === ""
+      || (this.#options.clientId && !this.#options.clientId.startsWith("https://"))) {
+      return;
+    }
+    if (await this.#supportsDynamicRegistration()) return;
+    const candidates = this.#options.cimdCandidates ?? DEFAULT_CLIENT_METADATA_CANDIDATES;
+    const results = await Promise.all(candidates.map(async (url) => ({
+      url,
+      live: await this.#isLiveClientMetadata(url),
+    })));
+    const selected = results.find((result) => result.live)?.url;
+    if (selected) this.clientMetadataUrl = selected;
+  }
+
+  async #supportsDynamicRegistration(): Promise<boolean> {
+    try {
+      const origin = new URL(this.#options.serverUrl).origin;
+      const response = await fetch(`${origin}/.well-known/oauth-authorization-server`, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok) return false;
+      const metadata = await response.json() as { registration_endpoint?: unknown };
+      return typeof metadata.registration_endpoint === "string"
+        && metadata.registration_endpoint.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async #isLiveClientMetadata(url: string): Promise<boolean> {
+    try {
+      const response = await fetch(url, {
+        headers: { accept: "application/json" },
+        redirect: "follow",
+        signal: AbortSignal.timeout(4_000),
+      });
+      if (!response.ok) return false;
+      const metadata = await response.json() as {
+        readonly client_name?: unknown;
+        readonly redirect_uris?: unknown;
+      };
+      return typeof metadata.client_name === "string"
+        && Array.isArray(metadata.redirect_uris);
+    } catch {
+      return false;
+    }
   }
 
   async #persist(): Promise<void> {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,11 @@ let server: Server;
 let origin: string;
 const roots: string[] = [];
 const tokenGrants: string[] = [];
+let cimdOnly = false;
+
+afterEach(() => {
+  cimdOnly = false;
+});
 
 beforeAll(async () => {
   server = createServer((request, response) => {
@@ -19,10 +24,20 @@ beforeAll(async () => {
         issuer: origin,
         authorization_endpoint: `${origin}/authorize`,
         token_endpoint: `${origin}/token`,
-        registration_endpoint: `${origin}/register`,
+        ...(cimdOnly
+          ? { client_id_metadata_document_supported: true }
+          : { registration_endpoint: `${origin}/register` }),
         response_types_supported: ["code"],
         grant_types_supported: ["authorization_code", "refresh_token"],
         token_endpoint_auth_methods_supported: ["none"],
+      }));
+      return;
+    }
+    if (url.pathname === "/client.json") {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({
+        client_name: "VibeHarness test client",
+        redirect_uris: ["http://127.0.0.1:53683/callback"],
       }));
       return;
     }
@@ -76,6 +91,8 @@ test("authorizes with PKCE, persists tokens per issuer, and clears credentials",
     serverUrl: `${origin}/mcp`,
     homeDirectory,
     scopes: ["read", "write"],
+    probeCimd: true,
+    cimdCandidates: [`${origin}/client.json`],
     openBrowser: (value) => {
       opened.push(value);
       const authorizationUrl = new URL(value);
@@ -85,7 +102,9 @@ test("authorizes with PKCE, persists tokens per issuer, and clears credentials",
     },
   });
 
-  await provider.ensureAuthorized();
+  await provider.prepare();
+  expect(provider.clientMetadataUrl).toBeUndefined();
+  await Promise.all([provider.ensureAuthorized(), provider.ensureAuthorized()]);
   expect(opened).toHaveLength(1);
   expect(new URL(opened[0]!).searchParams.get("code_challenge_method")).toBe("S256");
   expect(new URL(opened[0]!).searchParams.get("scope")).toBe("read write");
@@ -108,6 +127,22 @@ test("authorizes with PKCE, persists tokens per issuer, and clears credentials",
   expect(await differentIssuer.tokens()).toBeUndefined();
   await provider.clearTokens();
   expect(await provider.tokens()).toBeUndefined();
+  await provider.close();
+});
+
+test("uses a live CIMD document only when the authorization server has no DCR endpoint", async () => {
+  cimdOnly = true;
+  const homeDirectory = await mkdtemp(join(tmpdir(), "vibeharness-mcp-cimd-"));
+  roots.push(homeDirectory);
+  const provider = new McpOAuthProvider({
+    serverName: "cimd-only",
+    serverUrl: `${origin}/mcp`,
+    homeDirectory,
+    probeCimd: true,
+    cimdCandidates: [`${origin}/client.json`],
+  });
+  await provider.prepare();
+  expect(provider.clientMetadataUrl).toBe(`${origin}/client.json`);
   await provider.close();
 });
 
