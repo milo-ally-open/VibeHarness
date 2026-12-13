@@ -127,6 +127,15 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     cacheWriteTokens: 5,
   });
 
+  await provider.updateReasoningSettings({
+    reasoningEffort: "high",
+    reasoningSummary: "concise",
+  });
+  expect(await provider.getProfile()).toMatchObject({
+    reasoningEffort: "high",
+    reasoningSummary: "concise",
+  });
+
   const generatedEvents = [];
   for await (const event of provider.generate({
     model: "gpt-test",
@@ -177,6 +186,7 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
   expect(bodies[2]?.body.input).toEqual(nativeItems);
   expect(bodies[1]?.body.model).toBe("gpt-test");
   expect(bodies[2]?.body.max_output_tokens).toBe(96);
+  expect(bodies[2]?.body.reasoning).toEqual({ effort: "high", summary: "concise" });
   expect(bodies[3]?.body.input).toEqual([{
     role: "user",
     content: [
@@ -184,6 +194,12 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
       { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=" },
     ],
   }]);
+
+  await provider.updateReasoningSettings({
+    reasoningEffort: "",
+    reasoningSummary: "none",
+  });
+  expect(await provider.getProfile()).not.toHaveProperty("reasoningEffort");
 });
 
 test("reports subscription Responses output-limit completion", async () => {

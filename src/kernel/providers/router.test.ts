@@ -37,6 +37,7 @@ test("routes compaction replay identity to the selected provider model", async (
     async supportsWebSearch() { return false; },
     async signIn() { throw new Error("Not used in this test."); },
     async signOut() {},
+    async updateReasoningSettings() { throw new Error("Not used in this test."); },
   };
   const providerPlugin = definePlugin({
     name: "router-replay-test.openai",
@@ -90,6 +91,7 @@ test("fallback candidates respect provider order and model capabilities", async 
     async searchWeb() { return { sources: [] }; },
     async signIn() { throw new Error("Not used in this test."); },
     async signOut() {},
+    async updateReasoningSettings() { throw new Error("Not used in this test."); },
   };
   const deepSeek: DeepSeekModelProvider = {
     id: "deepseek-messages",

@@ -387,6 +387,10 @@ function App() {
   const [pluginCategory, setPluginCategory] = useState<PluginCategory>("plugins");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   const [openAI, setOpenAI] = useState(false);
+  const [openAIReasoningEffort, setOpenAIReasoningEffort] = useState("");
+  const [openAIReasoningSummary, setOpenAIReasoningSummary] = useState<
+    "none" | "auto" | "concise" | "detailed"
+  >("none");
   const [openAIConnecting, setOpenAIConnecting] = useState(false);
   const [openAIConnectionError, setOpenAIConnectionError] = useState("");
   const [openAIModelError, setOpenAIModelError] = useState("");
@@ -441,11 +445,18 @@ function App() {
         if (!window.vibeHarness) setWorkspaces([path]);
       })
       .catch(() => undefined);
-    void api<{ profile: unknown }>("/api/openai/profile")
+    void api<{ profile: {
+      reasoningEffort?: string;
+      reasoningSummary?: "none" | "auto" | "concise" | "detailed";
+    } | null }>("/api/openai/profile")
       .then(({ profile }) => {
         const connected = Boolean(profile);
         setOpenAI(connected);
-        if (connected) void loadModels(true);
+        if (profile) {
+          setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
+          setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
+          void loadModels(true);
+        }
       })
       .catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
@@ -1348,8 +1359,13 @@ function App() {
     setOpenAIConnectionError("");
     setStatus("正在打开 OpenAI 登录…");
     try {
-      await api("/api/openai/sign-in", { method: "POST", body: "{}" });
+      const { profile } = await api<{ profile: {
+        reasoningEffort?: string;
+        reasoningSummary?: "none" | "auto" | "concise" | "detailed";
+      } }>("/api/openai/sign-in", { method: "POST", body: "{}" });
       setOpenAI(true);
+      setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
+      setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
       const availableModels = await loadModels(true);
       const accountModels = availableModels.filter((item) => item.provider === "openai");
       setStatus(accountModels.length > 0 ? "OpenAI 已连接" : "OpenAI 已连接，但没有返回可选模型");
@@ -1365,6 +1381,21 @@ function App() {
   async function refreshOpenAIModels() {
     setOpenAIModelError("");
     await loadModels(true);
+  }
+
+  async function saveOpenAIReasoning(settings: {
+    reasoningEffort: string;
+    reasoningSummary: "none" | "auto" | "concise" | "detailed";
+  }) {
+    const result = await api<{ profile: {
+      reasoningEffort?: string;
+      reasoningSummary: "none" | "auto" | "concise" | "detailed";
+    } }>("/api/openai/reasoning", {
+      method: "POST",
+      body: JSON.stringify(settings),
+    });
+    setOpenAIReasoningEffort(result.profile.reasoningEffort ?? "");
+    setOpenAIReasoningSummary(result.profile.reasoningSummary);
   }
 
   async function refreshGit() {
@@ -2061,6 +2092,8 @@ function App() {
             models={models}
             providers={providers}
             connected={openAI}
+            openAIReasoningEffort={openAIReasoningEffort}
+            openAIReasoningSummary={openAIReasoningSummary}
             connecting={openAIConnecting}
             connectionError={openAIConnectionError}
             modelError={openAIModelError}
@@ -2069,6 +2102,7 @@ function App() {
             onModel={selectModel}
             onConnect={() => void login()}
             onRefreshModels={() => void refreshOpenAIModels()}
+            onSaveOpenAIReasoning={saveOpenAIReasoning}
             onSaveProvider={saveProvider}
             onDeleteProvider={deleteProvider}
             onDiscoverProviderModels={discoverProviderModels}

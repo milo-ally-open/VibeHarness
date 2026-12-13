@@ -54,6 +54,7 @@ import { handleWorkflowRoutes } from "./Workflow/module.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
+  handleOpenAIRoutes,
   handleProviderRoutes,
 } from "./Providers/module.js";
 import { readJson, sendJson } from "./Http/module.js";
@@ -960,32 +961,12 @@ export async function startServer(options: {
         sendJson(response, answered ? 200 : 404, { answered });
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/openai/profile") {
-        const profile = await harness.openAI.getProfile();
-        sendJson(response, 200, { profile });
-        return;
-      }
-      if (request.method === "GET" && url.pathname === "/api/openai/models") {
-        const models = await harness.openAI.listModels();
-        sendJson(response, 200, {
-          models: models.map((model) => ({
-            ...model,
-            id: `openai/${model.id}`,
-            provider: "openai",
-          })),
-        });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/openai/sign-in") {
-        const profile = await harness.openAI.signIn();
-        sendJson(response, 200, { profile });
-        return;
-      }
-      if (request.method === "POST" && url.pathname === "/api/openai/sign-out") {
-        await harness.openAI.signOut();
-        sendJson(response, 200, { signedOut: true });
-        return;
-      }
+      if (await handleOpenAIRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        provider: harness.openAI,
+      })) return;
       sendJson(response, 404, { error: "Route not found." });
     } catch (error) {
       if (response.headersSent) {

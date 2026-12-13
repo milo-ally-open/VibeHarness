@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   LuBookOpen,
   LuBoxes,
@@ -51,6 +51,8 @@ type SettingsViewProps = {
   models: Model[];
   providers: ProviderProfile[];
   connected: boolean;
+  openAIReasoningEffort: string;
+  openAIReasoningSummary: "none" | "auto" | "concise" | "detailed";
   connecting: boolean;
   connectionError: string;
   modelError: string;
@@ -59,6 +61,10 @@ type SettingsViewProps = {
   onModel: (model: string) => void;
   onConnect: () => void;
   onRefreshModels: () => void;
+  onSaveOpenAIReasoning: (settings: {
+    reasoningEffort: string;
+    reasoningSummary: "none" | "auto" | "concise" | "detailed";
+  }) => Promise<void>;
   onWorkspace: () => void;
   onSaveProvider: (input: {
     id?: string;
@@ -413,6 +419,28 @@ function ProviderEditor({
 
 function ConnectionSettings(props: SettingsViewProps) {
   const openAIModels = props.models.filter((model) => model.provider === "openai");
+  const [reasoningEffort, setReasoningEffort] = useState(props.openAIReasoningEffort);
+  const [reasoningSummary, setReasoningSummary] = useState(props.openAIReasoningSummary);
+  const [savingReasoning, setSavingReasoning] = useState(false);
+  const [reasoningError, setReasoningError] = useState("");
+
+  useEffect(() => {
+    setReasoningEffort(props.openAIReasoningEffort);
+    setReasoningSummary(props.openAIReasoningSummary);
+  }, [props.openAIReasoningEffort, props.openAIReasoningSummary]);
+
+  async function saveReasoning() {
+    setSavingReasoning(true);
+    setReasoningError("");
+    try {
+      await props.onSaveOpenAIReasoning({ reasoningEffort, reasoningSummary });
+    } catch (error) {
+      setReasoningError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSavingReasoning(false);
+    }
+  }
+
   return <div className="mc-settings__inner">
     <SettingSection title="连接" description="配置 VibeHarness 可以访问的模型账户。">
       <div className="mc-settings__row">
@@ -446,6 +474,45 @@ function ConnectionSettings(props: SettingsViewProps) {
         </div>
       </div>
       {props.modelError && <p className="checkpoint-error">读取 OpenAI 模型失败：{props.modelError}</p>}
+      {props.connected && <div className="mc-settings__row">
+        <div>
+          <strong>Codex 推理流</strong>
+          <span>推理摘要会以流式事件送入对话；摘要可能增加输出 token。</span>
+        </div>
+        <div className="mc-settings__actions">
+          <select
+            aria-label="Codex 推理强度"
+            value={reasoningEffort}
+            disabled={savingReasoning}
+            onChange={(event) => setReasoningEffort(event.target.value)}
+          >
+            <option value="">服务商默认</option>
+            <option value="low">低</option>
+            <option value="medium">中</option>
+            <option value="high">高</option>
+            <option value="xhigh">极高</option>
+          </select>
+          <select
+            aria-label="Codex 推理摘要"
+            value={reasoningSummary}
+            disabled={savingReasoning}
+            onChange={(event) => setReasoningSummary(
+              event.target.value as "none" | "auto" | "concise" | "detailed",
+            )}
+          >
+            <option value="none">关闭摘要</option>
+            <option value="auto">自动摘要</option>
+            <option value="concise">简洁摘要</option>
+            <option value="detailed">详细摘要</option>
+          </select>
+          <button
+            className="mc-settings__button"
+            disabled={savingReasoning}
+            onClick={() => void saveReasoning()}
+          >{savingReasoning ? "保存中…" : "保存"}</button>
+        </div>
+      </div>}
+      {reasoningError && <p className="checkpoint-error">保存 Codex 推理设置失败：{reasoningError}</p>}
       <div className="mc-settings__row">
         <div>
           <strong>DeepSeek</strong>

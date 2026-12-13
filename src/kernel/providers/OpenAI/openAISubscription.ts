@@ -70,6 +70,8 @@ interface StoredProfile {
   readonly expiresAt: number;
   readonly scopes: readonly string[];
   readonly hostId: string;
+  readonly reasoningEffort?: string;
+  readonly reasoningSummary?: "none" | "auto" | "concise" | "detailed";
 }
 
 export interface ChatGPTPlanAccount {
@@ -78,6 +80,8 @@ export interface ChatGPTPlanAccount {
   readonly clientId: string;
   readonly planUsageEnabled: boolean;
   readonly scopes: readonly string[];
+  readonly reasoningEffort?: string;
+  readonly reasoningSummary?: "none" | "auto" | "concise" | "detailed";
 }
 
 export interface ChatGPTPlanModelProvider extends ModelProvider {
@@ -86,6 +90,10 @@ export interface ChatGPTPlanModelProvider extends ModelProvider {
   searchWeb(model: string, query: string, options?: WebSearchOptions): Promise<WebSearchResult>;
   signIn(): Promise<ChatGPTPlanAccount>;
   signOut(): Promise<void>;
+  updateReasoningSettings(settings: {
+    reasoningEffort: string;
+    reasoningSummary: "none" | "auto" | "concise" | "detailed";
+  }): Promise<ChatGPTPlanAccount>;
 }
 
 export const OpenAISubscriptionModelToken: ServiceToken<ChatGPTPlanModelProvider> = createServiceToken("vibeharness.agent.model.openai-subscription");
@@ -133,6 +141,10 @@ function toAccount(profile: StoredProfile): ChatGPTPlanAccount {
     clientId: profile.clientId,
     scopes: profile.scopes,
     planUsageEnabled: profile.scopes.includes(requiredPlanScope),
+    ...(profile.reasoningEffort === undefined
+      ? {}
+      : { reasoningEffort: profile.reasoningEffort }),
+    reasoningSummary: profile.reasoningSummary ?? "none",
   };
 }
 
@@ -288,6 +300,29 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     await this.#store.clear();
   }
 
+  async updateReasoningSettings(settings: {
+    reasoningEffort: string;
+    reasoningSummary: "none" | "auto" | "concise" | "detailed";
+  }): Promise<ChatGPTPlanAccount> {
+    const reasoningEffort = settings.reasoningEffort.trim();
+    if (reasoningEffort.length > 50) {
+      throw new Error("Reasoning effort must be 50 characters or fewer.");
+    }
+    if (!["none", "auto", "concise", "detailed"].includes(settings.reasoningSummary)) {
+      throw new Error("Reasoning summary must be none, auto, concise, or detailed.");
+    }
+    const profile = await this.#store.read();
+    if (!profile) throw new Error("Connect a ChatGPT account before editing its model settings.");
+    const { reasoningEffort: _previousEffort, ...profileWithoutEffort } = profile;
+    const updated: StoredProfile = {
+      ...profileWithoutEffort,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+      reasoningSummary: settings.reasoningSummary,
+    };
+    await this.#store.write(updated);
+    return toAccount(updated);
+  }
+
   async listModels(): Promise<readonly ModelInfo[]> {
     const profile = await this.#validProfile();
     const response = await this.#fetch(`${apiBaseUrl}/models`, { headers: { authorization: `Bearer ${profile.accessToken}` } });
@@ -338,6 +373,16 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       input,
       store: false,
       stream: true,
+      ...(profile.reasoningEffort
+        ? {
+            reasoning: {
+              effort: profile.reasoningEffort,
+              ...(profile.reasoningSummary && profile.reasoningSummary !== "none"
+                ? { summary: profile.reasoningSummary }
+                : {}),
+            },
+          }
+        : {}),
       ...(request.maxOutputTokens === undefined
         ? {}
         : { max_output_tokens: request.maxOutputTokens }),
@@ -739,6 +784,8 @@ export const openAISubscription = definePlugin<ChatGPTPlanConfig>({
     supportsWebSearch: () => withOperation(() => implementation.supportsWebSearch()),
     signIn: () => withOperation(() => implementation.signIn()),
     signOut: () => withOperation(() => implementation.signOut()),
+    updateReasoningSettings: (settings) =>
+      withOperation(() => implementation.updateReasoningSettings(settings)),
     listModels: () => withOperation(() => implementation.listModels()),
     resolveModel: (modelId) => withOperation(() => implementation.resolveModel(modelId)),
     searchWeb: (model, query, options) =>
