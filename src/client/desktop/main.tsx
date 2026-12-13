@@ -1907,6 +1907,7 @@ function App() {
             approvalRulesError={approvalRulesError}
             onRemoveApprovalRule={removeApprovalRule}
             onClearApprovalRules={clearApprovalRules}
+            sessionId={session?.id}
           /> : view === "plugins" ? <PluginView /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView
             profile={workflowProfile}
             selectedNodeId={workflowNodeId}

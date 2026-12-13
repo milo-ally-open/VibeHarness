@@ -9,8 +9,10 @@ import {
   LuPalette,
   LuShieldCheck,
   LuSettings,
+  LuSparkles,
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
+import { LearningView } from "./learningView";
 
 type Model = { id: string; provider: string; displayName: string };
 type ProviderProfile = {
@@ -21,7 +23,7 @@ type ProviderProfile = {
   hasApiKey: boolean;
 };
 
-export type SettingsSection = "general" | "appearance" | "models" | "connections" | "approvals" | "about";
+export type SettingsSection = "general" | "appearance" | "models" | "connections" | "approvals" | "learning" | "about";
 export type ThemePreference = "system" | "light" | "dark";
 
 const sections = [
@@ -30,6 +32,7 @@ const sections = [
   ["models", LuBoxes, "模型"],
   ["connections", LuCable, "连接"],
   ["approvals", LuShieldCheck, "审批规则"],
+  ["learning", LuSparkles, "学习"],
   ["about", LuInfo, "关于"],
 ] as const;
 
@@ -63,6 +66,7 @@ type SettingsViewProps = {
   approvalRulesError: string;
   onRemoveApprovalRule: (id: string) => Promise<void>;
   onClearApprovalRules: () => Promise<void>;
+  sessionId?: string;
 };
 
 export function SettingsNavigation({
@@ -96,6 +100,7 @@ export function SettingsContent(props: SettingsViewProps) {
     {section === "models" && <ModelSettings {...props} />}
     {section === "connections" && <ConnectionSettings {...props} />}
     {section === "approvals" && <ApprovalSettings {...props} />}
+    {section === "learning" && <LearningView sessionId={props.sessionId} />}
     {section === "about" && <AboutSettings />}
   </div>;
 }

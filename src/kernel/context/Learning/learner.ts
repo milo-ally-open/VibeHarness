@@ -3,6 +3,8 @@ import type {
   ModelProvider,
   Usage,
 } from "@vibeharness/sdk";
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import {
   applyLearningOps,
   consumeDailyBudget,
@@ -11,6 +13,7 @@ import {
   readGuidelines,
   readProfile,
   type ApplyResult,
+  type LearnedSkill,
 } from "./store.js";
 import { checkLearningContent, clipText, isValidLearningName, isValidTriggerRegex, redactSecrets } from "./guard.js";
 import {
@@ -25,6 +28,10 @@ import {
   type LearningScope,
   type GuidelineTrigger,
   type TraitDimension,
+  type UserTrait,
+  type Guideline,
+  type LedgerEntry,
+  type JournalEntry,
 } from "./types.js";
 import { detectSignals, type LearningSignal, type TurnTrace } from "./signals.js";
 
@@ -51,6 +58,16 @@ export interface LearningOptions {
   readonly homeDirectory?: string;
   readonly maxSkills?: number;
   readonly dailyBudget?: number;
+}
+
+export interface LearningSnapshot {
+  readonly enabled: boolean;
+  readonly profile: UserTrait[];
+  readonly guidelines: Guideline[];
+  readonly skills: Array<LearnedSkill & { scope: LearningScope }>;
+  readonly ledger: Record<string, LedgerEntry>;
+  readonly journal: JournalEntry[];
+  readonly dailyCalls: { date: string; count: number };
 }
 
 interface ExistingKnowledge {
@@ -229,14 +246,21 @@ function buildPrompt(input: {
   readonly signals: readonly LearningSignal[];
   readonly existing: ExistingKnowledge;
   readonly today: string;
+  readonly mode?: "turn" | "idle";
 }): string {
   return [
-    "You review a finished coding Agent turn and extract only durable, reusable knowledge.",
+    input.mode === "idle"
+      ? "You consolidate durable knowledge from a completed coding Agent session."
+      : "You review a finished coding Agent turn and extract only durable, reusable knowledge.",
     `Date: ${input.today}`,
     "Return only a JSON array. Allowed ops: profile, guideline, skill, proposal.",
     "Never emit code, tools, hooks, runtime configuration, or instructions that bypass approvals",
     "or verification.",
     "Update existing items instead of making near duplicates. Return [] when nothing generalizes.",
+    ...(input.mode === "idle" ? [
+      "Merge duplicates, improve outdated items only when the transcript provides evidence,",
+      "and turn repeated successful procedures into concise skills. Do not infer from one-off events.",
+    ] : []),
     "Profile is a stable user preference. Guideline is a short repository rule with a real trigger.",
     "Skill is a repeatable procedure grounded in successful commands. Proposal is an inert",
     "suggestion, never an executable change.",
@@ -265,12 +289,14 @@ async function generateOps(input: {
   readonly allowUserStated: boolean;
   readonly signal?: AbortSignal;
   readonly onUsage?: (usage: Usage) => void | Promise<void>;
+  readonly mode?: "turn" | "idle";
 }): Promise<{ readonly ops: LearningOp[]; readonly usage?: Usage }> {
   const prompt = buildPrompt({
     transcript: input.transcript,
     signals: input.signals,
     existing: input.existing,
     today: new Date().toISOString().slice(0, 10),
+    ...(input.mode ? { mode: input.mode } : {}),
   });
   let total: Usage | undefined;
   for (const [attempt, maxOutputTokens] of [FIRST_OUTPUT_TOKENS, RETRY_OUTPUT_TOKENS].entries()) {
@@ -313,6 +339,60 @@ async function generateOps(input: {
     }
   }
   return { ops: [], ...(total === undefined ? {} : { usage: total }) };
+}
+
+export async function consolidateLearning(input: {
+  readonly sessionId: string;
+  readonly messages: readonly ConversationMessage[];
+  readonly provider: ModelProvider;
+  readonly model?: string;
+  readonly onUsage?: (usage: Usage) => void | Promise<void>;
+}, options: LearningOptions): Promise<LearningTurnResult | undefined> {
+  const transcript = serializeTranscript(input.messages.slice(-400));
+  if (!transcript.trim()) return undefined;
+  const roots = learningRoots(options.workspace, options.homeDirectory);
+  const dailyBudget = options.dailyBudget ?? DEFAULT_DAILY_CALL_BUDGET;
+  if (!(await consumeDailyBudget(roots.project, dailyBudget).catch(() => true))) {
+    return undefined;
+  }
+
+  const existing = await readExisting(options.workspace, options.homeDirectory);
+  const result = await generateOps({
+    provider: input.provider,
+    ...(input.model ? { model: input.model } : {}),
+    transcript,
+    signals: [],
+    existing,
+    allowUserStated: false,
+    mode: "idle",
+    ...(input.onUsage ? { onUsage: input.onUsage } : {}),
+  });
+  if (result.ops.length === 0) {
+    return { applied: [], rejected: [], ...(result.usage ? { usage: result.usage } : {}) };
+  }
+
+  const handwrittenSkills = await authoredSkillNames(options.workspace, options.homeDirectory);
+  const applied = await applyLearningOps(result.ops, {
+    workspace: options.workspace,
+    ...(options.homeDirectory ? { homeDir: options.homeDirectory } : {}),
+    maxSkills: options.maxSkills ?? DEFAULT_MAX_LEARNED_SKILLS,
+    actor: "learner",
+    handwrittenSkills,
+  });
+  return { ...applied, ...(result.usage ? { usage: result.usage } : {}) };
+}
+
+async function authoredSkillNames(workspace: string, homeDirectory?: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const root of [join(workspace, ".vibeharness", "skills"), ...(homeDirectory
+    ? [join(homeDirectory, ".vibeharness", "skills")]
+    : [])]) {
+    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isDirectory() && !entry.isSymbolicLink()) names.add(entry.name);
+    }
+  }
+  return names;
 }
 
 export async function learnFromTurn(

@@ -929,3 +929,118 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   .mc-architecture-grid { grid-template-columns: 1fr; }
   .mc-architecture-view__header { align-items: flex-start; flex-direction: column; }
 }
+.mc-learning__toolbar {
+  justify-content: space-between;
+}
+
+.mc-learning__toolbar .mc-settings__button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.mc-learning__toggle,
+.mc-learning__confirm,
+.mc-learning__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.mc-learning__toggle {
+  color: var(--text-secondary, #aaa);
+  font-size: 12px;
+}
+
+.mc-learning__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mc-learning__item {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) auto auto auto;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 18px;
+  border-top: 1px solid var(--border-subtle, #292929);
+}
+
+.mc-learning__skill-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mc-learning__skill-main strong {
+  color: var(--text-primary, #eee);
+  font-size: 13px;
+}
+
+.mc-learning__skill-main span,
+.mc-learning__skill-main small,
+.mc-learning__stats {
+  color: var(--text-secondary, #999);
+  font-size: 11px;
+}
+
+.mc-learning__skill-main span {
+  overflow-wrap: anywhere;
+}
+
+.mc-learning__status {
+  padding: 3px 8px;
+  border-radius: 12px;
+  color: var(--text-secondary, #aaa);
+  background: var(--surface-raised, #282828);
+  font-size: 11px;
+}
+
+.mc-learning__status--active {
+  color: #8bd9a2;
+}
+
+.mc-learning__status--retired {
+  color: #e7a08d;
+}
+
+.mc-learning__actions button {
+  display: inline-grid;
+  place-items: center;
+  padding: 5px;
+}
+
+.mc-learning__empty,
+.mc-learning__notice,
+.mc-learning__note {
+  margin: 0;
+  padding: 14px 18px;
+  color: var(--text-secondary, #999);
+  font-size: 12px;
+}
+
+.mc-learning__notice {
+  color: var(--success-strong, #73cd94);
+}
+
+.mc-learning__note + .mc-learning__note {
+  border-top: 1px solid var(--border-subtle, #292929);
+}
+
+.mc-learning__note small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-tertiary, #777);
+}
+
+@media (max-width: 720px) {
+  .mc-learning__item {
+    grid-template-columns: 1fr auto;
+  }
+
+  .mc-learning__stats,
+  .mc-learning__actions {
+    justify-self: start;
+  }
+}

@@ -13,3 +13,5 @@ export * from "./Cache/cacheDiagnostics.js";
 export * from "./Turns/turnJournal.js";
 export * from "./Turns/partialResponse.js";
 export * from "./Persistence/persistence.js";
+export * from "./Learning/module.js";
+export * from "./Learning/learner.js";

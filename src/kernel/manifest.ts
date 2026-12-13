@@ -15,7 +15,10 @@ interface AgentPluginEntry {
   readonly watch?: boolean;
 }
 
-export async function createRuntimeManifest(sourcePath: string): Promise<{
+export async function createRuntimeManifest(
+  sourcePath: string,
+  configOverrides: Readonly<Record<string, unknown>> = {},
+): Promise<{
   readonly path: string;
   cleanup(): Promise<void>;
 }> {
@@ -42,7 +45,13 @@ export async function createRuntimeManifest(sourcePath: string): Promise<{
       if (typeof plugin.name !== "string" || typeof plugin.entry !== "string") {
         throw new TypeError(`Plugin ${index} in '${dimension}' requires name and entry strings.`);
       }
-      plugins.push(plugin as unknown as AgentPluginEntry);
+      const override = configOverrides[plugin.name];
+      plugins.push({
+        ...plugin,
+        ...(typeof override === "object" && override !== null && !Array.isArray(override)
+          ? { config: { ...asRecord(plugin.config), ...override as Record<string, unknown> } }
+          : {}),
+      } as unknown as AgentPluginEntry);
     }
   }
 
@@ -64,4 +73,10 @@ export async function createRuntimeManifest(sourcePath: string): Promise<{
       });
     },
   };
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
 }

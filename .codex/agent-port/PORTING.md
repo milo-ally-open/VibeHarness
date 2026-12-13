@@ -539,3 +539,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - ReAct already exposes the shared `read` tool. It now permits absolute reads only under the user's `.vibeharness/skills` and `.vibeharness/learning/skills` directories, and checks canonical roots plus realpath containment so index entries for global skills are usable without opening arbitrary home-directory files.
 - Tests cover indexing order/precedence, learned user and project skills, retirement, always-on truncation, workspace instruction placement, user skill reads, and symlink escape rejection. Full `bun run test` passed 611 / 0 / 2,423 across 106 files; `bun run build` passed and `assertSourceTreeClean` found no output under `src/`.
 - Not yet ported: packaged/built-in skill roots, session skill browsing/management UI, and idle learning consolidation. Full Agent behavior and pixel-level GUI parity remain incomplete.
+
+## Iteration status — manual learning consolidation and settings (2026-12-13)
+
+- Implemented MeowCode-like learning lifecycle controls in the Agent service, BFF, and desktop settings: inspect current learned state, consolidate the selected conversation, manage learned skills, toggle learning persistently, and clear both scopes.
+- The model pass is explicit idle consolidation: no tools are exposed, transcripts and generated ops remain bounded and guarded, calls share the daily budget, authored skill names win collisions, and usage is stored as `learning` against the source session.
+- Verification is pending for this iteration. The existing full parity and pixel-level GUI review remain open.

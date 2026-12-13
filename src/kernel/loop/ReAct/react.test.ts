@@ -357,6 +357,22 @@ it("schedules learned turn processing in the background after completion", async
   let learningStarted = false;
   let endedTurnStatus: "completed" | "error" | "aborted" | undefined;
   const learningService: LearningService = {
+    isEnabled() { return true; },
+    setEnabled() {},
+    async snapshot() {
+      return {
+        enabled: true,
+        profile: [],
+        guidelines: [],
+        skills: [],
+        ledger: {},
+        journal: [],
+        dailyCalls: { date: "", count: 0 },
+      };
+    },
+    async consolidate() { return undefined; },
+    async manageSkill() { return false; },
+    async clear() { return { cleared: [] }; },
     async beginTurn() {
       return { turnIndex: 1, holdout: false };
     },

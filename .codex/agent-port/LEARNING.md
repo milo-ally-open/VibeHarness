@@ -412,3 +412,11 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Extended `read` with absolute-path access only to the two user-owned skill roots (`.vibeharness/skills` and `.vibeharness/learning/skills`). It revalidates canonical roots per call and checks the resolved file remains inside the allowed root; arbitrary home files and symlink escapes remain denied. This keeps the index actionable without widening normal workspace access.
 - Tests cover scope precedence, learned-vs-authored name collisions, retired filtering, always-on truncation, instruction injection order, user skill reads, and symlink containment. Built-in marketplace skills are not yet part of VibeHarness packaging; idle consolidation and learning settings remain separate gaps.
 - Verification: `bun run build` passed; `bun run test` passed 611 / 0 / 2,423 across 106 files. The build guard confirmed no generated files under `src/`; Vite's existing ~503.79 kB JavaScript chunk warning remains.
+
+## Iteration status — manual learning consolidation and settings (2026-12-13)
+
+- MeowCode's learning settings are a lifecycle surface, not just an enable switch: users can inspect the learned profile, guidelines, skills, effect ledger, consolidate a completed session, manage learned skills, and clear learned state.
+- Added an explicit `LearningService` API for bounded idle-mode consolidation, a read-only snapshot, enable control, skill delete/reactivate/rollback, and scoped clear. Consolidation uses the selected session transcript, configured `ModelProvider`, shared daily budget, existing safe-op parser, authored-skill precedence, and separate persisted `learning` usage attribution.
+- The BFF now serves `/api/learning*`; the preference is persisted under the host config directory and injected into the Agent manifest before runtime startup. Desktop settings expose the controls and pass the selected session into manual consolidation.
+- Service tests cover consolidation, usage, skill lifecycle, and disabled gating. A BFF integration test covers persisted preferences, snapshot, validation, missing sessions, and clearing.
+- Build output remains under root `build/`; `assertSourceTreeClean.ts` must pass. This iteration does not close the wider MeowCode feature or pixel-level GUI parity audit.

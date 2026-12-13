@@ -25,6 +25,7 @@ import {
 
 export interface AgentHarnessOptions {
   readonly manifestPath?: string;
+  readonly learningEnabled?: boolean;
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
   readonly requestUserInput?: AskUserInteraction["request"];
@@ -86,7 +87,11 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
   const manifestPath = options.manifestPath === undefined
     ? await findManifestPath(dirname(fileURLToPath(import.meta.url)))
     : resolve(options.manifestPath);
-  const runtimeManifest = await createRuntimeManifest(manifestPath);
+  const runtimeManifest = await createRuntimeManifest(manifestPath, {
+    ...(options.learningEnabled === undefined ? {} : {
+      "@vibeharness/agent.learning": { enabled: options.learningEnabled },
+    }),
+  });
   let bundle: Awaited<ReturnType<typeof loadRuntimeBundle>> | undefined;
   try {
     bundle = await loadRuntimeBundle(runtimeManifest.path, {

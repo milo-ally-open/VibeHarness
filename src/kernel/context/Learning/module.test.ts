@@ -16,6 +16,7 @@ import { cleanLearningOps } from "./learner.js";
 import {
   learningRootFor,
   readGuidelines,
+  listLearnedSkills,
   readLedger,
   readOutcomes,
   readProfile,
@@ -229,6 +230,81 @@ test("persists turn outcomes and attributes corrections to recalled items per se
       userText: "Continue with another task.",
     });
     expect(otherSession.turnIndex).toBe(1);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("manually consolidates a session and exposes skill lifecycle controls", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-consolidate-"));
+  const homeDirectory = join(workspace, "home");
+  temporaryDirectories.push(workspace);
+  await mkdir(homeDirectory);
+  const requests: ModelRequest[] = [];
+  const runtime = await createLearningRuntime(createProvider(() => JSON.stringify([
+    {
+      op: "skill",
+      scope: "project",
+      name: "verify-build-output",
+      description: "Check build and source output boundaries",
+      content: "## Steps\nRun the build and inspect its output location.",
+    },
+  ]), (request) => requests.push(request)), workspace, homeDirectory);
+  const service = runtime.get(LearningServiceToken);
+
+  try {
+    const initial = await service.snapshot();
+    expect(initial.enabled).toBe(true);
+    expect(initial.skills).toEqual([]);
+
+    const usages: Array<{ inputTokens: number; outputTokens: number }> = [];
+    const result = await service.consolidate({
+      sessionId: "manual-session",
+      messages: [
+        { role: "user", content: "We repeatedly need to check generated output." },
+        { role: "assistant", content: "The build output belongs outside src." },
+      ],
+      onUsage: (usage) => { usages.push(usage); },
+    });
+    expect(result?.applied).toEqual(["project:skill:verify-build-output"]);
+    expect(requests[0]?.metadata?.purpose).toBe("learning");
+    expect(requests[0]?.messages[0]?.content).toContain("outside src");
+    expect(usages).toEqual([expect.objectContaining({ inputTokens: 120, outputTokens: 28 })]);
+    expect(await listLearnedSkills(learningRootFor("project", workspace, homeDirectory)))
+      .toHaveLength(1);
+
+    expect(await service.manageSkill("reactivate", "project", "verify-build-output")).toBe(true);
+    expect(await service.manageSkill("delete", "project", "verify-build-output")).toBe(true);
+    expect((await service.snapshot()).skills).toEqual([]);
+    expect(await service.clear()).toEqual({ cleared: ["project", "user"] });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("manual consolidation is gated by the persisted learning preference", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-toggle-"));
+  const homeDirectory = join(workspace, "home");
+  temporaryDirectories.push(workspace);
+  await mkdir(homeDirectory);
+  let calls = 0;
+  const runtime = await createLearningRuntime(
+    createProvider(() => { calls += 1; return "[]"; }),
+    workspace,
+    homeDirectory,
+  );
+  const service = runtime.get(LearningServiceToken);
+
+  try {
+    service.setEnabled(false);
+    expect((await service.snapshot()).enabled).toBe(false);
+    expect(await service.consolidate({
+      sessionId: "disabled-session",
+      messages: [{ role: "user", content: "Review this session." }],
+    })).toBeUndefined();
+    expect(calls).toBe(0);
+    service.setEnabled(true);
+    expect((await service.snapshot()).enabled).toBe(true);
   } finally {
     await runtime.dispose();
   }

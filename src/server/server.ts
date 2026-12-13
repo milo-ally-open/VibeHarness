@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -83,6 +83,8 @@ import {
   createWorkspaceWatcher,
   previewToolDiff,
   readChildContexts,
+  LearningServiceToken,
+  appendPersistentSessionUsage,
 } from "@vibeharness/agent";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./approvalBroker.js";
 import { AskUserBroker } from "./askUserBroker.js";
@@ -167,6 +169,19 @@ export async function startServer(options: {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
   );
+  const configRoot = process.env.VIBEHARNESS_CONFIG_DIR
+    ?? process.env.XDG_CONFIG_HOME
+    ?? process.env.LOCALAPPDATA
+    ?? join(homedir(), ".config");
+  const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
+  let learningEnabled = process.env.VIBEHARNESS_SELF_LEARNING === "1";
+  try {
+    const saved: unknown = JSON.parse(await readFile(learningSettingsPath, "utf8"));
+    if (typeof saved === "object" && saved !== null && "enabled" in saved
+      && typeof saved.enabled === "boolean") learningEnabled = saved.enabled;
+  } catch {
+    // First launch and invalid preferences fall back to the environment default.
+  }
   const approvals = new ApprovalBroker();
   const askUsers = new AskUserBroker(options.askUserTimeoutMs);
   const eventClients = new Set<ServerResponse>();
@@ -208,6 +223,7 @@ export async function startServer(options: {
     titleGenerations.set(sessionId, task);
   };
   const harness = await createAgentHarness({
+    learningEnabled,
     watch: process.env.VIBEHARNESS_WATCH === "1",
     approveTool: async (request) => {
       const argumentsValue = typeof request.arguments === "object" && request.arguments !== null
@@ -245,10 +261,6 @@ export async function startServer(options: {
   const runtime = harness.runtime;
   const steeringQueue = runtime.get(SteeringQueueToken);
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
-  const configRoot = process.env.VIBEHARNESS_CONFIG_DIR
-    ?? process.env.XDG_CONFIG_HOME
-    ?? process.env.LOCALAPPDATA
-    ?? join(homedir(), ".config");
   const workspaceKey = createHash("sha256").update(workspaceRoot).digest("hex");
   let automationScheduler: AutomationScheduler;
 
@@ -488,6 +500,95 @@ export async function startServer(options: {
       if (request.method === "GET" && url.pathname === "/api/models") {
         const models = await runtime.get(ModelProviderToken).listModels();
         sendJson(response, 200, { models });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/learning") {
+        sendJson(response, 200, { enabled: runtime.get(LearningServiceToken).isEnabled() });
+        return;
+      }
+      if (request.method === "PUT" && url.pathname === "/api/learning") {
+        const body = await readJson(request);
+        if (typeof body.enabled !== "boolean") {
+          sendJson(response, 400, { error: "enabled must be a boolean." });
+          return;
+        }
+        const directory = join(configRoot, "VibeHarness");
+        await mkdir(directory, { recursive: true });
+        const temporaryPath = `${learningSettingsPath}.${randomUUID()}.tmp`;
+        await writeFile(temporaryPath, JSON.stringify({ enabled: body.enabled }, null, 2), {
+          encoding: "utf8",
+          mode: 0o600,
+        });
+        await rename(temporaryPath, learningSettingsPath);
+        learningEnabled = body.enabled;
+        runtime.get(LearningServiceToken).setEnabled(learningEnabled);
+        sendJson(response, 200, { enabled: learningEnabled });
+        return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/learning/items") {
+        sendJson(response, 200, await runtime.get(LearningServiceToken).snapshot());
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/learning/consolidate") {
+        const body = await readJson(request);
+        if (typeof body.sessionId !== "string" || !body.sessionId.trim()) {
+          sendJson(response, 400, { error: "sessionId is required." });
+          return;
+        }
+        const session = await runtime.get(SessionStoreToken).get(body.sessionId);
+        if (!session) {
+          sendJson(response, 404, { error: "Session not found." });
+          return;
+        }
+        const provider = runtime.get(ModelProviderToken);
+        const model = await readPersistentSessionModel(
+          runtime.get(SessionDirectoryToken),
+          session.id,
+        );
+        const usageRunId = randomUUID();
+        const result = await runtime.get(LearningServiceToken).consolidate({
+          sessionId: session.id,
+          messages: session.messages,
+          ...(model ? { model } : {}),
+          onUsage: async (usage) => {
+            await appendPersistentSessionUsage(
+              runtime.get(SessionDirectoryToken),
+              session.id,
+              {
+                ...usage,
+                source: "learning",
+                runId: usageRunId,
+                roundId: "manual-consolidation",
+                providerId: provider.id,
+                model: model ?? "default",
+              },
+            );
+          },
+        });
+        sendJson(response, 200, {
+          applied: result?.applied ?? [],
+          rejected: result?.rejected ?? [],
+        });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/learning/skill") {
+        const body = await readJson(request);
+        if (!(["delete", "reactivate", "rollback"] as unknown[]).includes(body.action)
+          || !(["user", "project"] as unknown[]).includes(body.scope)
+          || typeof body.name !== "string" || !body.name.trim()) {
+          sendJson(response, 400, { error: "A valid action, scope, and skill name are required." });
+          return;
+        }
+        const ok = await runtime.get(LearningServiceToken).manageSkill(
+          body.action as "delete" | "reactivate" | "rollback",
+          body.scope as "user" | "project",
+          body.name,
+        );
+        sendJson(response, 200, { ok });
+        return;
+      }
+      if (request.method === "DELETE" && url.pathname === "/api/learning/items") {
+        sendJson(response, 200, await runtime.get(LearningServiceToken).clear());
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/plugins") {

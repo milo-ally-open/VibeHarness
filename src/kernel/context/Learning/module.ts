@@ -8,14 +8,30 @@ import {
 } from "@vibeharness/sdk";
 import { homedir } from "node:os";
 import { z } from "zod";
-import { learnFromTurn, type LearningTurnInput, type LearningTurnResult } from "./learner.js";
 import {
+  consolidateLearning,
+  learnFromTurn,
+  type LearningSnapshot,
+  type LearningTurnInput,
+  type LearningTurnResult,
+} from "./learner.js";
+import {
+  clearLearningRoot,
+  deleteLearnedSkill,
+  listLearnedSkills,
   appendOutcome,
+  appendJournal,
   learningRootFor,
   learningRoots,
+  readGuidelines,
+  readJournal,
+  readLedger,
+  readProfile,
   readOutcomes,
   readState,
   recordEffect,
+  rollbackSkill,
+  setSkillStatus,
   writeState,
 } from "./store.js";
 import {
@@ -27,6 +43,18 @@ import {
 } from "./signals.js";
 
 export interface LearningService {
+  isEnabled(): boolean;
+  setEnabled(enabled: boolean): void;
+  snapshot(): Promise<LearningSnapshot>;
+  consolidate(input: Omit<LearningTurnInput, "trace" | "signal" | "provider"> & {
+    readonly provider?: ModelProvider;
+  }): Promise<LearningTurnResult | undefined>;
+  manageSkill(
+    action: "delete" | "reactivate" | "rollback",
+    scope: "user" | "project",
+    name: string,
+  ): Promise<boolean>;
+  clear(): Promise<{ readonly cleared: string[] }>;
   beginTurn(input: { readonly sessionId: string; readonly userText: string }): Promise<{
     readonly turnIndex: number;
     readonly holdout: boolean;
@@ -69,6 +97,7 @@ export const learning = definePlugin({
   const homeDirectory = context.config.homeDirectory ?? homedir();
   const provider = context.get(ModelProviderToken);
   let busy = false;
+  let enabled = context.config.enabled;
 
   const attribute = async (
     workspaceRoot: string,
@@ -88,8 +117,100 @@ export const learning = definePlugin({
   };
 
   context.provide(LearningServiceToken, {
+    isEnabled() {
+      return enabled;
+    },
+    setEnabled(value) {
+      enabled = value;
+    },
+    async snapshot() {
+      const roots = learningRoots(workspace, homeDirectory);
+      const [projectProfile, userProfile, projectGuidelines, userGuidelines] = await Promise.all([
+        readProfile(roots.project),
+        readProfile(roots.user),
+        readGuidelines(roots.project),
+        readGuidelines(roots.user),
+      ]);
+      const [projectSkills, userSkills, projectLedger, userLedger, journal] = await Promise.all([
+        listLearnedSkills(roots.project),
+        listLearnedSkills(roots.user),
+        readLedger(roots.project),
+        readLedger(roots.user),
+        readJournal(roots.project, 50),
+      ]);
+      return {
+        enabled,
+        profile: [...userProfile.traits, ...projectProfile.traits],
+        guidelines: [...userGuidelines.items, ...projectGuidelines.items],
+        skills: [
+          ...projectSkills.map((skill) => ({ ...skill, scope: "project" as const })),
+          ...userSkills.map((skill) => ({ ...skill, scope: "user" as const })),
+        ],
+        ledger: { ...userLedger.perAdaptation, ...projectLedger.perAdaptation },
+        journal,
+        dailyCalls: projectLedger.dailyCalls,
+      };
+    },
+    async consolidate(input) {
+      if (!enabled || busy) return undefined;
+      busy = true;
+      try {
+        return await consolidateLearning({
+          ...input,
+          provider: input.provider ?? provider,
+        }, {
+          workspace,
+          homeDirectory,
+          maxSkills: context.config.maxSkills,
+          dailyBudget: context.config.dailyBudget,
+        });
+      } finally {
+        busy = false;
+      }
+    },
+    async manageSkill(action, scope, name) {
+      const root = learningRootFor(scope, workspace, homeDirectory);
+      if (action === "delete") {
+        const removed = await deleteLearnedSkill(root, name);
+        if (removed) {
+          await appendJournal(root, {
+            action: "rollback",
+            scope,
+            kind: "skill",
+            name,
+            revision: 0,
+            actor: "model",
+            reason: "removed from settings",
+          }).catch(() => undefined);
+        }
+        return removed;
+      }
+      if (action === "reactivate") return setSkillStatus(root, name, "tentative");
+      const rolledBack = await rollbackSkill(root, name);
+      if (rolledBack) {
+        await appendJournal(root, {
+          action: "rollback",
+          scope,
+          kind: "skill",
+          name,
+          revision: 0,
+          actor: "model",
+          reason: "manual rollback",
+        }).catch(() => undefined);
+      }
+      return rolledBack;
+    },
+    async clear() {
+      const roots = learningRoots(workspace, homeDirectory);
+      const cleared: string[] = [];
+      for (const scope of ["project", "user"] as const) {
+        await clearLearningRoot(roots[scope]);
+        cleared.push(scope);
+      }
+      return { cleared };
+    },
     async beginTurn(input) {
-      if (!context.config.enabled) return { turnIndex: 0, holdout: false };
+      if (!enabled) return { turnIndex: 0, holdout: false };
       const roots = learningRoots(workspace, homeDirectory);
       const outcomes = await readOutcomes(roots.project);
       const previous = outcomes
@@ -132,7 +253,7 @@ export const learning = definePlugin({
       };
     },
     async endTurn(input) {
-      if (!context.config.enabled || input.turnIndex < 1) return;
+      if (!enabled || input.turnIndex < 1) return;
       const roots = learningRoots(workspace, homeDirectory);
       const userCorrected = input.trace.userTexts.some(isUserCorrection);
       const outcome = buildOutcomeRecord({ ...input, userCorrected });
@@ -156,7 +277,7 @@ export const learning = definePlugin({
       }
     },
     async afterTurn(input) {
-      if (!context.config.enabled || busy || input.signal?.aborted) return undefined;
+      if (!enabled || busy || input.signal?.aborted) return undefined;
       busy = true;
       try {
         return await learnFromTurn({
