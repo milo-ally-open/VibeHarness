@@ -403,6 +403,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     let completed = false;
     let learningTurnIndex = 0;
     let learningHoldout = false;
+    let fallbackModelForTurn: string | undefined;
     const forwardAbort = (): void => controller.abort(input.signal?.reason);
     if (input.signal?.aborted) forwardAbort();
     else input.signal?.addEventListener("abort", forwardAbort, { once: true });
@@ -498,7 +499,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         }
         yield { type: "iteration", index: iteration };
         const session = await runtime.sessions.getOrCreate(input.sessionId);
-        const selectedModel = input.model
+        let selectedModel = fallbackModelForTurn ?? input.model
           ?? (context.has(SessionDirectoryToken)
             ? await readPersistentSessionModel(
                 context.get(SessionDirectoryToken),
@@ -572,7 +573,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           messages: session.messages,
           instructions,
           tools: toolsForModel(runtime, modelToolAllowlist, webSearchAvailable),
-          ...(input.model === undefined ? {} : { model: input.model }),
+          ...(selectedModel === undefined ? {} : { model: selectedModel }),
           signal: controller.signal,
           metadata: { runId, iteration },
         });
@@ -594,7 +595,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ? [...prepared.messages, { role: "user" as const, content: fileMentionContext }]
           : prepared.messages;
         const requestModel = prepared.model ?? selectedModel;
-        const modelInfo = await resolveModelInfo(requestModel);
+        let modelInfo = await resolveModelInfo(requestModel);
         const requestInputTokens = estimateTextTokens(prepared.instructions ?? "")
           + estimateJsonTokens(prepared.tools ?? [])
           + estimateConversationTokens(requestMessages);
@@ -630,7 +631,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const cacheDiagnostics = context.has(CacheDiagnosticsToken)
           ? context.get(CacheDiagnosticsToken)
           : undefined;
-        const cacheRequestId = cacheDiagnostics?.beginRequest({
+        let cacheRequestId = cacheDiagnostics?.beginRequest({
           runId,
           sessionId: input.sessionId,
           providerId: runtime.model.id,
@@ -639,6 +640,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(request.tools === undefined ? {} : { tools: request.tools }),
         });
 
+        let actualRequestModel = request.model;
         for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
           if (event.type === "text_delta") {
             firstTextAt ??= performance.now();
@@ -653,6 +655,26 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             toolCalls.push({ id: event.id, name: event.name, arguments: event.arguments });
           } else if (event.type === "error") {
             throw event.error;
+          } else if (event.type === "model_fallback") {
+            fallbackModelForTurn = event.toModel;
+            selectedModel = event.toModel;
+            actualRequestModel = event.toModel;
+            modelInfo = await resolveModelInfo(event.toModel) ?? modelInfo;
+            cacheRequestId = cacheDiagnostics?.beginRequest({
+              runId,
+              sessionId: input.sessionId,
+              providerId: runtime.model.id,
+              model: event.toModel,
+              ...(request.instructions === undefined ? {} : { instructions: request.instructions }),
+              ...(request.tools === undefined ? {} : { tools: request.tools }),
+            });
+            yield {
+              type: "model_fallback",
+              fromModel: event.fromModel,
+              toModel: event.toModel,
+              provider: event.provider,
+              reason: event.reason,
+            };
           } else if (event.type === "done") {
             sawDone = true;
             assistantMetadata = event.metadata;
@@ -687,7 +709,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             reportedUsage,
             "chat",
             `${runId}:${iteration}`,
-            request.model ?? runtime.model.id,
+            actualRequestModel ?? runtime.model.id,
             undefined,
             undefined,
             tokensPerSecond,

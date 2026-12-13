@@ -1,6 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import type { AgentEvent, AgentEventPayload, AgentLoop } from "@vibeharness/loop";
-import type { ModelEvent, ModelProvider, ModelRequest } from "@vibeharness/model";
+import type {
+  ModelEvent,
+  ModelFallbackPolicy,
+  ModelProvider,
+  ModelRequest,
+} from "@vibeharness/model";
 import { ProviderError } from "@vibeharness/model";
 import { MeteredModelProvider, UsageMeter } from "../src/budget.js";
 import type { CompactionPolicy, CompactionRequest, ContextManager, Session, SessionStore } from "@vibeharness/context";
@@ -346,6 +351,126 @@ describe("provider retry policy", () => {
     await expect(collect(metered.generate({ messages: [] }))).rejects.toThrow("offline");
     expect(calls).toBe(8);
     expect(delays).toEqual([7, 11, 11, 11, 11, 11, 11]);
+  });
+
+  it("switches models only after same-provider retries are exhausted", async () => {
+    const calls: string[] = [];
+    const model: ModelProvider = {
+      id: "fallback-test",
+      async listModels() { return []; },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: modelId.split("/")[0]! };
+      },
+      async *generate(request) {
+        const modelId = request.model ?? "primary";
+        calls.push(modelId);
+        if (modelId.startsWith("primary/")) throw new ProviderError("rate_limit", "busy");
+        yield { type: "text_delta", text: "recovered" };
+        yield { type: "done" };
+      },
+    };
+    const fallback: ModelFallbackPolicy = {
+      enabled: () => true,
+      async candidates() {
+        return [{ model: "backup/model", provider: "backup" }];
+      },
+    };
+    const metered = new MeteredModelProvider(
+      model,
+      new UsageMeter(),
+      undefined,
+      { retry: { attempts: 2, delaysMs: [] } },
+      undefined,
+      undefined,
+      fallback,
+    );
+
+    const events = await collect(metered.generate({
+      model: "primary/model",
+      messages: [],
+      metadata: { runId: "fallback-retry" },
+    }));
+
+    expect(calls).toEqual(["primary/model", "primary/model", "backup/model"]);
+    expect(events).toContainEqual({
+      type: "model_fallback",
+      fromModel: "primary/model",
+      toModel: "backup/model",
+      provider: "backup",
+      reason: "rate_limit",
+    });
+    expect(events.at(-1)).toEqual({ type: "done" });
+  });
+
+  it("does not switch models after provider output has streamed", async () => {
+    const calls: string[] = [];
+    const model: ModelProvider = {
+      id: "partial-fallback",
+      async listModels() { return []; },
+      async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+      async *generate(request) {
+        calls.push(request.model ?? "default");
+        yield { type: "text_delta", text: "partial" };
+        throw new ProviderError("network", "connection reset");
+      },
+    };
+    const fallback: ModelFallbackPolicy = {
+      enabled: () => true,
+      async candidates() { return [{ model: "backup/model", provider: "backup" }]; },
+    };
+    const metered = new MeteredModelProvider(
+      model,
+      new UsageMeter(),
+      undefined,
+      { retry: { attempts: 3, delaysMs: [] } },
+      undefined,
+      undefined,
+      fallback,
+    );
+
+    await expect(collect(metered.generate({
+      model: "primary/model",
+      messages: [],
+      metadata: { runId: "fallback-partial" },
+    }))).rejects.toThrow("connection reset");
+    expect(calls).toEqual(["primary/model"]);
+  });
+
+  it("caps fallback hops across model requests in one run", async () => {
+    const calls: string[] = [];
+    const model: ModelProvider = {
+      id: "fallback-hop-limit",
+      async listModels() { return []; },
+      async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+      async *generate(request) {
+        calls.push(request.model ?? "default");
+        throw new ProviderError("network", "offline");
+      },
+    };
+    const fallback: ModelFallbackPolicy = {
+      enabled: () => true,
+      async candidates() {
+        return ["backup/one", "backup/two", "backup/three"]
+          .map((modelId) => ({ model: modelId, provider: "backup" }));
+      },
+    };
+    const metered = new MeteredModelProvider(
+      model,
+      new UsageMeter(),
+      undefined,
+      { retry: { attempts: 1, delaysMs: [] } },
+      undefined,
+      undefined,
+      fallback,
+    );
+
+    await expect(collect(metered.generate({
+      model: "primary/model",
+      messages: [],
+      metadata: { runId: "fallback-hops" },
+    }))).rejects.toThrow("offline");
+
+    expect(calls).toEqual(["primary/model", "backup/one", "backup/two"]);
   });
 
   it("does not retry invalid non-finite attempt counts", async () => {

@@ -2,11 +2,13 @@ import {
   CompactionUnavailableError,
   definePlugin,
   ModelProviderToken,
+  ModelFallbackPolicyToken,
   type ModelEvent,
   type ModelInfo,
   type ModelProvider,
   type ModelRequest,
   type ModelRequestOptions,
+  type ModelFallbackCandidate,
 } from "@vibeharness/sdk";
 import { DeepSeekModelToken } from "./DeepSeek/deepSeek.js";
 import { OpenAISubscriptionModelToken } from "./OpenAI/openAISubscription.js";
@@ -105,6 +107,64 @@ class ModelRouter implements ModelProvider {
     return { ...resolved, id: `${providerName}/${resolved.id}`, provider: providerName };
   }
 
+  async fallbackCandidates(input: {
+    readonly request: ModelRequest;
+    readonly currentModel: string;
+    readonly triedModels: readonly string[];
+  }): Promise<readonly ModelFallbackCandidate[]> {
+    const currentSelection = parseSelection(input.currentModel);
+    const currentProvider = currentSelection?.provider === "custom"
+      ? `custom/${currentSelection.profileId}`
+      : currentSelection?.provider ?? this.#defaultProvider;
+    const currentInfo = await this.resolveModel(input.currentModel).catch(() => undefined);
+    const needsVision = input.request.messages.some((message) => (message.images?.length ?? 0) > 0);
+    const needsTools = (input.request.tools?.length ?? 0) > 0;
+    const needsWebSearch = input.request.tools?.some((tool) => tool.name === "web_search") ?? false;
+    const tried = new Set(input.triedModels);
+    const candidates: ModelFallbackCandidate[] = [];
+
+    for (const [providerName, provider] of this.#providers) {
+      if (providerName === currentProvider) continue;
+      if (needsWebSearch) {
+        const searchProvider = provider as ModelProvider & {
+          supportsWebSearch?: () => boolean | Promise<boolean>;
+        };
+        if (!searchProvider.supportsWebSearch || !(await searchProvider.supportsWebSearch())) continue;
+      }
+      const models = await provider.listModels().catch(() => []);
+      for (const model of models) {
+        const id = `${providerName}/${model.id}`;
+        if (tried.has(id)) continue;
+        if (!compatibleFallback(model, currentInfo, needsTools, needsVision, input.request.maxOutputTokens)) continue;
+        candidates.push({ model: id, provider: providerName });
+      }
+    }
+
+    const profiles = await readProviderSettings().catch(() => []);
+    for (const profile of profiles) {
+      const providerId = `custom/${profile.id}`;
+      if (providerId === currentProvider || needsWebSearch) continue;
+      for (const model of profile.models) {
+        if (!model.enabled) continue;
+        const id = `${providerId}/${model.id}`;
+        if (tried.has(id)) continue;
+        const info: ModelInfo = {
+          id,
+          displayName: model.displayName ?? model.id,
+          provider: profile.name,
+          supportsTools: true,
+          contextWindow: model.contextWindow,
+          ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
+          ...(model.vision === undefined ? {} : { vision: model.vision }),
+        };
+        if (!compatibleFallback(info, currentInfo, needsTools, needsVision, input.request.maxOutputTokens)) continue;
+        candidates.push({ model: id, provider: profile.name });
+      }
+    }
+
+    return candidates;
+  }
+
   async getCompactionReplayIdentity(modelId?: string): Promise<string | undefined> {
     const selection = modelId === undefined ? undefined : parseSelection(modelId);
     if (selection?.provider === "custom") {
@@ -178,7 +238,7 @@ export const modelRouter = definePlugin({
   name: "@vibeharness/agent.model-router",
   version: "0.1.0",
   optionalInject: [DeepSeekModelToken, OpenAISubscriptionModelToken],
-  provides: [ModelProviderToken],
+  provides: [ModelProviderToken, ModelFallbackPolicyToken],
 }, (context) => {
   const providers: RoutedProvider[] = [];
   if (context.has(DeepSeekModelToken)) {
@@ -189,5 +249,27 @@ export const modelRouter = definePlugin({
   }
   const configuredDefault = process.env.VIBEHARNESS_DEFAULT_PROVIDER;
   const defaultProvider = configuredDefault === "openai" ? "openai" : "deepseek";
-  context.provide(ModelProviderToken, new ModelRouter(providers, defaultProvider));
+  const router = new ModelRouter(providers, defaultProvider);
+  context.provide(ModelProviderToken, router);
+  context.provide(ModelFallbackPolicyToken, {
+    enabled: () => process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true",
+    candidates: (input) => router.fallbackCandidates(input),
+  });
 });
+
+function compatibleFallback(
+  candidate: ModelInfo,
+  current: ModelInfo | undefined,
+  needsTools: boolean,
+  needsVision: boolean,
+  maxOutputTokens: number | undefined,
+): boolean {
+  if (needsTools && candidate.supportsTools === false) return false;
+  if (needsVision && candidate.vision !== true) return false;
+  if (current?.contextWindow !== undefined
+    && (candidate.contextWindow === undefined
+      || candidate.contextWindow < current.contextWindow)) return false;
+  if (maxOutputTokens !== undefined && (candidate.maxOutputTokens === undefined
+    || candidate.maxOutputTokens < maxOutputTokens)) return false;
+  return true;
+}

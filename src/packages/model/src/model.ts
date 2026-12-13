@@ -113,6 +113,13 @@ export type ModelEvent =
   | { readonly type: "tool_call"; readonly id: string; readonly name: string; readonly arguments: unknown }
   | ({ readonly type: "usage" } & Usage)
   | {
+      readonly type: "model_fallback";
+      readonly fromModel: string;
+      readonly toModel: string;
+      readonly provider: string;
+      readonly reason: ProviderErrorKind;
+    }
+  | {
       readonly type: "done";
       readonly stopReason?: StopReason;
       /** Opaque provider output retained on the assistant message for future protocol round-trips. */
@@ -166,6 +173,25 @@ export interface ProviderPolicy {
 }
 
 export const ProviderPolicyToken: ServiceToken<ProviderPolicy> = createServiceToken("model.provider-policy");
+
+export interface ModelFallbackCandidate {
+  readonly model: string;
+  readonly provider: string;
+}
+
+/** Host-owned fallback order. The runtime controls eligibility, hop count, and time budget. */
+export interface ModelFallbackPolicy {
+  enabled(): boolean;
+  candidates(input: {
+    readonly request: ModelRequest;
+    readonly currentModel: string;
+    readonly triedModels: readonly string[];
+  }): Promise<readonly ModelFallbackCandidate[]>;
+}
+
+export const ModelFallbackPolicyToken: ServiceToken<ModelFallbackPolicy> = createServiceToken(
+  "model.fallback-policy",
+);
 
 /** Provider failures safe for a runtime to retry before it has streamed output. */
 export const RETRYABLE_KINDS: ReadonlySet<ProviderErrorKind> = new Set(["timeout", "rate_limit", "network"]);

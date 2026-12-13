@@ -4,6 +4,7 @@ import { classifyProviderError, RETRYABLE_KINDS } from "@vibeharness/model";
 import { CompactionUnavailableError } from "@vibeharness/model";
 import type {
   ConversationMessage,
+  ModelFallbackCandidate,
   ModelEvent,
   ModelCompactionResult,
   ModelInfo,
@@ -11,6 +12,8 @@ import type {
   ModelRequest,
   ModelRequestOptions,
   ProviderPolicy,
+  ModelFallbackPolicy,
+  ProviderErrorKind,
   Usage,
 } from "@vibeharness/model";
 import type { OverflowCompactor } from "./policies.js";
@@ -139,6 +142,9 @@ async function pause(ms: number, signal: AbortSignal | undefined): Promise<boole
 
 /** Retry policy input is host supplied, so keep the total provider calls bounded. */
 const MAX_PROVIDER_ATTEMPTS = 8;
+export const MAX_MODEL_FALLBACK_HOPS = 2;
+export const MODEL_FALLBACK_WALL_CLOCK_MS = 45_000;
+const MAX_FALLBACK_RUNS = 128;
 
 function normalizeAttempts(attempts: number | undefined): number {
   if (attempts === undefined || !Number.isFinite(attempts)) return 1;
@@ -162,6 +168,12 @@ export class MeteredModelProvider implements ModelProvider {
   readonly #policy: ProviderPolicy | undefined;
   readonly #overflow: OverflowCompactor | undefined;
   readonly #retryWait: (ms: number, signal: AbortSignal | undefined) => Promise<boolean>;
+  readonly #fallbackPolicy: ModelFallbackPolicy | undefined;
+  readonly #fallbackRuns = new Map<string, {
+    readonly startedAt: number;
+    readonly triedModels: Set<string>;
+    hops: number;
+  }>();
 
   constructor(
     inner: ModelProvider,
@@ -170,6 +182,7 @@ export class MeteredModelProvider implements ModelProvider {
     policy?: ProviderPolicy,
     overflow?: OverflowCompactor,
     retryWait: (ms: number, signal: AbortSignal | undefined) => Promise<boolean> = pause,
+    fallbackPolicy?: ModelFallbackPolicy,
   ) {
     this.id = inner.id;
     this.#inner = inner;
@@ -178,6 +191,7 @@ export class MeteredModelProvider implements ModelProvider {
     this.#policy = policy;
     this.#overflow = overflow;
     this.#retryWait = retryWait;
+    this.#fallbackPolicy = fallbackPolicy;
   }
 
   listModels(): Promise<readonly ModelInfo[]> {
@@ -216,13 +230,25 @@ export class MeteredModelProvider implements ModelProvider {
     const signal = options?.signal;
     let current = request;
     let recovered = false;
+    const runId = typeof request.metadata?.runId === "string"
+      ? request.metadata.runId
+      : undefined;
+    const fallbackState = this.#fallbackPolicy && runId
+      ? this.#fallbackState(runId, request.model)
+      : undefined;
     for (let attempt = 1; ; attempt += 1) {
       const report = this.#budget?.describe();
       if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
       let emitted = false;
+      let streamedOutput = false;
       try {
         for await (const event of this.#inner.generate(current, options)) {
           emitted = true;
+          if (event.type === "text_delta"
+            || event.type === "reasoning_delta"
+            || event.type === "tool_call") {
+            streamedOutput = true;
+          }
           if (event.type === "usage") this.#meter.add(event);
           yield event;
         }
@@ -252,13 +278,87 @@ export class MeteredModelProvider implements ModelProvider {
           }
         }
         const retryable = RETRYABLE_KINDS.has(kind);
-        // Retrying after partial output would duplicate streamed content, so only clean failures retry.
-        if (emitted || !retryable || attempt >= attempts) throw error;
-        const delays = this.#policy?.retry?.delaysMs ?? [];
-        const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
-        const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;
-        if (!(await this.#retryWait(safeDelay, signal))) throw error;
+        if (streamedOutput || !retryable) throw error;
+
+        if (!emitted && attempt < attempts) {
+          const delays = this.#policy?.retry?.delaysMs ?? [];
+          const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
+          const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;
+          if (!(await this.#retryWait(safeDelay, signal))) throw error;
+          continue;
+        }
+
+        const currentModel = current.model;
+        const policy = this.#fallbackPolicy;
+        let fallbackEnabled = false;
+        try {
+          fallbackEnabled = policy?.enabled() === true;
+        } catch {
+          // A policy failure must not hide the classified provider error.
+        }
+        if (!fallbackEnabled
+          || !fallbackState
+          || !currentModel
+          || cancelled(signal)
+          || fallbackState.hops >= MAX_MODEL_FALLBACK_HOPS
+          || Date.now() - fallbackState.startedAt > MODEL_FALLBACK_WALL_CLOCK_MS) {
+          throw error;
+        }
+        let candidates: readonly ModelFallbackCandidate[];
+        try {
+          candidates = await policy!.candidates({
+            request: current,
+            currentModel,
+            triedModels: [...fallbackState.triedModels],
+          });
+        } catch {
+          throw error;
+        }
+        if (cancelled(signal)
+          || Date.now() - fallbackState.startedAt > MODEL_FALLBACK_WALL_CLOCK_MS) {
+          throw error;
+        }
+        const candidate = candidates.find((item) =>
+          item.model !== currentModel && !fallbackState.triedModels.has(item.model),
+        );
+        if (!candidate || cancelled(signal)) throw error;
+
+        fallbackState.triedModels.add(candidate.model);
+        fallbackState.hops += 1;
+        current = { ...current, model: candidate.model };
+        yield {
+          type: "model_fallback",
+          fromModel: currentModel,
+          toModel: candidate.model,
+          provider: candidate.provider,
+          reason: kind as ProviderErrorKind,
+        };
+        attempt = 0;
       }
     }
+  }
+
+  #fallbackState(runId: string, initialModel: string | undefined): {
+    readonly startedAt: number;
+    readonly triedModels: Set<string>;
+    hops: number;
+  } {
+    let state = this.#fallbackRuns.get(runId);
+    if (!state) {
+      state = {
+        startedAt: Date.now(),
+        triedModels: new Set(initialModel === undefined ? [] : [initialModel]),
+        hops: 0,
+      };
+      this.#fallbackRuns.set(runId, state);
+      while (this.#fallbackRuns.size > MAX_FALLBACK_RUNS) {
+        const oldest = this.#fallbackRuns.keys().next().value;
+        if (oldest === undefined) break;
+        this.#fallbackRuns.delete(oldest);
+      }
+    } else if (initialModel !== undefined) {
+      state.triedModels.add(initialModel);
+    }
+    return state;
   }
 }

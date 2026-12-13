@@ -13,7 +13,12 @@ import {
 } from "@vibeharness/system";
 import type { PluginDefinition, PluginFiber, ReloadablePluginRuntime, ServiceToken } from "@vibeharness/system";
 import { AgentLoopToken, SubagentRunnerToken, type AgentCapabilities, type AgentEvent, type AgentEventPayload, type AgentInput, type AgentLoop } from "@vibeharness/loop";
-import { ModelProviderToken, ProviderPolicyToken, type Usage } from "@vibeharness/model";
+import {
+  ModelFallbackPolicyToken,
+  ModelProviderToken,
+  ProviderPolicyToken,
+  type Usage,
+} from "@vibeharness/model";
 import { MeteredModelProvider, RunBudget, UsageMeter } from "./budget.js";
 import { CompactingContextManager, PolicyOverflowCompactor } from "./policies.js";
 import { CompactionPolicyToken, ContextManagerToken, SessionStoreToken } from "@vibeharness/context";
@@ -158,6 +163,9 @@ export class AgentRuntime implements ReloadablePluginRuntime {
     const meter = new UsageMeter();
     const budget = input.budget === undefined ? undefined : new RunBudget(input.budget, meter);
     const providerPolicy = this.has(ProviderPolicyToken) ? this.get(ProviderPolicyToken) : undefined;
+    const fallbackPolicy = this.has(ModelFallbackPolicyToken)
+      ? this.get(ModelFallbackPolicyToken)
+      : undefined;
     const approval = this.has(ToolApprovalPolicyToken) ? this.get(ToolApprovalPolicyToken) : undefined;
     const compaction = this.has(CompactionPolicyToken) ? this.get(CompactionPolicyToken) : undefined;
     const subagents = this.has(SubagentRunnerToken) ? this.get(SubagentRunnerToken) : undefined;
@@ -167,7 +175,15 @@ export class AgentRuntime implements ReloadablePluginRuntime {
     const overflow = compaction === undefined
       ? undefined
       : new PolicyOverflowCompactor(compaction, () => sessions.getOrCreate(input.sessionId), () => model);
-    model = new MeteredModelProvider(this.get(ModelProviderToken), meter, budget, providerPolicy, overflow);
+    model = new MeteredModelProvider(
+      this.get(ModelProviderToken),
+      meter,
+      budget,
+      providerPolicy,
+      overflow,
+      undefined,
+      fallbackPolicy,
+    );
     const baseContext = this.get(ContextManagerToken);
     const context = compaction === undefined
       ? baseContext

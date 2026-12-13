@@ -125,6 +125,13 @@ export type AgentEventPayload =
     }
   | { readonly type: "iteration"; readonly index: number }
   | ({ readonly type: "usage" } & Usage)
+  | {
+      readonly type: "model_fallback";
+      readonly fromModel: string;
+      readonly toModel: string;
+      readonly provider: string;
+      readonly reason: string;
+    }
   | { readonly type: "budget_exhausted"; readonly reason: BudgetReason; readonly used: number; readonly limit: number }
   | { readonly type: "done"; readonly runId: string }
   | { readonly type: "error"; readonly error: Error };

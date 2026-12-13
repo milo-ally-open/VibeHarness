@@ -2606,6 +2606,9 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
     if (error?.name === "AbortError") return <div className="event-note">本轮已停止</div>;
     return <div className="error-event">{String(error?.message ?? "运行错误")}</div>;
   }
+  if (type === "model_fallback") {
+    return <div className="event-note">模型暂时不可用，已切换到 {String(event.toModel ?? "备用模型")}。</div>;
+  }
   return <div className="event-note">{type === "done" ? "本轮完成" : type === "budget_exhausted" ? "已达到预算限制" : type}</div>;
 }
 

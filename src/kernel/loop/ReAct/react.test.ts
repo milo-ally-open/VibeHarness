@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   AgentLoopToken,
+  ModelFallbackPolicyToken,
   ModelProviderToken,
   SessionStoreToken,
   ToolCatalogToken,
@@ -23,6 +24,7 @@ import {
   type ToolResult,
   type Usage,
 } from "@vibeharness/sdk";
+import { ProviderError } from "@vibeharness/model";
 import { z } from "zod";
 import { reactLoop } from "../module.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
@@ -1132,6 +1134,79 @@ async function runTurn(runtime: AgentRuntime, model?: string) {
   }
   return events;
 }
+
+it("continues the turn on the fallback model after a transient provider failure", async () => {
+  const modelRequests: string[] = [];
+  const model: ModelProvider = {
+    id: "fallback-test-model",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return {
+        id: modelId,
+        displayName: modelId,
+        provider: modelId.split("/")[0] ?? "fallback-test-model",
+        supportsTools: true,
+      };
+    },
+    async *generate(request) {
+      modelRequests.push(request.model ?? "<default>");
+      if (request.model === "primary/model") {
+        throw new ProviderError("rate_limit", "Primary model is rate limited.");
+      }
+      yield { type: "text_delta", text: "Recovered with the backup model." };
+      yield { type: "done", stopReason: "end_turn" };
+    },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "fallback-test.catalog", version: "1" }) },
+      { plugin: createSessionStore({ name: "fallback-test.sessions", version: "1" }) },
+      {
+        plugin: createContextWindow({ name: "fallback-test.context", version: "1" }),
+        config: { maxMessages: 80 },
+      },
+      { plugin: definePlugin({
+        name: "fallback-test.model",
+        version: "1",
+        provides: [ModelProviderToken],
+      }, (context) => {
+        context.provide(ModelProviderToken, model);
+      }) },
+      { plugin: definePlugin({
+        name: "fallback-test.policy",
+        version: "1",
+        provides: [ModelFallbackPolicyToken],
+      }, (context) => {
+        context.provide(ModelFallbackPolicyToken, {
+          enabled: () => true,
+          candidates: async () => [{ model: "backup/model", provider: "backup" }],
+        });
+      }) },
+      { plugin: reactLoop, config: {} },
+    ],
+  });
+
+  try {
+    const events = await runTurn(runtime, "primary/model");
+    const session = await runtime.get(SessionStoreToken)
+      .getOrCreate("react-loop-test-session");
+
+    expect(modelRequests).toEqual(["primary/model", "backup/model"]);
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "model_fallback",
+      fromModel: "primary/model",
+      toModel: "backup/model",
+      provider: "backup",
+      reason: "rate_limit",
+    }));
+    expect(session.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      content: "Recovered with the backup model.",
+    });
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 it("runs read-only parallel-safe tool calls concurrently and keeps result order", async () => {
   let activeCalls = 0;
