@@ -636,6 +636,7 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 
 - Ported the independent MeowCode GitCode community catalog into `src/server/Marketplace/Community/Catalog`; implementation file is lower camel case and tests use `.test.ts`.
 - BFF now serves community list/detail separately from official packaged resources, deduplicates official IDs, and accepts explicit refresh. Plugin, Skills, and MCP views display community catalog entries; search applies to community plugin cards.
-- Kept MeowCode plugin source non-installable because it is an incompatible runtime API. Skills/MCP community entries are also browse-only in this slice; safe atomic installs, VibeHarness markers, and delete protections must be ported before enabling mutation actions.
-- Full validation passed: 688 tests, 0 failures, 2,784 assertions; build includes GUI typecheck/build and no compiled output under `src`.
-- Next: community Skill/MCP install lifecycle with staged writes, marker ownership, non-managed collision protection, rollback, and MCP reload; then port “mine” aggregation and third-party SkillHub/ClawHub after rereading their source/tests.
+- Community Skills install through a sibling staging directory and atomic activation; failed activation restores the prior managed version. Unmanaged collisions are rejected. MCP install uses the existing validated configuration functions, merges unrelated entries, stores a compatible marketplace ownership marker, and triggers the existing live manager reload.
+- Community plugins remain non-installable until the VibeHarness permission and runtime compatibility layer can host them safely.
+- Full validation passed: `bun run test` completed 690 tests, 0 failures, 2,795 assertions across 127 files; build includes GUI typecheck/build and no compiled output under `src`.
+- Next: port “mine” aggregation and third-party SkillHub/ClawHub after rereading their source/tests; continue with community submission/auth and the plugin API migration separately.

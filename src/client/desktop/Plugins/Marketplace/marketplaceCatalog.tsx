@@ -130,7 +130,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       const response = await fetch("/api/marketplace/" + action, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: entry.id, type: entry.type }),
+        body: JSON.stringify({ id: entry.id, type: entry.type, channel }),
       });
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
@@ -222,11 +222,9 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                   : <button
                     className="btn-quiet"
                     disabled={!entry.installable || busyId === entry.id}
-                    title={entry.installable ? undefined : channel === "community"
-                      ? "社区条目的安全安装与所有权生命周期尚未接入。"
-                      : "该插件仍使用 MeowCode 专属运行时 API。"}
+                    title={entry.installable ? undefined : "该插件仍使用 MeowCode 专属运行时 API。"}
                     onClick={() => void install(entry)}
-                  ><LuDownload size={14} />{busyId === entry.id ? "处理中" : channel === "community" ? "暂不可安装" : "安装"}</button>}
+                  ><LuDownload size={14} />{busyId === entry.id ? "处理中" : "安装"}</button>}
                 {entry.managed && <button
                   className="btn-quiet mc-plugin-remove"
                   disabled={busyId === entry.id}

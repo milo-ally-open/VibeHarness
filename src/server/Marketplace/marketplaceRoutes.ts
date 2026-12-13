@@ -16,6 +16,8 @@ export async function handleMarketplaceRoutes(input: {
   readonly community: CommunityCatalog;
   readonly mcpManager: McpManager;
   readonly homeDirectory: string;
+  readonly skillsDirectory: string;
+  readonly markerDirectory: string;
   readonly workspaceRoot: string;
 }): Promise<boolean> {
   const { request, response, pathname, searchParams, store } = input;
@@ -25,6 +27,8 @@ export async function handleMarketplaceRoutes(input: {
         const official = await store.list();
         const community = await input.community.list({
           homeDirectory: input.homeDirectory,
+          skillsDirectory: input.skillsDirectory,
+          markerDirectory: input.markerDirectory,
           refresh: searchParams.get("refresh") === "1",
           officialIds: new Set(official.entries.map((entry) => `${entry.type}:${entry.id}`)),
         });
@@ -63,7 +67,15 @@ export async function handleMarketplaceRoutes(input: {
       return true;
     }
     try {
-      const result = await store.install(type, body.id);
+      const result = body.channel === "community"
+        ? await input.community.install({
+          type,
+          id: body.id,
+          homeDirectory: input.homeDirectory,
+          skillsDirectory: input.skillsDirectory,
+          markerDirectory: input.markerDirectory,
+        })
+        : await store.install(type, body.id);
       if (type === "mcp") await reloadMcp(input);
       sendJson(response, 200, result);
     } catch (error) {

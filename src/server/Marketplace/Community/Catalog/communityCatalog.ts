@@ -1,7 +1,8 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, join, posix } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { readMcpConfigFile, removeMcpServerConfig, saveMcpServerConfig } from "@vibeharness/agent";
 import type { MarketType } from "../../marketplaceStore.js";
 import { MarketplaceStoreError } from "../../marketplaceStore.js";
 
@@ -11,6 +12,8 @@ const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_TREE_BYTES = 8 * 1024 * 1024;
 const MAX_ITEMS = 1_000;
+const MAX_ITEM_FILES = 500;
+const MAX_ITEM_BYTES = 16 * 1024 * 1024;
 const MAX_CONCURRENT = 12;
 const MAX_RETRIES = 3;
 const idSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/i).refine((id) => !id.includes(".."));
@@ -51,7 +54,7 @@ export type CommunityMarketEntry = {
   readonly requiresEnv?: readonly string[];
   readonly installed: boolean;
   readonly managed: boolean;
-  readonly installable: false;
+  readonly installable: boolean;
   readonly envReady?: boolean;
 };
 
@@ -59,6 +62,7 @@ type Blob = { readonly path: string; readonly sha: string };
 type CatalogItem = {
   readonly item: Omit<CommunityMarketEntry, "installed" | "managed" | "installable" | "envReady">;
   readonly blobs: readonly Blob[];
+  readonly mcpServer?: Record<string, unknown>;
 };
 type CacheFile = { readonly cachedAt: string; readonly items: readonly CatalogItem[] };
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -83,6 +87,7 @@ const cachedItemSchema = z.object({
     path: z.string().refine((value) => !value.startsWith("/") && !value.split("/").includes("..")),
     sha: shaSchema,
   })),
+  mcpServer: z.record(z.string(), z.unknown()).optional(),
 });
 
 export function createCommunityCatalog(options: {
@@ -97,29 +102,36 @@ export function createCommunityCatalog(options: {
     `/api/v5/repos/${repository.owner}/${repository.name}/git/trees/main?recursive=1`,
     "https://api.gitcode.com",
   ).toString();
-  const rawUrl = (sha: string, filename: string) =>
-    `https://raw.gitcode.com/${repository.owner}/${repository.name}/blobs/${encodeURIComponent(sha)}/${encodeURIComponent(filename)}`;
+  const rawBlobRoot = `https://raw.gitcode.com/${repository.owner}/${repository.name}/blobs/`;
+  const rawUrl = (sha: string, filename: string) => new URL(
+    `${encodeURIComponent(sha)}/${encodeURIComponent(filename)}`,
+    rawBlobRoot,
+  ).toString();
   let memoryCache: { readonly items: readonly CatalogItem[]; readonly cachedAt: number } | undefined;
   const iconCache = new Map<string, string>();
 
   return {
     async list(input: {
       readonly homeDirectory: string;
+      readonly skillsDirectory: string;
+      readonly markerDirectory: string;
       readonly refresh?: boolean;
       readonly officialIds?: ReadonlySet<string>;
     }) {
       const items = await loadItems(input.homeDirectory, Boolean(input.refresh));
       const visible = items.filter((entry) => !input.officialIds?.has(`${entry.item.type}:${entry.item.id}`));
-      const entries = await Promise.all(visible.map(async ({ item }) => ({
-        ...item,
-        installed: false,
-        managed: false,
-        // Catalog discovery is ported first; installation is withheld until its ownership lifecycle is ported.
-        installable: false as const,
-        ...(item.type === "mcp" && item.requiresEnv
-          ? { envReady: item.requiresEnv.every((name) => Boolean(process.env[name])) }
-          : {}),
-      })));
+      const entries = await Promise.all(visible.map(async (entry) => {
+        const installed = await isInstalled(entry, input);
+        return {
+          ...entry.item,
+          installed,
+          managed: installed && await isManaged(entry.item.type, entry.item.id, input.markerDirectory),
+          installable: entry.item.type !== "plugin",
+          ...(entry.item.type === "mcp" && entry.item.requiresEnv
+            ? { envReady: entry.item.requiresEnv.every((name) => Boolean(process.env[name])) }
+            : {}),
+        };
+      }));
       const iconItems = visible.filter(({ item }) => item.icon);
       const iconResults = await mapLimited(iconItems, MAX_CONCURRENT, async (entry) => [
         `${entry.item.type}:${entry.item.id}`,
@@ -146,6 +158,27 @@ export function createCommunityCatalog(options: {
       } catch {
         return { item: entry.item };
       }
+    },
+
+    async install(input: {
+      readonly type: MarketType;
+      readonly id: string;
+      readonly homeDirectory: string;
+      readonly skillsDirectory: string;
+      readonly markerDirectory: string;
+    }) {
+      const id = parseId(input.id);
+      const items = await loadItems(input.homeDirectory, false);
+      const entry = items.find(({ item }) => item.type === input.type && item.id === id);
+      if (!entry) throw new MarketplaceStoreError(`Community item '${input.type}/${id}' was not found.`, 404);
+      if (input.type === "plugin") {
+        throw new MarketplaceStoreError(
+          "Community plugins require a VibeHarness-compatible manifest and permission review before installation.",
+          422,
+        );
+      }
+      if (input.type === "skill") return installSkill(entry, input);
+      return installMcp(entry, input);
     },
   };
 
@@ -261,7 +294,156 @@ export function createCommunityCatalog(options: {
         ...(type === "mcp" && parsed.data.requiresEnv ? { requiresEnv: parsed.data.requiresEnv } : {}),
       },
       blobs: entryBlobs,
+      ...(type === "mcp" && parsed.data.server ? { mcpServer: parsed.data.server } : {}),
     };
+  }
+
+  async function isInstalled(
+    entry: CatalogItem,
+    input: { readonly homeDirectory: string; readonly skillsDirectory: string },
+  ): Promise<boolean> {
+    if (entry.item.type === "mcp") {
+      const servers = await readMcpConfigFile(input.homeDirectory)
+        .catch((): Record<string, unknown> => ({}));
+      return Boolean(servers[entry.item.id]);
+    }
+    if (entry.item.type === "plugin") return false;
+    return exists(join(input.skillsDirectory, entry.item.id));
+  }
+
+  async function isManaged(type: MarketType, id: string, directory: string): Promise<boolean> {
+    try {
+      const value = JSON.parse(await readFile(markerPath(directory, type, id), "utf8")) as unknown;
+      return z.object({
+        id: z.literal(id),
+        type: z.literal(type),
+        source: z.literal("community"),
+      }).safeParse(value).success;
+    } catch {
+      return false;
+    }
+  }
+
+  async function installSkill(
+    entry: CatalogItem,
+    input: { readonly homeDirectory: string; readonly skillsDirectory: string; readonly markerDirectory: string },
+  ) {
+    const { id } = entry.item;
+    const files = entry.blobs.filter(({ path }) => path !== `skills/${id}/item.json`);
+    if (files.length > MAX_ITEM_FILES) {
+      throw new MarketplaceStoreError(`Community Skill '${id}' contains too many files.`, 422);
+    }
+    if (!files.some(({ path }) => path === `skills/${id}/SKILL.md`)) {
+      throw new MarketplaceStoreError(`Community Skill '${id}' has no SKILL.md.`, 422);
+    }
+    const downloaded = await mapLimited(files, MAX_CONCURRENT, async (blob) => {
+      const filePath = communitySkillPath(blob.path, id);
+      const bytes = await fetchBytes(rawUrl(blob.sha, posix.basename(blob.path)), MAX_FILE_BYTES);
+      return { filePath, bytes };
+    });
+    const totalBytes = downloaded.reduce((total, file) => total + file.bytes.byteLength, 0);
+    if (totalBytes > MAX_ITEM_BYTES) {
+      throw new MarketplaceStoreError(`Community Skill '${id}' exceeds the total size limit.`, 422);
+    }
+
+    const target = join(input.skillsDirectory, id);
+    const existed = await exists(target);
+    const managed = await isManaged("skill", id, input.markerDirectory);
+    if (existed && !managed) {
+      throw new MarketplaceStoreError(`Skill '${id}' exists and is not community-managed.`, 409);
+    }
+    await mkdir(dirname(target), { recursive: true });
+    const staging = await mkdtemp(join(dirname(target), `.community-${id}-`));
+    const staged = join(staging, "skill");
+    const backup = join(staging, "previous");
+    let backedUp = false;
+    let activated = false;
+    try {
+      for (const file of downloaded) {
+        const destination = join(staged, ...file.filePath.split("/"));
+        await mkdir(dirname(destination), { recursive: true });
+        await writeFile(destination, file.bytes, { flag: "wx" });
+      }
+      if (existed) {
+        await rename(target, backup);
+        backedUp = true;
+      }
+      await rename(staged, target);
+      activated = true;
+      await writeMarker(input.markerDirectory, entry.item, entry.item.version);
+      return { id, type: "skill" as const, overwritten: existed };
+    } catch (error) {
+      if (activated) await rm(target, { recursive: true, force: true }).catch(() => undefined);
+      if (backedUp) await rename(backup, target).catch(() => undefined);
+      throw error;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  async function installMcp(
+    entry: CatalogItem,
+    input: { readonly homeDirectory: string; readonly markerDirectory: string },
+  ) {
+    const { id } = entry.item;
+    if (!entry.mcpServer) throw new MarketplaceStoreError(`Community MCP '${id}' has no server config.`, 422);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(id)) {
+      throw new MarketplaceStoreError(`Community MCP id '${id}' is not a valid VibeHarness server name.`, 422);
+    }
+    const current = await readMcpConfigFile(input.homeDirectory);
+    const managed = await isManaged("mcp", id, input.markerDirectory);
+    if (current[id] && !managed) {
+      throw new MarketplaceStoreError(`MCP server '${id}' exists and is not community-managed.`, 409);
+    }
+    const config = entry.mcpServer;
+    const update = typeof config.url === "string"
+      ? {
+        transport: "http" as const,
+        url: config.url,
+        ...(isStringMap(config.headers) ? { headers: config.headers } : {}),
+      }
+      : {
+        transport: "stdio" as const,
+        ...(typeof config.command === "string" ? { command: config.command } : {}),
+        ...(isStringArray(config.args) ? { args: config.args } : {}),
+        ...(isStringMap(config.env) ? { env: config.env } : {}),
+      };
+    await saveMcpServerConfig(input.homeDirectory, id, update);
+    try {
+      await writeMarker(input.markerDirectory, entry.item, entry.item.version);
+    } catch (error) {
+      if (current[id]) await restoreMcp(input.homeDirectory, id, current[id]!).catch(() => undefined);
+      else await removeMcpServerConfig(input.homeDirectory, id).catch(() => undefined);
+      throw error;
+    }
+    return { id, type: "mcp" as const, overwritten: Boolean(current[id]) };
+  }
+
+  async function writeMarker(
+    directory: string,
+    item: CatalogItem["item"],
+    version: string,
+  ): Promise<void> {
+    await mkdir(directory, { recursive: true });
+    const target = markerPath(directory, item.type, item.id);
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    try {
+      const content = JSON.stringify({
+        id: item.id,
+        type: item.type,
+        source: "community",
+        version,
+        installedAt: new Date().toISOString(),
+      }, null, 2) + "\n";
+      await writeFile(temporary, content, { flag: "wx", mode: 0o600 });
+      await rename(temporary, target);
+    } finally {
+      await rm(temporary, { force: true });
+    }
+  }
+
+  function markerPath(directory: string, type: MarketType, id: string): string {
+    return join(directory, `${type}-${id}.json`);
   }
 
   async function iconDataUrl(entry: CatalogItem): Promise<string | undefined> {
@@ -347,6 +529,62 @@ function parseId(value: string): string {
   const result = idSchema.safeParse(value);
   if (!result.success) throw new MarketplaceStoreError("Community item id is invalid.", 400);
   return result.data;
+}
+
+function communitySkillPath(value: string, id: string): string {
+  const prefix = `skills/${id}/`;
+  if (!value.startsWith(prefix) || value.includes("\\")) {
+    throw new MarketplaceStoreError("Community Skill contains an invalid file path.", 422);
+  }
+  const relativePath = value.slice(prefix.length);
+  const normalized = posix.normalize(relativePath);
+  if (!relativePath || normalized !== relativePath || relativePath.startsWith("/")) {
+    throw new MarketplaceStoreError("Community Skill contains an invalid file path.", 422);
+  }
+  return relativePath;
+}
+
+function isStringMap(value: unknown): value is Record<string, string> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    && Object.values(value).every((entry) => typeof entry === "string");
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
+}
+
+async function restoreMcp(
+  homeDirectory: string,
+  id: string,
+  config: Awaited<ReturnType<typeof readMcpConfigFile>>[string],
+): Promise<void> {
+  if (config.url) {
+    await saveMcpServerConfig(homeDirectory, id, {
+      transport: "http",
+      url: config.url,
+      ...(config.headers ? { headers: config.headers } : {}),
+      ...(config.timeoutMs ? { timeoutMs: config.timeoutMs } : {}),
+      ...(config.enabled === undefined ? {} : { enabled: config.enabled }),
+    });
+  } else if (config.command) {
+    await saveMcpServerConfig(homeDirectory, id, {
+      transport: "stdio",
+      command: config.command,
+      ...(config.args ? { args: config.args } : {}),
+      ...(config.env ? { env: config.env } : {}),
+      ...(config.timeoutMs ? { timeoutMs: config.timeoutMs } : {}),
+      ...(config.enabled === undefined ? {} : { enabled: config.enabled }),
+    });
+  }
+}
+
+async function exists(filePath: string): Promise<boolean> {
+  try {
+    await stat(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function mapLimited<T, R>(items: readonly T[], limit: number, visit: (item: T) => Promise<R>): Promise<R[]> {
