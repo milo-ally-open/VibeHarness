@@ -560,3 +560,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Provider domain files and tests live under `src/server/Providers`; the desktop control is grouped under `Settings/ProviderFallback`. The route integration test checks default-off, live GET/PUT, invalid input, disk persistence, and restart restoration.
 - Focused API/router tests passed 3 / 0 / 10; `bun run build` passed and the source tree guard found no generated files under `src/`. Full `bun run test` passed 649 / 0 / 2,597 across 112 files, including test type-checking and source-tree validation. The GUI bundle warning remains.
 - Remaining fallback parity: explicit provider fallback ordering, per-provider enable/disable and richer failure-reason fidelity; full Agent and GUI parity remain active.
+
+## Iteration — isolate provider BFF routes (2026-12-13)
+
+- Keeping provider persistence in `server/Providers` while leaving its GET/PUT behavior inside `server.ts` still made the route entrypoint own domain details. Extracted the provider fallback route handler into `Providers/providerFallback.ts`; `server.ts` now delegates and returns when the domain handler claims the path.
+- The shared JSON body/response boundary moved to `server/Http/http.ts`, keeping the 1 MiB cap and object-only payload validation reusable across BFF domains. Tests cover empty/object input, invalid top-level JSON shapes, size bounds, plus the provider HTTP integration/restart path.
+- Focused Http/Providers tests passed 3 / 0 / 10; full `bun run test` passed 651 / 0 / 2,601 across 113 files, and `bun run build` passed with no compiled output under `src/`. The GUI bundle-size warning remains.

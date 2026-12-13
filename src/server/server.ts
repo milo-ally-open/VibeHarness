@@ -95,38 +95,15 @@ import { ActiveRuns } from "./Runtime/module.js";
 import { generateAndSaveSessionTitle } from "./Sessions/module.js";
 import {
   readProviderFallbackSetting,
-  writeProviderFallbackSetting,
+  handleProviderFallbackRoute,
 } from "./Providers/module.js";
+import { readJson, sendJson } from "./Http/module.js";
 import {
   createScheduler,
   type AutomationRecord,
   type AutomationScheduler,
 } from "./Automations/module.js";
 import { z } from "zod";
-
-const MAX_BODY_BYTES = 1_048_576;
-
-function sendJson(response: ServerResponse, status: number, value: unknown): void {
-  response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-  response.end(JSON.stringify(value));
-}
-
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    length += buffer.byteLength;
-    if (length > MAX_BODY_BYTES) throw new RangeError("Request body exceeds the 1 MiB limit.");
-    chunks.push(buffer);
-  }
-  if (length === 0) return {};
-  const value: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError("Request body must be a JSON object.");
-  }
-  return value as Record<string, unknown>;
-}
 
 function sse(response: ServerResponse, event: string, value: unknown): void {
   const json = JSON.stringify(value, (_key, item: unknown) =>
@@ -172,7 +149,7 @@ export async function startServer(options: {
     // First launch and invalid preferences fall back to the environment default.
   }
   const providerFallbackDefault = process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true";
-  let providerFallbackEnabled = await readProviderFallbackSetting(
+  const providerFallbackEnabled = await readProviderFallbackSetting(
     providerFallbackSettingsPath,
     providerFallbackDefault,
   );
@@ -540,20 +517,13 @@ export async function startServer(options: {
         sendJson(response, 200, { enabled: runtime.get(LearningServiceToken).isEnabled() });
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/provider-fallback") {
-        sendJson(response, 200, { enabled: fallbackPolicy.enabled() });
-        return;
-      }
-      if (request.method === "PUT" && url.pathname === "/api/provider-fallback") {
-        const body = await readJson(request);
-        if (typeof body.enabled !== "boolean") {
-          sendJson(response, 400, { error: "enabled must be a boolean." });
-          return;
-        }
-        await writeProviderFallbackSetting(providerFallbackSettingsPath, body.enabled);
-        providerFallbackEnabled = body.enabled;
-        fallbackPolicy.setEnabled?.(providerFallbackEnabled);
-        sendJson(response, 200, { enabled: providerFallbackEnabled });
+      if (await handleProviderFallbackRoute({
+        request,
+        response,
+        pathname: url.pathname,
+        settingsPath: providerFallbackSettingsPath,
+        policy: fallbackPolicy,
+      })) {
         return;
       }
       if (request.method === "PUT" && url.pathname === "/api/learning") {

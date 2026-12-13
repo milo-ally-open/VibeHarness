@@ -1,6 +1,41 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
+import type { ModelFallbackPolicy } from "@vibeharness/model";
+import { readJson, sendJson } from "../Http/module.js";
+
+export async function handleProviderFallbackRoute(input: {
+  readonly request: IncomingMessage;
+  readonly response: ServerResponse;
+  readonly pathname: string;
+  readonly settingsPath: string;
+  readonly policy: ModelFallbackPolicy;
+}): Promise<boolean> {
+  const { request, response, pathname, settingsPath, policy } = input;
+  if (pathname !== "/api/provider-fallback") return false;
+
+  if (request.method === "GET") {
+    sendJson(response, 200, { enabled: policy.enabled() });
+    return true;
+  }
+  if (request.method !== "PUT") return false;
+
+  const body = await readJson(request);
+  if (typeof body.enabled !== "boolean") {
+    sendJson(response, 400, { error: "enabled must be a boolean." });
+    return true;
+  }
+  if (!policy.setEnabled) {
+    sendJson(response, 503, { error: "Provider fallback cannot be changed at runtime." });
+    return true;
+  }
+
+  await writeProviderFallbackSetting(settingsPath, body.enabled);
+  policy.setEnabled(body.enabled);
+  sendJson(response, 200, { enabled: policy.enabled() });
+  return true;
+}
 
 export async function readProviderFallbackSetting(
   path: string,
