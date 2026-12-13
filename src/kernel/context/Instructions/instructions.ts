@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadMemorySection } from "../Memory/memory.js";
 import { loadRulesForInstructions } from "../Rules/rules.js";
+import { learningRoots, readProfile } from "../Learning/store.js";
+import { buildLearnedPreferencesSection } from "../Learning/recall.js";
 
 const MAX_INSTRUCTIONS_TOKENS = 4_000;
 const MAX_ANCESTOR_TOKENS = 1_000;
@@ -174,6 +176,15 @@ export async function loadWorkspaceInstructions(
 ): Promise<string | undefined> {
   const workspaceParts: InstructionPart[] = [];
   const memorySection = await loadMemorySection(workspace, homeDirectory).catch(() => undefined);
+  const roots = learningRoots(workspace, homeDirectory);
+  const [userProfile, projectProfile] = await Promise.all([
+    readProfile(roots.user),
+    readProfile(roots.project),
+  ]);
+  const learnedPreferences = buildLearnedPreferencesSection([
+    userProfile,
+    projectProfile,
+  ]);
   for (const relativePath of [
     "AGENTS.md",
     join(APP_DIRECTORY, "AGENTS.md"),
@@ -189,7 +200,9 @@ export async function loadWorkspaceInstructions(
   workspaceParts.push(...await loadReferencedFiles(workspace, workspaceParts));
 
   const ancestors = await readAncestorParts(workspace, homeDirectory);
-  if (!workspaceParts.length && !ancestors.length) return memorySection;
+  if (!workspaceParts.length && !ancestors.length) {
+    return [learnedPreferences, memorySection].filter(Boolean).join("\n\n") || undefined;
+  }
 
   let text = workspaceParts
     .map((part) => `<!-- source: ${part.label} -->\n${part.text}`)
@@ -202,7 +215,11 @@ export async function loadWorkspaceInstructions(
   if (estimateTokens(text) > MAX_INSTRUCTIONS_TOKENS) {
     text = `${sliceHeadToTokens(text, MAX_INSTRUCTIONS_TOKENS)}\n... [workspace instructions truncated]`;
   }
-  if (!text.trim()) return memorySection;
+  if (!text.trim()) {
+    return [learnedPreferences, memorySection].filter(Boolean).join("\n\n") || undefined;
+  }
   const instructions = `${INSTRUCTIONS_PREFIX}\n\n${INSTRUCTIONS_PRECEDENCE}\n\n${text}`;
-  return memorySection ? `${instructions}\n\n${memorySection}` : instructions;
+  return [instructions, learnedPreferences, memorySection]
+    .filter(Boolean)
+    .join("\n\n");
 }

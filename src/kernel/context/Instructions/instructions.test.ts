@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadWorkspaceInstructions } from "./instructions.js";
+import { learningRootFor, writeProfile } from "../Learning/store.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -50,6 +51,38 @@ test("injects the memory guide when the workspace has no local guidance", async 
   expect(instructions).toContain("## Memory");
   expect(instructions).toContain("memory_write");
   expect(instructions).not.toContain("<!-- source:");
+});
+
+test("loads user and project preferences after workspace rules", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  await writeFile(join(workspace, "AGENTS.md"), "Project rules take precedence.");
+  const trait = (statement: string) => ({
+    dimension: "coding_style" as const,
+    statement,
+    confidence: 0.9,
+    evidence: [],
+    lastConfirmed: "2026-12-13",
+    status: "active" as const,
+  });
+  await writeProfile(learningRootFor("user", workspace, homeDirectory), {
+    version: 1,
+    updatedAt: "",
+    traits: [trait("Use concise explanations.")],
+  });
+  await writeProfile(learningRootFor("project", workspace, homeDirectory), {
+    version: 1,
+    updatedAt: "",
+    traits: [trait("Prefer explicit error handling.")],
+  });
+
+  const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+  expect(instructions).toContain("Use concise explanations.");
+  expect(instructions).toContain("Prefer explicit error handling.");
+  expect(instructions!.indexOf("Project rules take precedence.")).toBeLessThan(
+    instructions!.indexOf("## Learned preferences"),
+  );
 });
 
 test("does not load an instruction include that escapes through a symlink", async () => {

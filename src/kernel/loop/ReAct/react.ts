@@ -42,6 +42,13 @@ import { settleQueuedPrompt } from "../../context/Turns/turnJournal.js";
 import { WorkflowSessionToken } from "../../architecture/module.js";
 import { SubagentToolPolicyToken } from "../../subagents/Runner/toolPolicy.js";
 import { LoopGuard } from "./loopGuard.js";
+import { learningRoots, readGuidelines, recordApplied } from "../../context/Learning/store.js";
+import {
+  buildRecallNote,
+  matchGuidelines,
+} from "../../context/Learning/recall.js";
+import { adaptationId, type Guideline } from "../../context/Learning/types.js";
+import { createTurnTrace, recordToolCall } from "../../context/Learning/signals.js";
 
 export interface SteeringQueue {
   begin(sessionId: string): void;
@@ -251,6 +258,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
   async function* execute(input: AgentInput, runtime: AgentCapabilities): AsyncIterable<AgentEventPayload> {
     const release = context.acquireOperation();
     const loopGuard = new LoopGuard();
+    const learningTrace = createTurnTrace();
+    learningTrace.userTexts.push(input.message);
+    const recalledGuidelines = new Map<string, Guideline>();
     const runId = input.runId ?? crypto.randomUUID();
     const persistUsage = async (
       usage: Usage,
@@ -379,6 +389,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           role: "user",
           content: steer.message,
         });
+        learningTrace.userTexts.push(steer.message);
         if (steer.id && context.has(SessionDirectoryToken)) {
           await settleQueuedPrompt(context.get(SessionDirectoryToken), input.sessionId, {
             id: steer.id,
@@ -436,6 +447,23 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const workspaceInstructions = context.has(WorkspaceInstructionProviderToken)
           ? await context.get(WorkspaceInstructionProviderToken).load()
           : undefined;
+        const learningWorkspace = workspaceRoot ?? process.cwd();
+        const learningStorage = learningRoots(learningWorkspace);
+        const recallContext = {
+          text: learningTrace.userTexts.join("\n"),
+          commands: learningTrace.commandFingerprints.map((item) => item.command),
+          errors: learningTrace.errorSignatures,
+        };
+        for (const scope of ["project", "user"] as const) {
+          const file = await readGuidelines(learningStorage[scope]);
+          for (const item of matchGuidelines(file.items, recallContext)) {
+            const id = adaptationId(scope, "guideline", item.id);
+            if (recalledGuidelines.has(id)) continue;
+            recalledGuidelines.set(id, item);
+            await recordApplied(learningStorage[scope], [id]).catch(() => undefined);
+          }
+        }
+        const learningNote = buildRecallNote([...recalledGuidelines.values()]);
         const workflowService = context.has(WorkflowSessionToken)
           ? context.get(WorkflowSessionToken)
           : undefined;
@@ -471,6 +499,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const instructions = [
           input.instructions ?? rootAgentPrompt ?? context.config.instructions,
           workspaceInstructions,
+          learningNote,
           workflowInstructions,
         ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
         const prepared = await runtime.context.prepare({
@@ -735,6 +764,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           result: Awaited<ReturnType<typeof executeToolCall>>,
           trackForLoop = true,
         ): Promise<AgentEventPayload> => {
+          if (trackForLoop) {
+            recordToolCall(learningTrace, {
+              name: call.name,
+              args: call.arguments,
+              ok: !result.isError,
+              output: result.content,
+            });
+          }
           const loopReminder = trackForLoop && !("loopBlocked" in result && result.loopBlocked)
             ? loopGuard.record(call.name, call.arguments, result.content)
             : undefined;

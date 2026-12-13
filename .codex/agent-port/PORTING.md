@@ -509,3 +509,11 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added integration coverage for immediate background start, independent cancellation, wait ownership, timeout/re-wait completion, persisted status, and TaskTool's wait mode.
 - Verification: `bun run build` passed; `bun run test` passed 595 / 0 / 2,355 across 103 files. Build guard confirms there is no compiled output under `src/`. `git diff --check` passed. Existing Vite chunk-size warning remains (~503.59 kB).
 - Scope remains partial MeowCode parity: interrupted background tasks are reported after restart but are not auto-resumed; full GUI pixel parity and other Agent features are still active.
+
+## Iteration status — learned context recall (2026-12-13)
+
+- Added `context/Learning/recall.ts` for bounded profile rendering and trigger-based guideline selection. Workspace instruction loading appends user/project learned preferences after workspace rules; ReAct checks user text plus observed tool commands/errors each iteration and records each matched guideline once per turn in its own scope ledger.
+- Recall is bounded to three items / 600 characters, excludes retired entries, and filters protected control-plane or verification-bypass content. Malformed learning entries fail closed.
+- Added unit and ReAct integration cases for preference precedence, command/error/file triggers, unsafe-content filtering, and guidance becoming available on the model request after the matching tool error.
+- Verification: full `bun run test` passed 601 / 0 / 2,373 across 104 files; `bun run build` and source-output guard passed. Existing Vite bundle-size warning remains (~503.59 kB).
+- This activates recall only. Model-driven learning, idle consolidation, outcome attribution, and full learning lifecycle remain unfinished; GUI pixel parity and the broader MeowCode Agent port remain active.

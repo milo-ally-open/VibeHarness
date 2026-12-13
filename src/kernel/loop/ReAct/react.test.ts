@@ -44,6 +44,12 @@ import {
   SubagentToolPolicyToken,
   type SubagentToolPolicy,
 } from "../../subagents/Runner/toolPolicy.js";
+import {
+  learningRootFor,
+  readLedger,
+  writeGuidelines,
+} from "../../context/Learning/store.js";
+import type { GuidelinesFile } from "../../context/Learning/types.js";
 
 type ToolRun = (
   name: string,
@@ -78,6 +84,7 @@ async function createLoopRuntime(
     readonly deepSeekSearchAvailable?: boolean;
     readonly compactionWarmup?: boolean;
     readonly onCompactionWarmup?: () => void;
+    readonly learningWorkspaceRoot?: string;
   } = {},
 ): Promise<AgentRuntime> {
   let generatedFinalAnswer = false;
@@ -203,14 +210,18 @@ async function createLoopRuntime(
         }),
       },
       { plugin: toolsPlugin },
-      ...(workspaceInstructions === undefined && workspaceRoot === undefined ? [] : [{
+      ...(workspaceInstructions === undefined
+        && workspaceRoot === undefined
+        && options.learningWorkspaceRoot === undefined ? [] : [{
         plugin: definePlugin({
           name: "react-loop-test.workspace-instructions",
           version: "1",
           provides: [WorkspaceInstructionProviderToken],
         }, (context) => {
           context.provide(WorkspaceInstructionProviderToken, {
-            ...(workspaceRoot === undefined ? {} : { workspaceRoot }),
+            ...((options.learningWorkspaceRoot ?? workspaceRoot) === undefined
+              ? {}
+              : { workspaceRoot: options.learningWorkspaceRoot ?? workspaceRoot }),
             load: async () => workspaceInstructions,
           });
         }),
@@ -267,6 +278,62 @@ it("adds workspace guidance to the instructions passed to the model", async () =
     expect(instructions).toContain("You are a coding agent.");
   } finally {
     await runtime.dispose();
+  }
+});
+
+it("recalls project guidance after a matching tool command and error", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-recall-"));
+  const instructionsHistory: string[] = [];
+  const guidelines: GuidelinesFile = {
+    version: 1,
+    updatedAt: "",
+    items: [{
+      id: "bun-check-recovery",
+      text: "After this check fails, inspect its exact output before choosing a fix.",
+      trigger: { command: "bun run check:types" },
+      status: "tentative",
+      confidence: 0.6,
+      created: "2026-12-13",
+    }],
+  };
+  await writeGuidelines(learningRootFor("project", workspace), guidelines);
+
+  const runtime = await createLoopRuntime(
+    [{
+      id: "failed-check",
+      name: "exec",
+      arguments: { command: "bun run check:types" },
+    }],
+    async () => ({
+      content: "command not found: bun run check:types",
+      isError: true,
+    }),
+    undefined,
+    undefined,
+    (instructions) => { instructionsHistory.push(instructions ?? ""); },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { learningWorkspaceRoot: workspace },
+  );
+
+  try {
+    await runTurn(runtime);
+    expect(instructionsHistory).toHaveLength(2);
+    expect(instructionsHistory[0]).not.toContain("After this check fails");
+    expect(instructionsHistory[1]).toContain("After this check fails");
+    const ledger = await readLedger(learningRootFor("project", workspace));
+    expect(ledger.perAdaptation["project:guideline:bun-check-recovery"]?.applied)
+      .toBe(1);
+  } finally {
+    await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
   }
 });
 
