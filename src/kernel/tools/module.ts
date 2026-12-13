@@ -26,6 +26,8 @@ export * from "./WriteTool/writeTool.js";
 export * from "./BrowserTool/browserHost.js";
 export * from "./WebFetchTool/webFetchTool.js";
 export * from "./WebSearchTool/webSearchTool.js";
+export * from "./VideoTool/videoTool.js";
+export * from "./VideoTool/video.js";
 
 export const toolCatalog = createToolCatalog({
   name: "@vibeharness/agent.tool-catalog",

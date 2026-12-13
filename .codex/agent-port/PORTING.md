@@ -287,8 +287,8 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - [ ] `Test` — `verify.runtime.test.ts` — TODO
 - [ ] `Test` — `verify.test.ts` — TODO
 - [ ] `Source` — `verify.ts` — TODO
-- [ ] `Test` — `video.test.ts` — TODO
-- [ ] `Source` — `video.ts` — TODO
+- [~] `Test` — `video.test.ts` — Adapted in `tools/VideoTool/videoTool.test.ts`; metadata parsing, timestamps, no-image meta mode, one-call nine-frame storyboard, exact frame attachment, output cleanup, ffmpeg-unavailable behavior, frame bounds, vision capability, protected workspace paths, and Spec/Enhance integration are covered. Platform ffmpeg behavior still requires a manual end-to-end check with installed binaries.
+- [~] `Source` — `video.ts` — Adapted in `tools/VideoTool/video.ts` plus `videoTool.ts`; uses system ffmpeg/ffprobe with bounded process output/time and abort propagation, temp cleanup, workspace realpath protection, native model vision capability, meta/storyboard/exact-frame modes, and an evolvable max-frame limit. Native binary behavior is not exercised by unit tests.
 - [~] `Test` — `web-fetch.test.ts` — PARTIAL in `tools/WebFetchTool/webFetchTool.test.ts`; HTML-to-Markdown, trust notice, same-origin redirects, private/loopback IP blocks, schemes, credentials, content type/size caps and cancellation are covered; timeout, DNS rebinding and provider-specific fetch remain.
 - [~] `Source` — `web-fetch.ts` — PARTIAL in `tools/WebFetchTool/webFetchTool.ts`; bounded anonymous HTTP fetch, same-origin redirect policy, private-host rejection, HTML-to-GFM Markdown, untrusted-content notice and cancellation are integrated; DeepSeek Fetch API and runtime settings are not yet ported.
 - [~] `Test` — `web-search.test.ts` — PARTIAL in provider adapters, `WebSearchTool/webSearchTool.test.ts`, and ReAct integration tests for request mapping, routing, citations, provider filtering, token usage, request billing, and durable session attribution; broader provider coverage remains.

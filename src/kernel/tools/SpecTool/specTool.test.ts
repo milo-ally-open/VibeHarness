@@ -68,6 +68,7 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       "list_dir",
       "read",
       "read_many",
+      "read_video",
       "web_fetch",
       "web_search",
       "write",
