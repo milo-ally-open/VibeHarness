@@ -19,7 +19,7 @@ test("extensions remain unloaded until enabled and register tools through their 
     name: "Sample extension",
     version: "1.0.0",
     apiVersion: 1,
-    permissions: ["tools", "tool-hooks"],
+    permissions: ["tools", "tool-hooks", "commands"],
     main: "index.mjs",
   }));
   await writeFile(join(extensionDirectory, "index.mjs"), `
@@ -31,6 +31,11 @@ test("extensions remain unloaded until enabled and register tools through their 
       api.afterToolCall((call, result) => call.tool === "sample_extension_tool"
         ? { ...result, content: result.content + " after extension" }
         : result);
+      api.registerCommand({
+        name: "sample-greet",
+        description: "Create a greeting prompt.",
+        run: (argumentsText) => "Greet the user: " + argumentsText,
+      });
       api.registerTool({
         id: "sample.extension-tool",
         definition: {
@@ -72,7 +77,16 @@ test("extensions remain unloaded until enabled and register tools through their 
       state: "active",
       tools: ["sample_extension_tool"],
       hooks: ["beforeToolCall", "afterToolCall"],
+      commands: ["sample-greet"],
     });
+    expect(extensionHost.listCommands()).toEqual([{
+      name: "sample-greet",
+      description: "Create a greeting prompt.",
+      source: "plugin:sample-extension",
+    }]);
+    await expect(extensionHost.resolveCommand("/sample-greet Ada"))
+      .resolves.toBe("Greet the user: Ada");
+    await expect(extensionHost.resolveCommand("/unknown Ada")).resolves.toBeNull();
     const hookRegistry = harness.runtime.get(BeforeToolCallHookRegistryToken);
     expect(hookRegistry.list()).toHaveLength(1);
     expect(hookRegistry.list()[0]!({
@@ -100,6 +114,8 @@ test("extensions remain unloaded until enabled and register tools through their 
 
     const disabled = await extensionHost.setEnabled("sample-extension", false);
     expect(disabled.enabled).toBe(false);
+    expect(extensionHost.listCommands()).toEqual([]);
+    await expect(extensionHost.resolveCommand("/sample-greet Ada")).resolves.toBeNull();
     expect(hookRegistry.list()).toHaveLength(0);
     expect(middlewareRegistry.list()).toHaveLength(initialMiddlewareCount);
     expect(harness.runtime.get(ToolCatalogToken).list("task")
@@ -108,6 +124,7 @@ test("extensions remain unloaded until enabled and register tools through their 
 
     const reenabled = await extensionHost.setEnabled("sample-extension", true);
     expect(reenabled.state).toBe("active");
+    expect(extensionHost.listCommands()).toHaveLength(1);
     expect(harness.runtime.get(ToolCatalogToken).list("task")
       .some((tool) => tool.definition.name === "sample_extension_tool")).toBe(true);
   } finally {
@@ -117,5 +134,38 @@ test("extensions remain unloaded until enabled and register tools through their 
     else Reflect.set(globalThis, "__vibeharnessExtensionLoaded", priorLoaded);
     if (priorDisposed === undefined) Reflect.deleteProperty(globalThis, "__vibeharnessExtensionDisposed");
     else Reflect.set(globalThis, "__vibeharnessExtensionDisposed", priorDisposed);
+  }
+});
+
+test("extensions cannot register slash commands without the commands permission", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-extension-command-permission-"));
+  const root = join(directory, "extensions");
+  const extensionDirectory = join(root, "command-extension");
+  await mkdir(extensionDirectory, { recursive: true });
+  await writeFile(join(extensionDirectory, "plugin.json"), JSON.stringify({
+    id: "command-extension",
+    name: "Command extension",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+    main: "index.mjs",
+  }));
+  await writeFile(join(extensionDirectory, "index.mjs"), `
+    export default (api) => {
+      api.registerCommand({ name: "blocked", run: () => "must not run" });
+    };
+  `);
+  const harness = await createAgentHarness({
+    watch: false,
+    extensionRoots: [{ path: root, source: "user" }],
+  });
+  try {
+    const result = await harness.extensions.setEnabled("command-extension", true);
+    expect(result).toMatchObject({ enabled: false, state: "failed" });
+    expect(result.error).toContain("failed during activation");
+    expect(harness.extensions.listCommands()).toEqual([]);
+  } finally {
+    await harness.dispose();
+    await rm(directory, { recursive: true, force: true });
   }
 });

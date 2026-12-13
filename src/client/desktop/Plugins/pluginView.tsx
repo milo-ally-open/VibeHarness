@@ -30,6 +30,7 @@ type Extension = {
   state: "active" | "disabled" | "failed";
   tools: string[];
   hooks?: string[];
+  commands?: string[];
   managed: boolean;
   error?: string;
 };
@@ -129,6 +130,7 @@ function PluginExtensionView() {
       };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       setExtensions(result.extensions ?? []);
+      window.dispatchEvent(new Event("vibe-harness:extensions-changed"));
       const plugins = (catalog.entries ?? []).filter((entry) => entry.type === "plugin");
       if (source === "community") setCommunityPlugins(plugins);
       else setMarketplacePlugins(plugins);
@@ -330,6 +332,8 @@ function PluginExtensionView() {
               <strong>{extension.name}</strong>
               <span>{extension.id} · 版本 {extension.version} · {extensionSourceLabels[extension.source]}</span>
               {extension.tools.length > 0 && <span>工具：{extension.tools.join("、")}</span>}
+              {extension.commands && extension.commands.length > 0
+                && <span>命令：{extension.commands.map((command) => `/${command}`).join("、")}</span>}
               {extension.error && <span className="mc-plugin-card__error">{extension.error}</span>}
             </div>
             <span className="mc-plugin-card__state" data-state={extension.state}>

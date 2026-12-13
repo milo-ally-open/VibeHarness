@@ -6,6 +6,8 @@ import {
 import { discoverExtensions } from "../Manifest/extensionManifest.js";
 import type {
   DiscoveredExtension,
+  ExtensionCommand,
+  ExtensionCommandInfo,
   ExtensionDescriptor,
   ExtensionRoot,
 } from "../Manifest/extensionTypes.js";
@@ -20,6 +22,10 @@ export class ExtensionHost {
   readonly #runtime: AgentRuntime;
   readonly #roots: readonly ExtensionRoot[];
   readonly #records = new Map<string, ExtensionRecord>();
+  readonly #commands = new Map<string, {
+    readonly extensionId: string;
+    readonly command: ExtensionCommand;
+  }>();
   #errors: string[] = [];
 
   constructor(runtime: AgentRuntime, roots: readonly ExtensionRoot[]) {
@@ -57,6 +63,7 @@ export class ExtensionHost {
             state: "disabled",
             tools: [],
             hooks: [],
+            commands: [],
           },
       });
     }
@@ -75,6 +82,31 @@ export class ExtensionHost {
       extensions: [...this.#records.values()].map(({ descriptor }) => ({ ...descriptor })),
       errors: [...this.#errors],
     };
+  }
+
+  listCommands(): readonly ExtensionCommandInfo[] {
+    return [...this.#commands.entries()]
+      .map(([name, entry]) => ({
+        name,
+        ...(entry.command.description === undefined
+          ? {}
+          : { description: entry.command.description }),
+        source: `plugin:${entry.extensionId}` as const,
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  async resolveCommand(text: string): Promise<string | null> {
+    const trimmed = text.trimStart();
+    const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+    if (!match) return null;
+    const entry = this.#commands.get(match[1]!);
+    if (!entry) return null;
+    const result = await entry.command.run(match[2] ?? "");
+    if (typeof result !== "string") {
+      throw new TypeError(`Extension command '/${match[1]}' must return text.`);
+    }
+    return result;
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<ExtensionDescriptor> {
@@ -101,6 +133,10 @@ export class ExtensionHost {
           onHooksRegistered: (hooks) => {
             record.descriptor = { ...record.descriptor, hooks };
           },
+          onCommandsRegistered: (commands) => {
+            record.descriptor = { ...record.descriptor, commands };
+          },
+          onCommandRegistered: (command) => this.registerCommand(id, command),
         }));
       }
       record.descriptor = {
@@ -128,5 +164,24 @@ export class ExtensionHost {
       }
     }
     this.#records.clear();
+    this.#commands.clear();
+  }
+
+  private registerCommand(
+    extensionId: string,
+    command: ExtensionCommand,
+  ): { dispose(): void } {
+    if (this.#commands.has(command.name)) {
+      throw new Error(`Extension command '/${command.name}' is already registered.`);
+    }
+    const entry = { extensionId, command };
+    this.#commands.set(command.name, entry);
+    return {
+      dispose: () => {
+        if (this.#commands.get(command.name) === entry) {
+          this.#commands.delete(command.name);
+        }
+      },
+    };
   }
 }

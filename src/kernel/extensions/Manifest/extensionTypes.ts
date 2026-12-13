@@ -6,11 +6,23 @@ import type {
 } from "@vibeharness/tool";
 
 export type ExtensionSource = "user" | "workspace" | "builtin";
-export type ExtensionPermission = "tools" | "tool-hooks";
+export type ExtensionPermission = "tools" | "tool-hooks" | "commands";
 export type AfterToolCallHook = (
   call: ToolCallContext,
   result: ToolResult,
 ) => Promise<ToolResult> | ToolResult;
+
+export type ExtensionCommand = {
+  readonly name: string;
+  readonly description?: string;
+  run(argumentsText: string): string | Promise<string>;
+};
+
+export type ExtensionCommandInfo = {
+  readonly name: string;
+  readonly description?: string;
+  readonly source: `plugin:${string}`;
+};
 
 export type ExtensionManifest = {
   readonly id: string;
@@ -25,6 +37,7 @@ export type ExtensionToolApi = {
   registerTool(tool: Tool<unknown>): void;
   beforeToolCall(hook: BeforeToolCallHook): void;
   afterToolCall(hook: AfterToolCallHook): void;
+  registerCommand(command: ExtensionCommand): void;
   readonly logger: {
     info(...values: unknown[]): void;
     warn(...values: unknown[]): void;
@@ -46,6 +59,7 @@ export type ExtensionDescriptor = {
   readonly state: "active" | "disabled" | "failed";
   readonly tools: readonly string[];
   readonly hooks: readonly string[];
+  readonly commands: readonly string[];
   readonly error?: string;
 };
 

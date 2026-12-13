@@ -59,6 +59,12 @@ import {
 } from "./Chat/module.js";
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
+import {
+  filterSlashCommands,
+  findSlashCommandQuery,
+  insertSlashCommand,
+  type SlashCommandSuggestion,
+} from "./Chat/slashCommands.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
 import type {
   TrajectoryMessage,
@@ -373,6 +379,8 @@ function App() {
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandSuggestion[]>([]);
+  const [slashCommandActiveIndex, setSlashCommandActiveIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("正在连接 Agent…");
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -434,9 +442,20 @@ function App() {
   const streamRef = useRef<HTMLDivElement>(null);
   const sessionModelRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const slashQuery = findSlashCommandQuery(draft);
+  const slashSuggestions = slashQuery === null
+    ? []
+    : filterSlashCommands(slashCommands, slashQuery);
 
   useEffect(() => {
     void refreshSessions();
+    const refreshSlashCommands = () => {
+      void api<{ commands: SlashCommandSuggestion[] }>("/api/extensions/commands")
+        .then(({ commands }) => setSlashCommands(commands))
+        .catch(() => undefined);
+    };
+    refreshSlashCommands();
+    window.addEventListener("vibe-harness:extensions-changed", refreshSlashCommands);
     void loadModels();
     void loadProviders();
     void window.vibeHarness?.listWorkspaces()
@@ -463,7 +482,11 @@ function App() {
       })
       .catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
-    return window.vibeHarness?.onWindowStateChange(setMaximized);
+    const disposeWindowListener = window.vibeHarness?.onWindowStateChange(setMaximized);
+    return () => {
+      window.removeEventListener("vibe-harness:extensions-changed", refreshSlashCommands);
+      disposeWindowListener?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -1140,6 +1163,18 @@ function App() {
       setMentionQuery(null);
     }
     requestAnimationFrame(() => textareaRef.current?.setSelectionRange(caret, caret));
+  }
+
+  function insertSlashSuggestion(command: SlashCommandSuggestion) {
+    setDraft(insertSlashCommand(command.name));
+    setDraftQueueId(null);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(
+        insertSlashCommand(command.name).length,
+        insertSlashCommand(command.name).length,
+      );
+    });
   }
 
   async function send() {
@@ -1918,15 +1953,49 @@ function App() {
                     })}
                   </ul> : <p className="mc-mention__empty">未找到匹配的工作区文件</p>}
                 </div>}
+                {slashQuery !== null && <div
+                  className="mc-mention mc-slash-commands"
+                  role="listbox"
+                  aria-label="插件命令"
+                >
+                  <div className="mc-mention__head">
+                    <LuWorkflow size={14} />插件命令
+                    <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
+                  </div>
+                  {slashSuggestions.length > 0 ? <ul className="mc-mention__list">
+                    {slashSuggestions.map((command, index) => <li key={command.name}>
+                      <button
+                        id={`slash-command-${index}`}
+                        className="mc-mention__item"
+                        type="button"
+                        role="option"
+                        aria-selected={slashCommandActiveIndex === index}
+                        data-active={slashCommandActiveIndex === index}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => insertSlashSuggestion(command)}
+                      >
+                        <span className="mc-mention__name">/{command.name}</span>
+                        <span className="mc-mention__crumb">
+                          {command.description ?? command.source}
+                        </span>
+                      </button>
+                    </li>)}
+                  </ul> : <p className="mc-mention__empty">没有匹配的已启用插件命令</p>}
+                </div>}
                 <textarea
                   className="mc-composer__input"
                   ref={textareaRef}
                   value={draft}
-                  aria-expanded={Boolean(mentionQuery)}
-                  aria-activedescendant={mentionQuery ? `mention-entry-${mentionActiveIndex}` : undefined}
+                  aria-expanded={Boolean(mentionQuery) || slashSuggestions.length > 0}
+                  aria-activedescendant={mentionQuery
+                    ? `mention-entry-${mentionActiveIndex}`
+                    : slashSuggestions.length > 0
+                      ? `slash-command-${slashCommandActiveIndex}`
+                      : undefined}
                   onChange={(event) => {
                     setDraft(event.target.value);
                     setDraftQueueId(null);
+                    setSlashCommandActiveIndex(0);
                     setMentionQuery(findMentionQuery(
                       event.target.value,
                       event.target.selectionStart,
@@ -1934,6 +2003,29 @@ function App() {
                   }}
                   onBlur={() => setMentionQuery(null)}
                   onKeyDown={(event) => {
+                    if (!mentionQuery && slashSuggestions.length > 0
+                      && event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setSlashCommandActiveIndex((index) =>
+                        (index + 1) % slashSuggestions.length,
+                      );
+                      return;
+                    }
+                    if (!mentionQuery && slashSuggestions.length > 0
+                      && event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setSlashCommandActiveIndex((index) =>
+                        (index - 1 + slashSuggestions.length) % slashSuggestions.length,
+                      );
+                      return;
+                    }
+                    if (!mentionQuery && slashSuggestions.length > 0
+                      && (event.key === "Enter" || event.key === "Tab")) {
+                      event.preventDefault();
+                      const command = slashSuggestions[slashCommandActiveIndex];
+                      if (command) insertSlashSuggestion(command);
+                      return;
+                    }
                     if (mentionQuery && event.key === "ArrowDown" && mentionEntries.length > 0) {
                       event.preventDefault();
                       setMentionActiveIndex((index) => (index + 1) % mentionEntries.length);

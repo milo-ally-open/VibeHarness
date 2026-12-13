@@ -32,11 +32,16 @@ test("extension API discovers local packages and controls their runtime lifecycl
     name: "API example",
     version: "1.0.0",
     apiVersion: 1,
-    permissions: ["tools"],
+    permissions: ["tools", "commands"],
     main: "index.mjs",
   }));
   await writeFile(join(extensionDirectory, "index.mjs"), `
     export default (api) => {
+      api.registerCommand({
+        name: "api-greet",
+        description: "Create a greeting request.",
+        run: (args) => "Say hello to " + args,
+      });
       api.registerTool({
         id: "api-example.tool",
         definition: {
@@ -89,6 +94,15 @@ test("extension API discovers local packages and controls their runtime lifecycl
     expect(enabledResponse.status).toBe(200);
     expect((await enabledResponse.json() as { extension: { enabled: boolean; state: string } })
       .extension).toMatchObject({ enabled: true, state: "active" });
+    const commandList = await fetch(`${baseUrl}/api/extensions/commands`)
+      .then((response) => response.json()) as {
+        commands: Array<{ name: string; description?: string; source: string }>;
+      };
+    expect(commandList.commands).toContainEqual({
+      name: "api-greet",
+      description: "Create a greeting request.",
+      source: "plugin:api-example",
+    });
 
     const disabledResponse = await fetch(`${baseUrl}/api/extensions/api-example/enabled`, {
       method: "POST",
@@ -98,6 +112,9 @@ test("extension API discovers local packages and controls their runtime lifecycl
     expect(disabledResponse.status).toBe(200);
     expect((await disabledResponse.json() as { extension: { enabled: boolean; state: string } })
       .extension).toMatchObject({ enabled: false, state: "disabled" });
+    expect((await fetch(`${baseUrl}/api/extensions/commands`).then((response) => response.json()) as {
+      commands: unknown[];
+    }).commands).toEqual([]);
 
     const importDirectory = join(root, "import-source");
     await mkdir(importDirectory);

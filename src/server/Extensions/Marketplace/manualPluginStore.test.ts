@@ -51,7 +51,7 @@ test("manual file import creates a VibeHarness manifest without executing source
   }
 });
 
-test("manual directory import preserves declared tool hook permissions", async () => {
+test("manual directory import preserves declared extension permissions", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-manual-plugin-hooks-"));
   const source = join(root, "hook-plugin");
   await mkdir(source);
@@ -60,7 +60,7 @@ test("manual directory import preserves declared tool hook permissions", async (
     name: "Hook plugin",
     version: "1.0.0",
     apiVersion: 1,
-    permissions: ["tools", "tool-hooks"],
+    permissions: ["tools", "tool-hooks", "commands"],
     main: "index.mjs",
   }));
   await writeFile(join(source, "index.mjs"), "export default () => undefined;");
@@ -73,7 +73,7 @@ test("manual directory import preserves declared tool hook permissions", async (
       join(extensionRoot, imported.id, "plugin.json"),
       "utf8",
     )) as { permissions: string[] };
-    expect(manifest.permissions).toEqual(["tools", "tool-hooks"]);
+    expect(manifest.permissions).toEqual(["tools", "tool-hooks", "commands"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

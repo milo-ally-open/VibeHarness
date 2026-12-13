@@ -12,6 +12,7 @@ export type PluginDetailExtension = {
   readonly state: "active" | "disabled" | "failed";
   readonly tools: readonly string[];
   readonly hooks?: readonly string[];
+  readonly commands?: readonly string[];
   readonly managed: boolean;
   readonly error?: string;
 };
@@ -107,6 +108,9 @@ export function PluginDetail({
         <p>来源：{extension.source === "builtin" ? "内置" : extension.source === "workspace" ? "工作区" : "用户"}</p>
         <p>注册工具：{extension.tools.length ? extension.tools.join("、") : "暂无"}</p>
         <p>前置钩子：{extension.hooks?.length ? extension.hooks.join("、") : "暂无"}</p>
+        <p>斜杠命令：{extension.commands?.length
+          ? extension.commands.map((command) => `/${command}`).join("、")
+          : "暂无"}</p>
         {extension.error && <p className="mc-plugin-card__error">{extension.error}</p>}
       </section>
       <div className="mc-plugin-detail__actions">

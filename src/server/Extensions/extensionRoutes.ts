@@ -22,6 +22,10 @@ export async function handleExtensionRoutes(input: {
     await sendSnapshot(response, host, markerRoot);
     return true;
   }
+  if (method === "GET" && pathname === "/api/extensions/commands") {
+    sendJson(response, 200, { commands: host.listCommands() });
+    return true;
+  }
   if (method === "POST" && pathname === "/api/extensions/refresh") {
     await host.discover();
     await sendSnapshot(response, host, markerRoot);

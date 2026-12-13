@@ -770,8 +770,17 @@ export async function startServer(options: {
           }
         }
         mutatingSessions.add(sessionId);
+        let message = body.message.trim();
         let selectedModel: string | undefined;
         try {
+          try {
+            message = await harness.extensions.resolveCommand(message) ?? message;
+          } catch (error) {
+            sendJson(response, 422, {
+              error: error instanceof Error ? error.message : String(error),
+            });
+            return;
+          }
           if (requestedModel) {
             await writePersistentSessionModel(sessionsDirectory, sessionId, requestedModel);
           }
@@ -823,7 +832,7 @@ export async function startServer(options: {
           for await (const event of runtime.run({
             sessionId,
             runId,
-            message: body.message,
+            message,
             ...(selectedModel === undefined ? {} : { model: selectedModel }),
             signal: controller.signal,
             budget: { maxTokens: 100_000, maxToolCalls: 100, deadlineMs: 30 * 60_000 },

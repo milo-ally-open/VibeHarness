@@ -14,6 +14,7 @@ import {
 } from "@vibeharness/sdk";
 import type {
   DiscoveredExtension,
+  ExtensionCommand,
   ExtensionFactory,
   ExtensionToolApi,
 } from "../Manifest/extensionTypes.js";
@@ -24,6 +25,8 @@ export async function createExtensionPlugin(
     readonly onError?: (message: string) => void;
     readonly onToolsRegistered?: (tools: readonly string[]) => void;
     readonly onHooksRegistered?: (hooks: readonly string[]) => void;
+    readonly onCommandsRegistered?: (commands: readonly string[]) => void;
+    readonly onCommandRegistered?: (command: ExtensionCommand) => { dispose(): void };
   } = {},
 ): Promise<PluginDefinition> {
   const fileInfo = await stat(extension.entry);
@@ -48,6 +51,7 @@ export async function createExtensionPlugin(
     const registrations: Array<{ dispose(): void }> = [];
     const tools: string[] = [];
     const hooks: string[] = [];
+    const commands: string[] = [];
     const owner = {
       pluginName: context.plugin.name,
       instanceId: context.plugin.instanceId,
@@ -86,6 +90,25 @@ export async function createExtensionPlugin(
         }, owner));
         hooks.push("afterToolCall");
       },
+      registerCommand(command) {
+        requirePermission(extension, "commands");
+        validateExtensionCommand(command, extension.manifest.id);
+        if (!options.onCommandRegistered) {
+          throw new Error("The host does not provide an extension command registry.");
+        }
+        registrations.push(options.onCommandRegistered({
+          ...command,
+          run: async (argumentsText) => {
+            const release = context.acquireOperation();
+            try {
+              return await command.run(argumentsText);
+            } finally {
+              release();
+            }
+          },
+        }));
+        commands.push(command.name);
+      },
     };
 
     let factoryCleanup: void | (() => void | Promise<void>);
@@ -93,6 +116,7 @@ export async function createExtensionPlugin(
       factoryCleanup = await factory(api);
       options.onToolsRegistered?.([...tools]);
       options.onHooksRegistered?.([...hooks]);
+      options.onCommandsRegistered?.([...commands]);
     } catch (error) {
       for (const registration of registrations.reverse()) registration.dispose();
       throw error;
@@ -114,7 +138,7 @@ export async function createExtensionPlugin(
 
 function requirePermission(
   extension: DiscoveredExtension,
-  permission: "tools" | "tool-hooks",
+  permission: "tools" | "tool-hooks" | "commands",
 ): void {
   if (!extension.manifest.permissions.includes(permission)) {
     throw new TypeError(
@@ -151,6 +175,19 @@ function validateExtensionTool(tool: Tool<unknown>, extensionId: string): void {
     || typeof tool.program.propose !== "function"
     || typeof tool.program.validate !== "function") {
     throw new TypeError(`Extension tool '${tool.definition.name}' must implement ToolProgram.`);
+  }
+}
+
+function validateExtensionCommand(
+  command: ExtensionCommand,
+  extensionId: string,
+): void {
+  if (!command || typeof command !== "object"
+    || typeof command.name !== "string"
+    || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(command.name)
+    || typeof command.run !== "function"
+    || (command.description !== undefined && typeof command.description !== "string")) {
+    throw new TypeError(`Extension '${extensionId}' registered an invalid command.`);
   }
 }
 
