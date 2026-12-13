@@ -51,8 +51,10 @@ import {
   Markdown,
   flattenSessionSearchRows,
   mergeToolLifecycleEvents,
+  createStreamDeltaBatch,
   toolPreparingLabel,
   toolProgressTarget,
+  type StreamDeltaBatch,
   type ToolProgressSummary,
 } from "./Chat/module.js";
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
@@ -396,6 +398,12 @@ function App() {
   } | null>(null);
   const searchRequestRef = useRef(0);
   const checkpointRequestRef = useRef(0);
+  const textDeltaBatchRef = useRef<StreamDeltaBatch<AgentEvent> | null>(null);
+  if (!textDeltaBatchRef.current) {
+    textDeltaBatchRef.current = createStreamDeltaBatch((pending) => {
+      setEvents((items) => [...items, ...pending]);
+    });
+  }
   const [maximized, setMaximized] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState("");
@@ -827,6 +835,7 @@ function App() {
     setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
     setCheckpointRestoreId(null);
     localStorage.setItem("vibeharness.session", id);
+    textDeltaBatchRef.current?.discard();
     setEvents([]);
   }
 
@@ -877,6 +886,7 @@ function App() {
       setModel(localStorage.getItem("vibeharness.model") ?? "");
       localStorage.setItem("vibeharness.session", result.session.id);
       setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
+      textDeltaBatchRef.current?.discard();
       setEvents([]);
       setStatus("新会话已就绪");
       textareaRef.current?.focus();
@@ -917,6 +927,7 @@ function App() {
       sessionModelRef.current = result.session.model ?? null;
       setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
       localStorage.setItem("vibeharness.session", result.session.id);
+      textDeltaBatchRef.current?.discard();
       setEvents([]);
       setStatus("已从当前对话创建分支");
     } catch (error) {
@@ -1128,6 +1139,7 @@ function App() {
     setMentionQuery(null);
     setBusy(true);
     setStatus("Agent 正在思考…");
+    textDeltaBatchRef.current?.discard();
     setEvents([]);
     setToolProgress(null);
     setRunMetrics(null);
@@ -1157,6 +1169,7 @@ function App() {
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
+      textDeltaBatchRef.current?.flush();
       setBusy(false);
       textareaRef.current?.focus();
     }
@@ -1235,6 +1248,11 @@ function App() {
     const line = frame.slice(separator + 2).split(/\r?\n/).find((entry) => entry.startsWith("data:"));
     if (!line) return;
     const data = JSON.parse(line.slice(5).trim()) as AgentEvent;
+    if (data.type === "text_delta") {
+      textDeltaBatchRef.current?.push(data);
+      return;
+    }
+    textDeltaBatchRef.current?.flush();
     if (header.includes("event: approval")) {
       setApprovals((items) => [...items, data as unknown as Approval]);
       setStatus(`等待批准：${String(data.tool)}`);

@@ -24,6 +24,8 @@ Updated: 2026-12-14
 - Added `Chat/toolEventCard.tsx` for read/write/edit/exec presentations, parameter/result fallback, errors, and image attachments.
 - Added output adapters for VibeHarness's actual `list_dir`, `glob`, `grep`, `web_search`, and `web_fetch` text formats. The renderer presents directory/file entries, path results, highlighted grep lines, linked web result cards, and fetched Markdown while preserving notes and truncation state.
 - Kept parser logic in `Chat/toolOutput.ts`, with format tests in `Chat/toolOutput.test.ts`; the tool event card delegates presentation to these adapters instead of embedding string parsing in JSX.
+- Matched MeowCode's stream cadence in the desktop event consumer: the first text delta is rendered immediately, following deltas batch for 50 ms, and pending deltas flush before a non-text event or at run completion. Session/reset boundaries discard pending deltas to avoid carrying text into the next transcript.
+- Isolated that timing behavior in `Chat/streamDeltaBatch.ts` and covered immediate first-token delivery, timed batching, boundary flush, and reset discard in `Chat/streamDeltaBatch.test.ts`.
 
 ## Verification
 
@@ -31,6 +33,7 @@ Updated: 2026-12-14
 - Focused coverage includes transcript grouping, parallel tool-result ordering, ReAct argument propagation, and write/edit placeholder classification.
 - Final verification for the initial slice: `bun run test` — 725 passed, 0 failed, 2,932 expectations across 138 files.
 - Final verification for the search/web output slice: `bun run build` passed, including GUI build and the `src` compiled-output guard; `bun run test` — 730 passed, 0 failed, 2,938 expectations across 139 files. `git diff --check` passed. Vite still reports a JavaScript chunk above 500 kB.
+- Final verification after stream-delta batching: `bun run build` and test TypeScript checks passed; `bun run test` — 732 passed, 0 failed, 2,942 expectations across 140 files. The `src` compiled-output guard passed. Vite still reports a JavaScript chunk above 500 kB.
 
 ## Remaining parity
 

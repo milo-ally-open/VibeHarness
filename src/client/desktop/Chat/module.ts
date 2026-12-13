@@ -2,6 +2,7 @@ export { Markdown } from "./markdown.js";
 export { ToolEventCard, ToolPreparationCard } from "./toolEventCard.js";
 export { flattenSessionSearchRows } from "./sessionSearchRows.js";
 export { mergeToolLifecycleEvents } from "./toolEvents.js";
+export { createStreamDeltaBatch, type StreamDeltaBatch } from "./streamDeltaBatch.js";
 export {
   toolPreparingLabel,
   toolProgressPlaceholder,
