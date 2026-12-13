@@ -10,7 +10,22 @@ export type TrajectoryRow = {
   readonly label: string;
   readonly summary: string;
   readonly event: ToolLifecycleEvent;
+  readonly turnIndex?: number;
+  readonly turnStatus?: string;
+  readonly turnDurationMs?: number;
   readonly durationMs?: number;
+};
+
+export type TrajectoryTurn = {
+  readonly runId: string;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+  readonly status?:
+    | "completed"
+    | "aborted"
+    | "error"
+    | "interrupted"
+    | "budget_exhausted";
 };
 
 export type TrajectoryMessage = {
@@ -81,6 +96,7 @@ export function buildTrajectoryRows(events: readonly ToolLifecycleEvent[]): Traj
       ...details,
       summary: summarize(event),
       event,
+      ...(typeof event.turnIndex === "number" ? { turnIndex: event.turnIndex } : {}),
       ...(startedAt !== undefined && finishedAt !== undefined
         ? { durationMs: Math.max(0, finishedAt - startedAt) }
         : {}),
@@ -90,28 +106,37 @@ export function buildTrajectoryRows(events: readonly ToolLifecycleEvent[]): Traj
 
 export function buildPersistedTrajectoryRows(
   messages: readonly TrajectoryMessage[],
+  turns: readonly TrajectoryTurn[] = [],
 ): TrajectoryRow[] {
   const events: ToolLifecycleEvent[] = [];
   const calls = new Map<string, { name: string; input: unknown }>();
+  let messageTurn = 0;
+  let activeTurn = 1;
+
+  const add = (event: ToolLifecycleEvent) => {
+    events.push({ ...event, turnIndex: activeTurn });
+  };
 
   for (const message of messages) {
     if (message.role === "user") {
-      events.push({ type: "user_message", text: message.content });
+      messageTurn += 1;
+      activeTurn = Math.min(messageTurn, Math.max(turns.length, 1));
+      add({ type: "user_message", text: message.content });
       continue;
     }
 
     if (message.role === "assistant") {
       if (message.reasoning) {
-        events.push({
+        add({
           type: "assistant_reasoning_stream",
           text: message.reasoning,
           streaming: false,
         });
       }
-      if (message.content) events.push({ type: "assistant_stream", text: message.content });
+      if (message.content) add({ type: "assistant_stream", text: message.content });
       for (const call of message.toolCalls ?? []) {
         calls.set(call.id, { name: call.name, input: call.arguments });
-        events.push({
+        add({
           type: "tool_start",
           callId: call.id,
           tool: call.name,
@@ -123,7 +148,7 @@ export function buildPersistedTrajectoryRows(
 
     if (message.role === "tool" && message.toolCallId) {
       const call = calls.get(message.toolCallId);
-      events.push({
+      add({
         type: "tool_result",
         callId: message.toolCallId,
         tool: message.name ?? call?.name,
@@ -134,8 +159,18 @@ export function buildPersistedTrajectoryRows(
     }
   }
 
-  return buildTrajectoryRows(events).map((row, index) => ({
-    ...row,
-    key: `history-${index}-${row.key}`,
-  }));
+  return buildTrajectoryRows(events).map((row, index) => {
+    const turn = row.turnIndex === undefined ? undefined : turns[row.turnIndex - 1];
+    const durationMs = turn?.endedAt
+      ? Math.max(0, Date.parse(turn.endedAt) - Date.parse(turn.startedAt))
+      : undefined;
+    return {
+      ...row,
+      key: `history-${index}-${row.key}`,
+      ...(turn?.status === undefined ? {} : { turnStatus: turn.status }),
+      ...(durationMs === undefined || !Number.isFinite(durationMs)
+        ? {}
+        : { turnDurationMs: durationMs }),
+    };
+  });
 }

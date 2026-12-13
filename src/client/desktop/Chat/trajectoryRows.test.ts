@@ -51,7 +51,12 @@ test("rebuilds user, reasoning, assistant, and tool rows from saved conversation
       content: "export function parse() {}",
     },
     { role: "assistant", content: "The parser is small." },
-  ]);
+  ], [{
+    runId: "turn-1",
+    startedAt: "2026-12-14T10:00:00.000Z",
+    endedAt: "2026-12-14T10:00:04.250Z",
+    status: "completed",
+  }]);
 
   expect(rows.map(({ lane, label, status }) => ({ lane, label, status }))).toEqual([
     { lane: "input", label: "用户输入", status: "info" },
@@ -61,4 +66,7 @@ test("rebuilds user, reasoning, assistant, and tool rows from saved conversation
   ]);
   expect(rows[2]?.summary).toBe("src/parser.ts");
   expect(rows[2]?.event.result).toBe("export function parse() {}");
+  expect(rows[2]?.turnIndex).toBe(1);
+  expect(rows[2]?.turnStatus).toBe("completed");
+  expect(rows[2]?.turnDurationMs).toBe(4250);
 });

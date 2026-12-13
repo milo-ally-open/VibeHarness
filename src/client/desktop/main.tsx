@@ -60,7 +60,7 @@ import {
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
-import type { TrajectoryMessage } from "./Chat/trajectoryRows.js";
+import type { TrajectoryMessage, TrajectoryTurn } from "./Chat/trajectoryRows.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -126,12 +126,8 @@ type Session = {
     }>;
   };
   queuedPrompts?: QueuedPrompt[];
-  turns?: Array<{
-    runId: string;
-    startedAt: string;
+  turns?: Array<TrajectoryTurn & {
     model?: string;
-    status?: "completed" | "aborted" | "error" | "interrupted" | "budget_exhausted";
-    endedAt?: string;
     error?: string;
     recovered?: boolean;
     approvals?: Array<{
@@ -2444,6 +2440,7 @@ function App() {
               <TrajectoryView
                 events={events}
                 messages={session?.messages ?? []}
+                turns={session?.turns ?? []}
                 running={busy}
               />
             </section>

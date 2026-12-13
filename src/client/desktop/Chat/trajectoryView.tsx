@@ -7,6 +7,7 @@ import {
   type TrajectoryLane,
   type TrajectoryMessage,
   type TrajectoryRow,
+  type TrajectoryTurn,
 } from "./trajectoryRows.js";
 import type { ToolLifecycleEvent } from "./toolEvents.js";
 import "./trajectoryView.css";
@@ -41,16 +42,35 @@ function countForLane(rows: readonly TrajectoryRow[], lane: TrajectoryLane): num
 export function TrajectoryView({
   events,
   messages,
+  turns,
   running,
 }: {
   readonly events: readonly ToolLifecycleEvent[];
   readonly messages: readonly TrajectoryMessage[];
+  readonly turns: readonly TrajectoryTurn[];
   readonly running: boolean;
 }) {
   const rows = useMemo(
-    () => [...buildPersistedTrajectoryRows(messages), ...buildTrajectoryRows(events)],
-    [events, messages],
+    () => {
+      const history = buildPersistedTrajectoryRows(messages, turns);
+      const activeTurn = running ? Math.max(turns.length + 1, 1) : undefined;
+      const live = buildTrajectoryRows(events).map((row) => ({
+        ...row,
+        ...(activeTurn === undefined ? {} : { turnIndex: activeTurn }),
+      }));
+      return [...history, ...live];
+    },
+    [events, messages, running, turns],
   );
+  const groups = useMemo(() => {
+    const result: Array<{ turnIndex?: number; rows: TrajectoryRow[] }> = [];
+    for (const row of rows) {
+      const current = result.at(-1);
+      if (current && current.turnIndex === row.turnIndex) current.rows.push(row);
+      else result.push({ turnIndex: row.turnIndex, rows: [row] });
+    }
+    return result;
+  }, [rows]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const followTailRef = useRef(true);
@@ -87,12 +107,19 @@ export function TrajectoryView({
         followTailRef.current = list.scrollHeight - list.clientHeight - list.scrollTop < 32;
       }}
     >
-      {rows.map((row) => <article
-        className="trajectory-row"
-        data-lane={row.lane}
-        data-status={row.status}
-        key={row.key}
-      >
+      {groups.map((group, groupIndex) => <section className="trajectory-turn" key={group.turnIndex ?? `run-${groupIndex}`}>
+        {group.turnIndex !== undefined ? <header className="trajectory-turn__header">
+          <strong>第 {group.turnIndex} 轮</strong>
+          {group.rows[0]?.turnStatus ? <span>{turnStatusLabel(group.rows[0].turnStatus)}</span> : null}
+          {group.rows[0]?.turnDurationMs !== undefined ? <time>{formatDuration(group.rows[0].turnDurationMs)}</time> : null}
+          {running && group.turnIndex === turns.length + 1 ? <span>进行中</span> : null}
+        </header> : null}
+        {group.rows.map((row) => <article
+          className="trajectory-row"
+          data-lane={row.lane}
+          data-status={row.status}
+          key={row.key}
+        >
         <button
           className="trajectory-row__toggle"
           type="button"
@@ -109,8 +136,23 @@ export function TrajectoryView({
             : `${(row.durationMs / 1000).toFixed(1)} s`}</time> : null}
         </button>
         {expanded.has(row.key) ? <div className="trajectory-row__detail"><RowDetails row={row} /></div> : null}
-      </article>)}
+        </article>)}
+      </section>)}
     </div>
     {running ? <div className="trajectory-live"><LuLoaderCircle className="trajectory-spinner" size={13} /> 正在接收运行事件</div> : null}
   </div>;
+}
+
+function turnStatusLabel(status: string): string {
+  if (status === "completed") return "已完成";
+  if (status === "aborted") return "已停止";
+  if (status === "budget_exhausted") return "预算耗尽";
+  if (status === "interrupted") return "已中断";
+  return "失败";
+}
+
+function formatDuration(durationMs: number): string {
+  if (durationMs < 1000) return `${durationMs} ms`;
+  const seconds = durationMs / 1000;
+  return `${seconds < 60 ? seconds.toFixed(1) : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`} s`;
 }

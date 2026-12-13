@@ -41,6 +41,24 @@
   overflow: auto;
 }
 
+.trajectory-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.trajectory-turn__header {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 4px 2px 1px;
+  color: var(--fg-subtle);
+  font-size: 10px;
+}
+
+.trajectory-turn__header strong { color: var(--fg); font-weight: 550; }
+.trajectory-turn__header time { margin-left: auto; font-variant-numeric: tabular-nums; }
+
 .trajectory-row {
   overflow: hidden;
   border: 1px solid var(--border);
