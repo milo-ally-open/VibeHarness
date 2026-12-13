@@ -43,6 +43,7 @@ test("tool catalog route returns live task and meta tool schemas", async () => {
     };
     const read = body.tools.find((tool) => tool.name === "read");
     const spec = body.tools.find((tool) => tool.name === "spec");
+    const askUser = body.tools.find((tool) => tool.name === "ask_user");
     expect(read?.description).toBeString();
     expect(read?.parameters).toMatchObject({
       type: "object",
@@ -52,6 +53,9 @@ test("tool catalog route returns live task and meta tool schemas", async () => {
       type: "object",
       properties: { tool: { type: "string" } },
     });
+    expect(askUser?.parameters.properties).not.toHaveProperty("callId");
+    const required = askUser?.parameters.required;
+    expect(Array.isArray(required) ? required : []).not.toContain("callId");
   } finally {
     await server.close();
   }

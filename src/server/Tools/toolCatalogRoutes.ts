@@ -22,6 +22,17 @@ export function handleToolCatalogRoutes(input: {
     } catch {
       // Keep the catalog useful even when a custom schema cannot be represented as JSON Schema.
     }
+    if (tool.definition.name === "ask_user") {
+      const properties = parameters.properties;
+      if (typeof properties === "object" && properties !== null && !Array.isArray(properties)) {
+        const modelProperties = { ...properties as Record<string, unknown> };
+        delete modelProperties.callId;
+        const required = Array.isArray(parameters.required)
+          ? parameters.required.filter((field) => field !== "callId")
+          : parameters.required;
+        parameters = { ...parameters, properties: modelProperties, required };
+      }
+    }
     return {
       name: tool.definition.name,
       description: tool.definition.description,
