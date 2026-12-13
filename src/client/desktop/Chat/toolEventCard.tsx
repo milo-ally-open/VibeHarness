@@ -6,6 +6,8 @@ import { Markdown } from "./markdown.js";
 import {
   parseDirectoryOutput,
   parseAdmissionInput,
+  parseBrowserPageSummary,
+  parseBrowserSnapshot,
   parseEnhancementOutput,
   parseAskAnswers,
   parseAskQuestions,
@@ -439,6 +441,77 @@ function renderEnhancement(result: string, running: boolean) {
   </div>;
 }
 
+function renderBrowserAction(
+  tool: string,
+  input: Record<string, unknown>,
+  result: string,
+  running: boolean,
+) {
+  if (tool === "browser_snapshot") {
+    const snapshot = parseBrowserSnapshot(result);
+    if (snapshot.nodes.length === 0 && snapshot.notes.length === 0) {
+      const content = result || (running
+        ? "正在读取页面结构…"
+        : "没有可显示的页面结构。");
+      return <pre className="tool-card__output">{content}</pre>;
+    }
+    return <div className="tool-card__browser">
+      <div className="tool-card__browser-page">
+        {snapshot.title ? <strong>{snapshot.title}</strong> : null}
+        {snapshot.url ? <span>{snapshot.url}</span> : null}
+        {snapshot.viewport ? <small>视口 {snapshot.viewport}</small> : null}
+      </div>
+      {snapshot.nodes.length > 0 ? <div className="tool-card__browser-nodes">
+        {snapshot.nodes.map((node) => <div className="tool-card__browser-node" key={node.ref}>
+          <code>{node.ref}</code>
+          <div>
+            <strong>{node.name || `<${node.tag}>`}</strong>
+            <small>
+              {[node.role, node.inputType ? `type=${node.inputType}` : "", node.bounds]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+            {node.href ? <span>{node.href}</span> : null}
+            {node.value ? <span>值：{node.value}</span> : null}
+          </div>
+        </div>)}
+      </div> : null}
+      {snapshot.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    </div>;
+  }
+
+  const summary = parseBrowserPageSummary(result);
+  const parameters = Object.entries(input).filter(([, value]) => value !== undefined && value !== "");
+  return <div className="tool-card__browser">
+    {parameters.length > 0 ? <div className="tool-card__browser-params">
+      {parameters.map(([key, value]) => {
+        const text = typeof value === "string" ? value : serialize(value);
+        const truncatedHtml = key === "html" && text.length > 2_000;
+        return <div className="tool-card__browser-param" key={key}>
+          <small>{key === "url" ? "网址" : key === "ref" ? "页面元素" : key === "text" ? "输入文本" : key}</small>
+          <pre>{truncatedHtml ? `${text.slice(0, 2_000)}\n…` : text}</pre>
+          {truncatedHtml ? <details>
+            <summary>查看完整 HTML（{text.length} 字符）</summary>
+            <pre>{text}</pre>
+          </details> : null}
+        </div>;
+      })}
+    </div> : null}
+    {summary.message ? <p className="tool-card__browser-message">{summary.message}</p> : null}
+    {summary.url || summary.title ? <div className="tool-card__browser-page">
+      {summary.title ? <strong>{summary.title}</strong> : null}
+      {summary.url ? <span>{summary.url}</span> : null}
+    </div> : null}
+    {summary.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    {!summary.message && !summary.url && !summary.title && result
+      ? <pre className="tool-card__output">{result}</pre>
+      : null}
+    {!result && running
+      ? <p className="tool-card__note">等待浏览器返回结果…</p>
+      : null}
+  </div>;
+}
+
 function renderStructuredBody(
   tool: string,
   input: Record<string, unknown>,
@@ -503,6 +576,10 @@ function renderStructuredBody(
       {timestamps.length > 0 ? <p className="tool-card__note">时间点：{timestamps.join(" · ")}</p> : null}
       <pre className="tool-card__output">{result || (running ? "正在分析视频…" : "没有视频分析结果。")}</pre>
     </div>;
+  }
+
+  if (tool.startsWith("browser_")) {
+    return renderBrowserAction(tool, input, result, running);
   }
 
   if (tool === "delete_file") {

@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   parseAdmissionInput,
+  parseBrowserPageSummary,
+  parseBrowserSnapshot,
   parseEnhancementOutput,
   parseDirectoryOutput,
   parseGitDiffOutput,
@@ -116,6 +118,67 @@ test("keeps successful video frame labels aligned while skipping failed extracti
     { index: 2, timestamp: "00:04.0", failed: true, failure: "decode error" },
     { index: 3, timestamp: "00:09.5", failed: false },
   ]);
+});
+
+test("parses browser action summaries and preserves pages without optional metadata", () => {
+  expect(parseBrowserPageSummary([
+    "Clicked e4 using a fallback input method.",
+    "url: https://example.com/search?q=hello",
+    "title: Search results",
+  ].join("\n"))).toEqual({
+    message: "Clicked e4 using a fallback input method.",
+    url: "https://example.com/search?q=hello",
+    title: "Search results",
+    notes: [],
+  });
+  expect(parseBrowserPageSummary("Browser action completed.")).toEqual({
+    message: "Browser action completed.",
+    notes: [],
+  });
+});
+
+test("parses browser snapshot nodes, refs, labels, links, and bounds", () => {
+  expect(parseBrowserSnapshot([
+    "url: https://example.com/",
+    "title: Example",
+    "viewport: 1280x720",
+    '[e1] <button type=submit> role=button "Search now" @18,42 120x32',
+    '[e2] <a> role=link "Documentation" href=https://example.com/docs @20,90 180x24',
+    '[e3] <input type=text> role=textbox "Search \\"Vibe\\"" value="hello world" @40,120 220x32',
+    '(no hidden page content included)',
+  ].join("\n"))).toEqual({
+    url: "https://example.com/",
+    title: "Example",
+    viewport: "1280x720",
+    nodes: [
+      {
+        ref: "e1",
+        tag: "button",
+        inputType: "submit",
+        role: "button",
+        name: "Search now",
+        bounds: "18,42 120x32",
+      },
+      {
+        ref: "e2",
+        tag: "a",
+        role: "link",
+        name: "Documentation",
+        href: "https://example.com/docs",
+        bounds: "20,90 180x24",
+      },
+      {
+        ref: "e3",
+        tag: "input",
+        inputType: "text",
+        role: "textbox",
+        name: 'Search "Vibe"',
+        value: "hello world",
+        bounds: "40,120 220x32",
+      },
+    ],
+    notes: ["(no hidden page content included)"],
+  });
 });
 
 test("parses directory entries and preserves unrecognized notes", () => {

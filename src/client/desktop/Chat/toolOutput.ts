@@ -105,6 +105,121 @@ export interface VideoFrameLabel {
   readonly failure?: string;
 }
 
+export interface BrowserPageSummary {
+  readonly message: string;
+  readonly url?: string;
+  readonly title?: string;
+  readonly notes: readonly string[];
+}
+
+export interface BrowserSnapshotNode {
+  readonly ref: string;
+  readonly tag: string;
+  readonly inputType?: string;
+  readonly role?: string;
+  readonly name?: string;
+  readonly href?: string;
+  readonly value?: string;
+  readonly bounds?: string;
+}
+
+export interface BrowserSnapshot {
+  readonly url?: string;
+  readonly title?: string;
+  readonly viewport?: string;
+  readonly nodes: readonly BrowserSnapshotNode[];
+  readonly notes: readonly string[];
+}
+
+export function parseBrowserPageSummary(output: string): BrowserPageSummary {
+  const lines = output.split(/\r?\n/);
+  let url: string | undefined;
+  let title: string | undefined;
+  const notes: string[] = [];
+  for (const line of lines.slice(1)) {
+    if (line.startsWith("url: ")) url = line.slice(5).trim();
+    else if (line.startsWith("title: ")) title = line.slice(7).trim();
+    else if (line.trim()) notes.push(line.trim());
+  }
+  return {
+    message: lines[0]?.trim() ?? "",
+    ...(url ? { url } : {}),
+    ...(title ? { title } : {}),
+    notes,
+  };
+}
+
+export function parseBrowserSnapshot(output: string): BrowserSnapshot {
+  let url: string | undefined;
+  let title: string | undefined;
+  let viewport: string | undefined;
+  const nodes: BrowserSnapshotNode[] = [];
+  const notes: string[] = [];
+
+  for (const line of output.split(/\r?\n/)) {
+    if (line.startsWith("url: ")) {
+      url = line.slice(5).trim();
+      continue;
+    }
+    if (line.startsWith("title: ")) {
+      title = line.slice(7).trim();
+      continue;
+    }
+    if (line.startsWith("viewport: ")) {
+      viewport = line.slice(10).trim();
+      continue;
+    }
+    const node = /^\[(e\d+)\]\s+<([\w-]+)(?:\s+type=([^>\s]+))?>\s*(.*)$/.exec(line);
+    if (!node) {
+      if (line.trim()) notes.push(line.trim());
+      continue;
+    }
+
+    const details = node[4] ?? "";
+    const bounds = /\s+@(\d+,\d+\s+\d+x\d+)$/.exec(details);
+    const quoted = /"(?:\\.|[^"\\])*"/.exec(details)?.[0];
+    let name: string | undefined;
+    if (quoted) {
+      try {
+        const value: unknown = JSON.parse(quoted);
+        if (typeof value === "string") name = value;
+      } catch {
+        name = quoted.slice(1, -1);
+      }
+    }
+    const role = /(?:^|\s)role=([^\s]+)/.exec(details)?.[1];
+    const href = /(?:^|\s)href=(?:"([^"]*)"|(\S+))/.exec(details);
+    const value = /(?:^|\s)value=("(?:\\.|[^"\\])*"|\S+)/.exec(details)?.[1];
+    let inputValue: string | undefined;
+    if (value) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        inputValue = typeof parsed === "string" ? parsed : value;
+      } catch {
+        inputValue = value;
+      }
+    }
+    nodes.push({
+      ref: node[1]!,
+      tag: node[2]!,
+      ...(node[3] ? { inputType: node[3] } : {}),
+      ...(role ? { role } : {}),
+      ...(name ? { name } : {}),
+      ...(href ? { href: href[1] ?? href[2] } : {}),
+      ...(inputValue ? { value: inputValue } : {}),
+      ...(bounds ? { bounds: bounds[1] } : {}),
+    });
+  }
+
+  return {
+    ...(url ? { url } : {}),
+    ...(title ? { title } : {}),
+    ...(viewport ? { viewport } : {}),
+    nodes,
+    notes,
+  };
+}
+
 export function parseVideoFrameLabels(output: string): VideoFrameLabel[] {
   return output.split(/\r?\n/).flatMap((line) => {
     const match = /^frame\s+(\d+)\s*=\s*(.*)$/.exec(line.trim());

@@ -780,3 +780,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - VibeHarness `VideoTool/video.ts` emits a single image for storyboard mode, but in timestamp mode may emit fewer images than requested when extraction fails. Frame labels are output in request order and failed frames have no image. The desktop now filters failed labels before pairing them with returned images, so later timestamps don't shift onto the wrong image.
 - Added a video-specific path/mode/timestamp view and a responsive image gallery with captions/lightbox; retained generic image gallery behavior for other image-producing tools. Parser test covers an interleaved failure and successful frames.
 - `bun test src/client/desktop/Chat/toolOutput.test.ts` passed 15 / 0 / 20; `bun run gui:check` passed. Full `bun run test` passed 745 / 0 / 2,959 across 141 files, including production GUI build and the source-tree output guard.
+
+## Iteration — browser cards preserve streamed tool context (2026-12-14)
+
+- Tool lifecycle events already carry the invocation's structured input and final result; browser cards now use both instead of showing only a tool name or raw output. `browser_snapshot` renders URL/title/viewport, accessible refs, names, roles, values, links, and bounds. Browser actions render their parameters and page summary.
+- The source browser host serializes node names/values as JSON strings. Parser tests include escaped quotes and spaces, so labels are decoded without losing the exact text/value.
+- Large HTML inputs remain inspectable through an expansion control while the default card stays bounded.
