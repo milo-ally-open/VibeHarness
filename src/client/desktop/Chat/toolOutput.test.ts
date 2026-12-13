@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  parseAdmissionInput,
   parseDirectoryOutput,
   parseGitDiffOutput,
   parseGitStatusOutput,
@@ -14,6 +15,40 @@ import {
   parseWebFetchOutput,
   parseWebSearchOutput,
 } from "./toolOutput.js";
+
+test("parses workflow admission lanes without assuming optional evidence fields", () => {
+  expect(parseAdmissionInput({
+    tier: "T2",
+    taskShape: "Port tools",
+    lanes: [
+      {
+        id: "bundle",
+        objective: "Build tool views",
+        ownedPaths: ["src/client"],
+        verificationCommands: ["bun run test"],
+      },
+      { id: "docs", objective: "Update tutorial", dependsOn: ["bundle"] },
+      null,
+    ],
+  })).toEqual({
+    tier: "T2",
+    taskShape: "Port tools",
+    lanes: [
+      {
+        id: "bundle",
+        objective: "Build tool views",
+        ownedPaths: ["src/client"],
+        verificationCommands: ["bun run test"],
+      },
+      {
+        id: "docs",
+        objective: "Update tutorial",
+        ownedPaths: [],
+        verificationCommands: [],
+      },
+    ],
+  });
+});
 
 test("parses directory entries and preserves unrecognized notes", () => {
   expect(parseDirectoryOutput("dir src\nfile README.md\n... 2 more entries omitted.")).toEqual({

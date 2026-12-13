@@ -66,6 +66,42 @@ export interface ReadManySection {
   readonly output: string;
 }
 
+export interface AdmissionPreview {
+  readonly tier: string;
+  readonly taskShape: string;
+  readonly lanes: readonly {
+    readonly id: string;
+    readonly objective: string;
+    readonly ownedPaths: readonly string[];
+    readonly verificationCommands: readonly string[];
+  }[];
+}
+
+export function parseAdmissionInput(input: unknown): AdmissionPreview {
+  const args = asRecord(input);
+  const lanes = Array.isArray(args.lanes) ? args.lanes : [];
+  return {
+    tier: typeof args.tier === "string" ? args.tier : "",
+    taskShape: typeof args.taskShape === "string" ? args.taskShape : "",
+    lanes: lanes.flatMap((value) => {
+      const lane = asRecord(value);
+      if (typeof lane.id !== "string" && typeof lane.objective !== "string") return [];
+      return [{
+        id: typeof lane.id === "string" ? lane.id : "",
+        objective: typeof lane.objective === "string" ? lane.objective : "",
+        ownedPaths: stringList(lane.ownedPaths),
+        verificationCommands: stringList(lane.verificationCommands),
+      }];
+    }),
+  };
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
 export function parseDirectoryOutput(output: string): {
   readonly entries: DirectoryItem[];
   readonly notes: string[];

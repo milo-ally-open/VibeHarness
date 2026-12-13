@@ -3,6 +3,7 @@ import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary }
 import { Markdown } from "./markdown.js";
 import {
   parseDirectoryOutput,
+  parseAdmissionInput,
   parseAskAnswers,
   parseAskQuestions,
   parseGitDiffOutput,
@@ -84,6 +85,15 @@ function label(tool: string, input: Record<string, unknown>): string {
     memory_write: "保存记忆",
     memory_delete: "删除记忆",
     ask_user: "询问用户",
+    admit: "声明任务工作流",
+    browser_navigate: "浏览器导航",
+    browser_snapshot: "读取页面结构",
+    browser_click: "点击页面元素",
+    browser_type: "输入页面文本",
+    browser_screenshot: "截取页面",
+    browser_back: "浏览器后退",
+    browser_reload: "重新加载页面",
+    browser_preview: "预览页面",
     delete_file: "删除文件",
     move_file: "移动文件",
   };
@@ -310,6 +320,32 @@ function renderAskUser(input: Record<string, unknown>, result: string, running: 
   </div>;
 }
 
+function renderAdmission(input: Record<string, unknown>, result: string, running: boolean) {
+  const preview = parseAdmissionInput(input);
+  return <div className="tool-card__admission">
+    <div className="tool-card__admission-meta">
+      {preview.tier ? <span>{preview.tier}</span> : null}
+      {preview.taskShape ? <span>{preview.taskShape}</span> : null}
+    </div>
+    {preview.lanes.length > 0 ? <div className="tool-card__admission-lanes">
+      {preview.lanes.map((lane, index) => <section
+        className="tool-card__admission-lane"
+        key={`${lane.id}-${index}`}
+      >
+        <strong>{lane.id || `Lane ${index + 1}`}</strong>
+        {lane.objective ? <p>{lane.objective}</p> : null}
+        {lane.ownedPaths.length > 0 ? <small>路径：{lane.ownedPaths.join("、")}</small> : null}
+        {lane.verificationCommands.length > 0
+          ? <small>验证：{lane.verificationCommands.join(" · ")}</small>
+          : null}
+      </section>)}
+    </div> : null}
+    <p className="tool-card__note">
+      {result || (running ? "正在检查工作流声明…" : "未返回工作流结果。")}
+    </p>
+  </div>;
+}
+
 function renderStructuredBody(
   tool: string,
   input: Record<string, unknown>,
@@ -352,6 +388,8 @@ function renderStructuredBody(
   if (tool === "task") return renderTask(input, result);
 
   if (tool === "ask_user") return renderAskUser(input, result, running);
+
+  if (tool === "admit") return renderAdmission(input, result, running);
 
   if (tool === "read_many") return renderReadMany(result, running);
 

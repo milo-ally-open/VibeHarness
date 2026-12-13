@@ -34,6 +34,7 @@ Updated: 2026-12-14
 - Added file previews for `multi_edit` and `patch`, following MeowCode's `MultiEditView` and `ApplyPatchView`: edits group by path and preserve order, while Codex patch operations distinguish add/update/delete and preview changed hunks. Parsing is read-only and only inspects the model-supplied tool input; failures now retain the diff preview alongside the error.
 - Added dedicated `task` and memory views following MeowCode's `TaskView` and `MemoryView`: task cards expose mode/role/lane/child id, assignment and report; memory cards show scope/name and render read content as Markdown after removing stored frontmatter.
 - Added an `ask_user` view following MeowCode's `AskUserView`, including structured options/descriptions, pending-answer state, and ordered answers from the tool output. Added numbered-code rows for `read` and sectioned `read_many` previews; `move_file` and `delete_file` now show their path operations explicitly.
+- Added a workflow admission view based on MeowCode's `AdmitView`, adapted to VibeHarness's camel-cased `taskShape` and lane evidence fields. Browser tool calls now receive action-specific labels rather than falling through to an opaque raw name.
 
 ## Verification
 
@@ -47,6 +48,7 @@ Updated: 2026-12-14
 - Final verification after task/memory views: `bun run build` and `bun run test` passed — 736 tests, 0 failures, 2,946 expectations across 140 files. The `src` compiled-output guard passed. Vite still reports a JavaScript chunk above 500 kB.
 - Final verification after ask-user and file-operation views: `bun run build` passed, including GUI checks and the `src` compiled-output guard; `bun run test` — 738 passed, 0 failed, 2,950 expectations across 140 files. Vite reports the JavaScript chunk above 500 kB.
 - Final verification after fixing SSE frame parsing: `bun run test` passed — 741 tests, 0 failures, 2,953 expectations across 141 files. Build/type checks and the `src` compiled-output guard passed. Vite still reports the JavaScript chunk above 500 kB.
+- Final verification after admission and browser tool presentations: `bun run gui:check` passed; `bun run test` passed — 742 tests, 0 failures, 2,954 expectations across 141 files. Build/type checks and the `src` compiled-output guard passed. Vite still reports the JavaScript chunk above 500 kB.
 
 ## Remaining parity
 

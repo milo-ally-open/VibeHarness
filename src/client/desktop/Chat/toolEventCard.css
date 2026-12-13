@@ -146,10 +146,49 @@
 }
 
 .tool-card__task,
-.tool-card__memory {
+.tool-card__memory,
+.tool-card__admission {
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+
+.tool-card__admission-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tool-card__admission-meta > span {
+  padding: 2px 7px;
+  border: 1px solid var(--border, #333);
+  border-radius: 10px;
+  color: var(--fg-muted, #aaa);
+  font-size: 11px;
+}
+
+.tool-card__admission-lanes {
+  display: grid;
+  gap: 6px;
+}
+
+.tool-card__admission-lane {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border, #333);
+  border-radius: 7px;
+}
+
+.tool-card__admission-lane p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.tool-card__admission-lane small {
+  color: var(--fg-muted, #999);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 .tool-card__task-meta {
