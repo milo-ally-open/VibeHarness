@@ -603,3 +603,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 
 - Implemented user/workspace config CRUD, enable/disable controls, redacted listing, and desktop editor in a follow-up to the initial MCP integration.
 - Remaining MCP gaps are OAuth `needs_auth`, reconnection race/event coverage, and transport/error/output parity.
+
+## Plugin marketplace audit — 2026-12-13
+
+- MeowCode's `src/plugins` is the loaded extension runtime (tool/hook/command/RPC/storage/UI registrations); `server/marketplace.ts` is the distinct catalog/install/import/ownership-marker service. The desktop combines catalog items with runtime descriptors and manual entries.
+- Its marketplace screen groups by extension type (`plugins`, `skills`, `mcp`) and source (`official`, `community`, `mine`). Plugin install/uninstall triggers runtime reload; toggles manage extension enablement. Community TypeScript extensions receive an execution warning/confirmation.
+- Current VibeHarness `Plugins/pluginView.tsx` instead lists internal system plugins from `ReloadManagerToken`. This is not marketplace parity. Keep those diagnostics separate and port the extension runtime + actual catalog lifecycle before relabeling these rows as downloadable plugins.
