@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   parseAdmissionInput,
+  parseEnhancementOutput,
   parseDirectoryOutput,
   parseGitDiffOutput,
   parseGitStatusOutput,
@@ -10,6 +11,7 @@ import {
   parseNumberedOutput,
   parsePatchPreview,
   parseReadManyOutput,
+  parseSpecOutput,
   parseGrepOutput,
   parsePathOutput,
   parseWebFetchOutput,
@@ -48,6 +50,58 @@ test("parses workflow admission lanes without assuming optional evidence fields"
       },
     ],
   });
+});
+
+test("parses a target tool specification without exposing implementation paths", () => {
+  expect(parseSpecOutput(JSON.stringify({
+    tool: {
+      id: "calculate",
+      name: "calculate",
+      description: "Evaluate an expression.",
+      inputSchema: { type: "object" },
+    },
+    program: {
+      toolId: "calculate",
+      capabilities: ["set_max_expression_length"],
+      constraints: ["Cannot change the expression grammar."],
+    },
+    programmable: true,
+    state: { maxExpressionLength: 400 },
+    observations: [{ runId: "run-1", succeeded: true, summary: "4" }],
+  }))).toEqual({
+    kind: "tool",
+    tool: {
+      id: "calculate",
+      name: "calculate",
+      description: "Evaluate an expression.",
+      inputSchema: { type: "object" },
+    },
+    program: {
+      toolId: "calculate",
+      capabilities: ["set_max_expression_length"],
+      constraints: ["Cannot change the expression grammar."],
+    },
+    programmable: true,
+    state: { maxExpressionLength: 400 },
+    observations: [{ runId: "run-1", succeeded: true, summary: "4" }],
+  });
+});
+
+test("parses a catalog specification and validated enhancement result", () => {
+  expect(parseSpecOutput(JSON.stringify({
+    tools: [{ name: "read", programmable: true, program: { capabilities: ["limit"] } }],
+    recentCalls: [{ toolId: "read", succeeded: false }],
+  }))).toEqual({
+    kind: "catalog",
+    tools: [{ name: "read", programmable: true, program: { capabilities: ["limit"] } }],
+    recentCalls: [{ toolId: "read", succeeded: false }],
+  });
+  expect(parseEnhancementOutput(JSON.stringify({
+    toolId: "read",
+    version: "2",
+    committed: true,
+  }))).toEqual({ toolId: "read", version: "2", committed: true });
+  expect(parseEnhancementOutput("Candidate rejected: outside the declared range")).toBeUndefined();
 });
 
 test("parses directory entries and preserves unrecognized notes", () => {

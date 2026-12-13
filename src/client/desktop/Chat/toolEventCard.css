@@ -147,10 +147,60 @@
 
 .tool-card__task,
 .tool-card__memory,
-.tool-card__admission {
+.tool-card__admission,
+.tool-card__spec {
   display: grid;
   gap: 8px;
   min-width: 0;
+}
+
+.tool-card__spec-tools {
+  display: grid;
+  gap: 6px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.tool-card__spec-tool {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--border, #333);
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.tool-card__spec-tool > span,
+.tool-card__spec-tool > small,
+.tool-card__spec-heading > span,
+.tool-card__enhancement > span,
+.tool-card__enhancement > small {
+  color: var(--fg-muted, #999);
+  overflow-wrap: anywhere;
+}
+
+.tool-card__spec-tool > small,
+.tool-card__enhancement > small {
+  font-size: 11px;
+}
+
+.tool-card__spec-heading,
+.tool-card__enhancement {
+  display: grid;
+  gap: 5px;
+}
+
+.tool-card__spec-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tool-card__spec-badges code {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--surface-raised, #202020);
+  font-size: 11px;
 }
 
 .tool-card__admission-meta {

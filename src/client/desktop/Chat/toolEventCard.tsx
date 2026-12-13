@@ -4,6 +4,7 @@ import { Markdown } from "./markdown.js";
 import {
   parseDirectoryOutput,
   parseAdmissionInput,
+  parseEnhancementOutput,
   parseAskAnswers,
   parseAskQuestions,
   parseGitDiffOutput,
@@ -14,6 +15,7 @@ import {
   parsePathOutput,
   parsePatchPreview,
   parseReadManyOutput,
+  parseSpecOutput,
   parseWebFetchOutput,
   parseWebSearchOutput,
 } from "./toolOutput.js";
@@ -58,6 +60,7 @@ function label(tool: string, input: Record<string, unknown>): string {
     || stringValue(input.description).slice(0, 100)
     || stringValue(input.task).slice(0, 100)
     || stringValue(input.name)
+    || stringValue(input.tool)
     || action;
   const names: Record<string, string> = {
     read: "读取文件",
@@ -85,6 +88,8 @@ function label(tool: string, input: Record<string, unknown>): string {
     memory_write: "保存记忆",
     memory_delete: "删除记忆",
     ask_user: "询问用户",
+    spec: "查看工具规格",
+    enhance: "改进工具",
     admit: "声明任务工作流",
     browser_navigate: "浏览器导航",
     browser_snapshot: "读取页面结构",
@@ -346,6 +351,89 @@ function renderAdmission(input: Record<string, unknown>, result: string, running
   </div>;
 }
 
+function renderSpec(result: string, running: boolean) {
+  const preview = parseSpecOutput(result);
+  if (!preview) {
+    return <pre className="tool-card__output">{result || (running ? "正在读取工具规格…" : "没有可显示的工具规格。")}</pre>;
+  }
+
+  if (preview.kind === "catalog") {
+    return <div className="tool-card__spec">
+      <div className="tool-card__label">可检查工具 · {preview.tools.length}</div>
+      <div className="tool-card__spec-tools">
+        {preview.tools.map((tool, index) => <div
+          className="tool-card__spec-tool"
+          key={`${String(tool.name ?? "tool")}-${index}`}
+        >
+          <strong>{String(tool.name ?? "未知工具")}</strong>
+          <span>{String(tool.description ?? "")}</span>
+          <small>
+            {tool.programmable === true ? "可编程接口已声明" : "不可编程"}
+            {Array.isArray(record(tool.program).capabilities)
+              ? ` · ${(record(tool.program).capabilities as unknown[]).length} 项能力`
+              : ""}
+          </small>
+        </div>)}
+      </div>
+      {preview.recentCalls.length > 0 ? (
+        <div className="tool-card__label">最近工具调用 · {preview.recentCalls.length}</div>
+      ) : null}
+      {preview.recentCalls.map((call, index) => <p className="tool-card__note" key={index}>
+        {String(call.toolId ?? "工具")} · {call.succeeded === true ? "成功" : "失败"}
+        {typeof call.summary === "string" ? ` · ${call.summary}` : ""}
+      </p>)}
+    </div>;
+  }
+
+  const name = String(preview.tool.name ?? preview.tool.id ?? "目标工具");
+  const capabilities = Array.isArray(preview.program.capabilities)
+    ? preview.program.capabilities.filter((item): item is string => typeof item === "string")
+    : [];
+  const constraints = Array.isArray(preview.program.constraints)
+    ? preview.program.constraints.filter((item): item is string => typeof item === "string")
+    : [];
+  return <div className="tool-card__spec">
+    <div className="tool-card__spec-heading">
+      <strong>{name}</strong>
+      <span>{preview.programmable ? "可通过 ToolProgram 编程" : "只读检查"}</span>
+    </div>
+    <p className="tool-card__note">{String(preview.tool.description ?? "")}</p>
+    {capabilities.length > 0 ? <section>
+      <div className="tool-card__label">支持的改进</div>
+      <div className="tool-card__spec-badges">
+        {capabilities.map((capability) => <code key={capability}>{capability}</code>)}
+      </div>
+    </section> : null}
+    {constraints.length > 0 ? <section>
+      <div className="tool-card__label">限制</div>
+      {constraints.map((constraint, index) => <p className="tool-card__note" key={index}>{constraint}</p>)}
+    </section> : null}
+    {preview.state !== undefined ? <section>
+      <div className="tool-card__label">当前状态</div>
+      <pre className="tool-card__output">{serialize(preview.state)}</pre>
+    </section> : null}
+    {preview.observations.length > 0 ? <section>
+      <div className="tool-card__label">近期观察 · {preview.observations.length}</div>
+      {preview.observations.map((observation, index) => <p className="tool-card__note" key={index}>
+        {String(observation.runId ?? "运行")} · {observation.succeeded === true ? "成功" : "失败"}
+        {typeof observation.summary === "string" ? ` · ${observation.summary}` : ""}
+      </p>)}
+    </section> : null}
+  </div>;
+}
+
+function renderEnhancement(result: string, running: boolean) {
+  const preview = parseEnhancementOutput(result);
+  if (!preview) {
+    return <pre className="tool-card__output">{result || (running ? "正在验证改进候选…" : "没有可显示的改进结果。")}</pre>;
+  }
+  return <div className="tool-card__enhancement">
+    <strong>{preview.committed ? "候选版本已验证并激活" : "候选版本未激活"}</strong>
+    <span>目标工具：{preview.toolId}</span>
+    <small>当前版本：{preview.version}</small>
+  </div>;
+}
+
 function renderStructuredBody(
   tool: string,
   input: Record<string, unknown>,
@@ -390,6 +478,10 @@ function renderStructuredBody(
   if (tool === "ask_user") return renderAskUser(input, result, running);
 
   if (tool === "admit") return renderAdmission(input, result, running);
+
+  if (tool === "spec") return renderSpec(result, running);
+
+  if (tool === "enhance") return renderEnhancement(result, running);
 
   if (tool === "read_many") return renderReadMany(result, running);
 

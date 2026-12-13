@@ -699,3 +699,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Source audit of MeowCode `MarketplaceBody.tsx` confirmed that Official Plugins shows loaded runtime descriptors separately from catalog cards. VibeHarness now includes built-in extensions in that section and keeps user/workspace extensions under Mine, with lifecycle controls on both.
 - Channel filtering/search moved to a small Plugins/Extensions helper and has colocated tests. Full project verification is pending for this iteration.
 - Verification: `bun run test` passed 714 tests / 0 failures / 2,877 expectations across 134 files, including GUI build and the no-compiled-output-under-`src` guard.
+
+## Iteration — streaming output and structured meta-tool views (2026-12-14)
+
+- Desktop SSE frame parsing now handles the delimiter ownership correctly; previously the consumer split a frame and then searched the frame for the removed delimiter, dropping text, approval, and server-error events.
+- Added reference-aligned admission presentation and VibeHarness-specific Spec/Enhance views. Spec exposes the tool program contract/state/observations; Enhance displays the activated candidate version. Both are data-driven from actual tool results and preserve meta/task surface separation.
+- Focused SSE/parser tests and GUI type checks pass. Full `bun run test` after the new Spec/Enhance cards passed 744 tests / 0 failures / 2,958 expectations across 141 files, including GUI build and source-tree output guard.
+- Remaining: audit and render all actual tools (`read_video`, browser actions, MCP tools) against the reference where analogous behavior exists; continue the source-by-source desktop/server/kernel port and pixel-level UI verification. Do not infer overall parity from this slice.

@@ -77,6 +77,80 @@ export interface AdmissionPreview {
   }[];
 }
 
+export type SpecPreview =
+  | {
+      readonly kind: "tool";
+      readonly tool: Record<string, unknown>;
+      readonly program: Record<string, unknown>;
+      readonly programmable: boolean;
+      readonly state: unknown;
+      readonly observations: readonly Record<string, unknown>[];
+    }
+  | {
+      readonly kind: "catalog";
+      readonly tools: readonly Record<string, unknown>[];
+      readonly recentCalls: readonly Record<string, unknown>[];
+    };
+
+export interface EnhancementPreview {
+  readonly toolId: string;
+  readonly version: string;
+  readonly committed: boolean;
+}
+
+export function parseSpecOutput(output: string): SpecPreview | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return undefined;
+  }
+  const value = asRecord(parsed);
+  if (value.tool && typeof value.tool === "object" && !Array.isArray(value.tool)) {
+    return {
+      kind: "tool",
+      tool: asRecord(value.tool),
+      program: asRecord(value.program),
+      programmable: value.programmable === true,
+      state: value.state,
+      observations: recordList(value.observations),
+    };
+  }
+  if (Array.isArray(value.tools)) {
+    return {
+      kind: "catalog",
+      tools: recordList(value.tools),
+      recentCalls: recordList(value.recentCalls),
+    };
+  }
+  return undefined;
+}
+
+export function parseEnhancementOutput(output: string): EnhancementPreview | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return undefined;
+  }
+  const value = asRecord(parsed);
+  if (typeof value.toolId !== "string" || typeof value.version !== "string") {
+    return undefined;
+  }
+  return {
+    toolId: value.toolId,
+    version: value.version,
+    committed: value.committed === true,
+  };
+}
+
+function recordList(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> =>
+      item !== null && typeof item === "object" && !Array.isArray(item))
+    : [];
+}
+
 export function parseAdmissionInput(input: unknown): AdmissionPreview {
   const args = asRecord(input);
   const lanes = Array.isArray(args.lanes) ? args.lanes : [];
