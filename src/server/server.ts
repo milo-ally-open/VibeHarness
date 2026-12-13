@@ -59,7 +59,7 @@ import {
 import { readJson, sendJson } from "./Http/module.js";
 import { handleMcpRoutes } from "./Mcp/module.js";
 import { handleExtensionRoutes } from "./Extensions/module.js";
-import { createMarketplaceStore, handleMarketplaceRoutes } from "./Marketplace/module.js";
+import { createMarketplaceStore, createCommunityCatalog, handleMarketplaceRoutes } from "./Marketplace/module.js";
 import { handleSkillsRoutes } from "./Skills/module.js";
 import {
   createScheduler,
@@ -92,6 +92,7 @@ export async function startServer(options: {
   readonly mcpHomeDirectory?: string;
   readonly builtinSkillsDirectory?: string;
   readonly marketplaceDirectory?: string;
+  readonly communityCatalog?: ReturnType<typeof createCommunityCatalog>;
 } = {}): Promise<RunningServer> {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
@@ -218,6 +219,7 @@ export async function startServer(options: {
     homeDirectory: mcpHomeDirectory,
     markerDirectory: extensionMarkerRoot,
   });
+  const communityCatalog = options.communityCatalog ?? createCommunityCatalog();
   const initialMcpConfig = await readMcpConfig({
     homeDirectory: mcpHomeDirectory,
     workspaceRoot,
@@ -486,6 +488,7 @@ export async function startServer(options: {
         pathname: url.pathname,
         searchParams: url.searchParams,
         store: marketplace,
+        community: communityCatalog,
         mcpManager,
         homeDirectory: mcpHomeDirectory,
         workspaceRoot,

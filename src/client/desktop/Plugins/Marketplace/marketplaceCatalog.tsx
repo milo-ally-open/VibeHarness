@@ -44,10 +44,14 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const response = await fetch("/api/marketplace");
+      const params = new URLSearchParams();
+      if (channel === "community") params.set("channel", "community");
+      if (force && channel === "community") params.set("refresh", "1");
+      const suffix = params.size > 0 ? "?" + params : "";
+      const response = await fetch("/api/marketplace" + suffix);
       const result = await response.json() as {
         entries?: CatalogEntry[];
         icons?: Record<string, string>;
@@ -62,14 +66,13 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     } finally {
       setLoading(false);
     }
-  }, [type]);
+  }, [channel, type]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
   const visibleEntries = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return entries.filter((entry) => {
-      if (channel === "community") return false;
       if (channel === "mine" && !entry.managed) return false;
       const searchable = [
         entry.name,
@@ -92,7 +95,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       return;
     }
     try {
-      const params = new URLSearchParams({ type: entry.type, id: entry.id });
+      const params = new URLSearchParams({ type: entry.type, id: entry.id, channel });
       const response = await fetch("/api/marketplace/detail?" + params);
       const result = await response.json() as {
         detail?: string;
@@ -152,7 +155,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
           : "浏览官方 MCP 服务配置。安装前会提示连接行为。"}
         </p>
       </div>
-      <button className="btn-quiet" onClick={() => void refresh()} disabled={loading}>
+      <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
         <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
         刷新
       </button>
@@ -179,23 +182,23 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     {error && <p className="git-error" role="alert">{error}</p>}
 
     {loading ? <div className="mc-plugin-empty">正在读取市场目录…</div>
-      : channel === "community" ? <div className="mc-plugin-empty">
-        {icon}<strong>社区目录尚未配置</strong>
-        <span>社区市场接入后会在此展示对应的 {title}。</span>
-      </div>
-        : visibleEntries.length === 0 ? <div className="mc-plugin-empty">
+      : visibleEntries.length === 0 ? <div className="mc-plugin-empty">
           {icon}
-          <strong>{channel === "mine" ? "还没有由市场安装的" + title : "官方目录中没有匹配的" + title}</strong>
+          <strong>{channel === "mine"
+            ? "还没有由市场安装的" + title
+            : channel === "community" ? "社区目录中没有匹配的" + title : "官方目录中没有匹配的" + title}</strong>
           <span>{channel === "mine"
             ? "从官方目录安装的项目会显示在这里。"
-            : "可调整搜索词，或切换到“我的”查看已安装项目。"}
+            : channel === "community"
+              ? "可调整搜索词，或刷新社区目录。社区条目目前仅支持浏览。"
+              : "可调整搜索词，或切换到“我的”查看已安装项目。"}
           </span>
         </div>
           : <div className="mc-plugin-view__list">
             {visibleEntries.map((entry) => <article className="mc-plugin-card mc-market-card" key={entry.id}>
               <div className="mc-plugin-card__icon">
-                {icons[type + ":" + entry.id]
-                  ? <img src={icons[type + ":" + entry.id]} alt="" />
+                {icons[entry.type + ":" + entry.id]
+                  ? <img src={icons[entry.type + ":" + entry.id]} alt="" />
                   : icon}
               </div>
               <div className="mc-plugin-card__body">
@@ -219,9 +222,11 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                   : <button
                     className="btn-quiet"
                     disabled={!entry.installable || busyId === entry.id}
-                    title={entry.installable ? undefined : "该插件仍使用 MeowCode 专属运行时 API。"}
+                    title={entry.installable ? undefined : channel === "community"
+                      ? "社区条目的安全安装与所有权生命周期尚未接入。"
+                      : "该插件仍使用 MeowCode 专属运行时 API。"}
                     onClick={() => void install(entry)}
-                  ><LuDownload size={14} />{busyId === entry.id ? "处理中" : "安装"}</button>}
+                  ><LuDownload size={14} />{busyId === entry.id ? "处理中" : channel === "community" ? "暂不可安装" : "安装"}</button>}
                 {entry.managed && <button
                   className="btn-quiet mc-plugin-remove"
                   disabled={busyId === entry.id}

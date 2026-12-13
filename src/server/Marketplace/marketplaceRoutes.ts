@@ -5,6 +5,7 @@ import { readJson, sendJson } from "../Http/module.js";
 import { type MarketType, MarketplaceStoreError } from "./marketplaceStore.js";
 
 type MarketplaceStore = ReturnType<typeof import("./marketplaceStore.js").createMarketplaceStore>;
+type CommunityCatalog = ReturnType<typeof import("./Community/Catalog/communityCatalog.js").createCommunityCatalog>;
 
 export async function handleMarketplaceRoutes(input: {
   readonly request: IncomingMessage;
@@ -12,12 +13,27 @@ export async function handleMarketplaceRoutes(input: {
   readonly pathname: string;
   readonly searchParams: URLSearchParams;
   readonly store: MarketplaceStore;
+  readonly community: CommunityCatalog;
   readonly mcpManager: McpManager;
   readonly homeDirectory: string;
   readonly workspaceRoot: string;
 }): Promise<boolean> {
   const { request, response, pathname, searchParams, store } = input;
   if (request.method === "GET" && pathname === "/api/marketplace") {
+    if (searchParams.get("channel") === "community") {
+      try {
+        const official = await store.list();
+        const community = await input.community.list({
+          homeDirectory: input.homeDirectory,
+          refresh: searchParams.get("refresh") === "1",
+          officialIds: new Set(official.entries.map((entry) => `${entry.type}:${entry.id}`)),
+        });
+        sendJson(response, 200, community);
+      } catch (error) {
+        sendError(response, error);
+      }
+      return true;
+    }
     sendJson(response, 200, await store.list());
     return true;
   }
@@ -29,7 +45,11 @@ export async function handleMarketplaceRoutes(input: {
       return true;
     }
     try {
-      sendJson(response, 200, await store.detail(type, id));
+      const channel = searchParams.get("channel");
+      const detail = channel === "community"
+        ? await input.community.detail({ type, id, homeDirectory: input.homeDirectory })
+        : await store.detail(type, id);
+      sendJson(response, 200, detail);
     } catch (error) {
       sendError(response, error);
     }

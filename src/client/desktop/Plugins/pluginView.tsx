@@ -92,6 +92,7 @@ export function PluginView({ category }: { readonly category: PluginCategory }) 
 function PluginExtensionView() {
   const [extensions, setExtensions] = useState<Extension[]>([]);
   const [marketplacePlugins, setMarketplacePlugins] = useState<MarketplacePlugin[]>([]);
+  const [communityPlugins, setCommunityPlugins] = useState<MarketplacePlugin[]>([]);
   const [marketplaceIcons, setMarketplaceIcons] = useState<Record<string, string>>({});
   const [extensionErrors, setExtensionErrors] = useState<string[]>([]);
   const [source, setSource] = useState<Source>("official");
@@ -102,12 +103,16 @@ function PluginExtensionView() {
   const [busyId, setBusyId] = useState("");
   const [importMenuOpen, setImportMenuOpen] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = false) => {
     setLoading(true);
     try {
+      const catalogParams = new URLSearchParams();
+      if (source === "community") catalogParams.set("channel", "community");
+      if (force && source === "community") catalogParams.set("refresh", "1");
+      const catalogQuery = catalogParams.size > 0 ? "?" + catalogParams : "";
       const [response, catalogResponse] = await Promise.all([
         fetch("/api/extensions/refresh", { method: "POST" }),
-        fetch("/api/marketplace"),
+        fetch("/api/marketplace" + catalogQuery),
       ]);
       const result = await response.json() as {
         extensions?: Extension[];
@@ -120,7 +125,9 @@ function PluginExtensionView() {
       };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       setExtensions(result.extensions ?? []);
-      setMarketplacePlugins((catalog.entries ?? []).filter((entry) => entry.type === "plugin"));
+      const plugins = (catalog.entries ?? []).filter((entry) => entry.type === "plugin");
+      if (source === "community") setCommunityPlugins(plugins);
+      else setMarketplacePlugins(plugins);
       setMarketplaceIcons(catalog.icons ?? {});
       setExtensionErrors(result.errors ?? []);
       setError("");
@@ -130,7 +137,7 @@ function PluginExtensionView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [source]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -144,6 +151,15 @@ function PluginExtensionView() {
       return !query || searchable.toLowerCase().includes(query);
     });
   }, [extensions, search, source]);
+
+  const visibleMarketplacePlugins = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    const catalog = source === "community" ? communityPlugins : marketplacePlugins;
+    return catalog.filter((plugin) =>
+      !query || `${plugin.id} ${plugin.name} ${plugin.description} ${plugin.category}`
+        .toLowerCase().includes(query),
+    );
+  }, [communityPlugins, marketplacePlugins, search, source]);
 
   const toggleExtension = async (extension: Extension) => {
     const enabled = !extension.enabled;
@@ -244,7 +260,7 @@ function PluginExtensionView() {
             </button>
           </div>}
         </div>
-        <button className="btn-quiet" onClick={() => void refresh()} disabled={loading}>
+        <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
           <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
           刷新
         </button>
@@ -318,10 +334,10 @@ function PluginExtensionView() {
         <span>用户目录或工作区扩展目录中发现的插件会显示在这里。</span>
       </div>
     )}
-    {source === "official" && marketplacePlugins.length > 0 && <>
-      <h2 className="mc-plugin-section-title">官方目录（{marketplacePlugins.length}）</h2>
+    {source === "official" && visibleMarketplacePlugins.length > 0 && <>
+      <h2 className="mc-plugin-section-title">官方目录（{visibleMarketplacePlugins.length}）</h2>
       <div className="mc-plugin-view__list">
-        {marketplacePlugins.map((plugin) => <article className="mc-plugin-card" key={plugin.id}>
+        {visibleMarketplacePlugins.map((plugin) => <article className="mc-plugin-card" key={plugin.id}>
           <div className="mc-plugin-card__icon">
             {marketplaceIcons["plugin:" + plugin.id]
               ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
@@ -340,19 +356,36 @@ function PluginExtensionView() {
         </article>)}
       </div>
     </>}
-    {source === "official" && marketplacePlugins.length === 0 && (
+    {source === "official" && visibleMarketplacePlugins.length === 0 && (
       <div className="mc-plugin-empty">
         <LuPuzzle size={25} />
         <strong>官方插件目录没有插件</strong>
         <span>可刷新目录，或切换到“我的”管理本机扩展。</span>
       </div>
     )}
-    {source === "community" && (
-      <div className="mc-plugin-empty">
-        <LuPuzzle size={25} />
-        <strong>社区插件目录尚未配置</strong>
-        <span>接入插件目录服务后，可在此浏览并安装扩展。</span>
+    {source === "community" && (visibleMarketplacePlugins.length > 0 ? <>
+      <h2 className="mc-plugin-section-title">社区目录（{visibleMarketplacePlugins.length}）</h2>
+      <div className="mc-plugin-view__list">
+        {visibleMarketplacePlugins.map((plugin) => <article className="mc-plugin-card" key={plugin.id}>
+          <div className="mc-plugin-card__icon">
+            {marketplaceIcons["plugin:" + plugin.id]
+              ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
+              : <LuBlocks size={16} />}
+          </div>
+          <div className="mc-plugin-card__body">
+            <strong>{plugin.name}</strong>
+            <span>{plugin.category} · 社区 · v{plugin.version}</span>
+            <span>{plugin.description}</span>
+          </div>
+          <button className="btn-quiet" disabled title="社区插件使用 MeowCode 专属运行时 API；兼容适配和权限审查尚未完成。">
+            暂不可安装
+          </button>
+        </article>)}
       </div>
-    )}
+    </> : <div className="mc-plugin-empty">
+      <LuPuzzle size={25} />
+      <strong>社区插件目录没有匹配项目</strong>
+      <span>可调整搜索词，或刷新社区目录。</span>
+    </div>)}
   </section>;
 }

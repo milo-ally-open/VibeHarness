@@ -1,4 +1,5 @@
 export { handleMarketplaceRoutes } from "./marketplaceRoutes.js";
+export { createCommunityCatalog, type CommunityMarketEntry } from "./Community/Catalog/communityCatalog.js";
 export {
   createMarketplaceStore,
   MarketplaceStoreError,

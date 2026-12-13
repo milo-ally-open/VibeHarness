@@ -631,3 +631,11 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Implemented the first catalog slice from that audit: vendored the reference's packaged resource tree, added a typed BFF catalog store and list/detail/install/uninstall routes, installed official Skills and MCP with ownership markers, and connected the three desktop category pages. Marketplace install refuses unmanaged target collisions. Skills detail uses the shared sanitized Markdown renderer; MCP install confirms before changing config and reloading the manager.
 - Verification: `bun run test` passed 683 / 0 / 2,773 expectations across 126 files; `bun run build` passed, including GUI typecheck/build and the no-output-under-`src` guard.
 - Still open: community/third-party sources, official plugin runtime migration, complete “mine” aggregation, OAuth/secure token entry, and item-specific dialogs/actions. Eight bundled plugins use MeowCode's `PluginFactory` API, so VibeHarness marks them non-installable rather than loading an incompatible module.
+
+## Community market catalog slice — 2026-12-13
+
+- Ported the independent MeowCode GitCode community catalog into `src/server/Marketplace/Community/Catalog`; implementation file is lower camel case and tests use `.test.ts`.
+- BFF now serves community list/detail separately from official packaged resources, deduplicates official IDs, and accepts explicit refresh. Plugin, Skills, and MCP views display community catalog entries; search applies to community plugin cards.
+- Kept MeowCode plugin source non-installable because it is an incompatible runtime API. Skills/MCP community entries are also browse-only in this slice; safe atomic installs, VibeHarness markers, and delete protections must be ported before enabling mutation actions.
+- Full validation passed: 688 tests, 0 failures, 2,784 assertions; build includes GUI typecheck/build and no compiled output under `src`.
+- Next: community Skill/MCP install lifecycle with staged writes, marker ownership, non-managed collision protection, rollback, and MCP reload; then port “mine” aggregation and third-party SkillHub/ClawHub after rereading their source/tests.
