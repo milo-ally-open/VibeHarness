@@ -340,6 +340,30 @@ export function WorkflowEditor({
     markDirty();
   };
 
+  const renameNode = (nodeId: string, value: string) => {
+    const nextId = value.trim();
+    if (!document || !nextId || nextId === nodeId) return;
+    if (document.nodes.some((node) => node.id === nextId)) {
+      setError(`节点 ID “${nextId}”已存在。`);
+      return;
+    }
+    setDocument({
+      ...document,
+      nodes: document.nodes.map((node) => node.id === nodeId
+        ? { ...node, id: nextId, data: { ...node.data, id: nextId } }
+        : node),
+      edges: document.edges.map((edge) => ({
+        ...edge,
+        source: edge.source === nodeId ? nextId : edge.source,
+        target: edge.target === nodeId ? nextId : edge.target,
+      })),
+    });
+    setSelected((current) => current.map((id) => id === nodeId ? nextId : id));
+    if (selectedNode?.type === "agent") onSelectNode?.(nextId);
+    setError("");
+    markDirty();
+  };
+
   const add = (type: WorkflowNodeType) => {
     if (!document) return;
     const created = addNode(document, type);
@@ -834,6 +858,13 @@ export function WorkflowEditor({
         </header>
         {selectedNode ? <>
           <label>名称<input value={selectedNode.data.name} onChange={(event) => updateNode(selectedNode.id, { name: event.target.value })} /></label>
+          {(selectedNode.type === "agent" || selectedNode.type === "tier") && <label>
+            节点 ID
+            <input
+              value={selectedNode.id}
+              onChange={(event) => renameNode(selectedNode.id, event.target.value)}
+            />
+          </label>}
           <label>描述<textarea rows={3} value={selectedNode.data.description ?? ""} onChange={(event) => updateNode(selectedNode.id, { description: event.target.value })} /></label>
           {selectedNode.type === "gate" && <>
             <label>负责关闭门禁的角色

@@ -53,6 +53,14 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
     const edited = {
       ...initial.document,
       metadata: { ...initial.document.metadata, name: "API edited workflow" },
+      nodes: initial.document.nodes.map((node) => node.id === "T1"
+        ? { ...node, id: "T1-renamed", data: { ...node.data, id: "T1-renamed" } }
+        : node),
+      edges: initial.document.edges.map((edge) => ({
+        ...edge,
+        source: edge.source === "T1" ? "T1-renamed" : edge.source,
+        target: edge.target === "T1" ? "T1-renamed" : edge.target,
+      })),
     };
     const saved = await fetch(`${baseUrl}/api/workflow?profile=standard`, {
       method: "PUT",
@@ -66,9 +74,14 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
     });
 
     const reloaded = await fetch(`${baseUrl}/api/workflow?profile=standard`);
-    expect(await reloaded.json()).toMatchObject({
-      document: { metadata: { name: "API edited workflow" } },
-    });
+    const reloadedValue = await reloaded.json() as {
+      document: ReturnType<typeof createWorkflowSeed>;
+    };
+    expect(reloadedValue.document.metadata?.name).toBe("API edited workflow");
+    expect(reloadedValue.document.nodes.some((node) => node.id === "T1-renamed")).toBe(true);
+    expect(reloadedValue.document.edges.some((edge) =>
+      edge.source === "main" && edge.target === "T1-renamed",
+    )).toBe(true);
 
     const resetPreview = await fetch(
       `${baseUrl}/api/workflow?profile=standard&seed=true`,

@@ -502,3 +502,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Comparing the editor field-by-field exposed two mismatches: the reference binds exactly one closing role per gate, and an empty failure policy means retry/rework the current workflow tier. VibeHarness displayed multi-select chips even though its update function replaced the previous binding, and it rendered the implicit retry policy as `block`.
 - Replaced the misleading gate-role chips with the reference single-select and added an explicit unbound option. The failure-policy select now shows the runtime's actual default and can restore it by clearing the field.
 - This keeps graph edges as the source of truth: one `gate-role` edge is maintained per gate, and runtime `onFail` semantics are unchanged. `bun run test` passed 632 / 0 / 2,505 across 110 files; build and the `src/` generated-output guard passed.
+
+## Study — editable workflow node identifiers (2026-12-13)
+
+- The reference editor lets users rename the root Agent and tier IDs. A rename must update graph endpoints atomically so connected edges do not become dangling; selection must follow the new ID.
+- Added ID controls for those same node types. Local graph updates keep `node.id` and `node.data.id` synchronized, rewrite edge sources/targets, preserve selection, and reject duplicate or empty IDs before save.
+- Extended the workflow BFF integration test to save and reload a renamed tier plus its rewired incoming edge. `bun run test` passed 632 / 0 / 2,507 across 110 files; build and the `src/` generated-output guard passed.
