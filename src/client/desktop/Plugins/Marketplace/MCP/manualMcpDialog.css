@@ -80,6 +80,36 @@
   gap: 12px;
 }
 
+.mc-manual-mcp-dialog__modes {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  background: rgb(255 255 255 / 4%);
+  border: 1px solid var(--border-color, #343434);
+  border-radius: 11px;
+}
+
+.mc-manual-mcp-dialog__modes button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  color: var(--text-secondary, #aaa);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.mc-manual-mcp-dialog__modes button.is-active {
+  color: var(--text-primary);
+  background: rgb(255 255 255 / 9%);
+}
+
 .mc-manual-mcp-dialog__error {
   margin: 0;
   color: var(--color-danger, #ff796f);

@@ -458,6 +458,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     <ManualMcpDialog
       open={manualMcpOpen}
       onClose={() => setManualMcpOpen(false)}
+      onPartialSaved={() => void refresh()}
       onSaved={() => {
         setManualMcpOpen(false);
         void refresh();

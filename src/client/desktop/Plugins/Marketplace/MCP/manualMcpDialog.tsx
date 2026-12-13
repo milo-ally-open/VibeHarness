@@ -1,24 +1,36 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { LuX } from "react-icons/lu";
+import { LuBraces, LuGlobe, LuTerminal, LuX } from "react-icons/lu";
 import "./manualMcpDialog.css";
+import { parseManualMcpJson, type ManualMcpServer } from "./manualMcpConfig.js";
 
 type McpScope = "user" | "workspace";
-type McpTransport = "stdio" | "http";
+type McpMode = "stdio" | "http" | "json";
+
+const DEFAULT_MCP_JSON = `{
+  "mcpServers": {
+    "example": {
+      "command": "npx",
+      "args": ["-y", "example-mcp"]
+    }
+  }
+}`;
 
 export function ManualMcpDialog(props: {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onSaved: () => void;
+  readonly onPartialSaved?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<McpScope>("workspace");
-  const [transport, setTransport] = useState<McpTransport>("stdio");
+  const [mode, setMode] = useState<McpMode>("stdio");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
   const [url, setUrl] = useState("");
   const [env, setEnv] = useState("");
   const [headers, setHeaders] = useState("");
+  const [jsonText, setJsonText] = useState(DEFAULT_MCP_JSON);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -31,12 +43,13 @@ export function ManualMcpDialog(props: {
     if (!props.open) return;
     setName("");
     setScope("workspace");
-    setTransport("stdio");
+    setMode("stdio");
     setCommand("");
     setArgs("");
     setUrl("");
     setEnv("");
     setHeaders("");
+    setJsonText(DEFAULT_MCP_JSON);
     setError("");
     setSaving(false);
   }, [props.open]);
@@ -45,30 +58,30 @@ export function ManualMcpDialog(props: {
     event.preventDefault();
     setSaving(true);
     setError("");
+    const savedNames: string[] = [];
     try {
-      const server = transport === "stdio"
-        ? {
-          transport,
-          command: command.trim(),
-          ...(args.trim() ? { args: args.split("\n").map((item) => item.trim()).filter(Boolean) } : {}),
-          ...parseKeyValues(env, "环境变量"),
+      const servers = mode === "json"
+        ? parseManualMcpJson(jsonText, name.trim())
+        : [buildFormServer({ mode, name: name.trim(), command, args, url, env, headers })];
+      for (const entry of servers) {
+        const response = await fetch("/api/mcp/servers/manual", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ scope, name: entry.name, server: entry.server }),
+        });
+        const result = await response.json() as { error?: string };
+        if (!response.ok) {
+          throw new Error(`${entry.name}: ${result.error ?? `HTTP ${response.status}`}`);
         }
-        : {
-          transport,
-          url: url.trim(),
-          ...parseKeyValues(headers, "HTTP 请求头", "headers"),
-          ...parseKeyValues(env, "环境变量"),
-        };
-      const response = await fetch("/api/mcp/servers/manual", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ scope, name: name.trim(), server }),
-      });
-      const result = await response.json() as { error?: string };
-      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+        savedNames.push(entry.name);
+      }
       props.onSaved();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setError(savedNames.length
+        ? `已保存 ${savedNames.join("、")}。其余配置失败：${message}`
+        : message);
+      if (savedNames.length) props.onPartialSaved?.();
       setSaving(false);
     }
   }
@@ -95,8 +108,8 @@ export function ManualMcpDialog(props: {
       </header>
 
       <div className="mc-manual-mcp-dialog__fields">
-        <label>名称
-          <input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" value={name}
+        <label>{mode === "json" ? "单个配置名称（使用 mcpServers 时可留空）" : "名称"}
+          <input required={mode !== "json"} pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" value={name}
             onChange={(event) => setName(event.target.value)} placeholder="my-tools" />
         </label>
         <div className="mc-manual-mcp-dialog__row">
@@ -106,14 +119,22 @@ export function ManualMcpDialog(props: {
               <option value="user">当前用户</option>
             </select>
           </label>
-          <label>传输方式
-            <select value={transport} onChange={(event) => setTransport(event.target.value as McpTransport)}>
-              <option value="stdio">本地进程（stdio）</option>
-              <option value="http">Streamable HTTP</option>
-            </select>
-          </label>
         </div>
-        {transport === "stdio" ? <>
+        <div className="mc-manual-mcp-dialog__modes" role="tablist" aria-label="MCP 配置方式">
+          <button type="button" role="tab" aria-selected={mode === "stdio"}
+            className={mode === "stdio" ? "is-active" : ""} onClick={() => setMode("stdio")}>
+            <LuTerminal size={13} />本地命令
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "http"}
+            className={mode === "http" ? "is-active" : ""} onClick={() => setMode("http")}>
+            <LuGlobe size={13} />远程 HTTP
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "json"}
+            className={mode === "json" ? "is-active" : ""} onClick={() => setMode("json")}>
+            <LuBraces size={13} />JSON
+          </button>
+        </div>
+        {mode === "stdio" ? <>
           <label>启动命令
             <input required value={command} onChange={(event) => setCommand(event.target.value)} placeholder="bunx" />
           </label>
@@ -125,7 +146,7 @@ export function ManualMcpDialog(props: {
             <textarea rows={3} value={env} onChange={(event) => setEnv(event.target.value)}
               placeholder={'API_KEY=${API_KEY}'} />
           </label>
-        </> : <>
+        </> : mode === "http" ? <>
           <label>服务器 URL
             <input required type="url" value={url} onChange={(event) => setUrl(event.target.value)}
               placeholder="https://example.com/mcp" />
@@ -138,7 +159,11 @@ export function ManualMcpDialog(props: {
             <textarea rows={3} value={env} onChange={(event) => setEnv(event.target.value)}
               placeholder={'API_KEY=${API_KEY}'} />
           </label>
-        </>}
+        </> : <label>JSON 配置
+          <textarea rows={12} value={jsonText} onChange={(event) => setJsonText(event.target.value)}
+            spellCheck={false} />
+          <span>可粘贴 mcpServers 对象批量导入，或粘贴单个 server 配置。</span>
+        </label>}
       </div>
 
       {error && <p className="mc-manual-mcp-dialog__error" role="alert">{error}</p>}
@@ -171,4 +196,31 @@ function parseKeyValues(
     entries[key] = line.slice(separator + 1);
   }
   return Object.keys(entries).length ? { [field]: entries } : {};
+}
+
+function buildFormServer(input: {
+  readonly mode: Exclude<McpMode, "json">;
+  readonly name: string;
+  readonly command: string;
+  readonly args: string;
+  readonly url: string;
+  readonly env: string;
+  readonly headers: string;
+}): ManualMcpServer {
+  const server = input.mode === "stdio"
+    ? {
+      transport: "stdio",
+      command: input.command.trim(),
+      ...(input.args.trim()
+        ? { args: input.args.split("\n").map((item) => item.trim()).filter(Boolean) }
+        : {}),
+      ...parseKeyValues(input.env, "环境变量"),
+    }
+    : {
+      transport: "http",
+      url: input.url.trim(),
+      ...parseKeyValues(input.headers, "HTTP 请求头", "headers"),
+      ...parseKeyValues(input.env, "环境变量"),
+    };
+  return { name: input.name, server };
 }

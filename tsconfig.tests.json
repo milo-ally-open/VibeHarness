@@ -8,7 +8,8 @@
     "src/kernel/**/*.test.ts",
     "src/server/**/*.test.ts",
     "src/client/desktop/**/*.test.ts",
-    "src/client/desktop/Chat/sessionSearchRows.ts"
+    "src/client/desktop/Chat/sessionSearchRows.ts",
+    "src/client/desktop/Plugins/Marketplace/MCP/manualMcpConfig.ts"
   ],
   "references": [
     { "path": "./src/packages/system" },

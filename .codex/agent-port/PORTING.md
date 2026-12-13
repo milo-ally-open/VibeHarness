@@ -678,3 +678,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Mine now exposes direct stdio/Streamable HTTP creation with user/workspace scope, header/environment entries, runtime refresh, and enable/disable. The create-only endpoint fails with conflict for an existing or marketplace-owned id; Settings retains its separate upsert path.
 - Focused MCP route tests plus full suite passed: 702 tests, 0 failures, 2,846 assertions across 131 files; build and `src` artifact guard passed.
 - Not ported from MeowCode yet: JSON configuration import and MCP OAuth authorization/revocation. Current kernel MCP configuration has no corresponding auth contract; continue source review before extending it.
+
+## Follow-up — JSON MCP import
+
+- Manual MCP JSON mode now accepts wrapped `mcpServers` maps or a single bare server config with an entered id, validates entries before writing, and uses the create-only endpoint per entry. Partial conflicts report successful ids and refresh the mine listing.
+- Typed test-project source list now explicitly includes the colocated desktop parser helper.
+- Verification: `bun run test` passed 705 tests / 0 failures / 2,853 assertions across 132 files; GUI build and `src` artifact guard passed.
+- OAuth remains a real capability gap. The reference provider includes PKCE, loopback callback, CIMD/DCR/static-client metadata, token persistence/refresh, and reentrant flow handling. Our MCP config and client factory do not yet expose OAuth. Next inspect the full reference module/tests and the MCP routes, then add it as a reusable kernel MCP auth capability rather than UI-only state.
