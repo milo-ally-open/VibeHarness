@@ -436,3 +436,11 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Added the reusable SDK function `selectRecentConversationMessages`. It returns the original list when it already fits, retains the leading system prefix, and backs the cut up to include a whole tool-call/result group. Both context managers use the same selector. Tests cover the helper and the concrete Agent plugin.
 - This does not port the rest of MeowCode's large `context.ts` utility surface. Exact usage-anchor accounting, output-token clamping, breakdowns, context warnings, document/thinking estimation, and general tool-pair repair are still separate audit items. Provider-native compaction stays implemented through each provider's supported `compact` interface.
 - Verification: focused context tests passed; `bun run build` passed and `assertSourceTreeClean.ts` found no generated files under `src/`. Full `bun run test` passed 625 tests / 0 failures / 2,482 expectations across 110 files.
+
+## Iteration — compaction headroom reservation (2026-12-13)
+
+- MeowCode's compaction trigger compares the configured soft ratio with the room left after reserving output and context headroom. VibeHarness previously used only `contextWindow * thresholdRatio`, so a high host ratio could delay compaction until the model had too little room for its next answer.
+- The Agent compaction policy now uses the earlier of the configured ratio threshold and the remaining window after the larger of an 8,192-token output reserve or a 15%/16,000-token headroom reserve. The same calculation gates background summary warmup; its existing 95% hard skip remains.
+- Added an integration test using a 100,000-token model window and a 95% configured threshold. It proves compaction begins at the reserved-headroom boundary rather than waiting until 95%.
+- This only advances proactive compaction. It does not yet clamp each `ModelRequest.maxOutputTokens` to the exact remaining window; that needs model metadata and explicit host output-limit semantics rather than assuming every provider has the same output ceiling.
+- Verification: focused window tests passed (15 / 0); full `bun run test` passed 626 tests / 0 failures / 2,483 expectations across 110 files. `bun run build` passed, and `assertSourceTreeClean.ts` confirmed no compiled output under `src/`.

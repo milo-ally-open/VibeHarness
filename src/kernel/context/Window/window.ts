@@ -64,6 +64,24 @@ const KEEP_TOOL_OUTPUTS = new Set(["edit", "write"]);
 const MAX_SUMMARY_OUTPUT_TOKENS = 4_096;
 const SUMMARY_OUTPUT_CONTEXT_RATIO = 0.05;
 const SUMMARY_CONTEXT_MARGIN_TOKENS = 256;
+const COMPACTION_OUTPUT_RESERVE_TOKENS = 8_192;
+const COMPACTION_HEADROOM_RATIO = 0.15;
+const COMPACTION_HEADROOM_MIN_TOKENS = 16_000;
+
+function compactionTriggerTokens(contextWindow: number, ratio: number): number {
+  const ratioThreshold = Math.floor(contextWindow * ratio);
+  const headroom = Math.max(
+    Math.floor(contextWindow * COMPACTION_HEADROOM_RATIO),
+    contextWindow >= 2 * COMPACTION_HEADROOM_MIN_TOKENS
+      ? COMPACTION_HEADROOM_MIN_TOKENS
+      : 0,
+  );
+  const reserved = Math.max(COMPACTION_OUTPUT_RESERVE_TOKENS, headroom);
+  const availableThreshold = contextWindow - reserved;
+  return availableThreshold > 0
+    ? Math.min(ratioThreshold, availableThreshold)
+    : ratioThreshold;
+}
 
 type SpillCache = Map<string, { readonly digest: string; readonly path: string }>;
 
@@ -510,7 +528,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
         ? input.session.messages
         : input.messages;
       return estimateRequestTokens({ ...input, messages })
-        >= contextWindow * context.config.thresholdRatio;
+        >= compactionTriggerTokens(contextWindow, context.config.thresholdRatio);
     },
     async compact(input) {
       const projection = await readProjection(input);
@@ -610,7 +628,11 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
         + (input.usage.cacheReadTokens ?? 0)
         + (input.usage.cacheWriteTokens ?? 0);
       const ratio = usedTokens / contextWindow;
-      if (ratio < context.config.warmupRatio || ratio >= 0.95) return;
+      const warmupThreshold = compactionTriggerTokens(
+        contextWindow,
+        context.config.warmupRatio,
+      );
+      if (usedTokens < warmupThreshold || ratio >= 0.95) return;
 
       const sourceDigest = digestMessages(sourceMessages);
       const existing = warmups.get(input.session.id);

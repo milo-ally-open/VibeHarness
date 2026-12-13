@@ -64,6 +64,50 @@ test("context window keeps system guidance and complete tool-call turns", async 
   }
 });
 
+test("starts compaction before the configured ratio consumes output headroom", async () => {
+  const provider: ModelProvider = {
+    id: "window-headroom-model",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return {
+        id: modelId,
+        displayName: modelId,
+        provider: this.id,
+        contextWindow: 100_000,
+      };
+    },
+    async *generate() { yield { type: "done" }; },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "window-headroom-test.model",
+          version: "1",
+          provides: [ModelProviderToken],
+        }, (context) => {
+          context.provide(ModelProviderToken, provider);
+        }),
+      },
+      { plugin: compactionPolicy, config: { thresholdRatio: 0.95 } },
+    ],
+  });
+
+  try {
+    const messages = [{ role: "user" as const, content: "x".repeat(340_000) }];
+    const request = {
+      session: { ...session(), messages },
+      messages,
+      provider,
+      model: "large-window-model",
+    };
+
+    expect(await runtime.get(CompactionPolicyToken).shouldCompact(request)).toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("summarizes older messages through the runtime provider and keeps recent messages", async () => {
   const generationRequests: unknown[] = [];
   const provider: ModelProvider = {
