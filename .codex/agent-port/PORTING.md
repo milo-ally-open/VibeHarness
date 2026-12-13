@@ -647,3 +647,8 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added guarded, checksum-verified, transactional Skill installation and ownership-compatible uninstall. Third-party installation cannot replace unmanaged Skill directories.
 - Verification: focused catalog and marketplace route tests pass 7 / 0; server typecheck passes. `bun run build` passed, including GUI build and the no-compiled-files-under-`src` guard. Full `bun run test` passed 695 / 0 / 2,817 expectations across 128 files, including the pagination regression test.
 - Next: compare catalog UI against reference screenshots/source, then continue the reference audit for plugin install compatibility, third-party update/removal flows, and remaining Skills/MCP “mine” aggregation. Do not report the overall port complete.
+
+## Next source-aligned slice — “mine” ownership aggregation
+
+- Reference behavior audited: `mineList` is manual-marker-led, keeps missing marked entries visible, and joins plugin/MCP runtime state. VibeHarness currently splits plugin imports into Extensions and market-owned Skill/MCP state into the current catalog listing.
+- Next implementation should define one VibeHarness-owned aggregation boundary for imported Skills, imported extensions, and configured/manual MCP entries, with explicit status and ownership. Preserve the reference's removal guard: only owned records can be removed; discovered workspace Skills and hand-edited MCP entries must not be treated as marketplace-owned.
