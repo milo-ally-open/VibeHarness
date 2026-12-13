@@ -1,5 +1,13 @@
-import { LuArrowDown, LuCheck, LuLoaderCircle, LuX } from "react-icons/lu";
+import { LuArrowDown, LuCheck, LuExternalLink, LuFolder, LuLoaderCircle, LuX } from "react-icons/lu";
 import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary } from "./toolProgress.js";
+import { Markdown } from "./markdown.js";
+import {
+  parseDirectoryOutput,
+  parseGrepOutput,
+  parsePathOutput,
+  parseWebFetchOutput,
+  parseWebSearchOutput,
+} from "./toolOutput.js";
 import "./toolEventCard.css";
 
 type ToolEvent = Record<string, unknown> & {
@@ -33,6 +41,12 @@ function label(tool: string, input: Record<string, unknown>): string {
   const path = stringValue(input.path);
   const command = stringValue(input.command);
   const action = stringValue(input.action);
+  const detail = path
+    || command
+    || stringValue(input.pattern)
+    || stringValue(input.query)
+    || stringValue(input.url)
+    || action;
   const names: Record<string, string> = {
     read: "读取文件",
     read_file: "读取文件",
@@ -44,15 +58,48 @@ function label(tool: string, input: Record<string, unknown>): string {
     apply_patch: "应用补丁",
     exec: "运行命令",
     run_command: "运行命令",
-    git: "Git",
-    grep: "搜索内容",
+    list_dir: "列出目录",
     glob: "查找文件",
+    grep: "搜索内容",
+    git: "Git",
     list_directory: "列出目录",
     web_search: "网页搜索",
     web_fetch: "读取网页",
   };
   const title = names[tool] ?? tool;
-  return [title, path || command || action].filter(Boolean).join(" · ");
+  return [title, detail].filter(Boolean).join(" · ");
+}
+
+function renderGrepMatches(result: string, input: Record<string, unknown>) {
+  const parsed = parseGrepOutput(result);
+  const pattern = stringValue(input.pattern).toLocaleLowerCase();
+  if (parsed.matches.length === 0) return <pre className="tool-card__output">{result}</pre>;
+
+  return (
+    <div className="tool-card__match-list">
+      {parsed.matches.map((match, index) => {
+        const text = match.text;
+        const offset = pattern ? text.toLocaleLowerCase().indexOf(pattern) : -1;
+        return (
+          <div className="tool-card__match" key={`${match.file}-${match.line}-${index}`}>
+            <span className="tool-card__match-location">
+              {match.file}:{match.line}
+            </span>
+            <span>
+              {offset < 0 ? text : <>
+                {text.slice(0, offset)}
+                <mark>{text.slice(offset, offset + pattern.length)}</mark>
+                {text.slice(offset + pattern.length)}
+              </>}
+            </span>
+          </div>
+        );
+      })}
+      {parsed.notes.map((note, index) => (
+        <p className="tool-card__note" key={`note-${index}`}>{note}</p>
+      ))}
+    </div>
+  );
 }
 
 function renderStructuredBody(tool: string, input: Record<string, unknown>, result: string) {
@@ -82,6 +129,79 @@ function renderStructuredBody(tool: string, input: Record<string, unknown>, resu
       <pre className="tool-card__removed">{stringValue(input.oldString) || "（空）"}</pre>
       <pre className="tool-card__added">{stringValue(input.newString) || "（空）"}</pre>
       {result ? <p className="tool-card__result">{result}</p> : null}
+    </div>;
+  }
+
+  if (tool === "list_dir") {
+    const parsed = parseDirectoryOutput(result);
+    if (parsed.entries.length === 0) {
+      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+    }
+    return <div className="tool-card__entry-list">
+      {parsed.entries.map((entry) => <div
+        className="tool-card__entry"
+        key={`${entry.kind}-${entry.name}`}
+      >
+        {entry.kind === "dir" ? <LuFolder size={14} /> : <span className="tool-card__file-icon">F</span>}
+        <span>{entry.name}</span>
+        {entry.kind === "dir" ? <small>目录</small> : null}
+      </div>)}
+      {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    </div>;
+  }
+
+  if (tool === "glob") {
+    const parsed = parsePathOutput(result);
+    if (parsed.paths.length === 0) {
+      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+    }
+    return <div className="tool-card__entry-list">
+      {parsed.paths.map((path) => <div className="tool-card__entry" key={path}>
+        <span className="tool-card__file-icon">F</span>
+        <span>{path}</span>
+      </div>)}
+      {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    </div>;
+  }
+
+  if (tool === "grep") return renderGrepMatches(result, input);
+
+  if (tool === "web_search") {
+    const parsed = parseWebSearchOutput(result);
+    if (parsed.results.length === 0) {
+      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+    }
+    return <div className="tool-card__web-results">
+      {parsed.results.map((item, index) => <a
+        className="tool-card__web-result"
+        href={item.url}
+        key={`${item.url}-${index}`}
+        rel="noreferrer"
+        target="_blank"
+      >
+        <span className="tool-card__web-title">{item.title}</span>
+        <span className="tool-card__web-url">
+          {new URL(item.url).hostname}
+          <LuExternalLink size={12} />
+        </span>
+        {item.excerpt ? <span className="tool-card__web-excerpt">{item.excerpt}</span> : null}
+      </a>)}
+      {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    </div>;
+  }
+
+  if (tool === "web_fetch") {
+    const parsed = parseWebFetchOutput(result);
+    if (!parsed.url && !parsed.body) {
+      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+    }
+    return <div className="tool-card__web-fetch">
+      {parsed.url ? <div className="tool-card__fetch-meta">
+        <a href={parsed.url} rel="noreferrer" target="_blank">{parsed.url}</a>
+        {parsed.status ? <span>HTTP {parsed.status}</span> : null}
+      </div> : null}
+      {parsed.body ? <Markdown content={parsed.body} /> : null}
+      {parsed.truncated ? <p className="tool-card__note">页面内容已截断</p> : null}
     </div>;
   }
 
@@ -144,7 +264,9 @@ export function ToolEventCard({ event, compact = false }: {
         {running ? <LuArrowDown size={13} /> : null}
       </summary>
       <div className="tool-card__body">
-        {renderStructuredBody(tool, input, result)}
+        {failed
+          ? <pre className="tool-card__output tool-card__output--error">{result}</pre>
+          : renderStructuredBody(tool, input, result)}
         {images.map((image, index) => (
           <img
             className="tool-card__image"

@@ -10,6 +10,9 @@ Updated: 2026-12-14
 - `.references/MeowCode/desktop/src/components/toolviews/FileViews.tsx`
 - `.references/MeowCode/desktop/src/components/toolviews/TerminalViews.tsx`
 - `.references/MeowCode/desktop/src/components/toolviews/GenericView.tsx`
+- `.references/MeowCode/desktop/src/components/toolviews/WebViews.tsx`
+- `.references/MeowCode/desktop/src/components/toolviews/SearchViews.tsx`
+- `.references/MeowCode/desktop/src/components/toolviews/parse.ts`
 - `.references/MeowCode/desktop/src/components/MessageList.tsx`
 - `.references/MeowCode/desktop/src/App.tsx`
 
@@ -19,13 +22,16 @@ Updated: 2026-12-14
 - MeowCode renders each tool invocation as one lifecycle row with specialized input/output. VibeHarness's event contract had no tool input, so the UI could not reconstruct the requested action. Added optional `input` to `AgentEventPayload.tool_start` and `tool_result`; ReAct sends the parsed model arguments on both events.
 - Tool start/result events now merge by `callId`. A parallel result updates its original start row, preserving model invocation order rather than completion order. An unmatched result remains visible.
 - Added `Chat/toolEventCard.tsx` for read/write/edit/exec presentations, parameter/result fallback, errors, and image attachments.
+- Added output adapters for VibeHarness's actual `list_dir`, `glob`, `grep`, `web_search`, and `web_fetch` text formats. The renderer presents directory/file entries, path results, highlighted grep lines, linked web result cards, and fetched Markdown while preserving notes and truncation state.
+- Kept parser logic in `Chat/toolOutput.ts`, with format tests in `Chat/toolOutput.test.ts`; the tool event card delegates presentation to these adapters instead of embedding string parsing in JSX.
 
 ## Verification
 
 - Added a write/edit placeholder row while tool arguments are still streaming. It only appears when the partial batch is consistently write-only or edit-only; its path is shown only after the path string has closed, following the reference sampler's boundary.
 - Focused coverage includes transcript grouping, parallel tool-result ordering, ReAct argument propagation, and write/edit placeholder classification.
-- Final verification: `bun run test` — 725 passed, 0 failed, 2,932 expectations across 138 files. Includes build, GUI checks/build, test-project type checking, and the `src` compiled-output guard. Vite reports the existing JS chunk over 500 kB.
+- Final verification for the initial slice: `bun run test` — 725 passed, 0 failed, 2,932 expectations across 138 files.
+- Final verification for the search/web output slice: `bun run build` passed, including GUI build and the `src` compiled-output guard; `bun run test` — 730 passed, 0 failed, 2,938 expectations across 139 files. `git diff --check` passed. Vite still reports a JavaScript chunk above 500 kB.
 
 ## Remaining parity
 
-This is a partial port. MeowCode has dedicated views for its full tool registry, tool summaries and previews, read-file panel actions, and plan-mode fallback paths for the temporary write/edit row. Those remain next. Preserve the requirement that model text streams into a single growing assistant bubble, and that tool arguments stay ephemeral until the call is complete and executed.
+This is a partial port. MeowCode has dedicated views for its full tool registry, tool summaries and previews, read-file panel actions, and plan-mode fallback paths for the temporary write/edit row. Specialized VibeHarness presentations for remaining tools (including multi-edit/patch, Git, task/subagent, and MCP-related outputs) remain. The search/web views currently parse this repository's plain-text tool outputs, so a future structured output contract should retain a plain-text fallback for compatibility. Preserve the requirement that model text streams into a single growing assistant bubble, and that tool arguments stay ephemeral until the call is complete and executed.

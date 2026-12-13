@@ -56,6 +56,10 @@
   color: #c8e6c9;
 }
 
+.tool-card__output--error {
+  color: var(--danger, #ff776f);
+}
+
 .tool-card__result {
   color: var(--fg-muted, #999);
   font-size: 12px;
@@ -96,6 +100,112 @@
 .tool-card__parameter > span {
   color: var(--fg-muted, #999);
   font-size: 12px;
+}
+
+.tool-card__entry-list,
+.tool-card__match-list,
+.tool-card__web-results {
+  display: grid;
+  gap: 6px;
+}
+
+.tool-card__entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--fg, #eee);
+  font-size: 12px;
+}
+
+.tool-card__entry > span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-card__entry small,
+.tool-card__match-location {
+  color: var(--fg-muted, #999);
+  font-size: 11px;
+}
+
+.tool-card__file-icon {
+  display: inline-grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  border: 1px solid var(--border, #555);
+  border-radius: 3px;
+  color: var(--fg-muted, #999);
+  font-size: 8px;
+}
+
+.tool-card__match {
+  display: grid;
+  grid-template-columns: minmax(100px, 30%) 1fr;
+  gap: 10px;
+  color: var(--fg, #eee);
+  font: 12px/1.55 ui-monospace, Consolas, monospace;
+}
+
+.tool-card__match mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, #e2b93b 28%, transparent);
+  color: inherit;
+}
+
+.tool-card__note {
+  margin: 4px 0;
+  color: var(--fg-muted, #999);
+  font-size: 12px;
+}
+
+.tool-card__web-result {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--border, #333);
+  border-radius: 7px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.tool-card__web-result:hover {
+  background: var(--surface-raised, #202020);
+}
+
+.tool-card__web-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tool-card__web-url {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fg-muted, #999);
+  font-size: 11px;
+}
+
+.tool-card__web-excerpt {
+  color: var(--fg-subtle, #bbb);
+  font-size: 12px;
+}
+
+.tool-card__fetch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--fg-muted, #999);
+  font-size: 12px;
+}
+
+.tool-card__fetch-meta a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: inherit;
 }
 
 .tool-card__image {
