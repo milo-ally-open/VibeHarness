@@ -106,9 +106,11 @@ async function createLoopRuntime(
       readonly name: string;
       readonly argumentsDelta: string;
     }[];
+    readonly reasoningDeltas?: readonly string[];
   } = {},
 ): Promise<AgentRuntime> {
   let generatedFinalAnswer = false;
+  let emittedReasoning = false;
   let nextBatch = 0;
   const toolBatches = options.batches ?? batches ?? (calls.length ? [calls] : []);
   const model: ModelProvider = {
@@ -136,6 +138,12 @@ async function createLoopRuntime(
       };
     },
     async *generate(request) {
+      if (!emittedReasoning && options.reasoningDeltas?.length) {
+        emittedReasoning = true;
+        for (const text of options.reasoningDeltas) {
+          yield { type: "reasoning_delta", text };
+        }
+      }
       if (!request.tools && request.instructions?.includes("concise handoff summary")) {
         options.onCompactionWarmup?.();
       }
@@ -1164,6 +1172,7 @@ it("reports streamed tool preparation before executing the completed tool call",
     undefined,
     undefined,
     {
+      reasoningDeltas: ["Checking the request", " before calling the tool."],
       toolCallDeltas: [
         { id: "read-call", name: "read_file", argumentsDelta: '{"path":"src/main.ts"' },
       ],
@@ -1174,6 +1183,7 @@ it("reports streamed tool preparation before executing the completed tool call",
     const events = await runTurn(runtime);
     const progressIndex = events.findIndex((event) => event.type === "tool_call_progress");
     const startIndex = events.findIndex((event) => event.type === "tool_start");
+    const reasoningEvents = events.filter((event) => event.type === "reasoning_delta");
     expect(progressIndex).toBeGreaterThanOrEqual(0);
     expect(events[progressIndex]).toMatchObject({
       type: "tool_call_progress",
@@ -1182,10 +1192,17 @@ it("reports streamed tool preparation before executing the completed tool call",
       path: "src/main.ts",
     });
     expect(startIndex).toBeGreaterThan(progressIndex);
+    expect(reasoningEvents).toEqual([
+      expect.objectContaining({ type: "reasoning_delta", text: "Checking the request" }),
+      expect.objectContaining({ type: "reasoning_delta", text: " before calling the tool." }),
+    ]);
     expect(events[startIndex]).toMatchObject({
       type: "tool_start",
       input: { path: "src/main.ts" },
     });
+    const session = await runtime.get(SessionStoreToken).getOrCreate("react-loop-test-session");
+    expect(session.messages.find((message) => message.role === "assistant"))
+      .toMatchObject({ reasoning: "Checking the request before calling the tool." });
   } finally {
     await runtime.dispose();
   }
@@ -1544,7 +1561,11 @@ it("persists partial model output on provider failure and clears its checkpoint"
   const runtime = await createLoopRuntime([], async () => undefined, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, undefined, undefined,
-    { sessionDirectory: directory, partialFailureText: "The answer was interrupted." });
+    {
+      sessionDirectory: directory,
+      partialFailureText: "The answer was interrupted.",
+      reasoningDeltas: ["Reasoning before the connection failed."],
+    });
 
   try {
     const events = await collectEvents(runtime, sessionId, "partial-failure-run");
@@ -1553,6 +1574,7 @@ it("persists partial model output on provider failure and clears its checkpoint"
     expect(session.messages.at(-1)).toEqual({
       role: "assistant",
       content: "The answer was interrupted.",
+      reasoning: "Reasoning before the connection failed.",
     });
     expect(await readPartialResponse(directory, sessionId)).toBeUndefined();
   } finally {

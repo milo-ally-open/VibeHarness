@@ -52,3 +52,14 @@ test("starts a new streamed assistant block after an intervening tool event", ()
     "assistant_stream",
   ]);
 });
+
+test("coalesces reasoning deltas into a separate stream row and closes it at the next event", () => {
+  expect(mergeToolLifecycleEvents([
+    { type: "reasoning_delta", text: "Checking " },
+    { type: "reasoning_delta", text: "the request." },
+    { type: "text_delta", text: "Answer." },
+  ])).toEqual([
+    { type: "assistant_reasoning_stream", text: "Checking the request.", streaming: false },
+    { type: "assistant_stream", text: "Answer." },
+  ]);
+});

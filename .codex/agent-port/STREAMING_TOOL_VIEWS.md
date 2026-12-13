@@ -67,3 +67,11 @@ Registry comparison note: MeowCode's names are not a direct VibeHarness contract
 - Preserved full browser preview HTML: the card shows a bounded preview and an expandable complete input, so a readable view does not discard the source payload.
 - Verification: `bun run test` passed 747 tests / 0 failures / 2,962 expectations across 141 files. This includes GUI type checking/build and the guard that rejects compiled artifacts under `src`. Vite still reports the existing JavaScript chunk over 500 kB.
 - Remaining port is broad: continue reading the reference registry and each tool view against VibeHarness's actual runtime contracts; this iteration does not claim full parity.
+
+## Iteration — provider reasoning deltas now reach the stream UI
+
+- Cross-checked MeowCode `provider.ts`, `responses.ts`, `runtime.ts`, `types.ts`, and `desktop/src/timeline-events.ts`. OpenAI Responses publishes reasoning summaries as `thinking_delta`; raw `response.reasoning_text.delta` is progress only. DeepSeek's Messages reasoning block produces `thinking_delta` directly.
+- VibeHarness had already modeled `reasoning_delta` but stopped consuming it in ReAct. The event now travels through the loop contract and the existing generic SSE writer. Desktop frames it with text deltas, batches it without losing order, and folds contiguous deltas into one collapsible row with a moving preview.
+- Persisted assistant messages keep `reasoning` separate from `content`; model adapters serialize answer content and provider-owned metadata, not the display field. Partial checkpoints carry bounded reasoning so interrupted streams recover it too.
+- Coverage verifies DeepSeek and both OpenAI Responses paths, summary-only OpenAI display, ReAct forwarding/session persistence/recovery, SSE payload preservation, and desktop grouping. Full suite: 749 pass, 0 fail, 2,971 expectations across 141 files.
+- Continue the source-by-source port. The overall MeowCode desktop/server/agent target remains incomplete.

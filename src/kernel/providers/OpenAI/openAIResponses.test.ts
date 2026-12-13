@@ -62,6 +62,8 @@ test("uses the Responses API for custom providers and returns text, tools, and u
     capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     capturedBodies.push(capturedBody);
     const events = [
+      { type: "response.reasoning_text.delta", delta: "Provider-private reasoning." },
+      { type: "response.reasoning_summary_text.delta", delta: "Inspecting the request." },
       { type: "response.output_text.delta", delta: "Answer." },
       { type: "response.output_item.added", item: { id: "item-1", call_id: "call-1", type: "function_call", name: "read", arguments: "" } },
       { type: "response.function_call_arguments.delta", item_id: "item-1", delta: "{\"path\":\"a.ts\"}" },
@@ -104,6 +106,14 @@ test("uses the Responses API for custom providers and returns text, tools, and u
   expect(capturedBody?.store).toBe(false);
   expect(capturedBody?.instructions).toBe("Follow the task.");
   expect(events).toContainEqual({ type: "text_delta", text: "Answer." });
+  expect(events).toContainEqual({
+    type: "reasoning_delta",
+    text: "Inspecting the request.",
+  });
+  expect(events).not.toContainEqual({
+    type: "reasoning_delta",
+    text: "Provider-private reasoning.",
+  });
   expect(events).toContainEqual({
     type: "tool_call",
     id: "call-1",

@@ -8,6 +8,7 @@ export interface PartialResponseCheckpoint {
   readonly runId: string;
   readonly iteration: number;
   readonly content: string;
+  readonly reasoning?: string;
   readonly updatedAt: string;
 }
 
@@ -19,7 +20,7 @@ function checkpointPath(directory: string, sessionId: string): string {
 export async function writePartialResponse(
   directory: string,
   sessionId: string,
-  input: Pick<PartialResponseCheckpoint, "runId" | "iteration" | "content">,
+  input: Pick<PartialResponseCheckpoint, "runId" | "iteration" | "content" | "reasoning">,
 ): Promise<void> {
   if (!input.runId.trim() || input.runId.length > 200) {
     throw new Error("A run id between 1 and 200 characters is required.");
@@ -34,6 +35,9 @@ export async function writePartialResponse(
     runId: input.runId,
     iteration: input.iteration,
     content: input.content.slice(0, MAX_PARTIAL_RESPONSE_CHARS),
+    ...(input.reasoning === undefined
+      ? {}
+      : { reasoning: input.reasoning.slice(0, MAX_PARTIAL_RESPONSE_CHARS) }),
     updatedAt: new Date().toISOString(),
   };
 
@@ -67,6 +71,9 @@ export async function readPartialResponse(
     || !Number.isSafeInteger(record.iteration) || (record.iteration as number) < 1
     || typeof record.content !== "string"
     || record.content.length > MAX_PARTIAL_RESPONSE_CHARS
+    || (record.reasoning !== undefined
+      && (typeof record.reasoning !== "string"
+        || record.reasoning.length > MAX_PARTIAL_RESPONSE_CHARS))
     || typeof record.updatedAt !== "string" || !Number.isFinite(Date.parse(record.updatedAt))) {
     return undefined;
   }
@@ -75,6 +82,7 @@ export async function readPartialResponse(
     runId: record.runId,
     iteration: record.iteration as number,
     content: record.content,
+    ...(typeof record.reasoning === "string" ? { reasoning: record.reasoning } : {}),
     updatedAt: record.updatedAt,
   };
 }

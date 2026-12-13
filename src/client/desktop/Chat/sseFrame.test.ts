@@ -9,6 +9,14 @@ test("parses a server agent event after the frame delimiter was removed", () => 
     });
 });
 
+test("preserves streamed reasoning deltas as Agent events", () => {
+  expect(parseSseFrame('event: agent\ndata: {"type":"reasoning_delta","text":"Thinking."}'))
+    .toEqual({
+      event: "agent",
+      data: '{"type":"reasoning_delta","text":"Thinking."}',
+    });
+});
+
 test("parses CRLF, comments, and multiline data fields", () => {
   expect(parseSseFrame("event: approval\r\n: heartbeat\r\ndata: first\r\ndata: second"))
     .toEqual({ event: "approval", data: "first\nsecond" });

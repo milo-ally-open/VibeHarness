@@ -64,6 +64,7 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
       });
     }
     const events = [
+      { type: "response.reasoning_summary_text.delta", delta: "Checking the file." },
       {
         type: "response.output_item.added",
         item: {
@@ -144,6 +145,10 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     id: "call-tool",
     name: "read_file",
     argumentsDelta: '{"path":"README.md"}',
+  });
+  expect(generatedEvents).toContainEqual({
+    type: "reasoning_delta",
+    text: "Checking the file.",
   });
   for await (const _event of provider.generate({
     model: "gpt-test",

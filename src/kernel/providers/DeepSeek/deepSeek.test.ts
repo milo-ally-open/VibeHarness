@@ -145,6 +145,7 @@ test("sends the Anthropic Messages protocol and reconstructs message and tool ev
     argumentsDelta: "{\"path\":\"a.ts\"}",
   });
   expect(events).toContainEqual({ type: "text_delta", text: " Done." });
+  expect(events).toContainEqual({ type: "reasoning_delta", text: " carefully." });
   expect(events.filter((event) => event.type === "usage")).toEqual([{
     type: "usage",
     inputTokens: 8,

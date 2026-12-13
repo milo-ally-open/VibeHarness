@@ -92,6 +92,7 @@ interface ActivePartialDraft {
   readonly runId: string;
   readonly iteration: number;
   content: string;
+  reasoning: string;
   lastWriteAt: number;
   lastWriteLength: number;
   writeChain: Promise<void>;
@@ -378,7 +379,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       activePartial = undefined;
       let recovered = false;
       try {
-        if (draft.content.trim()) {
+        if (draft.content.trim() || draft.reasoning.trim()) {
           const latest = await runtime.sessions.getOrCreate(input.sessionId);
           let lastUserIndex = -1;
           for (const [index, message] of latest.messages.entries()) {
@@ -386,11 +387,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
           const alreadyPersisted = latest.messages
             .slice(lastUserIndex + 1)
-            .some((message) => message.role === "assistant" && message.content === draft.content);
+            .some((message) => message.role === "assistant"
+              && message.content === draft.content
+              && message.reasoning === (draft.reasoning || undefined));
           if (!alreadyPersisted) {
             await runtime.sessions.append(input.sessionId, {
               role: "assistant",
               content: draft.content,
+              ...(draft.reasoning ? { reasoning: draft.reasoning } : {}),
             });
           }
         }
@@ -467,7 +471,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const draft = activePartial;
         if (!draft || !context.has(SessionDirectoryToken)) return;
         const now = Date.now();
-        const length = draft.content.length;
+        const length = draft.content.length + draft.reasoning.length;
         if (!force && now - draft.lastWriteAt < 1_000
           && length - draft.lastWriteLength < 2_048) return;
         draft.lastWriteAt = now;
@@ -476,6 +480,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           runId: draft.runId,
           iteration: draft.iteration,
           content: draft.content,
+          ...(draft.reasoning ? { reasoning: draft.reasoning } : {}),
         };
         const directory = context.get(SessionDirectoryToken);
         draft.writeChain = draft.writeChain
@@ -587,11 +592,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           runId,
           iteration,
           content: "",
+          reasoning: "",
           lastWriteAt: 0,
           lastWriteLength: 0,
           writeChain: Promise.resolve(),
         };
         const toolCalls: ModelToolCall[] = [];
+        const reasoning: string[] = [];
         const partialToolCalls = new Map<string, { name: string; arguments: string }>();
         const sampleToolProgress = createToolProgressSampler();
         let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
@@ -656,6 +663,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               schedulePartialWrite();
             }
             yield { type: "text_delta", text: event.text };
+          } else if (event.type === "reasoning_delta") {
+            reasoning.push(event.text);
+            const draft = activePartial;
+            if (draft && draft.reasoning.length < MAX_PARTIAL_RESPONSE_CHARS) {
+              draft.reasoning = (draft.reasoning + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
+              schedulePartialWrite();
+            }
+            yield { type: "reasoning_delta", text: event.text };
           } else if (event.type === "tool_call") {
             toolCalls.push({ id: event.id, name: event.name, arguments: event.arguments });
           } else if (event.type === "tool_call_delta") {
@@ -707,6 +722,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         await runtime.sessions.append(input.sessionId, {
           role: "assistant",
           content: assistantText,
+          ...(reasoning.length === 0 ? {} : { reasoning: reasoning.join("") }),
           ...(toolCalls.length === 0 ? {} : { toolCalls }),
           ...(assistantMetadata === undefined ? {} : { metadata: assistantMetadata }),
         });

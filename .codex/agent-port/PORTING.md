@@ -713,3 +713,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Tool images now open in a modal gallery and close on Escape, matching the reference interaction.
 - Verification: `bun run test` passed 745 / 0 / 2,959 expectations across 141 files; GUI types/build and the `src` output guard passed. Vite still reports the existing chunk-size warning.
 - Remaining tool-view parity includes richer browser action details and dynamic MCP outputs. Pixel-level comparison of the complete GUI remains incomplete.
+
+## Streaming output parity — current checkpoint
+
+- Text deltas already traverse provider → ReAct → SSE → one growing desktop assistant row. A source audit found the adjacent reasoning-summary path was incomplete: `reasoning_delta` existed in the model contract and DeepSeek adapter but ReAct dropped it; OpenAI Responses summaries were not mapped.
+- Added reusable loop/message contracts, provider summary mappings, live desktop reasoning rows, session persistence, and bounded partial-response recovery. OpenAI raw reasoning-text deltas remain non-display progress, matching the reference summary behavior.
+- Verified with full suite: 749 tests passed, 0 failed, 2,971 expectations across 141 files; build includes GUI/type checks and the `src` output guard.
+- This closes one streaming-path gap only. Remaining parity includes provider reasoning configuration, complete workflow/tool registry parity, UI pages/components, and source-by-source server/kernel behavior.

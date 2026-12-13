@@ -151,7 +151,12 @@ type Session = {
     endedAt?: string;
     error?: string;
   }>;
-  messages?: Array<{ role: string; content: string; name?: string }>;
+  messages?: Array<{
+    role: string;
+    content: string;
+    name?: string;
+    reasoning?: string;
+  }>;
 };
 type QueuedPrompt = { id: string; text: string; queuedAt: string };
 type MentionQuery = {
@@ -1246,7 +1251,7 @@ function App() {
     const parsed = parseSseFrame(frame);
     if (!parsed) return;
     const data = JSON.parse(parsed.data) as AgentEvent;
-    if (data.type === "text_delta") {
+    if (data.type === "text_delta" || data.type === "reasoning_delta") {
       textDeltaBatchRef.current?.push(data);
       return;
     }
@@ -1736,14 +1741,25 @@ function App() {
                         data-message-index={index}
                         key={`${index}-${message.role}`}
                       >
-                        <div className="mc-turn__body"><article className={`message message--${message.role}`}>
-                          <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
-                          <div className="message-content">
-                            {message.role === "assistant"
-                              ? <Markdown content={message.content} />
-                              : message.content}
-                          </div>
-                        </article></div>
+                        <div className="mc-turn__body">
+                          {message.reasoning ? <details className="message-reasoning">
+                            <summary>
+                              思考过程 · {message.reasoning
+                                .replace(/\s+/g, " ")
+                                .trim()
+                                .slice(-160)}
+                            </summary>
+                            <div>{message.reasoning}</div>
+                          </details> : null}
+                          <article className={`message message--${message.role}`}>
+                            <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
+                            <div className="message-content">
+                              {message.role === "assistant"
+                                ? <Markdown content={message.content} />
+                                : message.content}
+                            </div>
+                          </article>
+                        </div>
                       </div>)}
                       {mergeToolLifecycleEvents(events).map((event, index) => (
                         <EventCard
@@ -2686,6 +2702,14 @@ function UsageSpeedChart({ samples }: { samples: readonly number[] }) {
 
 function EventCard({ event, compact = false }: { event: AgentEvent; compact?: boolean }) {
   const type = String(event.type ?? "event");
+  if (type === "assistant_reasoning_stream") {
+    const text = String(event.text ?? "");
+    const preview = text.replace(/\s+/g, " ").trim().slice(-160);
+    return <details className="message-reasoning">
+      <summary>{event.streaming ? "思考中" : "思考过程"}{preview ? ` · ${preview}` : ""}</summary>
+      <div>{text}</div>
+    </details>;
+  }
   if (type === "text_delta" || type === "assistant_stream") {
     return <div className="message message--assistant">
       <div className="message-author">VibeHarness</div>

@@ -11,6 +11,12 @@ export function mergeToolLifecycleEvents(
   const starts = new Map<string, number>();
 
   for (const event of events) {
+    const previous = merged.at(-1);
+    if (previous?.type === "assistant_reasoning_stream"
+      && event.type !== "reasoning_delta") {
+      merged[merged.length - 1] = { ...previous, streaming: false };
+    }
+
     if (event.type === "text_delta") {
       const previous = merged.at(-1);
       if (previous?.type === "assistant_stream") {
@@ -20,6 +26,24 @@ export function mergeToolLifecycleEvents(
         };
       } else {
         merged.push({ type: "assistant_stream", text: String(event.text ?? "") });
+      }
+      continue;
+    }
+
+    if (event.type === "reasoning_delta") {
+      const previousReasoning = merged.at(-1);
+      if (previousReasoning?.type === "assistant_reasoning_stream") {
+        merged[merged.length - 1] = {
+          ...previousReasoning,
+          text: `${String(previousReasoning.text ?? "")}${String(event.text ?? "")}`,
+          streaming: true,
+        };
+      } else {
+        merged.push({
+          type: "assistant_reasoning_stream",
+          text: String(event.text ?? ""),
+          streaming: true,
+        });
       }
       continue;
     }

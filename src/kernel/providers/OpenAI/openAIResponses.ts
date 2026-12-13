@@ -253,7 +253,10 @@ export class OpenAIResponsesProvider implements ModelProvider {
     let completed = false;
     let stopReason: "end_turn" | "tool_use" = "end_turn";
     for await (const event of responseEvents(response.body)) {
-      if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
+      if (event.type === "response.reasoning_summary_text.delta"
+        && typeof event.delta === "string") {
+        yield { type: "reasoning_delta", text: event.delta };
+      } else if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
         yield { type: "text_delta", text: event.delta };
       } else if (event.type === "response.output_item.added" && isFunctionCall(event.item)) {
         calls.set(event.item.id, {

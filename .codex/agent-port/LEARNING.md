@@ -786,3 +786,12 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Tool lifecycle events already carry the invocation's structured input and final result; browser cards now use both instead of showing only a tool name or raw output. `browser_snapshot` renders URL/title/viewport, accessible refs, names, roles, values, links, and bounds. Browser actions render their parameters and page summary.
 - The source browser host serializes node names/values as JSON strings. Parser tests include escaped quotes and spaces, so labels are decoded without losing the exact text/value.
 - Large HTML inputs remain inspectable through an expansion control while the default card stays bounded.
+
+## Iteration — streamed reasoning summary path (2026-12-14)
+
+- Source comparison found a dropped event: `@vibeharness/model` already declared `reasoning_delta`, and DeepSeek Messages already yielded it, but ReAct discarded it. MeowCode forwards DeepSeek `thinking_delta` and OpenAI Responses `reasoning_summary_text.delta` to its thinking row; raw Responses `reasoning_text.delta` is treated as provider progress, not displayed summary text.
+- Added a reusable `ConversationMessage.reasoning` display field and `AgentEventPayload.reasoning_delta`. ReAct now forwards and persists provider-supplied reasoning separately from user-facing answer text. Provider serializers continue to build requests from `content` and opaque protocol metadata; the display field is not inserted as prompt text.
+- DeepSeek Messages and both OpenAI Responses adapters now forward supported summary deltas. The desktop batches these with text deltas, groups each contiguous reasoning sequence into one collapsible live row, previews the latest text while it streams, and renders saved reasoning after reload.
+- Partial-response checkpoints now include bounded reasoning so an interrupted model stream can recover both the visible answer and the reasoning summary. The old checkpoint format remains readable because the field is optional.
+- Targeted tests: 58 pass / 0 fail / 213 expectations across 7 files. `bun run build` passed; full `bun run test` passed 749 / 0 / 2,971 across 141 files, including GUI build and the source artifact guard. Vite still reports the existing >500 kB JS chunk.
+- Remaining source parity: model-specific reasoning settings and richer reasoning timing/trajectory views are still open; this change does not claim full agent parity.

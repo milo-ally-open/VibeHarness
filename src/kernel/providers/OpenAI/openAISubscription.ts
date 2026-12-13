@@ -365,6 +365,9 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       if (!data || data === "[DONE]") return [];
       const event = JSON.parse(data) as Record<string, unknown>;
       const type = event.type;
+      if (type === "response.reasoning_summary_text.delta" && typeof event.delta === "string") {
+        return [{ type: "reasoning_delta", text: event.delta }];
+      }
       if (type === "response.output_text.delta" && typeof event.delta === "string") return [{ type: "text_delta", text: event.delta }];
       if (type === "response.output_item.added" && isFunctionCall(event.item)) {
         const item = event.item;

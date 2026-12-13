@@ -21,11 +21,13 @@ test("writes an atomic, bounded checkpoint keyed to its run and iteration", asyn
     runId: "run-a",
     iteration: 2,
     content: "x".repeat(65_000),
+    reasoning: "reasoning survives interruption",
   });
 
   const checkpoint = await readPartialResponse(directory, "session-a");
   expect(checkpoint).toMatchObject({ runId: "run-a", iteration: 2 });
   expect(checkpoint?.content).toHaveLength(64_000);
+  expect(checkpoint?.reasoning).toBe("reasoning survives interruption");
   expect(await readdir(directory)).toHaveLength(1);
 });
 

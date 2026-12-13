@@ -19,6 +19,8 @@ export interface ImageAttachment {
 export interface ConversationMessage {
   readonly role: MessageRole;
   readonly content: string;
+  /** Provider-supplied reasoning or summary for display; adapters must not send it as user text. */
+  readonly reasoning?: string;
   readonly images?: readonly ImageAttachment[];
   readonly name?: string;
   readonly toolCallId?: string;
