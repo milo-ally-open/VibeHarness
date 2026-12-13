@@ -10,6 +10,7 @@ import {
   LuUpload,
 } from "react-icons/lu";
 import { MarketplaceCatalog } from "./Marketplace/marketplaceCatalog.js";
+import { filterExtensionRows } from "./Extensions/extensionRows.js";
 
 export type PluginCategory = "plugins" | "skills" | "mcp";
 
@@ -142,14 +143,7 @@ function PluginExtensionView() {
   useEffect(() => { void refresh(); }, [refresh]);
 
   const visibleExtensions = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return extensions.filter((extension) => {
-      if (source === "official" && extension.source !== "builtin") return false;
-      if (source === "community") return false;
-      if (source === "mine" && extension.source === "builtin") return false;
-      const searchable = `${extension.name} ${extension.id} ${extension.tools.join(" ")}`;
-      return !query || searchable.toLowerCase().includes(query);
-    });
+    return filterExtensionRows(extensions, source, search);
   }, [extensions, search, source]);
 
   const visibleMarketplacePlugins = useMemo(() => {
@@ -292,8 +286,10 @@ function PluginExtensionView() {
     {error && <p className="git-error">{error}</p>}
     {extensionErrors.map((message) => <p className="git-error" key={message}>{message}</p>)}
 
-    {source === "mine" && visibleExtensions.length > 0 && <>
-      <h2 className="mc-plugin-section-title">已安装插件（{visibleExtensions.length}）</h2>
+    {(source === "mine" || source === "official") && visibleExtensions.length > 0 && <>
+      <h2 className="mc-plugin-section-title">
+        {source === "mine" ? "已安装插件" : "已加载插件"}（{visibleExtensions.length}）
+      </h2>
       <div className="mc-plugin-view__list">
         {visibleExtensions.map((extension) => (
           <article className="mc-plugin-card" key={extension.id}>
@@ -356,7 +352,8 @@ function PluginExtensionView() {
         </article>)}
       </div>
     </>}
-    {source === "official" && visibleMarketplacePlugins.length === 0 && (
+    {source === "official" && visibleMarketplacePlugins.length === 0
+      && visibleExtensions.length === 0 && (
       <div className="mc-plugin-empty">
         <LuPuzzle size={25} />
         <strong>官方插件目录没有插件</strong>

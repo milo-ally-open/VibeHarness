@@ -693,3 +693,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Verification: `bun run build` and full `bun run test` passed (710 tests, 0 failures, 2,868 assertions across 133 files); no compiled output under `src`.
 - Follow-up now includes VibeHarness's own public client metadata JSON, CIMD candidate probing, and DCR-first selection when authorization server metadata advertises registration. Tests inject local candidate URLs and do not rely on public network availability. Provider authorization is single-flight.
 - Public raw GitHub metadata JSON was verified after push. The manager merges same-server authorize requests and blocks revoke during an active authorization. The inspected reference factory itself uses saved Bearer headers without `authProvider`, so expired tokens are surfaced as authorization needed and can be force-reauthorized. OAuth is still not marked fully ported.
+
+## Iteration — Plugin loaded rows
+
+- Source audit of MeowCode `MarketplaceBody.tsx` confirmed that Official Plugins shows loaded runtime descriptors separately from catalog cards. VibeHarness now includes built-in extensions in that section and keeps user/workspace extensions under Mine, with lifecycle controls on both.
+- Channel filtering/search moved to a small Plugins/Extensions helper and has colocated tests. Full project verification is pending for this iteration.
+- Verification: `bun run test` passed 714 tests / 0 failures / 2,877 expectations across 134 files, including GUI build and the no-compiled-output-under-`src` guard.

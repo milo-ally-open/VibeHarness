@@ -742,3 +742,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Follow-up parity: this iteration added VibeHarness-branded CIMD metadata in `resources/well-known/oauth-client.json`, parallel candidate probing, and DCR-first negotiation (a live DCR endpoint suppresses CIMD selection). Test candidate URLs are injected, so tests do not depend on the public network. `ensureAuthorized()` is single-flight to prevent duplicate browser flows from overlapping host requests.
 - The pushed raw GitHub metadata document returned the expected client metadata JSON. The MCP manager now also merges concurrent authorization requests per server and refuses revoke during an active authorization flow.
 - Token-expiry behavior matches the inspected MeowCode HTTP factory: it loads persisted Bearer tokens into headers and connects without `authProvider`; therefore automatic SDK refresh is not active in that factory path. Expired/rejected tokens surface `needs_auth` and the UI offers forced reauthorization.
+
+## Iteration — loaded extensions on the official Plugin page (2026-12-14)
+
+- Re-read MeowCode `MarketplaceBody.tsx`: its Official Plugins tab has a distinct “loaded plugins” section alongside catalog entries. VibeHarness already fetched built-in extension runtime rows but only rendered rows in “mine”, so the Official view omitted active built-ins.
+- The Plugin page now renders built-in rows in Official and user/workspace rows in Mine; both retain enable/disable and status. Filtering is extracted to `Plugins/Extensions/extensionRows.ts`, with colocated `.test.ts` cases for channel visibility and search.
+- Preserve separation: `MarketplaceBody` plugin descriptors remain the reference for loaded runtime rows; installable marketplace cards remain catalog-owned. Community rows do not leak into loaded built-ins.
+- Verification: `bun run test` passed 714 tests / 0 failures / 2,877 expectations across 134 files; build, GUI bundle, and `src` compiled-output guard passed. Vite still reports the existing >500 kB JavaScript chunk notice.
