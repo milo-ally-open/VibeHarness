@@ -11,6 +11,7 @@ import {
   LuTrash2,
 } from "react-icons/lu";
 import { Markdown } from "../../Chat/module.js";
+import { ManualMcpDialog } from "./MCP/manualMcpDialog.js";
 
 type CatalogType = "skill" | "mcp";
 type Channel = "official" | "community" | "thirdparty" | "mine";
@@ -36,6 +37,7 @@ type CatalogEntry = {
   readonly updateAvailable?: boolean;
   readonly scope?: "user" | "workspace";
   readonly mcpStatus?: "connecting" | "ready" | "failed" | "unconfigured";
+  readonly mcpEnabled?: boolean;
   readonly toolCount?: number;
   readonly missingEnv?: readonly string[];
 };
@@ -64,6 +66,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
+  const [manualMcpOpen, setManualMcpOpen] = useState(false);
 
   const refresh = useCallback(async (force = false) => {
     setLoading(true);
@@ -248,6 +251,26 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     await mutate(entry, "uninstall");
   };
 
+  const toggleManualMcp = async (entry: CatalogEntry) => {
+    if (!entry.scope || entry.mcpEnabled === undefined) return;
+    setBusyId(entry.id);
+    setError("");
+    try {
+      const response = await fetch(`/api/mcp/servers/${encodeURIComponent(entry.id)}/enabled`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope: entry.scope, enabled: !entry.mcpEnabled }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusyId("");
+    }
+  };
+
   const mutate = async (entry: CatalogEntry, action: "install" | "uninstall") => {
     setBusyId(entry.id);
     try {
@@ -297,6 +320,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
             <LuSparkles size={14} />导入 SKILL.md
           </button>
         </>}
+        {type === "mcp" && channel === "mine" && <button
+          className="btn-quiet"
+          onClick={() => setManualMcpOpen(true)}
+        ><LuPlug size={14} />添加 MCP</button>}
         <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
           <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
           刷新
@@ -395,6 +422,12 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                   </div>}
               </div>
               <div className="mc-market-card__actions">
+                {channel === "mine" && entry.type === "mcp" && entry.source === "manual"
+                  && entry.installed && <button
+                    className="btn-quiet"
+                    disabled={busyId === entry.id}
+                    onClick={() => void toggleManualMcp(entry)}
+                  >{entry.mcpEnabled === false ? "启用" : "停用"}</button>}
                 {(channel !== "mine" || (entry.type === "skill" && entry.installed))
                   && <button className="btn-quiet" onClick={() => void showDetail(entry)}>
                     {details[entry.id] !== undefined ? "收起" : "详情"}
@@ -422,5 +455,13 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
         {loadingMore ? "正在加载…" : "加载更多"}
       </button>
     </div>}
+    <ManualMcpDialog
+      open={manualMcpOpen}
+      onClose={() => setManualMcpOpen(false)}
+      onSaved={() => {
+        setManualMcpOpen(false);
+        void refresh();
+      }}
+    />
   </section>;
 }

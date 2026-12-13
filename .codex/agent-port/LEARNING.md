@@ -718,3 +718,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - UI adds “导入目录” and “导入 SKILL.md” only in Skills → 我的. Integration tests cover both accepted source forms, mine listing, detail-compatible metadata, uninstall, collision rejection, and symlink rejection.
 - Full `bun run test` passed 702 / 0 / 2,844 expectations across 131 files, including GUI typecheck/build and the source-tree compiled-output guard. The existing Vite >500 kB chunk warning remains.
 - Remaining source parity: unified plugin/Skill/MCP mine surface and item-specific plugin lifecycle / MCP authorization actions. Continue by auditing the MeowCode Plugin page/runtime joins rather than flattening the data into a static catalog.
+
+## Iteration — MCP create and lifecycle actions in “mine” (2026-12-13)
+
+- Compared MeowCode `ManualMcpDialog.tsx` and `MinePage.tsx` with VibeHarness `McpSettingsView` and MCP BFF routes. Added the Mine-local stdio/Streamable HTTP form, config scope selection, environment/header inputs, status refresh, and enable/disable action.
+- Manual creation now uses a create-only endpoint. It rejects an existing user/workspace config or marketplace-owned MCP rather than replacing it; a failed marker write rolls back the newly written config. The normal Settings upsert route remains available for editing. A stale manual marker can be removed after its config was deleted outside VibeHarness.
+- Focused MCP route tests and full `bun run test` passed: 702 / 0 / 2,846 expectations across 131 files. GUI build and source-tree output guard passed; the existing Vite chunk-size warning remains.
+- This is not full MCP parity yet: MeowCode's dialog also imports JSON and has OAuth authorization/revocation flows. VibeHarness's MCP config/runtime currently has no equivalent OAuth contract. Port and test those against `.references/MeowCode/src/plugins/mcp-oauth.ts`, `mcp.ts`, and the UI before claiming parity.

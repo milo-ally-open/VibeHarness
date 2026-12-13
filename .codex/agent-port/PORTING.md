@@ -672,3 +672,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Import rejects symlinked source trees and target collisions, preserves file mode bits, and rolls back the copied directory if the ownership marker cannot be committed.
 - Verification: `bun run test` passed 702 tests / 0 failures / 2,844 assertions across 131 files; GUI build and `src` artifact guard passed.
 - Next parity slice: audit MeowCode’s installed plugin rows and runtime descriptors, then unify imported extension records into the Plugin “mine” view with lifecycle controls. MCP in-view add/authorization/reconnect remains open.
+
+## Follow-up — MCP actions in “mine”
+
+- Mine now exposes direct stdio/Streamable HTTP creation with user/workspace scope, header/environment entries, runtime refresh, and enable/disable. The create-only endpoint fails with conflict for an existing or marketplace-owned id; Settings retains its separate upsert path.
+- Focused MCP route tests plus full suite passed: 702 tests, 0 failures, 2,846 assertions across 131 files; build and `src` artifact guard passed.
+- Not ported from MeowCode yet: JSON configuration import and MCP OAuth authorization/revocation. Current kernel MCP configuration has no corresponding auth contract; continue source review before extending it.

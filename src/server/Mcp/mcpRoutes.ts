@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpManager, McpServerConfig, McpServerUpdate } from "@vibeharness/agent";
 import {
@@ -87,6 +87,36 @@ export async function handleMcpRoutes(input: {
     return true;
   }
 
+  if (request.method === "POST" && pathname === "/api/mcp/servers/manual") {
+    const body = await readJson(request);
+    const scope = parseScope(body.scope);
+    if (typeof body.name !== "string" || !isRecord(body.server)) {
+      throw new TypeError("MCP server name and server configuration are required.");
+    }
+    const [userConfig, workspaceConfig, marker] = await Promise.all([
+      readMcpConfigFile(homeDirectory),
+      readMcpConfigFile(workspaceRoot),
+      readManualMcpMarker(markerDirectory, body.name),
+    ]);
+    if (userConfig[body.name] || workspaceConfig[body.name] || marker
+      || await readMarketplaceMcpMarker(markerDirectory, body.name)) {
+      sendJson(response, 409, { error: `MCP server '${body.name}' already exists and was not created here.` });
+      return true;
+    }
+
+    const root = scope === "user" ? homeDirectory : workspaceRoot;
+    await saveMcpServerConfig(root, body.name, body.server as McpServerUpdate);
+    try {
+      await writeManualMcpMarker({ markerDirectory, id: body.name, scope });
+    } catch (error) {
+      await removeMcpServerConfig(root, body.name).catch(() => undefined);
+      throw error;
+    }
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    sendJson(response, 201, { saved: true });
+    return true;
+  }
+
   const enabledMatch = /^\/api\/mcp\/servers\/([^/]+)\/enabled$/.exec(pathname);
   if (request.method === "PATCH" && enabledMatch) {
     const body = await readJson(request);
@@ -118,11 +148,11 @@ export async function handleMcpRoutes(input: {
     const name = decodeURIComponent(serverMatch[1]!);
     const root = scope === "user" ? homeDirectory : workspaceRoot;
     const result = await removeMcpServerConfig(root, name);
-    if (!result.removed) {
+    const markerRemoved = await removeManualMcpMarker({ markerDirectory, id: name, scope });
+    if (!result.removed && !markerRemoved) {
       sendJson(response, 404, { error: `MCP server '${name}' was not found in ${scope} configuration.` });
       return true;
     }
-    await removeManualMcpMarker({ markerDirectory, id: name, scope });
     await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
     sendJson(response, 200, { removed: true });
     return true;
@@ -141,6 +171,8 @@ export async function handleMcpRoutes(input: {
 async function readMarketplaceMcpMarker(directory: string, id: string): Promise<boolean> {
   if (!/^[a-z0-9][a-z0-9._-]{0,127}$/i.test(id) || id.includes("..")) return false;
   const markerPath = join(directory, `mcp-${id}.json`);
+  const info = await lstat(markerPath).catch(() => undefined);
+  if (!info?.isFile() || info.isSymbolicLink()) return false;
   const value = await readFile(markerPath, "utf8")
     .then((content) => JSON.parse(content) as unknown)
     .catch(() => undefined);

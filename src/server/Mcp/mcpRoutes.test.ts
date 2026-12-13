@@ -54,6 +54,16 @@ test("MCP status API reloads workspace configuration without exposing credential
     const mine = await fetch(`${baseUrl}/api/marketplace?channel=mine`)
       .then((response) => response.json()) as { entries: Array<{ id: string }> };
     expect(mine.entries.some((entry) => entry.id === "private")).toBe(false);
+    const claimed = await fetch(`${baseUrl}/api/mcp/servers/manual`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        scope: "workspace",
+        name: "private",
+        server: { transport: "stdio", command: "another-command" },
+      }),
+    });
+    expect(claimed.status).toBe(409);
 
     const reloaded = await fetch(`${baseUrl}/api/mcp/reload`, { method: "POST" });
     expect(reloaded.status).toBe(200);
@@ -78,7 +88,7 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
   const server = await startServer({ port: 0, mcpHomeDirectory: home });
   try {
     const baseUrl = `http://127.0.0.1:${server.port}`;
-    const created = await fetch(`${baseUrl}/api/mcp/servers`, {
+    const created = await fetch(`${baseUrl}/api/mcp/servers/manual`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -92,7 +102,7 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
         },
       }),
     });
-    expect(created.status).toBe(200);
+    expect(created.status).toBe(201);
 
     const snapshot = await fetch(`${baseUrl}/api/mcp`).then((response) => response.json()) as {
       configuredServers: Array<{
@@ -126,6 +136,7 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
           source: string;
           scope?: string;
           installed: boolean;
+          mcpEnabled?: boolean;
         }>;
       };
     expect(mine.entries).toContainEqual(expect.objectContaining({
@@ -134,6 +145,7 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
       source: "manual",
       scope: "workspace",
       installed: true,
+      mcpEnabled: false,
     }));
 
     const toggled = await fetch(`${baseUrl}/api/mcp/servers/local-docs/enabled`, {
@@ -142,6 +154,11 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
       body: JSON.stringify({ scope: "workspace", enabled: true }),
     });
     expect(toggled.status).toBe(200);
+    const enabledMine = await fetch(`${baseUrl}/api/marketplace?channel=mine`)
+      .then((response) => response.json()) as {
+        entries: Array<{ id: string; mcpEnabled?: boolean }>;
+      };
+    expect(enabledMine.entries.find((entry) => entry.id === "local-docs")?.mcpEnabled).toBe(true);
 
     const removed = await fetch(`${baseUrl}/api/mcp/servers/local-docs?scope=workspace`, {
       method: "DELETE",

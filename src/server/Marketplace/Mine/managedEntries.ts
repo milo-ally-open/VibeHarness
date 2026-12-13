@@ -1,6 +1,10 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { readMcpConfigFile, type McpServerStatus } from "@vibeharness/agent";
+import {
+  readMcpConfigFile,
+  type McpServerConfig,
+  type McpServerStatus,
+} from "@vibeharness/agent";
 import { z } from "zod";
 import { listManualMcpMarkers } from "./manualMcp.js";
 
@@ -28,6 +32,7 @@ export type ManagedMarketplaceEntry = {
   readonly installable: false;
   readonly scope?: "user" | "workspace";
   readonly mcpStatus?: McpServerStatus["status"];
+  readonly mcpEnabled?: boolean;
   readonly toolCount?: number;
   readonly error?: string;
   readonly missingEnv?: readonly string[];
@@ -58,10 +63,12 @@ export async function listManagedMarketplaceEntries(input: {
   }));
 
   const [mcpServers, workspaceServers, skillsRoot, manualMcpMarkers] = await Promise.all([
-    readMcpConfigFile(input.homeDirectory).catch(() => ({})),
+    readMcpConfigFile(input.homeDirectory)
+      .catch(() => ({} as Record<string, McpServerConfig>)),
     input.workspaceRoot
-      ? readMcpConfigFile(input.workspaceRoot).catch(() => ({}))
-      : Promise.resolve({}),
+      ? readMcpConfigFile(input.workspaceRoot)
+        .catch(() => ({} as Record<string, McpServerConfig>))
+      : Promise.resolve({} as Record<string, McpServerConfig>),
     realpath(input.skillsDirectory).catch(() => undefined),
     listManualMcpMarkers(input.markerDirectory),
   ]);
@@ -123,6 +130,7 @@ export async function listManagedMarketplaceEntries(input: {
         managed: true,
         installable: false,
         scope: marker.scope,
+        mcpEnabled: servers[marker.id]?.enabled !== false,
         ...(status ? {
           mcpStatus: status.status,
           toolCount: status.toolCount,
