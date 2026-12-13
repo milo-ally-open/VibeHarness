@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import {
   filterSlashCommands,
+  filterSlashSkills,
   findSlashCommandQuery,
+  encodeSkillReferencePrompt,
   encodePluginCommandPrompt,
   encodeTypedPluginCommand,
   insertSlashCommand,
   parsePluginCommandPrompt,
+  parseSkillReferencePrompt,
 } from "./slashCommands.js";
 
 test("slash completion only activates for a command token at the start of the draft", () => {
@@ -58,4 +61,36 @@ test("slash search matches command descriptions and plugin display names", () =>
     .toEqual(["review", "check"]);
   expect(filterSlashCommands(commands, "release").map((item) => item.name))
     .toEqual(["ship"]);
+});
+
+test("skill choices search metadata and encode multiple references into the prompt", () => {
+  const skills = [
+    {
+      id: "frontend-design",
+      name: "Frontend Design",
+      description: "Build polished UI",
+      source: "official",
+      installed: false,
+    },
+    {
+      id: "security-review",
+      name: "Security Review",
+      description: "Inspect application risks",
+      source: "project",
+      installed: true,
+    },
+  ];
+
+  expect(filterSlashSkills(skills, "application").map((skill) => skill.id))
+    .toEqual(["security-review"]);
+  expect(filterSlashSkills(skills, "").map((skill) => skill.id))
+    .toEqual(["security-review", "frontend-design"]);
+  const prompt = encodeSkillReferencePrompt(skills, "Review this page.");
+  expect(parseSkillReferencePrompt(prompt)).toEqual({
+    skills: [
+      { name: "Frontend Design", id: "frontend-design" },
+      { name: "Security Review", id: "security-review" },
+    ],
+    body: "Review this page.",
+  });
 });

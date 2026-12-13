@@ -5,6 +5,15 @@ export type SlashCommandSuggestion = {
   readonly pluginName?: string;
 };
 
+export type SlashSkillSuggestion = {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: string;
+  readonly installed: boolean;
+  readonly channel?: "community";
+};
+
 export function findSlashCommandQuery(text: string): string | null {
   if (!text.startsWith("/") || /\s/.test(text)) return null;
   return text.slice(1).toLowerCase();
@@ -33,6 +42,49 @@ export function filterSlashCommands(
 
 export function insertSlashCommand(name: string): string {
   return `/${name} `;
+}
+
+export function filterSlashSkills(
+  skills: readonly SlashSkillSuggestion[],
+  query: string,
+): SlashSkillSuggestion[] {
+  const needle = query.trim().toLowerCase();
+  return skills
+    .filter((skill) => !needle
+      || skill.name.toLowerCase().includes(needle)
+      || skill.id.toLowerCase().includes(needle)
+      || skill.description.toLowerCase().includes(needle))
+    .sort((left, right) => Number(right.installed) - Number(left.installed)
+      || left.name.localeCompare(right.name));
+}
+
+export function encodeSkillReferencePrompt(
+  skills: readonly Pick<SlashSkillSuggestion, "id" | "name">[],
+  message: string,
+): string {
+  const references = skills.map((skill) => `【技能引用】${skill.name} · ${skill.id}`);
+  return [references.join("\n"), message.trim()].filter(Boolean).join("\n\n");
+}
+
+export function parseSkillReferencePrompt(text: string): {
+  readonly skills: Array<{ readonly name: string; readonly id: string }>;
+  readonly body: string;
+} | null {
+  const normalized = text.trimStart();
+  const blankLine = normalized.indexOf("\n\n");
+  if (blankLine < 0) return null;
+  const header = normalized.slice(0, blankLine).split("\n");
+  const skills = header.map((line) => {
+    const match = /^【技能引用】(.+?) · ([^\n·]+)$/.exec(line);
+    return match
+      ? { name: match[1]!.trim(), id: match[2]!.trim() }
+      : null;
+  });
+  if (!skills.length || skills.some((skill) => skill === null)) return null;
+  return {
+    skills: skills as Array<{ readonly name: string; readonly id: string }>,
+    body: normalized.slice(blankLine + 2).trim(),
+  };
 }
 
 export function isPluginCommand(

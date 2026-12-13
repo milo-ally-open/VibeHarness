@@ -239,6 +239,17 @@
   font-size: var(--fs-xs);
 }
 
+.mc-message-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mc-message-skills .mc-message-command {
+  margin: 0;
+}
+
 .mc-queued {
   display: flex;
   align-items: center;

@@ -23,6 +23,7 @@ import {
   LuSearch,
   LuSettings,
   LuShieldAlert,
+  LuSparkles,
   LuSquarePen,
   LuSquare,
   LuTrash2,
@@ -62,12 +63,16 @@ import { parseSseFrame } from "./Chat/sseFrame.js";
 import {
   filterSlashCommands,
   encodePluginCommandPrompt,
+  encodeSkillReferencePrompt,
   encodeTypedPluginCommand,
+  filterSlashSkills,
   findSlashCommandQuery,
   isPluginCommand,
   insertSlashCommand,
   type SlashCommandSuggestion,
   parsePluginCommandPrompt,
+  parseSkillReferencePrompt,
+  type SlashSkillSuggestion,
 } from "./Chat/slashCommands.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
 import type {
@@ -384,9 +389,11 @@ function App() {
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandSuggestion[]>([]);
+  const [slashSkills, setSlashSkills] = useState<SlashSkillSuggestion[]>([]);
   const [slashCommandActiveIndex, setSlashCommandActiveIndex] = useState(0);
   const [selectedSlashCommand, setSelectedSlashCommand] =
     useState<SlashCommandSuggestion | null>(null);
+  const [selectedSlashSkills, setSelectedSlashSkills] = useState<SlashSkillSuggestion[]>([]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("正在连接 Agent…");
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -452,6 +459,16 @@ function App() {
   const slashSuggestions = slashQuery === null
     ? []
     : filterSlashCommands(slashCommands, slashQuery);
+  const slashSkillSuggestions = slashQuery === null
+    ? []
+    : filterSlashSkills(slashSkills, slashQuery);
+  const slashChoiceCount = slashSuggestions.length + slashSkillSuggestions.length;
+
+  useEffect(() => setSlashCommandActiveIndex(0), [slashQuery]);
+  useEffect(() => {
+    setSelectedSlashCommand(null);
+    setSelectedSlashSkills([]);
+  }, [session?.id]);
 
   useEffect(() => {
     void refreshSessions();
@@ -493,6 +510,67 @@ function App() {
       window.removeEventListener("vibe-harness:extensions-changed", refreshSlashCommands);
       disposeWindowListener?.();
     };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.allSettled([
+      api<{ skills: Array<{ name: string; description: string; source: string }> }>("/api/skills"),
+      api<{ entries: Array<{
+        id: string;
+        type: string;
+        name: string;
+        description: string;
+        source: string;
+        installed: boolean;
+        installable: boolean;
+      }> }>("/api/marketplace"),
+      api<{ entries: Array<{
+        id: string;
+        type: string;
+        name: string;
+        description: string;
+        source: string;
+        installed: boolean;
+        installable: boolean;
+      }> }>("/api/marketplace?channel=community"),
+    ]).then(([installedResult, officialResult, communityResult]) => {
+      if (cancelled) return;
+      const choices = new Map<string, SlashSkillSuggestion>();
+      if (installedResult.status === "fulfilled") {
+        for (const skill of installedResult.value.skills) {
+          choices.set(skill.name, {
+            id: skill.name,
+            name: skill.name,
+            description: skill.description,
+            source: skill.source,
+            installed: true,
+          });
+        }
+      }
+      const catalogs = [
+        ...(officialResult.status === "fulfilled"
+          ? officialResult.value.entries.map((entry) => ({ entry, channel: undefined }))
+          : []),
+        ...(communityResult.status === "fulfilled"
+          ? communityResult.value.entries.map((entry) => ({ entry, channel: "community" as const }))
+          : []),
+      ];
+      for (const { entry, channel } of catalogs) {
+        if (entry.type !== "skill" || !entry.installable) continue;
+        const installed = choices.get(entry.id)?.installed === true || entry.installed;
+        choices.set(entry.id, {
+          id: entry.id,
+          name: entry.name,
+          description: entry.description,
+          source: entry.source,
+          installed,
+          ...(channel ? { channel } : {}),
+        });
+      }
+      setSlashSkills([...choices.values()]);
+    });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -1192,12 +1270,43 @@ function App() {
     });
   }
 
+  async function selectSlashSkill(skill: SlashSkillSuggestion) {
+    if (!skill.installed) {
+      try {
+        await api("/api/marketplace/install", {
+          method: "POST",
+          body: JSON.stringify({
+            type: "skill",
+            id: skill.id,
+            ...(skill.channel ? { channel: skill.channel } : {}),
+          }),
+        });
+        setSlashSkills((items) => items.map((item) => item.id === skill.id
+          ? { ...item, installed: true }
+          : item));
+      } catch (error) {
+        setStatus(`无法安装 Skill：${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+    }
+    setSelectedSlashSkills((items) => items.some((item) => item.id === skill.id)
+      ? items
+      : [...items, { ...skill, installed: true }]);
+    setSelectedSlashCommand(null);
+    setDraft("");
+    setDraftQueueId(null);
+    setMentionQuery(null);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
   async function send() {
     const text = selectedSlashCommand
       ? encodePluginCommandPrompt(selectedSlashCommand, draft.trim())
-      : encodeTypedPluginCommand(draft.trim(), slashCommands);
+      : selectedSlashSkills.length > 0
+        ? encodeSkillReferencePrompt(selectedSlashSkills, draft.trim())
+        : encodeTypedPluginCommand(draft.trim(), slashCommands);
     const queuedPromptId = draftQueueId;
-    if (!session || !text) return;
+    if (!session || !text || (selectedSlashSkills.length > 0 && !draft.trim())) return;
     if (busy) {
       try {
         const result = await api<{ queued: boolean; queueId: string }>(
@@ -1212,6 +1321,7 @@ function App() {
         );
         setDraft("");
         setSelectedSlashCommand(null);
+        setSelectedSlashSkills([]);
         setDraftQueueId(null);
         setMentionQuery(null);
         setSession((current) => current?.id !== session.id ? current : {
@@ -1229,6 +1339,7 @@ function App() {
     }
     setDraft("");
     setSelectedSlashCommand(null);
+    setSelectedSlashSkills([]);
     setDraftQueueId(null);
     setMentionQuery(null);
     setBusy(true);
@@ -1855,6 +1966,9 @@ function App() {
                         const pluginCommand = message.role === "user"
                           ? parsePluginCommandPrompt(message.content)
                           : null;
+                        const skillReferences = message.role === "user"
+                          ? parseSkillReferencePrompt(message.content)
+                          : null;
                         return <div
                         className="mc-turn"
                         data-message-index={index}
@@ -1884,6 +1998,21 @@ function App() {
                                     </span>
                                     <div>{pluginCommand.body}</div>
                                   </>
+                                  : skillReferences
+                                    ? <>
+                                      <span className="mc-message-skills">
+                                        {skillReferences.skills.map((skill) => <span
+                                          className="mc-message-command"
+                                          key={skill.id}
+                                        >
+                                          <LuSparkles size={14} />
+                                          <strong>{skill.name}</strong>
+                                        </span>)}
+                                      </span>
+                                      {skillReferences.body
+                                        ? <div>{skillReferences.body}</div>
+                                        : null}
+                                    </>
                                   : message.content}
                             </div>
                           </article>
@@ -1989,13 +2118,13 @@ function App() {
                 {slashQuery !== null && <div
                   className="mc-mention mc-slash-commands"
                   role="listbox"
-                  aria-label="斜杠命令"
+                  aria-label="斜杠命令与技能"
                 >
                   <div className="mc-mention__head">
-                    <LuWorkflow size={14} />命令
+                    <LuWorkflow size={14} />命令与技能
                     <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
                   </div>
-                  {slashSuggestions.length > 0 ? <ul className="mc-mention__list">
+                  {slashChoiceCount > 0 ? <ul className="mc-mention__list">
                     {slashSuggestions.map((command, index) => {
                       const pluginCommand = isPluginCommand(command);
                       const previous = slashSuggestions[index - 1];
@@ -2031,7 +2160,33 @@ function App() {
                         </li>
                       </React.Fragment>;
                     })}
-                  </ul> : <p className="mc-mention__empty">没有匹配的已启用插件命令</p>}
+                    {slashSkillSuggestions.length > 0 && <li
+                      className="mc-mention__group"
+                      role="presentation"
+                    >技能</li>}
+                    {slashSkillSuggestions.map((skill, index) => {
+                      const activeIndex = slashSuggestions.length + index;
+                      return <li key={`skill:${skill.id}`}>
+                        <button
+                          id={`slash-skill-${index}`}
+                          className="mc-mention__item"
+                          type="button"
+                          role="option"
+                          aria-selected={slashCommandActiveIndex === activeIndex}
+                          data-active={slashCommandActiveIndex === activeIndex}
+                          onMouseEnter={() => setSlashCommandActiveIndex(activeIndex)}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => void selectSlashSkill(skill)}
+                        >
+                          <LuSparkles className="mc-mention__icon" size={14} />
+                          <span className="mc-mention__name">{skill.name}</span>
+                          <span className="mc-mention__crumb">
+                            {skill.description || (skill.installed ? "已安装" : "选择后安装")}
+                          </span>
+                        </button>
+                      </li>;
+                    })}
+                  </ul> : <p className="mc-mention__empty">没有匹配的命令或技能</p>}
                 </div>}
                 {selectedSlashCommand && <div className="mc-composer__skillrow">
                   <span className="mc-skillchip">
@@ -2048,15 +2203,33 @@ function App() {
                     ><LuX size={12} /></button>
                   </span>
                 </div>}
+                {selectedSlashSkills.length > 0 && <div className="mc-composer__skillrow">
+                  {selectedSlashSkills.map((skill) => <span
+                    className="mc-skillchip"
+                    key={skill.id}
+                  >
+                    <LuSparkles className="mc-skillchip__icon" size={14} />
+                    <span className="mc-skillchip__name">{skill.name}</span>
+                    <button
+                      className="mc-skillchip__x"
+                      type="button"
+                      aria-label={`移除 Skill：${skill.name}`}
+                      onClick={() => setSelectedSlashSkills((items) =>
+                        items.filter((item) => item.id !== skill.id))}
+                    ><LuX size={12} /></button>
+                  </span>)}
+                </div>}
                 <textarea
                   className="mc-composer__input"
                   ref={textareaRef}
                   value={draft}
-                  aria-expanded={Boolean(mentionQuery) || slashSuggestions.length > 0}
+                  aria-expanded={Boolean(mentionQuery) || slashChoiceCount > 0}
                   aria-activedescendant={mentionQuery
                     ? `mention-entry-${mentionActiveIndex}`
-                    : slashSuggestions.length > 0
+                    : slashCommandActiveIndex < slashSuggestions.length
                       ? `slash-command-${slashCommandActiveIndex}`
+                      : slashCommandActiveIndex < slashChoiceCount
+                        ? `slash-skill-${slashCommandActiveIndex - slashSuggestions.length}`
                       : undefined}
                   onChange={(event) => {
                     setDraft(event.target.value);
@@ -2069,27 +2242,34 @@ function App() {
                   }}
                   onBlur={() => setMentionQuery(null)}
                   onKeyDown={(event) => {
-                    if (!mentionQuery && slashSuggestions.length > 0
+                    if (!mentionQuery && slashChoiceCount > 0
                       && event.key === "ArrowDown") {
                       event.preventDefault();
                       setSlashCommandActiveIndex((index) =>
-                        (index + 1) % slashSuggestions.length,
+                        (index + 1) % slashChoiceCount,
                       );
                       return;
                     }
-                    if (!mentionQuery && slashSuggestions.length > 0
+                    if (!mentionQuery && slashChoiceCount > 0
                       && event.key === "ArrowUp") {
                       event.preventDefault();
                       setSlashCommandActiveIndex((index) =>
-                        (index - 1 + slashSuggestions.length) % slashSuggestions.length,
+                        (index - 1 + slashChoiceCount) % slashChoiceCount,
                       );
                       return;
                     }
-                    if (!mentionQuery && slashSuggestions.length > 0
+                    if (!mentionQuery && slashChoiceCount > 0
                       && (event.key === "Enter" || event.key === "Tab")) {
                       event.preventDefault();
-                      const command = slashSuggestions[slashCommandActiveIndex];
-                      if (command) insertSlashSuggestion(command);
+                      if (slashCommandActiveIndex < slashSuggestions.length) {
+                        const command = slashSuggestions[slashCommandActiveIndex];
+                        if (command) insertSlashSuggestion(command);
+                      } else {
+                        const skill = slashSkillSuggestions[
+                          slashCommandActiveIndex - slashSuggestions.length
+                        ];
+                        if (skill) void selectSlashSkill(skill);
+                      }
                       return;
                     }
                     if (mentionQuery && event.key === "ArrowDown" && mentionEntries.length > 0) {
