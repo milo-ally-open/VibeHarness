@@ -1,0 +1,104 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { LuCheck, LuCircleAlert, LuLoaderCircle } from "react-icons/lu";
+import { ToolEventCard } from "./toolEventCard.js";
+import { buildTrajectoryRows, type TrajectoryLane, type TrajectoryRow } from "./trajectoryRows.js";
+import type { ToolLifecycleEvent } from "./toolEvents.js";
+import "./trajectoryView.css";
+
+const lanes: readonly { id: TrajectoryLane; label: string }[] = [
+  { id: "model", label: "模型" },
+  { id: "tool", label: "工具" },
+  { id: "runtime", label: "运行时" },
+];
+
+function StatusIcon({ row }: { readonly row: TrajectoryRow }) {
+  if (row.status === "running") return <LuLoaderCircle className="trajectory-spinner" size={13} />;
+  if (row.status === "failed") return <LuCircleAlert size={13} />;
+  return <LuCheck size={13} />;
+}
+
+function RowDetails({ row }: { readonly row: TrajectoryRow }) {
+  if (row.lane === "tool") return <ToolEventCard event={row.event} compact />;
+  const body = typeof row.event.text === "string"
+    ? row.event.text
+    : typeof row.event.error === "object" && row.event.error !== null
+      ? String((row.event.error as { message?: string }).message ?? "运行错误")
+      : JSON.stringify(row.event, null, 2);
+  return <pre className="trajectory-detail">{body}</pre>;
+}
+
+function countForLane(rows: readonly TrajectoryRow[], lane: TrajectoryLane): number {
+  return rows.filter((row) => row.lane === lane).length;
+}
+
+export function TrajectoryView({
+  events,
+  running,
+}: {
+  readonly events: readonly ToolLifecycleEvent[];
+  readonly running: boolean;
+}) {
+  const rows = useMemo(() => buildTrajectoryRows(events), [events]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const listRef = useRef<HTMLDivElement>(null);
+  const followTailRef = useRef(true);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && followTailRef.current) list.scrollTop = list.scrollHeight;
+  }, [rows.length, rows.at(-1)?.summary, rows.at(-1)?.status]);
+  const toggle = (key: string) => setExpanded((current) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+
+  if (rows.length === 0) {
+    return <p className="muted-note">发送消息后，这里会实时记录模型输出和工具调用。</p>;
+  }
+
+  const toolCount = countForLane(rows, "tool");
+  return <div className="trajectory">
+    <div className="trajectory-summary" aria-label="轨迹摘要">
+      {lanes.map((lane) => <div className="trajectory-summary__lane" data-lane={lane.id} key={lane.id}>
+        <span>{lane.label}</span>
+        <strong>{countForLane(rows, lane.id)}</strong>
+      </div>)}
+      <span className="trajectory-summary__total">{toolCount} 次工具调用</span>
+    </div>
+    <div
+      className="trajectory-list"
+      aria-live="polite"
+      ref={listRef}
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        followTailRef.current = list.scrollHeight - list.clientHeight - list.scrollTop < 32;
+      }}
+    >
+      {rows.map((row) => <article
+        className="trajectory-row"
+        data-lane={row.lane}
+        data-status={row.status}
+        key={row.key}
+      >
+        <button
+          className="trajectory-row__toggle"
+          type="button"
+          aria-expanded={expanded.has(row.key)}
+          onClick={() => toggle(row.key)}
+        >
+          <span className="trajectory-row__status"><StatusIcon row={row} /></span>
+          <span className="trajectory-row__copy">
+            <strong>{row.label}</strong>
+            {row.summary ? <small>{row.summary}</small> : null}
+          </span>
+          {row.durationMs !== undefined ? <time>{row.durationMs < 1000
+            ? `${row.durationMs} ms`
+            : `${(row.durationMs / 1000).toFixed(1)} s`}</time> : null}
+        </button>
+        {expanded.has(row.key) ? <div className="trajectory-row__detail"><RowDetails row={row} /></div> : null}
+      </article>)}
+    </div>
+    {running ? <div className="trajectory-live"><LuLoaderCircle className="trajectory-spinner" size={13} /> 正在接收运行事件</div> : null}
+  </div>;
+}

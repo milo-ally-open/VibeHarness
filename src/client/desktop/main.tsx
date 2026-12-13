@@ -59,6 +59,7 @@ import {
 } from "./Chat/module.js";
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
+import { TrajectoryView } from "./Chat/trajectoryView.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -1265,7 +1266,10 @@ function App() {
   function processFrame(frame: string) {
     const parsed = parseSseFrame(frame);
     if (!parsed) return;
-    const data = JSON.parse(parsed.data) as AgentEvent;
+    const data = {
+      ...JSON.parse(parsed.data),
+      receivedAt: Date.now(),
+    } as AgentEvent;
     if (data.type === "text_delta" || data.type === "reasoning_delta") {
       textDeltaBatchRef.current?.push(data);
       return;
@@ -2441,11 +2445,7 @@ function App() {
             </section>
             <section className="inspector-section">
               <h3>执行轨迹</h3>
-              {events.length
-                ? mergeToolLifecycleEvents(events).map((event, index) => (
-                  <EventCard compact key={index} event={event} />
-                ))
-                : <p className="muted-note">发送消息后，这里会显示工具调用和运行事件。</p>}
+              <TrajectoryView events={events} running={busy} />
             </section>
             <section className="inspector-section">
               <h3>安全策略</h3>

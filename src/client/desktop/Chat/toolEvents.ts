@@ -50,14 +50,19 @@ export function mergeToolLifecycleEvents(
 
     if (event.type === "tool_start" && typeof event.callId === "string") {
       starts.set(event.callId, merged.length);
-      merged.push(event);
+      merged.push({ ...event, startedAt: event.receivedAt });
       continue;
     }
 
     if (event.type === "tool_result" && typeof event.callId === "string") {
       const startIndex = starts.get(event.callId);
       if (startIndex !== undefined) {
-        merged[startIndex] = { ...merged[startIndex], ...event };
+        merged[startIndex] = {
+          ...merged[startIndex],
+          ...event,
+          startedAt: merged[startIndex]?.startedAt,
+          finishedAt: event.receivedAt,
+        };
         starts.delete(event.callId);
         continue;
       }
