@@ -588,3 +588,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - The route boundary receives the resolved workspace root and the display path separately, retaining the prior API response while keeping filesystem operations scoped through the Agent workspace helpers.
 - Added HTTP integration coverage for workspace identity, browsing, reading, and traversal rejection. `bun run test` passed 654 / 0 / 2,624 across 115 files; the build and `src/` output guard passed. The existing Vite bundle-size warning remains.
 - Remaining: workflow, automation, and session routes still make `server.ts` a large dispatcher; Agent feature parity and pixel-level desktop parity remain in progress.
+
+## Iteration — Workflow BFF domain extraction (2026-12-13)
+
+- Workflow architecture, session selection, profile CRUD, role/tool discovery, and graph read/save handlers were inline in the server dispatcher. Moved them to `Workflow/workflowRoutes.ts` and exposed them through `Workflow/module.ts`.
+- The route module owns workflow-specific validation and response shaping; it receives the existing AgentRuntime and workspace root. Existing API behavior, active-run selection rejection, profile reload, and tool-surface filtering are retained.
+- The Workflow HTTP integration test still passes all profile, graph, role/tool, and validation scenarios. Full `bun run test` passed 654 / 0 / 2,624 across 115 files; build and the `src/` output guard passed. Vite's existing chunk warning remains.
+- Remaining: automation and session APIs are still inline, alongside broader Agent/GUI parity work.

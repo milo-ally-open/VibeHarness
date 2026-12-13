@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   addApprovalRule,
   createWorkflowSeed,
+  readAgentArchitecture,
 } from "@vibeharness/agent";
 import { startServer } from "../server.js";
 
@@ -41,6 +42,18 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
   const server = await startServer({ port: 0 });
   const baseUrl = `http://127.0.0.1:${server.port}`;
   try {
+    const architecture = await readAgentArchitecture(workspace);
+    const architectureResponse = await fetch(`${baseUrl}/api/architecture`);
+    expect(architectureResponse.status).toBe(200);
+    expect(await architectureResponse.json()).toEqual({ architecture });
+    const savedArchitecture = await fetch(`${baseUrl}/api/architecture`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(architecture),
+    });
+    expect(savedArchitecture.status).toBe(200);
+    expect(await savedArchitecture.json()).toEqual({ architecture });
+
     const seeded = await fetch(`${baseUrl}/api/workflow?profile=standard`);
     expect(seeded.status).toBe(200);
     const initial = await seeded.json() as {
