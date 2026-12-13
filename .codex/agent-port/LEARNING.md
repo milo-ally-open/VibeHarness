@@ -496,3 +496,9 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - MeowCode marks the save action when the graph is dirty and keeps a small unsaved indicator visible until save succeeds. This matters because reset is intentionally a local draft operation and graph edits must not look persisted prematurely.
 - VibeHarness now tracks graph mutations across node edits, gate bindings, edge changes, deletion, and node movement; a successful profile load/save clears the dirty state. Reset marks the canonical seed as dirty and leaves persistence to the explicit Save action.
 - This state is UI-only and does not change the Agent runtime or workflow file until PUT. `bun run test` passed 632 / 0 / 2,505 across 110 files; GUI build and the `src/` output guard passed. The existing Vite chunk-size warning remains.
+
+## Study — gate editor semantics (2026-12-13)
+
+- Comparing the editor field-by-field exposed two mismatches: the reference binds exactly one closing role per gate, and an empty failure policy means retry/rework the current workflow tier. VibeHarness displayed multi-select chips even though its update function replaced the previous binding, and it rendered the implicit retry policy as `block`.
+- Replaced the misleading gate-role chips with the reference single-select and added an explicit unbound option. The failure-policy select now shows the runtime's actual default and can restore it by clearing the field.
+- This keeps graph edges as the source of truth: one `gate-role` edge is maintained per gate, and runtime `onFail` semantics are unchanged. `bun run test` passed 632 / 0 / 2,505 across 110 files; build and the `src/` generated-output guard passed.

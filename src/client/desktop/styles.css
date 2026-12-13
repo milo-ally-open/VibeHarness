@@ -965,8 +965,6 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-workflow-inspector textarea { resize: vertical; }
 .mc-workflow-inspector p { margin: 0; color: var(--fg-subtle); font-size: var(--fs-xs); line-height: 1.6; }
 .mc-workflow-role-tools { display: grid; gap: 8px; }
-.mc-workflow-role-bindings { display: grid; gap: 8px; color: var(--fg-subtle); font-size: var(--fs-xs); }
-.mc-workflow-role-bindings > small { color: var(--fg-subtlest); font-size: 10px; line-height: 1.5; }
 .mc-workflow-role-tools__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .mc-workflow-role-tools__heading > div { display: flex; gap: 8px; }
 .mc-workflow-role-tools__heading button { padding: 0; border: 0; background: transparent; color: var(--fg-subtlest); font: inherit; cursor: pointer; }

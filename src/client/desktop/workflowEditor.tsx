@@ -281,6 +281,12 @@ export function WorkflowEditor({
     const edgeId = selected[0].slice("edge:".length);
     return document.edges.find((edge) => edge.id === edgeId);
   }, [document, selected]);
+  const selectedGateCloser = useMemo(() => {
+    if (!document || selectedNode?.type !== "gate") return "";
+    return document.edges.find((edge) =>
+      edge.type === "gate-role" && edge.source === selectedNode.id,
+    )?.target ?? "";
+  }, [document, selectedNode]);
   const roleOrdinals = useMemo(() => {
     const roles = document?.nodes.filter((node) => node.type === "role") ?? [];
     const counts = new Map<string, number>();
@@ -830,29 +836,42 @@ export function WorkflowEditor({
           <label>名称<input value={selectedNode.data.name} onChange={(event) => updateNode(selectedNode.id, { name: event.target.value })} /></label>
           <label>描述<textarea rows={3} value={selectedNode.data.description ?? ""} onChange={(event) => updateNode(selectedNode.id, { description: event.target.value })} /></label>
           {selectedNode.type === "gate" && <>
-            <div className="mc-workflow-role-bindings">
-              <span>关闭此门禁的角色</span>
-              <div className="mc-workflow-role-tools__list">
-                {document?.nodes.filter((node) => node.type === "role").map((node) => {
-                  const bound = document?.edges.some((edge) =>
-                    edge.type === "gate-role"
-                    && edge.source === selectedNode.id
-                    && edge.target === node.id,
-                  );
-                  return <button
-                    className="mc-workflow-role-tools__chip"
-                    data-on={bound}
-                    key={node.id}
-                    onClick={() => bindGateRole(selectedNode.id, bound ? undefined : node.id)}
-                  >{node.data.name}</button>;
+            <label>负责关闭门禁的角色
+              <select
+                value={selectedGateCloser}
+                onChange={(event) => bindGateRole(
+                  selectedNode.id,
+                  event.target.value || undefined,
+                )}
+              >
+                <option value="">未绑定</option>
+                {document?.nodes.filter((node) => node.type === "role").map((node) => (
+                  <option key={node.id} value={node.id}>
+                    {node.data.role ?? node.id} · {node.data.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>失败策略
+              <select
+                value={selectedNode.data.onFail ?? ""}
+                onChange={(event) => updateNode(selectedNode.id, {
+                  onFail: event.target.value
+                    ? event.target.value as "block" | `loop-to:${string}`
+                    : undefined,
                 })}
-              </div>
-              <small>门禁通过需要由绑定角色提交结果；未绑定时该门禁无法关闭。</small>
-            </div>
-            <label>失败策略<select value={selectedNode.data.onFail ?? "block"} onChange={(event) => updateNode(selectedNode.id, { onFail: event.target.value as "block" | `loop-to:${string}` })}>
-              <option value="block">阻断</option>
-              {document?.nodes.filter((node) => node.type === "gate" && node.id !== selectedNode.id).map((node) => <option key={node.id} value={`loop-to:${node.id}`}>回到 {node.data.name}</option>)}
-            </select></label>
+              >
+                <option value="">返工当前层级</option>
+                <option value="block">阻断</option>
+                {document?.nodes
+                  .filter((node) => node.type === "gate" && node.id !== selectedNode.id)
+                  .map((node) => (
+                    <option key={node.id} value={`loop-to:${node.id}`}>
+                      回到 {node.data.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
             <label>不变量<textarea rows={3} value={selectedNode.data.invariant ?? ""} onChange={(event) => updateNode(selectedNode.id, { invariant: event.target.value })} /></label>
           </>}
           {selectedNode.type === "agent" && <>
