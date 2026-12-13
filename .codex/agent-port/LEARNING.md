@@ -631,3 +631,11 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Added `/api/skills` as a read-only source-aware list/detail endpoint and a desktop Settings browser. Detail requests select by discovered name instead of arbitrary file path and cap returned Markdown; the model still uses `read` for its normal on-demand access. No separate `SkillTool` was added.
 - Tests cover builtin precedence, prompt index refresh after builtin edits, safe builtin `read`, and BFF list/detail behavior. Focused tests passed 28 / 0 / 110; full `bun run test` passed 663 / 0 / 2,679 across 119 files. Build and `src/` output guard passed; the existing Vite bundle-size warning remains.
 - Still open against MeowCode: its chat-input `/` selector and installation/authoring flow are not ported. Builtin scanning is implemented, but this repository does not yet ship a marketplace resource set.
+
+## Iteration — scoped MCP configuration management (2026-12-13)
+
+- MeowCode's local MCP configuration lifecycle translates to scoped configuration CRUD, enabled-state changes, a sanitized installed list, and runtime reload. Marketplace ownership/install markers are marketplace-specific and are not fabricated for local entries.
+- Added user and workspace create/update, enable/disable, and delete routes. Workspace entries override user entries; both scopes appear in the list with the active entry identified. API responses expose environment/header key names but never values, and remove URL userinfo/query/hash from displayed endpoints.
+- Added schema-validated atomic config writes using the existing path/symlink guard. Omitted credentials and args are preserved on edit; explicit key removal and argument clearing are supported. Desktop Settings can add/edit stdio and Streamable HTTP servers and manage scope/timeout/secrets without displaying saved secret values.
+- Config tests verify update preservation/removal; BFF integration tests cover create → redacted list → enable → delete. Focused tests passed 6 / 0 / 34; `bun run build` passed and confirmed no compiled output under `src/`. Full-suite verification is pending.
+- Remaining MCP gaps: OAuth/`needs_auth`, reconnect race/event coverage, and HTTP transport/error/output parity. These routes do not implement Marketplace install/uninstall lifecycle.

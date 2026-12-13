@@ -1,6 +1,19 @@
 import { useEffect, useState } from "react";
-import { LuRefreshCw } from "react-icons/lu";
+import { LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 
+type McpConfigScope = "user" | "workspace";
+type ConfiguredServer = {
+  readonly name: string;
+  readonly scope: McpConfigScope;
+  readonly transport: "stdio" | "http";
+  readonly enabled: boolean;
+  readonly active: boolean;
+  readonly command?: string;
+  readonly endpoint?: string;
+  readonly timeoutMs?: number;
+  readonly envKeys: readonly string[];
+  readonly headerKeys: readonly string[];
+};
 type McpSnapshot = {
   readonly servers: Record<string, {
     readonly transport: "stdio" | "http";
@@ -10,14 +23,41 @@ type McpSnapshot = {
     readonly error?: string;
     readonly missingEnv?: readonly string[];
   }>;
+  readonly configuredServers: readonly ConfiguredServer[];
   readonly errors: readonly string[];
   readonly configFiles: readonly string[];
 };
+type Editor = {
+  name: string;
+  scope: McpConfigScope;
+  transport: "stdio" | "http";
+  command: string;
+  args: string;
+  endpoint: string;
+  env: string;
+  headers: string;
+  timeoutMs: string;
+  clearArgs: boolean;
+};
+
+const blankEditor = (): Editor => ({
+  name: "",
+  scope: "workspace",
+  transport: "stdio",
+  command: "",
+  args: "",
+  endpoint: "",
+  env: "",
+  headers: "",
+  timeoutMs: "",
+  clearArgs: false,
+});
 
 export function McpSettingsView() {
   const [snapshot, setSnapshot] = useState<McpSnapshot | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editor, setEditor] = useState<Editor | null>(null);
 
   async function load(reload = false) {
     setBusy(true);
@@ -42,7 +82,77 @@ export function McpSettingsView() {
     }
   }
 
+  async function mutate(url: string, init: RequestInit) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(url, init);
+      const body = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? `MCP 请求失败 (${response.status})`);
+      setEditor(null);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function beginEdit(server: ConfiguredServer) {
+    setEditor({
+      ...blankEditor(),
+      name: server.name,
+      scope: server.scope,
+      transport: server.transport,
+      command: server.command ?? "",
+      timeoutMs: server.timeoutMs?.toString() ?? "",
+    });
+  }
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editor) return;
+    try {
+      const env = parseKeyValues(editor.env);
+      const headers = parseKeyValues(editor.headers);
+      const timeoutMs = editor.timeoutMs.trim() ? Number(editor.timeoutMs) : undefined;
+      if (timeoutMs !== undefined && !Number.isInteger(timeoutMs)) {
+        throw new Error("超时时间必须是毫秒整数。");
+      }
+      const server = editor.transport === "stdio"
+        ? {
+          transport: "stdio",
+          ...(editor.command.trim() ? { command: editor.command.trim() } : {}),
+          ...(editor.args.trim()
+            ? { args: editor.args.split("\n").map((value) => value.trim()).filter(Boolean) }
+            : {}),
+          ...(editor.clearArgs ? { clearArgs: true } : {}),
+          ...(env.values.size ? { env: Object.fromEntries(env.values) } : {}),
+          ...(env.removals.length ? { removeEnv: env.removals } : {}),
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        }
+        : {
+          transport: "http",
+          ...(editor.endpoint.trim() ? { url: editor.endpoint.trim() } : {}),
+          ...(headers.values.size ? { headers: Object.fromEntries(headers.values) } : {}),
+          ...(headers.removals.length ? { removeHeaders: headers.removals } : {}),
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        };
+      await mutate("/api/mcp/servers", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ scope: editor.scope, name: editor.name.trim(), server }),
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
   useEffect(() => { void load(); }, []);
+
+  const editingExisting = Boolean(snapshot?.configuredServers.some((item) =>
+    item.name === editor?.name && item.scope === editor.scope,
+  ));
 
   return <section className="mc-settings__section">
     <header>
@@ -52,24 +162,92 @@ export function McpSettingsView() {
     <div className="mc-settings__card">
       <div className="mc-settings__row">
         <div><strong>连接状态</strong><span>配置变更后重新连接 MCP 服务器。</span></div>
-        <button className="mc-settings__button" disabled={busy} onClick={() => void load(true)}>
-          <LuRefreshCw size={14} />{busy ? "刷新中…" : "重新加载"}
-        </button>
+        <div className="mc-settings__actions">
+          <button className="mc-settings__button" disabled={busy} onClick={() => void load(true)}>
+            <LuRefreshCw size={14} />{busy ? "刷新中…" : "重新加载"}
+          </button>
+          <button className="mc-settings__button mc-settings__button--primary" disabled={busy}
+            onClick={() => setEditor(blankEditor())}>
+            <LuPlus size={14} />添加服务器
+          </button>
+        </div>
       </div>
       {error && <p className="git-error">{error}</p>}
       {snapshot?.errors.map((item) => <p className="git-error" key={item}>{item}</p>)}
       {!snapshot ? <p className="muted-note">正在读取 MCP 状态…</p>
-        : Object.keys(snapshot.servers).length === 0
+        : snapshot.configuredServers.length === 0
           ? <p className="muted-note">尚未配置 MCP 服务器。</p>
-          : Object.entries(snapshot.servers).map(([name, server]) => <div className="mc-settings__row" key={name}>
+          : snapshot.configuredServers.map((server) => {
+            const status = snapshot.servers[server.name];
+            return <div className="mc-settings__row" key={`${server.scope}:${server.name}`}>
               <div>
-                <strong>{name} · {server.transport === "stdio" ? "本地进程" : "Streamable HTTP"}</strong>
-                <span>{server.error ?? (server.missingEnv?.length
-                  ? `缺少环境变量：${server.missingEnv.join(", ")}`
-                  : `${server.toolCount} 个工具`)}</span>
+                <strong>{server.name} · {server.transport === "stdio" ? "本地进程" : "Streamable HTTP"}</strong>
+                <span>{server.scope === "workspace" ? "工作区" : "用户"}{server.active ? " · 当前生效" : " · 被工作区配置覆盖"}
+                  {server.command ? ` · ${server.command}` : ""}{server.endpoint ? ` · ${server.endpoint}` : ""}</span>
+                <span>{status?.error ?? (status?.missingEnv?.length
+                  ? `缺少环境变量：${status.missingEnv.join(", ")}`
+                  : `${status?.toolCount ?? 0} 个工具 · ${statusLabel(status?.status ?? "not_loaded")}`)}</span>
+                {(server.envKeys.length > 0 || server.headerKeys.length > 0)
+                  && <span>密钥已保存：{[...server.envKeys, ...server.headerKeys].join(", ")}</span>}
               </div>
-              <span className="mc-settings__status">{server.enabled ? statusLabel(server.status) : "已停用"}</span>
-            </div>)}
+              <div className="mc-settings__actions">
+                <span className="mc-settings__status">{server.enabled ? "已启用" : "已停用"}</span>
+                <button className="mc-settings__button" disabled={busy}
+                  onClick={() => void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}/enabled`, {
+                    method: "PATCH",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ scope: server.scope, enabled: !server.enabled }),
+                  })}>{server.enabled ? "停用" : "启用"}</button>
+                <button className="mc-settings__button" disabled={busy} onClick={() => beginEdit(server)}>编辑</button>
+                <button className="mc-settings__button mc-settings__button--danger" disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`删除 MCP 服务器“${server.name}”？`)) {
+                      void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}?scope=${server.scope}`, {
+                        method: "DELETE",
+                      });
+                    }
+                  }}><LuTrash2 size={13} />删除</button>
+              </div>
+            </div>;
+          })}
+      {editor && <form className="mc-mcp-editor" onSubmit={(event) => void save(event)}>
+        <h3>{snapshot?.configuredServers.some((item) => item.name === editor.name && item.scope === editor.scope)
+          ? "编辑 MCP 服务器" : "添加 MCP 服务器"}</h3>
+        <label>名称<input required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,39}" value={editor.name}
+          disabled={snapshot?.configuredServers.some((item) => item.name === editor.name && item.scope === editor.scope)}
+          onChange={(event) => setEditor({ ...editor, name: event.target.value })} /></label>
+        <label>配置范围<select value={editor.scope} disabled={editingExisting} onChange={(event) => setEditor({
+          ...editor, scope: event.target.value as McpConfigScope,
+        })}><option value="workspace">当前工作区</option><option value="user">当前用户</option></select></label>
+        <label>传输方式<select value={editor.transport} onChange={(event) => setEditor({
+          ...editor, transport: event.target.value as Editor["transport"],
+        })}><option value="stdio">本地进程（stdio）</option><option value="http">Streamable HTTP</option></select></label>
+        {editor.transport === "stdio" ? <>
+          <label>启动命令<input value={editor.command} placeholder="bunx" onChange={(event) => setEditor({
+            ...editor, command: event.target.value,
+          })} /></label>
+          <label>参数（每行一个）<textarea value={editor.args} placeholder="留空保留已有参数" onChange={(event) => setEditor({
+            ...editor, args: event.target.value,
+          })} /></label>
+          <label className="mc-mcp-checkbox"><input type="checkbox" checked={editor.clearArgs}
+            onChange={(event) => setEditor({ ...editor, clearArgs: event.target.checked })} />清空已有参数</label>
+          <KeyValueField title="环境变量" value={editor.env} onChange={(env) => setEditor({ ...editor, env })} />
+        </> : <>
+          <label>服务器 URL<input type="url" required={!editingExisting} value={editor.endpoint}
+            placeholder={editingExisting ? "留空保留当前 URL" : "https://example.com/mcp"}
+            onChange={(event) => setEditor({ ...editor, endpoint: event.target.value })} /></label>
+          <KeyValueField title="HTTP 请求头" value={editor.headers} onChange={(headers) => setEditor({ ...editor, headers })} />
+        </>}
+        <label>超时（毫秒）<input type="number" min={1000} max={300000} step={1000}
+          value={editor.timeoutMs} onChange={(event) => setEditor({ ...editor, timeoutMs: event.target.value })} /></label>
+        <p className="muted-note">每行填写 KEY=VALUE；凭据不会显示在列表中。修改密钥用新值覆盖，删除密钥填写 -KEY。</p>
+        <div className="mc-settings__actions">
+          <button type="button" className="mc-settings__button" onClick={() => setEditor(null)}>取消</button>
+          <button type="submit" className="mc-settings__button mc-settings__button--primary" disabled={busy}>
+            {busy ? "保存中…" : "保存并连接"}
+          </button>
+        </div>
+      </form>}
       {snapshot?.configFiles.map((path) => <div className="mc-settings__row" key={path}>
         <div><strong>配置文件</strong><code>{path}</code></div>
       </div>)}
@@ -82,9 +260,29 @@ export function McpSettingsView() {
     }
   }
 }`}</pre>
-      <p className="muted-note">修改配置文件后选择“重新加载”。每次调用 MCP 工具都会经过当前宿主的工具审批。</p>
+      <p className="muted-note">修改配置后服务器会重新连接。每次调用 MCP 工具都会经过当前宿主的工具审批。</p>
     </div>
   </section>;
+}
+
+function KeyValueField(props: { title: string; value: string; onChange: (value: string) => void }) {
+  return <label>{props.title}<textarea value={props.value} placeholder="TOKEN=${API_TOKEN}"
+    onChange={(event) => props.onChange(event.target.value)} /></label>;
+}
+
+function parseKeyValues(value: string): { values: Map<string, string>; removals: string[] } {
+  const values = new Map<string, string>();
+  const removals: string[] = [];
+  for (const line of value.split("\n").map((item) => item.trim()).filter(Boolean)) {
+    if (line.startsWith("-") && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(line.slice(1))) {
+      removals.push(line.slice(1));
+      continue;
+    }
+    const separator = line.indexOf("=");
+    if (separator <= 0) throw new Error(`无效配置行“${line}”，请使用 KEY=VALUE 或 -KEY。`);
+    values.set(line.slice(0, separator).trim(), line.slice(separator + 1));
+  }
+  return { values, removals };
 }
 
 function statusLabel(status: string): string {
@@ -94,5 +292,6 @@ function statusLabel(status: string): string {
     failed: "连接失败",
     unconfigured: "缺少配置",
     not_loaded: "未加载",
+    disabled: "已停用",
   } as Record<string, string>)[status] ?? status;
 }

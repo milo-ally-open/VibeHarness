@@ -6,6 +6,10 @@ export {
   expandMcpEnvironment,
   missingMcpEnvironment,
   readMcpConfig,
+  readMcpConfigFile,
+  writeMcpConfigFile,
+  saveMcpServerConfig,
+  removeMcpServerConfig,
   writeWorkspaceMcpConfig,
 } from "./mcpConfig.js";
 export type {
@@ -16,4 +20,4 @@ export type {
   McpToolCall,
   McpCallResult,
 } from "./mcpTypes.js";
-export type { McpServerConfig, McpServerMap } from "./mcpConfig.js";
+export type { McpServerConfig, McpServerMap, McpServerUpdate } from "./mcpConfig.js";

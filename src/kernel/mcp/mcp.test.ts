@@ -16,6 +16,9 @@ import {
   McpManager,
 } from "./mcp.js";
 import {
+  readMcpConfigFile,
+  removeMcpServerConfig,
+  saveMcpServerConfig,
   readMcpConfig,
   writeWorkspaceMcpConfig,
   type McpServerConfig,
@@ -126,6 +129,31 @@ test("workspace MCP config overrides user config and writes validated JSON", asy
   expect(loaded.errors).toEqual([]);
   expect(loaded.servers.docs?.url).toBe("https://localhost/mcp");
   expect(loaded.servers.local?.command).toBe("local-command");
+});
+
+test("MCP config edits preserve hidden secrets and support explicit removal", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-edit-"));
+  roots.push(root);
+  await writeWorkspaceMcpConfig(root, {
+    docs: {
+      command: "bunx",
+      args: ["docs-server"],
+      env: { TOKEN: "private-token", REGION: "west" },
+    },
+  });
+
+  await saveMcpServerConfig(root, "docs", {
+    transport: "stdio",
+    env: { REGION: "east" },
+    removeEnv: ["TOKEN"],
+  });
+  const saved = await readMcpConfigFile(root);
+  expect(saved.docs?.args).toEqual(["docs-server"]);
+  expect(saved.docs?.env).toEqual({ REGION: "east" });
+
+  const result = await removeMcpServerConfig(root, "docs");
+  expect(result.removed).toBe(true);
+  expect(await readMcpConfigFile(root)).toEqual({});
 });
 
 class FakeMcpClient implements McpClient {

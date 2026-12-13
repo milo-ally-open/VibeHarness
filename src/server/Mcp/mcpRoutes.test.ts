@@ -60,3 +60,77 @@ test("MCP status API reloads workspace configuration without exposing credential
     await server.close();
   }
 }, 20_000);
+
+test("MCP API creates, toggles, redacts, and removes scoped server configuration", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-crud-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  await mkdir(workspace, { recursive: true });
+  await mkdir(home, { recursive: true });
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0, mcpHomeDirectory: home });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const created = await fetch(`${baseUrl}/api/mcp/servers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        scope: "workspace",
+        name: "local-docs",
+        server: {
+          transport: "stdio",
+          command: "${VIBEHARNESS_MCP_CRUD_MISSING}",
+          env: { TOKEN: "do-not-return-this" },
+          enabled: false,
+        },
+      }),
+    });
+    expect(created.status).toBe(200);
+
+    const snapshot = await fetch(`${baseUrl}/api/mcp`).then((response) => response.json()) as {
+      configuredServers: Array<{
+        name: string;
+        scope: string;
+        transport: string;
+        enabled: boolean;
+        active: boolean;
+        command?: string;
+        envKeys: string[];
+        headerKeys: string[];
+      }>;
+    };
+    expect(snapshot.configuredServers).toContainEqual({
+      name: "local-docs",
+      scope: "workspace",
+      transport: "stdio",
+      enabled: false,
+      active: true,
+      command: "${VIBEHARNESS_MCP_CRUD_MISSING}",
+      envKeys: ["TOKEN"],
+      headerKeys: [],
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("do-not-return-this");
+
+    const toggled = await fetch(`${baseUrl}/api/mcp/servers/local-docs/enabled`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scope: "workspace", enabled: true }),
+    });
+    expect(toggled.status).toBe(200);
+
+    const removed = await fetch(`${baseUrl}/api/mcp/servers/local-docs?scope=workspace`, {
+      method: "DELETE",
+    });
+    expect(removed.status).toBe(200);
+    const finalSnapshot = await fetch(`${baseUrl}/api/mcp`).then((response) => response.json()) as {
+      configuredServers: Array<{ name: string }>;
+    };
+    expect(finalSnapshot.configuredServers).toEqual([]);
+  } finally {
+    await server.close();
+  }
+}, 20_000);

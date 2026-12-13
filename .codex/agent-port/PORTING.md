@@ -598,3 +598,8 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - **Implemented:** optional marketplace/builtin source resolution; built-in entries participate after project-authored, project-learned, user-authored, and user-learned entries; instruction cache invalidates on builtin edits; the shared `read` tool may read only the configured builtin root; `/api/skills` lists metadata and serves a selected bounded detail; desktop Settings has a source-aware read-only browser.
 - **Verification:** focused Skills/Instructions/Read/API tests passed 28 / 0 / 110; full `bun run test` passed 663 / 0 / 2,679 across 119 files; `bun run build` and the source-tree output guard passed.
 - **Gaps:** MeowCode's chat input `/` selector and its author/install flow are not ported, and VibeHarness does not yet ship builtin marketplace content. MCP gaps remain OAuth, interactive config CRUD, reconnect event/race tests, and remaining transport/output parity. Full feature and pixel-level GUI parity remain active.
+
+## MCP configuration lifecycle status — 2026-12-13
+
+- Implemented user/workspace config CRUD, enable/disable controls, redacted listing, and desktop editor in a follow-up to the initial MCP integration.
+- Remaining MCP gaps are OAuth `needs_auth`, reconnection race/event coverage, and transport/error/output parity.

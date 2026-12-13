@@ -435,6 +435,50 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   color: var(--fg-subtle);
   font: 12px/1.5 var(--font-mono);
 }
+
+.mc-mcp-editor {
+  display: grid;
+  gap: 14px;
+  margin: 18px 0;
+  padding: 18px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  background: var(--surface-raised);
+}
+
+.mc-mcp-editor h3 {
+  margin: 0;
+}
+
+.mc-mcp-editor label {
+  display: grid;
+  gap: 7px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.mc-mcp-editor input:not([type="checkbox"]),
+.mc-mcp-editor select,
+.mc-mcp-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-base);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.mc-mcp-editor textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.mc-mcp-editor .mc-mcp-checkbox {
+  display: flex;
+  align-items: center;
+}
 .mc-skills__browser {
   display: grid;
   min-height: 420px;

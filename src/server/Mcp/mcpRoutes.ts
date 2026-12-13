@@ -1,8 +1,15 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import type { McpManager } from "@vibeharness/agent";
-import { readMcpConfig } from "@vibeharness/agent";
-import { sendJson } from "../Http/module.js";
+import type { McpManager, McpServerConfig, McpServerUpdate } from "@vibeharness/agent";
+import {
+  readMcpConfig,
+  readMcpConfigFile,
+  removeMcpServerConfig,
+  saveMcpServerConfig,
+} from "@vibeharness/agent";
+import { readJson, sendJson } from "../Http/module.js";
+
+type McpConfigScope = "user" | "workspace";
 
 export async function handleMcpRoutes(input: {
   readonly request: IncomingMessage;
@@ -15,26 +22,92 @@ export async function handleMcpRoutes(input: {
   const { request, response, pathname, manager, homeDirectory, workspaceRoot } = input;
   if (request.method === "GET" && pathname === "/api/mcp") {
     const config = await readMcpConfig({ homeDirectory, workspaceRoot });
+    const [userServers, workspaceServers] = await Promise.all([
+      readMcpConfigFile(homeDirectory).catch(() => ({})),
+      readMcpConfigFile(workspaceRoot).catch(() => ({})),
+    ]);
     const statuses = manager.statuses();
+    const activeScope = new Map<string, McpConfigScope>();
+    for (const name of Object.keys(userServers)) activeScope.set(name, "user");
+    for (const name of Object.keys(workspaceServers)) activeScope.set(name, "workspace");
     const servers = Object.fromEntries(Object.entries(config.servers).map(([name, server]) => [
       name,
       {
         transport: server.url ? "http" : "stdio",
         enabled: server.enabled !== false,
+        scope: activeScope.get(name) ?? "user",
         ...(statuses[name] ? statuses[name] : {
           status: server.enabled === false ? "disabled" : "not_loaded",
           toolCount: 0,
         }),
       },
     ]));
+    const configuredServers = [
+      ...toConfiguredServers(userServers, "user", activeScope),
+      ...toConfiguredServers(workspaceServers, "workspace", activeScope),
+    ];
     sendJson(response, 200, {
       servers,
+      configuredServers,
       errors: config.errors,
       configFiles: [
         join(homeDirectory, ".vibeharness", "mcp.json"),
         join(workspaceRoot, ".vibeharness", "mcp.json"),
       ],
     });
+    return true;
+  }
+
+  if (request.method === "POST" && pathname === "/api/mcp/servers") {
+    const body = await readJson(request);
+    const scope = parseScope(body.scope);
+    if (typeof body.name !== "string" || !isRecord(body.server)) {
+      throw new TypeError("MCP server name and server configuration are required.");
+    }
+    const root = scope === "user" ? homeDirectory : workspaceRoot;
+    await saveMcpServerConfig(root, body.name, body.server as McpServerUpdate);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    sendJson(response, 200, { saved: true });
+    return true;
+  }
+
+  const enabledMatch = /^\/api\/mcp\/servers\/([^/]+)\/enabled$/.exec(pathname);
+  if (request.method === "PATCH" && enabledMatch) {
+    const body = await readJson(request);
+    const scope = parseScope(body.scope);
+    if (typeof body.enabled !== "boolean") {
+      throw new TypeError("MCP server enabled must be a boolean.");
+    }
+    const name = decodeURIComponent(enabledMatch[1]!);
+    const root = scope === "user" ? homeDirectory : workspaceRoot;
+    const servers = await readMcpConfigFile(root);
+    const current = servers[name];
+    if (!current) {
+      sendJson(response, 404, { error: `MCP server '${name}' was not found in ${scope} configuration.` });
+      return true;
+    }
+    await saveMcpServerConfig(root, name, {
+      transport: current.url ? "http" : "stdio",
+      enabled: body.enabled,
+    });
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    sendJson(response, 200, { name, enabled: body.enabled });
+    return true;
+  }
+
+  const serverMatch = /^\/api\/mcp\/servers\/([^/]+)$/.exec(pathname);
+  if (request.method === "DELETE" && serverMatch) {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    const scope = parseScope(url.searchParams.get("scope"));
+    const name = decodeURIComponent(serverMatch[1]!);
+    const root = scope === "user" ? homeDirectory : workspaceRoot;
+    const result = await removeMcpServerConfig(root, name);
+    if (!result.removed) {
+      sendJson(response, 404, { error: `MCP server '${name}' was not found in ${scope} configuration.` });
+      return true;
+    }
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    sendJson(response, 200, { removed: true });
     return true;
   }
 
@@ -46,4 +119,57 @@ export async function handleMcpRoutes(input: {
   }
 
   return false;
+}
+
+function toConfiguredServers(
+  servers: Record<string, McpServerConfig>,
+  scope: McpConfigScope,
+  activeScope: ReadonlyMap<string, McpConfigScope>,
+) {
+  return Object.entries(servers).map(([name, server]) => ({
+    name,
+    scope,
+    transport: server.url ? "http" as const : "stdio" as const,
+    enabled: server.enabled !== false,
+    active: activeScope.get(name) === scope,
+    ...(server.command === undefined ? {} : { command: server.command }),
+    ...(server.url === undefined ? {} : { endpoint: safeEndpoint(server.url) }),
+    ...(server.timeoutMs === undefined ? {} : { timeoutMs: server.timeoutMs }),
+    envKeys: Object.keys(server.env ?? {}),
+    headerKeys: Object.keys(server.headers ?? {}),
+  }));
+}
+
+function safeEndpoint(value: string): string {
+  try {
+    const url = new URL(value);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.href;
+  } catch {
+    return "Configured endpoint";
+  }
+}
+
+function parseScope(value: unknown): McpConfigScope {
+  if (value === "user" || value === "workspace") return value;
+  throw new TypeError("MCP configuration scope must be 'user' or 'workspace'.");
+}
+
+async function restartConfiguredServers(
+  manager: McpManager,
+  homeDirectory: string,
+  workspaceRoot: string,
+): Promise<void> {
+  const config = await readMcpConfig({ homeDirectory, workspaceRoot });
+  if (config.errors.length > 0) {
+    throw new Error(`MCP configuration is invalid: ${config.errors.join("; ")}`);
+  }
+  await manager.restart(config.servers);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

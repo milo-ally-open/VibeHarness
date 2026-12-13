@@ -1,5 +1,5 @@
-import { readFile, mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, readFile, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
@@ -17,6 +17,19 @@ const serverConfigSchema = z.object({
 
 export type McpServerConfig = z.infer<typeof serverConfigSchema>;
 export type McpServerMap = Record<string, McpServerConfig>;
+export type McpServerUpdate = {
+  readonly transport: "stdio" | "http";
+  readonly command?: string;
+  readonly args?: string[];
+  readonly env?: Record<string, string>;
+  readonly url?: string;
+  readonly headers?: Record<string, string>;
+  readonly removeEnv?: string[];
+  readonly removeHeaders?: string[];
+  readonly clearArgs?: boolean;
+  readonly timeoutMs?: number;
+  readonly enabled?: boolean;
+};
 
 export async function readMcpConfig(roots: {
   readonly homeDirectory: string;
@@ -24,10 +37,15 @@ export async function readMcpConfig(roots: {
 }): Promise<{ readonly servers: McpServerMap; readonly errors: readonly string[] }> {
   const servers: McpServerMap = {};
   const errors: string[] = [];
-  const paths = [
-    join(roots.homeDirectory, ".vibeharness", "mcp.json"),
-    join(roots.workspaceRoot, ".vibeharness", "mcp.json"),
-  ];
+  const paths: string[] = [];
+  for (const root of [roots.homeDirectory, roots.workspaceRoot]) {
+    try {
+      const path = await mcpConfigPath(root, false);
+      if (path) paths.push(path);
+    } catch (error) {
+      errors.push(`${join(root, ".vibeharness", "mcp.json")}: ${errorMessage(error)}`);
+    }
+  }
 
   for (const path of paths) {
     let source: string;
@@ -72,9 +90,16 @@ export async function writeWorkspaceMcpConfig(
   workspaceRoot: string,
   servers: McpServerMap,
 ): Promise<void> {
+  await writeMcpConfigFile(workspaceRoot, servers);
+}
+
+export async function writeMcpConfigFile(
+  root: string,
+  servers: McpServerMap,
+): Promise<void> {
   const validated = z.record(z.string(), serverConfigSchema).parse(servers);
-  const path = join(workspaceRoot, ".vibeharness", "mcp.json");
-  await mkdir(dirname(path), { recursive: true });
+  const path = await mcpConfigPath(root, true);
+  if (!path) throw new Error("MCP config path could not be created.");
   const temporaryPath = `${path}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporaryPath, `${JSON.stringify({ mcpServers: validated }, null, 2)}\n`, {
@@ -85,6 +110,152 @@ export async function writeWorkspaceMcpConfig(
   } finally {
     await rm(temporaryPath, { force: true });
   }
+}
+
+export async function readWorkspaceMcpConfig(workspaceRoot: string): Promise<McpServerMap> {
+  return readMcpConfigFile(workspaceRoot);
+}
+
+export async function readMcpConfigFile(root: string): Promise<McpServerMap> {
+  const path = await mcpConfigPath(root, false);
+  if (!path) return {};
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissingFile(error)) return {};
+    throw error;
+  }
+  const parsed: unknown = JSON.parse(raw);
+  if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
+    throw new TypeError("MCP config must contain a mcpServers object.");
+  }
+  return z.record(z.string(), serverConfigSchema).parse(parsed.mcpServers);
+}
+
+export async function saveWorkspaceMcpServer(
+  workspaceRoot: string,
+  name: string,
+  update: McpServerUpdate,
+): Promise<McpServerMap> {
+  return saveMcpServerConfig(workspaceRoot, name, update);
+}
+
+export async function saveMcpServerConfig(
+  root: string,
+  name: string,
+  update: McpServerUpdate,
+): Promise<McpServerMap> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(name)) {
+    throw new TypeError(`Invalid MCP server name '${name}'.`);
+  }
+  const validatedUpdate = z.object({
+    transport: z.enum(["stdio", "http"]),
+    command: z.string().min(1).optional(),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    url: z.string().url().optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    removeEnv: z.array(z.string()).optional(),
+    removeHeaders: z.array(z.string()).optional(),
+    clearArgs: z.boolean().optional(),
+    timeoutMs: z.number().int().min(1_000).max(300_000).optional(),
+    enabled: z.boolean().optional(),
+  }).parse(update);
+  const servers = await readMcpConfigFile(root);
+  const current = servers[name];
+  const next = validatedUpdate.transport === "stdio"
+    ? {
+      command: validatedUpdate.command ?? (current?.command ? current.command : undefined),
+      args: validatedUpdate.clearArgs ? [] : validatedUpdate.args ?? current?.args,
+      env: mergeValues(current?.env, validatedUpdate.env, validatedUpdate.removeEnv),
+      timeoutMs: validatedUpdate.timeoutMs ?? current?.timeoutMs,
+      enabled: validatedUpdate.enabled ?? current?.enabled,
+    }
+    : {
+      url: validatedUpdate.url ?? current?.url,
+      headers: mergeValues(current?.headers, validatedUpdate.headers, validatedUpdate.removeHeaders),
+      timeoutMs: validatedUpdate.timeoutMs ?? current?.timeoutMs,
+      enabled: validatedUpdate.enabled ?? current?.enabled,
+    };
+  servers[name] = serverConfigSchema.parse(next);
+  await writeMcpConfigFile(root, servers);
+  return servers;
+}
+
+function mergeValues(
+  current: Record<string, string> | undefined,
+  updated: Record<string, string> | undefined,
+  removed: readonly string[] | undefined,
+): Record<string, string> {
+  const result = { ...current, ...updated };
+  for (const name of removed ?? []) delete result[name];
+  return result;
+}
+
+export async function removeWorkspaceMcpServer(
+  workspaceRoot: string,
+  name: string,
+): Promise<{ readonly servers: McpServerMap; readonly removed: boolean }> {
+  return removeMcpServerConfig(workspaceRoot, name);
+}
+
+export async function removeMcpServerConfig(
+  root: string,
+  name: string,
+): Promise<{ readonly servers: McpServerMap; readonly removed: boolean }> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(name)) {
+    throw new TypeError(`Invalid MCP server name '${name}'.`);
+  }
+  const servers = await readMcpConfigFile(root);
+  if (!(name in servers)) return { servers, removed: false };
+  delete servers[name];
+  await writeMcpConfigFile(root, servers);
+  return { servers, removed: true };
+}
+
+async function mcpConfigPath(
+  rootDirectory: string,
+  createDirectory: boolean,
+): Promise<string | undefined> {
+  if (createDirectory) await mkdir(rootDirectory, { recursive: true });
+  else {
+    const rootInfo = await lstat(rootDirectory).catch((error: unknown) => {
+      if (isMissingFile(error)) return undefined;
+      throw error;
+    });
+    if (!rootInfo) return undefined;
+  }
+  const root = await realpath(rootDirectory);
+  const directory = join(root, ".vibeharness");
+  let directoryInfo = await lstat(directory).catch((error: unknown) => {
+    if (isMissingFile(error)) return undefined;
+    throw error;
+  });
+  if (!directoryInfo && createDirectory) {
+    await mkdir(directory);
+    directoryInfo = await lstat(directory);
+  }
+  if (!directoryInfo) return undefined;
+  if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink()) {
+    throw new Error("MCP config directory must be a real directory.");
+  }
+  const canonicalDirectory = await realpath(directory);
+  const directoryRelativePath = relative(root, canonicalDirectory);
+  if (isAbsolute(directoryRelativePath)
+    || directoryRelativePath === ".."
+    || directoryRelativePath.startsWith(`..${sep}`)) {
+    throw new Error("MCP config directory escapes its root.");
+  }
+  const path = join(canonicalDirectory, "mcp.json");
+  const fileInfo = await lstat(path).catch((error: unknown) => {
+    if (isMissingFile(error)) return undefined;
+    throw error;
+  });
+  if (fileInfo?.isSymbolicLink() || (fileInfo && !fileInfo.isFile())) {
+    throw new Error("MCP config must be a regular file, not a symlink.");
+  }
+  return path;
 }
 
 export function expandMcpEnvironment(value: string): string {
