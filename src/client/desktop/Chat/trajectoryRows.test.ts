@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildTrajectoryRows } from "./trajectoryRows.js";
+import { buildPersistedTrajectoryRows, buildTrajectoryRows } from "./trajectoryRows.js";
 
 test("builds live model and tool rows with elapsed tool time", () => {
   const rows = buildTrajectoryRows([
@@ -33,4 +33,32 @@ test("keeps unfinished calls running and marks tool and loop errors", () => {
   ]);
   expect(rows[0]?.durationMs).toBeUndefined();
   expect(rows[1]?.durationMs).toBe(30);
+});
+
+test("rebuilds user, reasoning, assistant, and tool rows from saved conversation messages", () => {
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "Inspect the parser" },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "I will inspect the source first.",
+      toolCalls: [{ id: "read-1", name: "read", arguments: { path: "src/parser.ts" } }],
+    },
+    {
+      role: "tool",
+      name: "read",
+      toolCallId: "read-1",
+      content: "export function parse() {}",
+    },
+    { role: "assistant", content: "The parser is small." },
+  ]);
+
+  expect(rows.map(({ lane, label, status }) => ({ lane, label, status }))).toEqual([
+    { lane: "input", label: "用户输入", status: "info" },
+    { lane: "model", label: "思考", status: "complete" },
+    { lane: "tool", label: "read", status: "complete" },
+    { lane: "model", label: "模型输出", status: "complete" },
+  ]);
+  expect(rows[2]?.summary).toBe("src/parser.ts");
+  expect(rows[2]?.event.result).toBe("export function parse() {}");
 });

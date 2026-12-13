@@ -13,6 +13,20 @@ export type TrajectoryRow = {
   readonly durationMs?: number;
 };
 
+export type TrajectoryMessage = {
+  readonly role: string;
+  readonly content: string;
+  readonly reasoning?: string;
+  readonly name?: string;
+  readonly toolCallId?: string;
+  readonly toolCalls?: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly arguments: unknown;
+  }[];
+  readonly isError?: boolean;
+};
+
 const text = (value: unknown): string => typeof value === "string" ? value : "";
 
 function summarize(event: ToolLifecycleEvent): string {
@@ -32,6 +46,8 @@ function summarize(event: ToolLifecycleEvent): string {
 
 function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "label" | "status"> {
   switch (event.type) {
+    case "user_message":
+      return { lane: "input", label: "用户输入", status: "info" };
     case "assistant_reasoning_stream":
       return { lane: "model", label: "思考", status: event.streaming ? "running" : "complete" };
     case "assistant_stream":
@@ -70,4 +86,56 @@ export function buildTrajectoryRows(events: readonly ToolLifecycleEvent[]): Traj
         : {}),
     };
   });
+}
+
+export function buildPersistedTrajectoryRows(
+  messages: readonly TrajectoryMessage[],
+): TrajectoryRow[] {
+  const events: ToolLifecycleEvent[] = [];
+  const calls = new Map<string, { name: string; input: unknown }>();
+
+  for (const message of messages) {
+    if (message.role === "user") {
+      events.push({ type: "user_message", text: message.content });
+      continue;
+    }
+
+    if (message.role === "assistant") {
+      if (message.reasoning) {
+        events.push({
+          type: "assistant_reasoning_stream",
+          text: message.reasoning,
+          streaming: false,
+        });
+      }
+      if (message.content) events.push({ type: "assistant_stream", text: message.content });
+      for (const call of message.toolCalls ?? []) {
+        calls.set(call.id, { name: call.name, input: call.arguments });
+        events.push({
+          type: "tool_start",
+          callId: call.id,
+          tool: call.name,
+          input: call.arguments,
+        });
+      }
+      continue;
+    }
+
+    if (message.role === "tool" && message.toolCallId) {
+      const call = calls.get(message.toolCallId);
+      events.push({
+        type: "tool_result",
+        callId: message.toolCallId,
+        tool: message.name ?? call?.name,
+        input: call?.input,
+        result: message.content,
+        isError: message.isError,
+      });
+    }
+  }
+
+  return buildTrajectoryRows(events).map((row, index) => ({
+    ...row,
+    key: `history-${index}-${row.key}`,
+  }));
 }

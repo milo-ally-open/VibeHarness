@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LuCheck, LuCircleAlert, LuLoaderCircle } from "react-icons/lu";
 import { ToolEventCard } from "./toolEventCard.js";
-import { buildTrajectoryRows, type TrajectoryLane, type TrajectoryRow } from "./trajectoryRows.js";
+import {
+  buildPersistedTrajectoryRows,
+  buildTrajectoryRows,
+  type TrajectoryLane,
+  type TrajectoryMessage,
+  type TrajectoryRow,
+} from "./trajectoryRows.js";
 import type { ToolLifecycleEvent } from "./toolEvents.js";
 import "./trajectoryView.css";
 
 const lanes: readonly { id: TrajectoryLane; label: string }[] = [
+  { id: "input", label: "输入" },
   { id: "model", label: "模型" },
   { id: "tool", label: "工具" },
   { id: "runtime", label: "运行时" },
@@ -33,12 +40,17 @@ function countForLane(rows: readonly TrajectoryRow[], lane: TrajectoryLane): num
 
 export function TrajectoryView({
   events,
+  messages,
   running,
 }: {
   readonly events: readonly ToolLifecycleEvent[];
+  readonly messages: readonly TrajectoryMessage[];
   readonly running: boolean;
 }) {
-  const rows = useMemo(() => buildTrajectoryRows(events), [events]);
+  const rows = useMemo(
+    () => [...buildPersistedTrajectoryRows(messages), ...buildTrajectoryRows(events)],
+    [events, messages],
+  );
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const listRef = useRef<HTMLDivElement>(null);
   const followTailRef = useRef(true);
@@ -54,7 +66,7 @@ export function TrajectoryView({
   });
 
   if (rows.length === 0) {
-    return <p className="muted-note">发送消息后，这里会实时记录模型输出和工具调用。</p>;
+    return <p className="muted-note">发送消息后，这里会记录会话内容和实时工具调用。</p>;
   }
 
   const toolCount = countForLane(rows, "tool");

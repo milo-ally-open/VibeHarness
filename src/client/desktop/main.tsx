@@ -60,6 +60,7 @@ import {
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
+import type { TrajectoryMessage } from "./Chat/trajectoryRows.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -152,12 +153,7 @@ type Session = {
     endedAt?: string;
     error?: string;
   }>;
-  messages?: Array<{
-    role: string;
-    content: string;
-    name?: string;
-    reasoning?: string;
-  }>;
+  messages?: TrajectoryMessage[];
 };
 type QueuedPrompt = { id: string; text: string; queuedAt: string };
 type MentionQuery = {
@@ -2445,7 +2441,11 @@ function App() {
             </section>
             <section className="inspector-section">
               <h3>执行轨迹</h3>
-              <TrajectoryView events={events} running={busy} />
+              <TrajectoryView
+                events={events}
+                messages={session?.messages ?? []}
+                running={busy}
+              />
             </section>
             <section className="inspector-section">
               <h3>安全策略</h3>
