@@ -1,6 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
@@ -90,42 +89,17 @@ import {
   LearningServiceToken,
   appendPersistentSessionUsage,
 } from "@vibeharness/agent";
-import { ApprovalBroker, type ApprovalRequestEvent } from "./approvalBroker.js";
-import { AskUserBroker } from "./askUserBroker.js";
-import { ActiveRuns } from "./activeRuns.js";
-import { generateAndSaveSessionTitle } from "./sessionTitle.js";
+import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
+import { ActiveRuns } from "./Runtime/module.js";
+import { generateAndSaveSessionTitle } from "./Sessions/module.js";
+import {
+  createScheduler,
+  type AutomationRecord,
+  type AutomationScheduler,
+} from "./Automations/module.js";
 import { z } from "zod";
 
-const require = createRequire(import.meta.url);
-const { createScheduler } = require("./automationScheduler.cjs") as {
-  createScheduler(options: Record<string, unknown>): AutomationScheduler;
-};
-
 const MAX_BODY_BYTES = 1_048_576;
-
-interface AutomationScheduler {
-  start(): void;
-  stop(): void;
-  list(): AutomationRecord[];
-  save(input: Record<string, unknown>): AutomationRecord;
-  remove(id: string): boolean;
-  setEnabled(id: string, enabled: boolean): AutomationRecord;
-  runNow(id: string): Promise<boolean>;
-  handleTurnComplete(sessionId: string, status: string): void;
-}
-
-interface AutomationRecord {
-  id: string;
-  title: string;
-  prompt: string;
-  cwd: string;
-  kind: string;
-  enabled: boolean;
-  nextRunAt: string | null;
-  history: Array<{ at: string; status: string; error?: string }>;
-  autonomy: string;
-  fireCount: number;
-}
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });

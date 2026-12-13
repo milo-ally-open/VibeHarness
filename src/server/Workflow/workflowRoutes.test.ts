@@ -6,7 +6,7 @@ import {
   addApprovalRule,
   createWorkflowSeed,
 } from "@vibeharness/agent";
-import { startServer } from "./server.js";
+import { startServer } from "../server.js";
 
 const temporaryDirectories: string[] = [];
 const environmentKeys = [

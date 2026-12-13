@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServer } from "./server.js";
+import { startServer } from "../server.js";
 
 const temporaryDirectories: string[] = [];
 const environmentKeys = [

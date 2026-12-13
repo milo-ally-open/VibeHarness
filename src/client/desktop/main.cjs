@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const { mkdir, readFile, rename, stat, writeFile } = require("node:fs/promises");
 const net = require("node:net");
 const path = require("node:path");
-const { createBrowserHostController } = require("./browser/browserHost.cjs");
+const { createBrowserHostController } = require("./Browser/browserHost.cjs");
 
 let agentServer;
 let mainWindow;

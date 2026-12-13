@@ -29,23 +29,25 @@ import {
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
-import emptyLogo from "./renderer/logo-vibe.svg";
+import emptyLogo from "./Renderer/logo-vibe.svg";
 import {
   SettingsContent,
   SettingsNavigation,
   type SettingsSection,
   type ThemePreference,
-} from "./settingsView";
-import { PluginNavigation, PluginView } from "./pluginView";
-import { AutomationNavigation, AutomationView } from "./automationView";
-import { ArchitectureNavigation, ArchitectureView } from "./architectureView";
-import type { WorkflowProfileId } from "./workflowEditor";
-import { Markdown } from "./markdown";
-import { WorkspacePanel } from "./workspacePanel";
-import { SubagentsPanel, type SubagentActivity } from "./subagentsPanel";
-import { flattenSessionSearchRows } from "./sessionSearchRows";
-import { ModelSelector } from "./models/module.js";
-import { AskUserCard, type AskUserCardRequest } from "./renderer/AskUserCard";
+} from "./Settings/module.js";
+import { PluginNavigation, PluginView } from "./Plugins/module.js";
+import { AutomationNavigation, AutomationView } from "./Automations/module.js";
+import {
+  ArchitectureNavigation,
+  ArchitectureView,
+  type WorkflowProfileId,
+} from "./Workflow/module.js";
+import { Markdown, flattenSessionSearchRows } from "./Chat/module.js";
+import { WorkspacePanel } from "./Workspace/module.js";
+import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
+import { ModelSelector } from "./Models/module.js";
+import { AskUserCard, type AskUserCardRequest } from "./Renderer/AskUserCard";
 import type {
   ApprovalRule,
   CommandRisk,
@@ -53,7 +55,7 @@ import type {
   WorkspaceEntry,
 } from "@vibeharness/agent";
 import "./styles.css";
-import "./renderer/renderer.css";
+import "./Renderer/renderer.css";
 
 type Session = {
   id: string;

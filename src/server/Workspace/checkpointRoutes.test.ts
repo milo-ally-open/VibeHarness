@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureWorkspaceMutation } from "@vibeharness/agent";
-import { startServer } from "./server.js";
+import { startServer } from "../server.js";
 
 const roots: string[] = [];
 const envKeys = [

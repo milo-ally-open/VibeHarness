@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { LuBot, LuPlus, LuTrash2 } from "react-icons/lu";
-import { WorkflowEditor, type WorkflowProfileId } from "./workflowEditor";
+import { WorkflowEditor, type WorkflowProfileId } from "./workflowEditor.js";
 import type { WorkflowDocument } from "@vibeharness/agent";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

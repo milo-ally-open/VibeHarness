@@ -3,22 +3,22 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { startServer } from "./server.js";
+import { startServer } from "../server.js";
 import {
   appendPersistentSessionUsage,
   createSessionUsageAnchor,
   writePersistentSessionModel,
-} from "../kernel/context/Sessions/sessions.js";
-import { estimateConversationTokens } from "../kernel/context/Window/tokenBudget.js";
+} from "../../kernel/context/Sessions/sessions.js";
+import { estimateConversationTokens } from "../../kernel/context/Window/tokenBudget.js";
 import {
   appendApprovalRequested,
   appendApprovalResolved,
   appendCompactionStarted,
   appendTurnStarted,
   appendQueuedPrompt,
-} from "../kernel/context/Turns/turnJournal.js";
-import { readPartialResponse, writePartialResponse } from "../kernel/context/Turns/partialResponse.js";
-import { finishChildRun, startChildRun, writeChildContext } from "../kernel/subagents/Contexts/childContextStore.js";
+} from "../../kernel/context/Turns/turnJournal.js";
+import { readPartialResponse, writePartialResponse } from "../../kernel/context/Turns/partialResponse.js";
+import { finishChildRun, startChildRun, writeChildContext } from "../../kernel/subagents/Contexts/childContextStore.js";
 
 const temporaryDirectories: string[] = [];
 const environmentKeys = [

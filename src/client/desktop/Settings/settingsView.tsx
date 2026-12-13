@@ -12,7 +12,7 @@ import {
   LuSparkles,
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
-import { LearningView } from "./learningView";
+import { LearningView } from "../Learning/module.js";
 
 type Model = { id: string; provider: string; displayName: string };
 type ProviderProfile = {

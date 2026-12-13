@@ -10,7 +10,7 @@ import {
   LuSquare,
   LuWorkflow,
 } from "react-icons/lu";
-import { Markdown } from "./markdown";
+import { Markdown } from "../Chat/module.js";
 import "./subagentsPanel.css";
 
 export interface SubagentActivity {

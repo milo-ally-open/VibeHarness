@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import { flattenSessionSearchRows } from "../../../client/desktop/sessionSearchRows.js";
+import { flattenSessionSearchRows } from "./sessionSearchRows.js";
 
 it("flattens grouped sessions into a header followed by ordered snippets", () => {
   const hits = [

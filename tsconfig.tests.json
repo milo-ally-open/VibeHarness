@@ -8,7 +8,7 @@
     "src/kernel/**/*.test.ts",
     "src/server/**/*.test.ts",
     "src/client/desktop/**/*.test.ts",
-    "src/client/desktop/sessionSearchRows.ts"
+    "src/client/desktop/Chat/sessionSearchRows.ts"
   ],
   "references": [
     { "path": "./src/packages/system" },

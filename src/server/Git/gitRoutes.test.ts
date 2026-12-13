@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { startServer } from "./server.js";
+import { startServer } from "../server.js";
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
