@@ -1305,6 +1305,10 @@ function App() {
     if (data.type === "tool_result" && data.tool === "ask_user") {
       setAskRequests((items) => items.filter((item) => item.callId !== data.callId));
     }
+    if (data.type === "file_changed") {
+      if (session?.id) void loadCheckpoints(session.id);
+      if (view === "git") void refreshGit();
+    }
     setEvents((items) => [...items, data]);
     if (data.type === "tool_start") {
       setToolProgress(null);
@@ -2766,6 +2770,7 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   if (type === "tool_result" || type === "tool_start") {
     return <ToolEventCard event={event} compact={compact} />;
   }
+  if (type === "file_changed") return null;
   if (type === "error") {
     const error = event.error as { message?: string; name?: string } | undefined;
     if (error?.name === "AbortError") return <div className="event-note">本轮已停止</div>;

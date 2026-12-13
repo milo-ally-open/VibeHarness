@@ -22,16 +22,14 @@ test("attributes streamed file change statistics to the originating tool call", 
   const [row] = buildTrajectoryRows([
     { type: "tool_start", callId: "edit-1", tool: "edit", input: { path: "src/main.ts" } },
     {
-      type: "tool_result",
+      type: "file_changed",
       callId: "edit-1",
-      result: "Updated.",
-      fileChanges: [{
-        path: "src/main.ts",
-        operation: "edit_file",
-        added: 2,
-        removed: 1,
-      }],
+      path: "src/main.ts",
+      operation: "edit_file",
+      added: 2,
+      removed: 1,
     },
+    { type: "tool_result", callId: "edit-1", result: "Updated." },
   ]);
 
   expect(row?.event.callId).toBe("edit-1");

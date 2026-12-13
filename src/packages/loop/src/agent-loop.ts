@@ -140,9 +140,8 @@ export type AgentEventPayload =
       readonly result: string;
       readonly images?: readonly ImageAttachment[];
       readonly isError?: boolean;
-      /** Concrete workspace changes attributed to this tool call. */
-      readonly fileChanges?: readonly ToolFileChange[];
     }
+  | ({ readonly type: "file_changed"; readonly callId: string } & ToolFileChange)
   | { readonly type: "iteration"; readonly index: number }
   | ({ readonly type: "usage" } & Usage)
   | {

@@ -39,6 +39,36 @@ test("keeps parallel tool rows in start order and standalone results", () => {
   expect(rows[1]?.result).toBe("match");
 });
 
+test("folds streamed file changes into their tool row before the result arrives", () => {
+  const rows = mergeToolLifecycleEvents([
+    { type: "tool_start", callId: "edit-1", tool: "edit", input: { path: "a.ts" } },
+    {
+      type: "file_changed",
+      callId: "edit-1",
+      path: "a.ts",
+      operation: "edit_file",
+      added: 2,
+      removed: 1,
+      receivedAt: 150,
+    },
+    { type: "tool_result", callId: "edit-1", result: "Done.", receivedAt: 160 },
+  ]);
+
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    type: "tool_result",
+    callId: "edit-1",
+    startedAt: undefined,
+    finishedAt: 160,
+    fileChanges: [{
+      path: "a.ts",
+      operation: "edit_file",
+      added: 2,
+      removed: 1,
+    }],
+  });
+});
+
 test("starts a new streamed assistant block after an intervening tool event", () => {
   const rows = mergeToolLifecycleEvents([
     { type: "text_delta", text: "Before" },

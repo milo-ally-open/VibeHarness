@@ -54,6 +54,26 @@ export function mergeToolLifecycleEvents(
       continue;
     }
 
+    if (event.type === "file_changed" && typeof event.callId === "string") {
+      const startIndex = starts.get(event.callId);
+      if (startIndex !== undefined) {
+        const current = merged[startIndex]!;
+        const fileChanges = Array.isArray(current.fileChanges)
+          ? current.fileChanges
+          : [];
+        merged[startIndex] = {
+          ...current,
+          fileChanges: [...fileChanges, {
+            path: event.path,
+            operation: event.operation,
+            ...(typeof event.added === "number" ? { added: event.added } : {}),
+            ...(typeof event.removed === "number" ? { removed: event.removed } : {}),
+          }],
+        };
+        continue;
+      }
+    }
+
     if (event.type === "tool_result" && typeof event.callId === "string") {
       const startIndex = starts.get(event.callId);
       if (startIndex !== undefined) {

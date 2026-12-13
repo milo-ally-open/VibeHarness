@@ -797,15 +797,17 @@ it("streams file changes with the originating tool call identity", async () => {
 
   try {
     const events = await runTurn(runtime);
-    expect(events.find((event) => event.type === "tool_result")).toMatchObject({
-      type: "tool_result",
+    const changeIndex = events.findIndex((event) => event.type === "file_changed");
+    const resultIndex = events.findIndex((event) => event.type === "tool_result");
+    expect(changeIndex).toBeGreaterThanOrEqual(0);
+    expect(changeIndex).toBeLessThan(resultIndex);
+    expect(events[changeIndex]).toMatchObject({
+      type: "file_changed",
       callId: "edit-call",
-      fileChanges: [{
-        path: "src/main.ts",
-        operation: "edit_file",
-        added: 2,
-        removed: 1,
-      }],
+      path: "src/main.ts",
+      operation: "edit_file",
+      added: 2,
+      removed: 1,
     });
   } finally {
     await runtime.dispose();

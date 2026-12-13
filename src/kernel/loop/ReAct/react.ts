@@ -1019,9 +1019,17 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             result: content,
             ...(result.images === undefined ? {} : { images: result.images }),
             ...(result.isError === undefined ? {} : { isError: result.isError }),
-            ...(result.fileChanges === undefined ? {} : { fileChanges: result.fileChanges }),
           };
         };
+
+        const fileChangeEvents = (
+          call: ModelToolCall,
+          result: Awaited<ReturnType<typeof executeToolCall>>,
+        ): AgentEventPayload[] => (result.fileChanges ?? []).map((change) => ({
+          type: "file_changed",
+          callId: call.id,
+          ...change,
+        }));
 
         const appendSkippedToolCalls = async (
           calls: readonly ModelToolCall[],
@@ -1062,6 +1070,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             }
           }
           const settled = new Map<number, Awaited<ReturnType<typeof executeToolCall>>>();
+          const streamedFileChangeCalls = new Set<string>();
           let wakeSteering!: () => void;
           let steeringWake = new Promise<void>((resolve) => { wakeSteering = resolve; });
           const unsubscribe = steeringQueue.subscribe(input.sessionId, () => wakeSteering());
@@ -1102,7 +1111,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
 
               if (steeringMessage !== undefined || controller.signal.aborted) {
                 const remaining = await Promise.all(active.values());
-                for (const item of remaining) settled.set(item.index, item.result);
+                for (const item of remaining) {
+                  settled.set(item.index, item.result);
+                  const call = toolCalls[item.index]!;
+                  for (const event of fileChangeEvents(call, item.result)) yield event;
+                  if (item.result.fileChanges?.length) streamedFileChangeCalls.add(call.id);
+                }
                 active.clear();
                 break;
               }
@@ -1114,6 +1128,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               if (completion !== undefined) {
                 active.delete(completion.index);
                 settled.set(completion.index, completion.result);
+                const call = toolCalls[completion.index]!;
+                for (const event of fileChangeEvents(call, completion.result)) yield event;
+                if (completion.result.fileChanges?.length) {
+                  streamedFileChangeCalls.add(call.id);
+                }
               }
               steeringWake = new Promise<void>((resolve) => { wakeSteering = resolve; });
               if (steeringMessage === undefined && !controller.signal.aborted) {
@@ -1126,13 +1145,22 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
 
           if (active.size > 0) {
             const remaining = await Promise.all(active.values());
-            for (const item of remaining) settled.set(item.index, item.result);
+            for (const item of remaining) {
+              settled.set(item.index, item.result);
+              const call = toolCalls[item.index]!;
+              if (streamedFileChangeCalls.has(call.id)) continue;
+              for (const event of fileChangeEvents(call, item.result)) yield event;
+              if (item.result.fileChanges?.length) streamedFileChangeCalls.add(call.id);
+            }
             active.clear();
           }
 
           if (controller.signal.aborted) steeringMessage = undefined;
           for (const [index, call] of toolCalls.entries()) {
             const result = settled.get(index);
+            if (result && !streamedFileChangeCalls.has(call.id)) {
+              for (const event of fileChangeEvents(call, result)) yield event;
+            }
             yield await appendToolResult(call, result ?? (controller.signal.aborted
               ? abortedToolResult()
               : {
@@ -1173,7 +1201,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               for (const pendingCall of toolCalls.slice(index)) {
                 const earlyResult = earlyToolResult(pendingCall);
                 if (earlyResult) {
-                  yield await appendToolResult(pendingCall, await earlyResult);
+                  const result = await earlyResult;
+                  for (const event of fileChangeEvents(pendingCall, result)) yield event;
+                  yield await appendToolResult(pendingCall, result);
                 } else {
                   yield await appendToolResult(pendingCall, {
                     content: "Tool call skipped because new steering input arrived before execution.",
@@ -1197,6 +1227,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               };
             }
             const result = await resultPromise;
+            for (const event of fileChangeEvents(call, result)) yield event;
             yield await appendToolResult(call, result);
             const usage = "usage" in result ? result.usage : undefined;
             const requests = "billing" in result ? result.billing?.requests : undefined;
