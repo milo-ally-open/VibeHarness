@@ -191,6 +191,23 @@ export async function loadSkillIndex(
   return buildSkillIndex(sorted);
 }
 
+/** Returns names from user-authored skills so generated skills cannot shadow them. */
+export async function listAuthoredSkillNames(
+  workspace: string,
+  homeDirectory = homedir(),
+): Promise<Set<string>> {
+  const workspaceRoot = await realpath(workspace).catch(() => undefined);
+  const homeRoot = await realpath(homeDirectory).catch(() => undefined);
+  if (!workspaceRoot) return new Set();
+  const [project, user] = await Promise.all([
+    discoverDirectory(workspaceRoot, ".vibeharness/skills"),
+    homeRoot
+      ? discoverDirectory(homeRoot, ".vibeharness/skills")
+      : Promise.resolve([]),
+  ]);
+  return new Set([...project, ...user].map((skill) => skill.name));
+}
+
 /** Canonical roots the read tool may access for user-owned skill files. */
 export async function userSkillReadRoots(homeDirectory = homedir()): Promise<string[]> {
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);

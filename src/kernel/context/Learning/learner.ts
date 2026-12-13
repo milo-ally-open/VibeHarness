@@ -3,8 +3,7 @@ import type {
   ModelProvider,
   Usage,
 } from "@vibeharness/sdk";
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { listAuthoredSkillNames } from "../Skills/skills.js";
 import {
   applyLearningOps,
   consumeDailyBudget,
@@ -371,7 +370,10 @@ export async function consolidateLearning(input: {
     return { applied: [], rejected: [], ...(result.usage ? { usage: result.usage } : {}) };
   }
 
-  const handwrittenSkills = await authoredSkillNames(options.workspace, options.homeDirectory);
+  const handwrittenSkills = await listAuthoredSkillNames(
+    options.workspace,
+    options.homeDirectory,
+  );
   const applied = await applyLearningOps(result.ops, {
     workspace: options.workspace,
     ...(options.homeDirectory ? { homeDir: options.homeDirectory } : {}),
@@ -380,19 +382,6 @@ export async function consolidateLearning(input: {
     handwrittenSkills,
   });
   return { ...applied, ...(result.usage ? { usage: result.usage } : {}) };
-}
-
-async function authoredSkillNames(workspace: string, homeDirectory?: string): Promise<Set<string>> {
-  const names = new Set<string>();
-  for (const root of [join(workspace, ".vibeharness", "skills"), ...(homeDirectory
-    ? [join(homeDirectory, ".vibeharness", "skills")]
-    : [])]) {
-    const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (entry.isDirectory() && !entry.isSymbolicLink()) names.add(entry.name);
-    }
-  }
-  return names;
 }
 
 export async function learnFromTurn(

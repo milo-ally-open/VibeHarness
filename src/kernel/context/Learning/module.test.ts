@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -305,6 +305,47 @@ test("manual consolidation is gated by the persisted learning preference", async
     expect(calls).toBe(0);
     service.setEnabled(true);
     expect((await service.snapshot()).enabled).toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("manual consolidation preserves authored skill names from skill frontmatter", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-authored-skill-"));
+  const homeDirectory = join(workspace, "home");
+  temporaryDirectories.push(workspace);
+  await mkdir(homeDirectory);
+  const authoredSkillDirectory = join(workspace, ".vibeharness", "skills", "custom-folder");
+  await mkdir(authoredSkillDirectory, { recursive: true });
+  await writeFile(join(authoredSkillDirectory, "SKILL.md"), [
+    "---",
+    "name: verify-build-output",
+    "description: Existing handwritten skill",
+    "---",
+    "Use the existing procedure.",
+  ].join("\n"));
+  const runtime = await createLearningRuntime(createProvider(() => JSON.stringify([
+    {
+      op: "skill",
+      scope: "project",
+      name: "verify-build-output",
+      description: "Generated colliding skill",
+      content: "## Steps\nA generated replacement.",
+    },
+  ])), workspace, homeDirectory);
+
+  try {
+    const result = await runtime.get(LearningServiceToken).consolidate({
+      sessionId: "authored-collision",
+      messages: [{ role: "user", content: "Consolidate my build procedure." }],
+    });
+    expect(result?.applied).toEqual([]);
+    expect(result?.rejected).toEqual([expect.objectContaining({
+      id: "project:skill:verify-build-output",
+      reason: "name collides with a handwritten skill",
+    })]);
+    expect(await listLearnedSkills(learningRootFor("project", workspace, homeDirectory)))
+      .toEqual([]);
   } finally {
     await runtime.dispose();
   }
