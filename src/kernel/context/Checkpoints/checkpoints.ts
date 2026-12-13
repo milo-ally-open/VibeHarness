@@ -28,6 +28,9 @@ export type CheckpointFile = {
   readonly before: SnapshotRef;
   readonly after: SnapshotRef;
   readonly restorable: boolean;
+  readonly changed?: boolean;
+  readonly added?: number;
+  readonly removed?: number;
 };
 
 export type WorkspaceCheckpoint = {
@@ -245,10 +248,10 @@ export async function listWorkspaceCheckpoints(
   const records = await Promise.all(names
     .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
     .map(async (name) => readRecord(resolve(directory, name))));
-  return records
+  const checkpoints = await Promise.all(records
     .filter((record): record is CheckpointRecord => record !== undefined)
-    .map(toPublicCheckpoint)
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    .map((record) => toPublicCheckpoint(record, sessionsDirectory, sessionId)));
+  return checkpoints.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
 export async function deleteWorkspaceCheckpoints(
@@ -345,11 +348,15 @@ export async function restoreWorkspaceCheckpoint(input: {
       updatedAt: new Date().toISOString(),
     };
     await writeRecord(recordPath, restored);
-    return toPublicCheckpoint(restored);
+    return toPublicCheckpoint(restored, input.sessionsDirectory, input.sessionId);
   });
 }
 
-function toPublicCheckpoint(record: CheckpointRecord): WorkspaceCheckpoint {
+async function toPublicCheckpoint(
+  record: CheckpointRecord,
+  sessionsDirectory: string,
+  sessionId: string,
+): Promise<WorkspaceCheckpoint> {
   return {
     id: record.id,
     runId: record.runId,
@@ -357,13 +364,80 @@ function toPublicCheckpoint(record: CheckpointRecord): WorkspaceCheckpoint {
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     status: record.status,
-    files: Object.entries(record.files).map(([path, change]) => ({
+    files: await Promise.all(Object.entries(record.files).map(async ([path, change]) => ({
       path,
       before: change.before,
       after: change.after,
       restorable: change.before !== "skipped" && change.after !== "skipped",
-    })),
+      ...await checkpointFileChangeStats(
+        sessionsDirectory,
+        sessionId,
+        change.before,
+        change.after,
+      ),
+    }))),
   };
+}
+
+const MAX_CHANGE_DIFF_CELLS = 1_000_000;
+
+async function checkpointFileChangeStats(
+  sessionsDirectory: string,
+  sessionId: string,
+  before: SnapshotRef,
+  after: SnapshotRef,
+): Promise<{ readonly changed?: boolean; readonly added?: number; readonly removed?: number }> {
+  if (before === "skipped" || after === "skipped") return {};
+  if (snapshotsEqual(before, after)) return { changed: false, added: 0, removed: 0 };
+  if ((before !== null && snapshotKind(before) !== "file")
+    || (after !== null && snapshotKind(after) !== "file")) {
+    return { changed: true };
+  }
+
+  const beforeBytes = before === null ? Buffer.alloc(0) : await readBlob(sessionsDirectory, sessionId, before);
+  const afterBytes = after === null ? Buffer.alloc(0) : await readBlob(sessionsDirectory, sessionId, after);
+  if (!beforeBytes || !afterBytes) return { changed: true };
+  const beforeText = decodeSnapshotText(beforeBytes);
+  const afterText = decodeSnapshotText(afterBytes);
+  if (beforeText === undefined || afterText === undefined) return { changed: true };
+
+  const beforeLines = splitSnapshotLines(beforeText);
+  const afterLines = splitSnapshotLines(afterText);
+  if (beforeLines.length * afterLines.length > MAX_CHANGE_DIFF_CELLS) return { changed: true };
+
+  const lcs = new Uint32Array(afterLines.length + 1);
+  for (const beforeLine of beforeLines) {
+    let diagonal = 0;
+    for (let column = 1; column <= afterLines.length; column += 1) {
+      const previous = lcs[column]!;
+      lcs[column] = beforeLine === afterLines[column - 1]
+        ? diagonal + 1
+        : Math.max(previous, lcs[column - 1]!);
+      diagonal = previous;
+    }
+  }
+
+  const unchanged = lcs[afterLines.length]!;
+  return {
+    changed: true,
+    added: afterLines.length - unchanged,
+    removed: beforeLines.length - unchanged,
+  };
+}
+
+function decodeSnapshotText(bytes: Buffer): string | undefined {
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+function splitSnapshotLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
 }
 
 async function saveSnapshot(

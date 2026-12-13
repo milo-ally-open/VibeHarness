@@ -29,6 +29,19 @@ function StatusIcon({ row }: { readonly row: TrajectoryRow }) {
 
 function RowDetails({ row }: { readonly row: TrajectoryRow }) {
   if (row.lane === "tool") return <ToolEventCard event={row.event} compact />;
+  if (row.event.type === "checkpoint" && Array.isArray(row.event.files)) {
+    return <ul className="trajectory-file-changes">
+      {row.event.files.map((value) => {
+        const file = value as { path?: string; added?: number; removed?: number };
+        return <li key={String(file.path)}>
+          <code>{file.path ?? "未知路径"}</code>
+          {typeof file.added === "number" && typeof file.removed === "number"
+            ? <span>+{file.added} / −{file.removed}</span>
+            : <span>行数不可用</span>}
+        </li>;
+      })}
+    </ul>;
+  }
   const body = typeof row.event.text === "string"
     ? row.event.text
     : typeof row.event.error === "object" && row.event.error !== null

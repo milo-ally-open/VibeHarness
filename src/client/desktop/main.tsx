@@ -203,7 +203,13 @@ type SessionCheckpoint = {
   runId?: string;
   createdAt: string;
   status: "pending" | "complete" | "restored";
-  files: Array<{ path: string; restorable: boolean }>;
+  files: Array<{
+    path: string;
+    restorable: boolean;
+    changed?: boolean;
+    added?: number;
+    removed?: number;
+  }>;
 };
 type SessionSearchHit = {
   sessionId: string;

@@ -44,7 +44,13 @@ export type TrajectoryCheckpoint = {
   readonly runId?: string;
   readonly createdAt: string;
   readonly status: "pending" | "complete" | "restored";
-  readonly files: readonly { readonly path: string; readonly restorable: boolean }[];
+  readonly files: readonly {
+    readonly path: string;
+    readonly restorable: boolean;
+    readonly changed?: boolean;
+    readonly added?: number;
+    readonly removed?: number;
+  }[];
 };
 
 export type TrajectoryMessage = {
@@ -232,13 +238,20 @@ export function buildPersistedTrajectoryRows(
     const turnIndex = checkpoint.runId
       ? turns.findIndex((turn) => turn.runId === checkpoint.runId)
       : -1;
-    const paths = checkpoint.files.map((file) => file.path);
+    const changedFiles = checkpoint.files.filter((file) => file.changed !== false);
+    if (changedFiles.length === 0) continue;
+    const paths = changedFiles.map((file) => file.path);
+    const lineStats = changedFiles.filter((file) =>
+      typeof file.added === "number" && typeof file.removed === "number");
+    const addedLines = lineStats.reduce((sum, file) => sum + (file.added ?? 0), 0);
+    const removedLines = lineStats.reduce((sum, file) => sum + (file.removed ?? 0), 0);
+    const lineSummary = lineStats.length ? ` · +${addedLines} / -${removedLines} 行` : "";
     events.push({
       type: "checkpoint",
       id: checkpoint.id,
       status: checkpoint.status,
-      files: paths,
-      text: `${paths.length} 个文件检查点`,
+      files: changedFiles,
+      text: `${paths.length} 个文件检查点${lineSummary}`,
       ...(turnIndex < 0 ? {} : { turnIndex: turnIndex + 1 }),
     });
   }

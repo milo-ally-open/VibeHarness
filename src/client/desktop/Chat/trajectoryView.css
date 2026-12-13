@@ -147,6 +147,22 @@
   overflow-wrap: anywhere;
 }
 
+.trajectory-file-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 7px 8px 7px 24px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--fg-subtle);
+  font-size: 10px;
+}
+
+.trajectory-file-changes li { padding-left: 2px; }
+.trajectory-file-changes code { overflow-wrap: anywhere; }
+.trajectory-file-changes span { margin-left: 8px; color: var(--fg-subtlest); }
+
 .trajectory-live {
   display: flex;
   align-items: center;

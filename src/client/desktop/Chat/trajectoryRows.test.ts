@@ -104,7 +104,10 @@ test("places compaction and workspace checkpoints in their journal turns", () =>
       runId: "turn-2",
       createdAt: "2026-12-14T10:01:01.000Z",
       status: "complete",
-      files: [{ path: "src/main.ts", restorable: true }],
+      files: [
+        { path: "src/main.ts", restorable: true, changed: true, added: 3, removed: 1 },
+        { path: "src/unchanged.ts", restorable: true, changed: false, added: 0, removed: 0 },
+      ],
     }],
   });
 
@@ -119,8 +122,9 @@ test("places compaction and workspace checkpoints in their journal turns", () =>
   expect(checkpoint).toMatchObject({
     turnIndex: 2,
     status: "complete",
-    summary: "1 个文件检查点",
+    summary: "1 个文件检查点 · +3 / -1 行",
   });
+  expect((checkpoint?.event.files as unknown[])).toHaveLength(1);
 });
 
 test("keeps an unfinished journal compaction visibly running", () => {

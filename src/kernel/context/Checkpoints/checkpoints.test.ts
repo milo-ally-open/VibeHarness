@@ -71,6 +71,16 @@ test("captures one run's first preimage and latest state, then restores its file
   expect(checkpoint?.status).toBe("complete");
   expect(checkpoint?.files).toHaveLength(2);
   expect(checkpoint?.files.every((file) => file.restorable)).toBe(true);
+  expect(checkpoint?.files.find((file) => file.path === "existing.txt")).toMatchObject({
+    changed: true,
+    added: 1,
+    removed: 1,
+  });
+  expect(checkpoint?.files.find((file) => file.path === "created.txt")).toMatchObject({
+    changed: true,
+    added: 1,
+    removed: 0,
+  });
 
   const restored = await restoreWorkspaceCheckpoint({
     sessionsDirectory,
