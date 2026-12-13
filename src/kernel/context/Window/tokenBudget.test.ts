@@ -4,6 +4,8 @@ import {
   estimateJsonTokens,
   estimateTextTokens,
   fitTextToTokenBudget,
+  PromptTooLargeError,
+  resolveOutputTokenBudget,
 } from "./tokenBudget.js";
 
 test("estimates CJK, prose, structured values, and provider metadata with separate densities", () => {
@@ -42,4 +44,35 @@ test("estimates visual context without counting base64 bytes as text tokens", ()
 
   expect(tokens).toBeGreaterThan(1_700);
   expect(tokens).toBeLessThan(2_000);
+});
+
+test("clamps a declared output limit to the remaining model context", () => {
+  expect(resolveOutputTokenBudget({
+    configuredMaxOutputTokens: 8_192,
+    contextWindow: 10_000,
+    inputTokens: 5_000,
+  })).toEqual({
+    tokens: 3_976,
+    available: 3_976,
+    overflow: false,
+  });
+});
+
+test("detects when a prompt cannot leave the model minimum response budget", () => {
+  const budget = resolveOutputTokenBudget({
+    configuredMaxOutputTokens: 8_192,
+    contextWindow: 10_000,
+    inputTokens: 9_000,
+  });
+
+  expect(budget?.overflow).toBe(true);
+  expect(() => {
+    if (budget?.overflow) {
+      throw new PromptTooLargeError(9_000, budget.tokens, 10_000);
+    }
+  }).toThrow("leaves too little room");
+});
+
+test("does not invent an output limit when the model has not declared one", () => {
+  expect(resolveOutputTokenBudget({ inputTokens: 2_000 })).toBeUndefined();
 });

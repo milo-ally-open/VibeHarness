@@ -12,6 +12,7 @@ import {
   type AgentLoop,
   type ConversationMessage,
   type ModelEvent,
+  type ModelInfo,
   type ModelRequest,
   type ModelToolCall,
   type ServiceToken,
@@ -50,6 +51,13 @@ import {
 import { adaptationId, type Guideline } from "../../context/Learning/types.js";
 import { createTurnTrace, recordToolCall } from "../../context/Learning/signals.js";
 import { LearningServiceToken } from "../../context/Learning/module.js";
+import {
+  estimateConversationTokens,
+  estimateJsonTokens,
+  estimateTextTokens,
+  PromptTooLargeError,
+  resolveOutputTokenBudget,
+} from "../../context/Window/tokenBudget.js";
 
 export interface SteeringQueue {
   begin(sessionId: string): void;
@@ -59,6 +67,13 @@ export interface SteeringQueue {
   subscribe(sessionId: string, listener: () => void): () => void;
   finish(sessionId: string): void;
 }
+
+interface CachedModelInfo {
+  readonly expiresAt: number;
+  readonly value: Promise<ModelInfo | undefined>;
+}
+
+const MODEL_INFO_CACHE_TTL_MS = 60_000;
 
 export interface QueuedSteer {
   readonly id?: string;
@@ -222,7 +237,21 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
   const activeRuns = new Map<string, AbortController>();
   const activeSessions = new Set<string>();
   const backgroundLearningTasks = new Set<Promise<void>>();
+  const modelInfoCache = new Map<string, CachedModelInfo>();
   const steeringQueue = createSteeringQueue();
+  const resolveModelInfo = (modelId: string | undefined): Promise<ModelInfo | undefined> => {
+    if (modelId === undefined) return Promise.resolve(undefined);
+    const cacheKey = `${context.get(ModelProviderToken).id}:${modelId}`;
+    let cached = modelInfoCache.get(cacheKey);
+    if (!cached || cached.expiresAt <= Date.now()) {
+      const value = context.get(ModelProviderToken)
+        .resolveModel(modelId)
+        .catch(() => undefined);
+      cached = { expiresAt: Date.now() + MODEL_INFO_CACHE_TTL_MS, value };
+      modelInfoCache.set(cacheKey, cached);
+    }
+    return cached.value;
+  };
   const supportsWebSearch = async (model: string | undefined): Promise<boolean> => {
     const selection = model?.split("/", 2)[0];
     const provider = selection === "deepseek" || selection === "openai" || selection === "custom"
@@ -546,12 +575,35 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const toolCalls: ModelToolCall[] = [];
         let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
         let sawDone = false;
+        const requestMessages = fileMentionContext
+          ? [...prepared.messages, { role: "user" as const, content: fileMentionContext }]
+          : prepared.messages;
+        const requestModel = prepared.model ?? selectedModel;
+        const modelInfo = await resolveModelInfo(requestModel);
+        const requestInputTokens = estimateTextTokens(prepared.instructions ?? "")
+          + estimateJsonTokens(prepared.tools ?? [])
+          + estimateConversationTokens(requestMessages);
+        const outputBudget = modelInfo?.maxOutputTokens === undefined
+          ? undefined
+          : resolveOutputTokenBudget({
+              configuredMaxOutputTokens: modelInfo.maxOutputTokens,
+              ...(modelInfo.contextWindow === undefined
+                ? {}
+                : { contextWindow: modelInfo.contextWindow }),
+              inputTokens: requestInputTokens,
+            });
+        if (outputBudget?.overflow && modelInfo?.contextWindow) {
+          throw new PromptTooLargeError(
+            requestInputTokens,
+            outputBudget.tokens,
+            modelInfo.contextWindow,
+          );
+        }
         const request = {
-          messages: fileMentionContext
-            ? [...prepared.messages, { role: "user" as const, content: fileMentionContext }]
-            : prepared.messages,
+          messages: requestMessages,
           tools: prepared.tools,
-          ...(prepared.model === undefined ? {} : { model: prepared.model }),
+          ...(requestModel === undefined ? {} : { model: requestModel }),
+          ...(outputBudget === undefined ? {} : { maxOutputTokens: outputBudget.tokens }),
           instructions: prepared.instructions,
           metadata: {
             ...prepared.metadata,

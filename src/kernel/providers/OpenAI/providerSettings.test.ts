@@ -33,7 +33,7 @@ test("provider profiles encrypt saved credentials and preserve them when metadat
     name: "Example API",
     baseUrl: "https://api.example.invalid/v1",
     apiKey: "first-secret",
-    models: [{ id: "model-a", displayName: "Model A" }],
+    models: [{ id: "model-a", displayName: "Model A", maxOutputTokens: 16_384 }],
   });
   const saved = await saveProviderSettings(candidate);
 
@@ -42,6 +42,7 @@ test("provider profiles encrypt saved credentials and preserve them when metadat
     id: "model-a",
     enabled: true,
     contextWindow: 128_000,
+    maxOutputTokens: 16_384,
   });
   const persisted = await readFile(join(configDirectory, "VibeHarness", "providers.json"), "utf8");
   expect(persisted.startsWith("v1.")).toBe(true);

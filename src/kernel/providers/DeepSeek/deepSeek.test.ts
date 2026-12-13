@@ -55,6 +55,7 @@ test("detects image input support for DeepSeek Flash and permits an explicit ove
   });
 
   expect((await flash.resolveModel("deepseek-flash")).vision).toBe(true);
+  expect((await flash.resolveModel("deepseek-flash")).maxOutputTokens).toBe(8_192);
   expect((await pro.resolveModel("deepseek-v4-pro")).vision).toBe(false);
   expect((await forcedVision.resolveModel("deepseek-v4-pro")).vision).toBe(true);
   expect((await forcedTextOnly.resolveModel("deepseek-flash")).vision).toBe(false);

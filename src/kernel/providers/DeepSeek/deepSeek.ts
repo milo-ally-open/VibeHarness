@@ -242,6 +242,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
       displayName: this.model,
       provider: this.id,
       contextWindow: 128_000,
+      maxOutputTokens: 8_192,
       vision: this.#config.supportsVision ?? isVisionModel(this.model),
       supportsTools: true,
     }];

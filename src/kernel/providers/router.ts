@@ -75,6 +75,9 @@ class ModelRouter implements ModelProvider {
           provider: profile.name,
           supportsTools: true,
           contextWindow: model.contextWindow,
+          ...(model.maxOutputTokens === undefined
+            ? {}
+            : { maxOutputTokens: model.maxOutputTokens }),
           ...(model.vision === undefined ? {} : { vision: model.vision }),
         } satisfies ModelInfo));
     }));

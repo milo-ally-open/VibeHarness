@@ -17,6 +17,7 @@ import {
   type AgentRuntime,
   type ConversationMessage,
   type ModelProvider,
+  type ModelRequest,
   type ModelToolCall,
   type ToolExecutionContext,
   type ToolResult,
@@ -43,6 +44,7 @@ import {
 import { workflowSessions } from "../../architecture/Workflow/workflowSessions.js";
 import { createWorkflowSeed, saveWorkflowDocument } from "../../architecture/module.js";
 import { compactionPolicy } from "../../context/Window/window.js";
+import { PromptTooLargeError } from "../../context/Window/tokenBudget.js";
 import { recordRead } from "../../context/ReadState/readState.js";
 import {
   createSubagentToolPolicy,
@@ -449,6 +451,81 @@ it("forwards session and turn metadata to the model provider", async () => {
       iteration: 1,
     });
     expect(metadata?.runId).toBeString();
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("clamps model output to the estimated remaining context window", async () => {
+  let request: ModelRequest | undefined;
+  let generateCalls = 0;
+  const model: ModelProvider = {
+    id: "react-output-budget-model",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return {
+        id: modelId,
+        displayName: modelId,
+        provider: this.id,
+        contextWindow: 8_000,
+        maxOutputTokens: 8_192,
+      };
+    },
+    async *generate(value) {
+      generateCalls += 1;
+      request = value;
+      yield { type: "text_delta", text: "Done." };
+      yield { type: "done", stopReason: "end_turn" };
+    },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "react-output-budget-test.model",
+          version: "1",
+          provides: [ModelProviderToken],
+        }, (context) => {
+          context.provide(ModelProviderToken, model);
+        }),
+      },
+      { plugin: createToolCatalog({ name: "react-output-budget-test.tools", version: "1" }) },
+      { plugin: createSessionStore({ name: "react-output-budget-test.sessions", version: "1" }) },
+      {
+        plugin: createContextWindow({
+          name: "react-output-budget-test.context",
+          version: "1",
+        }),
+        config: {},
+      },
+      { plugin: reactLoop, config: {} },
+    ],
+  });
+
+  try {
+    for await (const _event of runtime.run({
+      sessionId: "react-output-budget-session",
+      message: "x".repeat(18_000),
+      model: "test-model",
+    })) {
+      // Consume the model turn and inspect the request boundary.
+    }
+
+    expect(request?.maxOutputTokens).toBeGreaterThan(256);
+    expect(request?.maxOutputTokens).toBeLessThan(8_192);
+
+    const overflowEvents = [];
+    for await (const event of runtime.run({
+      sessionId: "react-output-budget-session",
+      message: "y".repeat(100_000),
+      model: "test-model",
+    })) {
+      overflowEvents.push(event);
+    }
+
+    expect(overflowEvents.find((event) => event.type === "error")?.error)
+      .toBeInstanceOf(PromptTooLargeError);
+    expect(generateCalls).toBe(1);
   } finally {
     await runtime.dispose();
   }

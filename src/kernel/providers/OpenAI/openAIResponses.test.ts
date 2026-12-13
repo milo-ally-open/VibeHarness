@@ -1,6 +1,25 @@
 import { expect, test } from "bun:test";
 import { OpenAIResponsesProvider, toResponsesInput } from "./openAIResponses.js";
 
+test("exposes the configured output limit as model metadata", async () => {
+  const provider = new OpenAIResponsesProvider({
+    id: "custom-output-budget",
+    name: "Custom output budget",
+    baseUrl: "https://api.example.invalid/v1",
+    models: [{
+      id: "model-a",
+      contextWindow: 64_000,
+      maxOutputTokens: 12_000,
+      enabled: true,
+    }],
+  });
+
+  expect(await provider.resolveModel("model-a")).toMatchObject({
+    contextWindow: 64_000,
+    maxOutputTokens: 12_000,
+  });
+});
+
 test("encodes image attachments only for vision-capable Responses models", () => {
   const message = {
     role: "tool" as const,

@@ -13,6 +13,7 @@ const modelSchema = z.object({
   id: z.string().trim().min(1).max(200),
   displayName: z.string().trim().min(1).max(200).optional(),
   contextWindow: z.number().int().positive().max(10_000_000).default(128_000),
+  maxOutputTokens: z.number().int().positive().max(10_000_000).optional(),
   vision: z.boolean().optional(),
   enabled: z.boolean().default(true),
 });

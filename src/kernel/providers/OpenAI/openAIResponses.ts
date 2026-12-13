@@ -132,6 +132,9 @@ function modelInfo(provider: ConfiguredProvider, modelId: string): ModelInfo {
     displayName: model.displayName ?? model.id,
     provider: provider.id,
     contextWindow: model.contextWindow,
+    ...(model.maxOutputTokens === undefined
+      ? {}
+      : { maxOutputTokens: model.maxOutputTokens }),
     ...(model.vision === undefined ? {} : { vision: model.vision }),
     supportsTools: true,
   };

@@ -4,6 +4,59 @@ const MESSAGE_OVERHEAD_TOKENS = 4;
 const TEXT_CHARS_PER_TOKEN = 4;
 const JSON_CHARS_PER_TOKEN = 3;
 const IMAGE_ESTIMATE_TOKENS = 1_700;
+const MIN_OUTPUT_TOKENS = 256;
+const CONTEXT_SAFETY_TOKENS = 1_024;
+
+export interface OutputTokenBudget {
+  readonly tokens: number;
+  readonly available: number;
+  readonly overflow: boolean;
+}
+
+/** Bound a declared model output limit to the estimated space left in its context window. */
+export function resolveOutputTokenBudget(input: {
+  readonly configuredMaxOutputTokens?: number;
+  readonly contextWindow?: number;
+  readonly inputTokens: number;
+}): OutputTokenBudget | undefined {
+  const configured = input.configuredMaxOutputTokens;
+  if (configured === undefined || !Number.isSafeInteger(configured) || configured <= 0) {
+    return undefined;
+  }
+
+  const contextWindow = input.contextWindow;
+  if (contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow <= 0) {
+    return { tokens: Math.floor(configured), available: Number.POSITIVE_INFINITY, overflow: false };
+  }
+
+  const estimatedInput = Number.isFinite(input.inputTokens)
+    ? Math.max(0, Math.floor(input.inputTokens))
+    : 0;
+  const available = contextWindow - estimatedInput - CONTEXT_SAFETY_TOKENS;
+  const minimum = Math.min(MIN_OUTPUT_TOKENS, Math.floor(configured));
+  if (available < minimum) {
+    return { tokens: minimum, available, overflow: true };
+  }
+
+  return {
+    tokens: Math.min(Math.floor(configured), available),
+    available,
+    overflow: false,
+  };
+}
+
+export class PromptTooLargeError extends Error {
+  constructor(
+    readonly inputTokens: number,
+    readonly outputTokens: number,
+    readonly contextWindow: number,
+  ) {
+    super(
+      `The estimated prompt (${inputTokens.toLocaleString()} tokens) leaves too little room for the model response in a ${contextWindow.toLocaleString()} token context window. Reduce the current request or its attachments.`,
+    );
+    this.name = "PromptTooLargeError";
+  }
+}
 
 export function estimateTextTokens(
   text: string,
