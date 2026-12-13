@@ -112,7 +112,11 @@ describe("subagent delegation", () => {
       readonly sessionId: string;
       readonly message: string;
       readonly instructions?: string;
-      readonly budget?: { readonly maxTokens?: number; readonly maxToolCalls?: number };
+      readonly budget?: {
+        readonly maxTokens?: number;
+        readonly maxToolCalls?: number;
+        readonly deadlineMs?: number;
+      };
     }> = [];
     const activeToolSets: Array<readonly string[]> = [];
     const linkedChildren: string[] = [];
@@ -189,6 +193,106 @@ describe("subagent delegation", () => {
         .rejects.toThrow("role context is unavailable");
     } finally {
       await runtime.dispose();
+      if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+      else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
+      if (previousWorkspace === undefined) delete process.env.VIBEHARNESS_WORKSPACE_ROOT;
+      else process.env.VIBEHARNESS_WORKSPACE_ROOT = previousWorkspace;
+      await rm(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it("restores child role permissions from the session store after runtime recreation", async () => {
+    const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+    const previousWorkspace = process.env.VIBEHARNESS_WORKSPACE_ROOT;
+    const configDir = await mkdtemp(join(tmpdir(), "vibeharness-child-restart-"));
+    const workspace = join(configDir, "workspace");
+    const sessionDirectory = join(configDir, "sessions");
+    await mkdir(workspace);
+    await mkdir(sessionDirectory);
+    process.env.VIBEHARNESS_CONFIG_DIR = configDir;
+    process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+
+    const inputs: Array<{
+      readonly runId: string;
+      readonly sessionId: string;
+      readonly message: string;
+      readonly instructions?: string;
+      readonly budget?: {
+        readonly maxTokens?: number;
+        readonly maxToolCalls?: number;
+        readonly deadlineMs?: number;
+      };
+    }> = [];
+    let activeRuntime = {} as AgentRuntime;
+    const fakeRuntime = {
+      run(input: typeof inputs[number]) {
+        inputs.push(input);
+        return (async function* () {
+          expect(activeRuntime.get(SubagentToolPolicyToken).allowedTools(
+            input.sessionId,
+            ["read", "write", "exec", "task"],
+          )).toEqual(new Set(["read"]));
+          yield { type: "text_delta", text: `Finished ${input.message}` };
+          yield { type: "done", runId: input.runId };
+        })();
+      },
+      usage() {
+        return { inputTokens: 2, outputTokens: 1 };
+      },
+    } as unknown as AgentRuntime;
+    const createHost = async (): Promise<AgentRuntime> => createRuntime({
+      plugins: [
+        {
+          plugin: definePlugin({
+            name: "test.session-directory",
+            version: "1.0.0",
+            provides: [SessionDirectoryToken],
+          }, (context) => {
+            context.provide(SessionDirectoryToken, sessionDirectory);
+          }),
+        },
+        { plugin: subagentRunnerPlugin(fakeRuntime) },
+      ],
+    });
+
+    try {
+      await saveAgentArchitecture({
+        maxDepth: 2,
+        maxChildrenPerRun: 2,
+        roles: [{
+          id: "reviewer",
+          name: "Reviewer",
+          instructions: "Review only.",
+          maxTokens: 3_000,
+          maxToolCalls: 4,
+        }],
+      });
+      activeRuntime = await createHost();
+      const first = await activeRuntime.get(SubagentRunnerToken).run({
+        parentRunId: "parent-run",
+        sessionId: "parent-session",
+        task: "[vibeharness-role:reviewer]\nInspect the patch.",
+        depth: 0,
+      });
+      const original = inputs[0];
+      await activeRuntime.dispose();
+
+      activeRuntime = await createHost();
+      const restored = activeRuntime.get(SubagentRunnerToken);
+      expect(restored.isChildSession?.(first.sessionId!)).toBe(true);
+      const continued = await restored.continueSession!(first.sessionId!, "Check cancellation paths.");
+
+      expect(continued.sessionId).toBe(first.sessionId);
+      expect(inputs).toHaveLength(2);
+      expect(inputs[1]?.instructions).toBe(original?.instructions);
+      expect(inputs[1]?.budget).toEqual({
+        maxTokens: 3_000,
+        maxToolCalls: 4,
+        deadlineMs: 5 * 60_000,
+      });
+      expect(inputs[1]?.message).toBe("Check cancellation paths.");
+    } finally {
+      await activeRuntime?.dispose();
       if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
       else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
       if (previousWorkspace === undefined) delete process.env.VIBEHARNESS_WORKSPACE_ROOT;

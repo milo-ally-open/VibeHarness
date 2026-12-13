@@ -17,6 +17,7 @@ import { clearMemoryExtractionCursor } from "../Memory/memoryExtraction.js";
 import { clearReadCoverage } from "../ReadState/readCoverage.js";
 import { deleteTurnHistory } from "../Turns/turnJournal.js";
 import { deleteCompactionSnapshot } from "../Window/compactionState.js";
+import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
 
 const configSchema = z.object({ directory: z.string().min(1).optional() });
 type SessionConfig = z.infer<typeof configSchema>;
@@ -802,6 +803,7 @@ export async function deletePersistentSession(
     await clearMemoryExtractionCursor(sessionId, directory);
     await deleteTurnHistory(directory, sessionId);
     await deleteCompactionSnapshot(directory, sessionId);
+    await deleteChildContext(directory, sessionId);
     return true;
   } catch (error) {
     if (isMissingFile(error)) return false;

@@ -14,6 +14,11 @@ import {
   writePersistentSessionTraceId,
 } from "../../context/Sessions/sessions.js";
 import {
+  readChildContexts,
+  writeChildContext,
+  type PersistedChildContext,
+} from "../Contexts/childContextStore.js";
+import {
   findAgentRole,
   findCustomRoleBase,
   readAgentArchitecture,
@@ -112,17 +117,7 @@ interface ParentActivity {
   touchedAt: number;
 }
 
-interface ChildExecutionContext {
-  readonly parentSessionId: string;
-  readonly roleId: string;
-  readonly roleName: string;
-  readonly laneId?: string;
-  readonly instructions: string;
-  readonly maxTokens: number;
-  readonly maxToolCalls: number;
-  readonly depth: number;
-  readonly tools?: readonly string[];
-}
+type ChildExecutionContext = Omit<PersistedChildContext, "sessionId" | "createdAt">;
 
 export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHostOptions = {}) {
   const depthByRun = new Map<string, number>();
@@ -131,6 +126,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
   const activeContinuations = new Set<string>();
   const toolPolicy = createSubagentToolPolicy();
   let workflows: WorkflowSessionService | undefined;
+  let sessionsDirectory: string | undefined;
 
   const runner = {
     isChildSession(sessionId: string): boolean {
@@ -173,27 +169,13 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
 
       const sessionId = `subagent-${randomUUID()}`;
       const runId = randomUUID();
-      if (typeof (runtime as unknown as { readonly has?: unknown }).has === "function"
-        && runtime.has(SessionDirectoryToken)) {
-        const sessionsDirectory = runtime.get(SessionDirectoryToken);
+      if (sessionsDirectory) {
         const traceId = await readPersistentSessionTraceId(
           sessionsDirectory,
           request.sessionId,
         );
         await writePersistentSessionTraceId(sessionsDirectory, sessionId, traceId);
       }
-      const childController = new AbortController();
-      const signal = runOptions?.signal
-        ? AbortSignal.any([runOptions.signal, childController.signal])
-        : childController.signal;
-      const unlink = options.linkSession?.(
-        sessionId,
-        request.sessionId,
-        childController,
-      );
-      const unlinkWorkflow = workflows?.linkSubagent(sessionId, request.sessionId);
-      toolPolicy.begin(sessionId, roleId, workflowRole?.tools);
-      depthByRun.set(runId, depth);
       const instructions = [
         "You are a delegated child Agent.",
         `Your assigned role is '${workflowRole?.name ?? role.name}'. ${workflowRole?.systemPrompt ?? role.instructions}`,
@@ -209,8 +191,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         maxToolCalls: workflowRole?.maxToolCalls ?? role.maxToolCalls,
         deadlineMs: 5 * 60_000,
       };
-      childContexts.delete(sessionId);
-      childContexts.set(sessionId, {
+      const childContext: ChildExecutionContext = {
         parentSessionId: request.sessionId,
         roleId,
         roleName: workflowRole?.name ?? role.name,
@@ -220,7 +201,24 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         maxToolCalls: budget.maxToolCalls,
         ...(workflowRole?.tools === undefined ? {} : { tools: workflowRole.tools }),
         depth,
-      });
+      };
+      if (sessionsDirectory) {
+        await writeChildContext(sessionsDirectory, { sessionId, ...childContext });
+      }
+      const childController = new AbortController();
+      const signal = runOptions?.signal
+        ? AbortSignal.any([runOptions.signal, childController.signal])
+        : childController.signal;
+      const unlink = options.linkSession?.(
+        sessionId,
+        request.sessionId,
+        childController,
+      );
+      const unlinkWorkflow = workflows?.linkSubagent(sessionId, request.sessionId);
+      toolPolicy.begin(sessionId, roleId, workflowRole?.tools);
+      depthByRun.set(runId, depth);
+      childContexts.delete(sessionId);
+      childContexts.set(sessionId, childContext);
       while (childContexts.size > MAX_TRACKED_CHILDREN) {
         const oldest = childContexts.keys().next().value as string | undefined;
         if (oldest === undefined) break;
@@ -501,14 +499,34 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
   return definePlugin({
     name: "@vibeharness/agent.subagent-runner",
     version: "0.1.0",
-    optionalInject: [WorkflowSessionToken],
+    optionalInject: [WorkflowSessionToken, SessionDirectoryToken],
     provides: [SubagentRunnerToken, SubagentToolPolicyToken],
-  }, (context) => {
+  }, async (context) => {
     workflows = context.has(WorkflowSessionToken)
       ? context.get(WorkflowSessionToken)
       : undefined;
+    sessionsDirectory = context.has(SessionDirectoryToken)
+      ? context.get(SessionDirectoryToken)
+      : undefined;
+    if (sessionsDirectory) {
+      for (const child of await readChildContexts(sessionsDirectory)) {
+        const { sessionId, createdAt: _createdAt, ...executionContext } = child;
+        childContexts.set(sessionId, executionContext);
+      }
+      while (childContexts.size > MAX_TRACKED_CHILDREN) {
+        const oldest = childContexts.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        childContexts.delete(oldest);
+      }
+    }
     context.provide(SubagentRunnerToken, runner);
     context.provide(SubagentToolPolicyToken, toolPolicy);
+    return () => {
+      childContexts.clear();
+      activeContinuations.clear();
+      depthByRun.clear();
+      activityByParent.clear();
+    };
   });
 }
 

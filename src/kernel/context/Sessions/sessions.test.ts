@@ -162,6 +162,7 @@ test("deletes only the requested persistent session", async () => {
   const otherSessionId = "keep-this-session";
   const fileName = (id: string) => `${createHash("sha256").update(id).digest("hex")}.json`;
   const extractionCursorName = `${createHash("sha256").update(sessionId).digest("hex")}.memory-extraction.json`;
+  const childContextName = `${createHash("sha256").update(sessionId).digest("hex")}.subagent.json`;
   const checkpointDirectory = join(
     directory,
     "checkpoints",
@@ -170,6 +171,7 @@ test("deletes only the requested persistent session", async () => {
   await writeFile(join(directory, fileName(sessionId)), "{}");
   await writeFile(join(directory, fileName(otherSessionId)), "{}");
   await writeFile(join(directory, extractionCursorName), "{}");
+  await writeFile(join(directory, childContextName), "{}");
   await writeCompactionSnapshot(directory, sessionId, {
     sourceMessageCount: 1,
     sourceDigest: createHash("sha256").update("[]").digest("hex"),

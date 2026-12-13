@@ -340,3 +340,17 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - A completed child Agent cannot resume through the generic session `/run` path: that route would reconstruct a general Agent turn and could silently drop the delegated role, tool allowlist, budget, nesting depth, and workflow lane. Continue is a distinct host operation tied to the parent subagent panel.
 - The current Runner retains bounded role context in memory and starts a fresh run in the same child session, preserving role instructions, tool policy, budget, depth, workflow link, cancellation registration, event forwarding, and usage attribution. Unknown child ids fail closed. This context is lost on server restart; persistence is still required for durable resume parity.
 - Do not confuse Continue with Steer: Steer changes an active run at a tool boundary, while Continue starts another run after the child has stopped. Both must retain host authorization.
+
+## Study: restart-safe child continuation
+
+- A child continuation permission is host execution state, so persist it in the Agent session directory as a separate hashed sidecar rather than adding it to model-visible conversation metadata.
+- Restore only bounded, schema-validated regular files whose embedded session id matches the hashed filename. Persist atomically with restrictive file mode; malformed records grant no child capability. Remove the sidecar when its session is deleted.
+- Inject the session directory into the Runner plugin from its host container. The AgentRuntime passed to the Runner is the execution runtime and may not own persistence services; reading the path from it silently disables restore.
+- The sidecar preserves the original role prompt, tool restrictions, budget, nesting depth, lane, and parent link. It is local application state, not a cryptographic authorization token; host tool approval and role policy remain enforced during each resumed run.
+
+## Iteration status — restart-safe child role context (2026-12-13)
+
+- Added `subagents/Contexts/childContextStore.ts`: hashed sidecar filenames, strict bounded schema validation, atomic writes with restrictive permissions, startup enumeration, and session-delete cleanup. The Runner plugin hydrates its child registry through the injected SessionDirectoryToken and resumes with the original instructions, tool policy, budget, depth, lane, and parent session.
+- Added store round-trip/corruption tests, session deletion cleanup coverage, and a runtime-recreation integration test proving a reviewer child remains read-only after restart.
+- Verification: focused persistence/Runner/session tests passed (20 / 122 expectations). Full `bun run test` passed (592 / 0 / 2,337 across 103 files), including type checks, desktop build, and the no-compiled-output-under-`src/` guard. `git diff --check` passed. Vite still reports the existing ~503 kB JavaScript chunk warning.
+- Remaining subagent parity work includes durable parent/child history consistency, recovery of a continuation interrupted during process shutdown, and broader comparison against MeowCode's workflow/subagent lifecycle. Full feature and pixel-level GUI parity remain incomplete.
