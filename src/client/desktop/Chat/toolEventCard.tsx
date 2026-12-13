@@ -50,6 +50,9 @@ function label(tool: string, input: Record<string, unknown>): string {
     || stringValue(input.pattern)
     || stringValue(input.query)
     || stringValue(input.url)
+    || stringValue(input.description).slice(0, 100)
+    || stringValue(input.task).slice(0, 100)
+    || stringValue(input.name)
     || action;
   const names: Record<string, string> = {
     read: "读取文件",
@@ -70,6 +73,10 @@ function label(tool: string, input: Record<string, unknown>): string {
     list_directory: "列出目录",
     web_search: "网页搜索",
     web_fetch: "读取网页",
+    task: "子 Agent",
+    memory_read: "读取记忆",
+    memory_write: "保存记忆",
+    memory_delete: "删除记忆",
   };
   const title = names[tool] ?? tool;
   return [title, detail].filter(Boolean).join(" · ");
@@ -211,6 +218,30 @@ function renderPatchPreview(input: Record<string, unknown>) {
   </div>;
 }
 
+function stripMemoryFrontmatter(content: string): string {
+  if (!content.startsWith("---\n")) return content;
+  const end = content.indexOf("\n---", 4);
+  return end < 0 ? content : content.slice(end + 4).replace(/^\n+/, "");
+}
+
+function renderTask(input: Record<string, unknown>, result: string) {
+  const mode = stringValue(input.mode);
+  const task = stringValue(input.task);
+  const agentId = stringValue(input.agent_id);
+  const role = stringValue(input.role);
+  const laneId = stringValue(input.laneId);
+  return <div className="tool-card__task">
+    <div className="tool-card__task-meta">
+      <span>{mode === "wait" ? "等待子 Agent" : "委派任务"}</span>
+      {role ? <small>{role}</small> : null}
+      {laneId ? <small>Lane {laneId}</small> : null}
+      {agentId ? <small>{agentId}</small> : null}
+    </div>
+    {task ? <pre className="tool-card__output">{task}</pre> : null}
+    {result ? <Markdown content={result} /> : <p className="tool-card__note">等待子 Agent 返回结果…</p>}
+  </div>;
+}
+
 function renderStructuredBody(tool: string, input: Record<string, unknown>, result: string) {
   if (tool === "read" || tool === "read_file" || tool === "exec" || tool === "run_command") {
     const terminal = tool === "exec" || tool === "run_command";
@@ -244,6 +275,29 @@ function renderStructuredBody(tool: string, input: Record<string, unknown>, resu
   if (tool === "multi_edit") return renderMultiEdit(input);
 
   if (tool === "patch" || tool === "apply_patch") return renderPatchPreview(input);
+
+  if (tool === "task") return renderTask(input, result);
+
+  if (tool === "memory_read") {
+    const content = stripMemoryFrontmatter(result);
+    return <div className="tool-card__memory">
+      <div className="tool-card__fetch-meta">
+        <span>{stringValue(input.name)}</span>
+        <span>{stringValue(input.scope)}</span>
+      </div>
+      {content ? <Markdown content={content} /> : <p className="tool-card__note">没有可显示的记忆内容。</p>}
+    </div>;
+  }
+
+  if (tool === "memory_write" || tool === "memory_delete") {
+    return <div className="tool-card__memory">
+      <div className="tool-card__fetch-meta">
+        <span>{stringValue(input.name)}</span>
+        <span>{stringValue(input.scope)}</span>
+      </div>
+      <pre className="tool-card__output">{result || "等待工具输出…"}</pre>
+    </div>;
+  }
 
   if (tool === "list_dir") {
     const parsed = parseDirectoryOutput(result);
