@@ -58,6 +58,7 @@ import {
   type ToolProgressSummary,
 } from "./Chat/module.js";
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
+import { parseSseFrame } from "./Chat/sseFrame.js";
 import { WorkspacePanel } from "./Workspace/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { ModelSelector } from "./Models/module.js";
@@ -1242,23 +1243,20 @@ function App() {
   }
 
   function processFrame(frame: string) {
-    const separator = frame.indexOf("\n\n");
-    if (separator < 0) return;
-    const header = frame.slice(0, separator);
-    const line = frame.slice(separator + 2).split(/\r?\n/).find((entry) => entry.startsWith("data:"));
-    if (!line) return;
-    const data = JSON.parse(line.slice(5).trim()) as AgentEvent;
+    const parsed = parseSseFrame(frame);
+    if (!parsed) return;
+    const data = JSON.parse(parsed.data) as AgentEvent;
     if (data.type === "text_delta") {
       textDeltaBatchRef.current?.push(data);
       return;
     }
     textDeltaBatchRef.current?.flush();
-    if (header.includes("event: approval")) {
+    if (parsed.event === "approval") {
       setApprovals((items) => [...items, data as unknown as Approval]);
       setStatus(`等待批准：${String(data.tool)}`);
       return;
     }
-    if (header.includes("event: server_error")) {
+    if (parsed.event === "server_error") {
       setStatus(String(data.error ?? "服务端错误"));
       return;
     }

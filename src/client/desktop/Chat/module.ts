@@ -3,6 +3,7 @@ export { ToolEventCard, ToolPreparationCard } from "./toolEventCard.js";
 export { flattenSessionSearchRows } from "./sessionSearchRows.js";
 export { mergeToolLifecycleEvents } from "./toolEvents.js";
 export { createStreamDeltaBatch, type StreamDeltaBatch } from "./streamDeltaBatch.js";
+export { parseSseFrame, type SseFrame } from "./sseFrame.js";
 export {
   toolPreparingLabel,
   toolProgressPlaceholder,

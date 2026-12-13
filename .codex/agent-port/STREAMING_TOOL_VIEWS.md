@@ -21,6 +21,7 @@ Updated: 2026-12-14
 
 ## Findings and implementation
 
+- A source review found that the desktop splits incoming SSE data on the blank-line frame delimiter, then `processFrame` incorrectly searched the already-split frame for that delimiter a second time. Standard `agent`, `approval`, and `server_error` frames were consequently discarded. `Chat/sseFrame.ts` now parses a frame after delimiter removal, including CRLF, comments, and multiple data fields; tests cover the frame shape emitted by the BFF.
 - MeowCode merges streaming assistant deltas into one timeline message. VibeHarness had rendered every `text_delta` as a separate bubble. `Chat/toolEvents.ts` now coalesces adjacent text deltas while keeping intervening tool events in place.
 - MeowCode renders each tool invocation as one lifecycle row with specialized input/output. VibeHarness's event contract had no tool input, so the UI could not reconstruct the requested action. Added optional `input` to `AgentEventPayload.tool_start` and `tool_result`; ReAct sends the parsed model arguments on both events.
 - Tool start/result events now merge by `callId`. A parallel result updates its original start row, preserving model invocation order rather than completion order. An unmatched result remains visible.
@@ -45,7 +46,10 @@ Updated: 2026-12-14
 - Final verification after file mutation previews: `bun run build` passed, including GUI checks and the `src` compiled-output guard; `bun run test` — 736 passed, 0 failed, 2,946 expectations across 140 files. Vite still reports a JavaScript chunk above 500 kB.
 - Final verification after task/memory views: `bun run build` and `bun run test` passed — 736 tests, 0 failures, 2,946 expectations across 140 files. The `src` compiled-output guard passed. Vite still reports a JavaScript chunk above 500 kB.
 - Final verification after ask-user and file-operation views: `bun run build` passed, including GUI checks and the `src` compiled-output guard; `bun run test` — 738 passed, 0 failed, 2,950 expectations across 140 files. Vite reports the JavaScript chunk above 500 kB.
+- Final verification after fixing SSE frame parsing: `bun run test` passed — 741 tests, 0 failures, 2,953 expectations across 141 files. Build/type checks and the `src` compiled-output guard passed. Vite still reports the JavaScript chunk above 500 kB.
 
 ## Remaining parity
 
 This is a partial port. MeowCode has dedicated views for its full tool registry, tool summaries and previews, read-file panel actions, and plan-mode fallback paths for the temporary write/edit row. Specialized VibeHarness presentations for remaining tools (including job, plan, session/tool search, diagnostics, and MCP-related outputs) remain. Search/web and Git views parse this repository's plain-text outputs, so a future structured output contract should retain a plain-text fallback for compatibility. Preserve the requirement that model text streams into a single growing assistant bubble, and that tool arguments stay ephemeral until the call is complete and executed.
+
+Registry comparison note: MeowCode's names are not a direct VibeHarness contract. For example, MeowCode `read_file` maps to VibeHarness `read`, and `run_command` maps to `exec`; MeowCode's `update_plan`, `session_search`, `tool_search`, `context_status`, and `diagnostics` are not currently VibeHarness tools, so their views must wait for the corresponding real capability port. VibeHarness does have `read_video`, `browser_*`, and `admit`; these need their own source-informed views rather than being mislabeled as MeowCode tools.
