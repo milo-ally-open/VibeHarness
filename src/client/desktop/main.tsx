@@ -1996,23 +1996,41 @@ function App() {
                     <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
                   </div>
                   {slashSuggestions.length > 0 ? <ul className="mc-mention__list">
-                    {slashSuggestions.map((command, index) => <li key={command.name}>
-                      <button
-                        id={`slash-command-${index}`}
-                        className="mc-mention__item"
-                        type="button"
-                        role="option"
-                        aria-selected={slashCommandActiveIndex === index}
-                        data-active={slashCommandActiveIndex === index}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => insertSlashSuggestion(command)}
-                      >
-                        <span className="mc-mention__name">/{command.name}</span>
-                        <span className="mc-mention__crumb">
-                          {command.description ?? command.source}
-                        </span>
-                      </button>
-                    </li>)}
+                    {slashSuggestions.map((command, index) => {
+                      const pluginCommand = isPluginCommand(command);
+                      const previous = slashSuggestions[index - 1];
+                      const startsPluginGroup = pluginCommand
+                        && (!previous || !isPluginCommand(previous));
+                      return <React.Fragment key={command.name}>
+                        {startsPluginGroup && <li
+                          className="mc-mention__group"
+                          role="presentation"
+                        >插件命令</li>}
+                        {!pluginCommand && index === 0 && <li
+                          className="mc-mention__group"
+                          role="presentation"
+                        >Markdown 命令</li>}
+                        <li>
+                          <button
+                            id={`slash-command-${index}`}
+                            className="mc-mention__item"
+                            type="button"
+                            role="option"
+                            aria-selected={slashCommandActiveIndex === index}
+                            data-active={slashCommandActiveIndex === index}
+                            onMouseEnter={() => setSlashCommandActiveIndex(index)}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => insertSlashSuggestion(command)}
+                          >
+                            <span className="mc-mention__name">/{command.name}</span>
+                            <span className="mc-mention__crumb">
+                              {command.description
+                                ?? (pluginCommand ? command.pluginName : command.source)}
+                            </span>
+                          </button>
+                        </li>
+                      </React.Fragment>;
+                    })}
                   </ul> : <p className="mc-mention__empty">没有匹配的已启用插件命令</p>}
                 </div>}
                 {selectedSlashCommand && <div className="mc-composer__skillrow">

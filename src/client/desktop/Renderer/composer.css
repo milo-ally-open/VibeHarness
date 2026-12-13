@@ -1328,6 +1328,13 @@
   overflow-y: auto;
 }
 
+.mc-mention__group {
+  padding: 7px 8px 3px;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+
 .mc-mention__item {
   display: flex;
   align-items: center;

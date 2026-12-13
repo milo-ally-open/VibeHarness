@@ -14,8 +14,20 @@ export function filterSlashCommands(
   commands: readonly SlashCommandSuggestion[],
   query: string,
 ): SlashCommandSuggestion[] {
+  const needle = query.trim().toLowerCase();
   return commands
-    .filter((command) => command.name.toLowerCase().startsWith(query))
+    .filter((command) => needle.length === 0
+      || command.name.toLowerCase().startsWith(needle)
+      || command.description?.toLowerCase().includes(needle)
+      || command.pluginName?.toLowerCase().includes(needle))
+    .sort((left, right) => {
+      const leftGroup = isPluginCommand(left) ? 1 : 0;
+      const rightGroup = isPluginCommand(right) ? 1 : 0;
+      if (leftGroup !== rightGroup) return leftGroup - rightGroup;
+      const leftPrefix = left.name.toLowerCase().startsWith(needle) ? 0 : 1;
+      const rightPrefix = right.name.toLowerCase().startsWith(needle) ? 0 : 1;
+      return leftPrefix - rightPrefix || left.name.localeCompare(right.name);
+    })
     .slice(0, 8);
 }
 

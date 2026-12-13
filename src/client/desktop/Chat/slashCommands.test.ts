@@ -46,3 +46,16 @@ test("plugin commands use a marked prompt and preserve their identity for render
     body: "/review src/main.ts",
   });
 });
+
+test("slash search matches command descriptions and plugin display names", () => {
+  const commands = [
+    { name: "ship", source: "plugin:release", pluginName: "Release Helper" },
+    { name: "review", source: "workspace", description: "Inspect security" },
+    { name: "check", source: "plugin:checks", description: "Inspect CI" },
+  ];
+
+  expect(filterSlashCommands(commands, "inspect").map((item) => item.name))
+    .toEqual(["review", "check"]);
+  expect(filterSlashCommands(commands, "release").map((item) => item.name))
+    .toEqual(["ship"]);
+});
