@@ -11,6 +11,7 @@ import {
   type ConversationMessage,
   type ContextManager,
   type ModelRequest,
+  selectRecentConversationMessages,
 } from "@vibeharness/sdk";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -438,7 +439,10 @@ class RecentContextMessages implements ContextManager {
 
   prepare(context: Parameters<ContextManager["prepare"]>[0]) {
     if (context.messages.length <= this.maxMessages) return context;
-    return { ...context, messages: context.messages.slice(-this.maxMessages) };
+    return {
+      ...context,
+      messages: selectRecentConversationMessages(context.messages, this.maxMessages),
+    };
   }
 }
 

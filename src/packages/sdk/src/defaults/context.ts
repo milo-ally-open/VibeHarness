@@ -12,8 +12,34 @@ class RecentMessagesContextManager implements ContextManager {
 
   prepare(context: Parameters<ContextManager["prepare"]>[0]): ReturnType<ContextManager["prepare"]> {
     if (context.messages.length <= this.maxMessages) return context;
-    return { ...context, messages: context.messages.slice(-this.maxMessages) };
+    return {
+      ...context,
+      messages: selectRecentConversationMessages(context.messages, this.maxMessages),
+    };
   }
+}
+
+/** Select a recent context window without breaking provider message structure. */
+export function selectRecentConversationMessages<T extends {
+  readonly role: string;
+  readonly toolCalls?: readonly unknown[];
+}>(messages: readonly T[], maxMessages: number): readonly T[] {
+  if (messages.length <= maxMessages) return messages;
+
+  let systemCount = 0;
+  while (systemCount < messages.length && messages[systemCount]?.role === "system") {
+    systemCount += 1;
+  }
+
+  let boundary = Math.max(systemCount, messages.length - maxMessages);
+  while (boundary > systemCount && messages[boundary]?.role === "tool") {
+    boundary -= 1;
+  }
+  if (boundary > systemCount && messages[boundary - 1]?.toolCalls?.length) {
+    boundary -= 1;
+  }
+
+  return [...messages.slice(0, systemCount), ...messages.slice(boundary)];
 }
 
 export interface DefaultContextWindowOptions {

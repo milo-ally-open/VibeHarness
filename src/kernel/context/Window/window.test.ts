@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ContextManagerToken,
   CompactionPolicyToken,
   CompactionUnavailableError,
   ModelProviderToken,
@@ -10,7 +11,7 @@ import {
   definePlugin,
   type ModelProvider,
 } from "@vibeharness/sdk";
-import { compactionPolicy } from "./window.js";
+import { compactionPolicy, contextWindow } from "./window.js";
 import { WorkspaceInstructionProviderToken } from "../Instructions/module.js";
 import { SessionDirectoryToken } from "../Sessions/sessions.js";
 import { readCompactionHistory } from "../Turns/turnJournal.js";
@@ -20,6 +21,48 @@ function session() {
   const now = new Date();
   return { id: "compact-test", createdAt: now, updatedAt: now, messages: [] };
 }
+
+test("context window keeps system guidance and complete tool-call turns", async () => {
+  const runtime = await createRuntime({
+    plugins: [{ plugin: contextWindow, config: { maxMessages: 3 } }],
+  });
+  const system = { role: "system" as const, content: "Stable instructions." };
+  const toolCall = {
+    role: "assistant" as const,
+    content: "",
+    toolCalls: [{ id: "call-1", name: "read", arguments: {} }],
+  };
+  const toolResult = {
+    role: "tool" as const,
+    name: "read",
+    toolCallId: "call-1",
+    content: "File contents.",
+  };
+
+  try {
+    const prepared = await runtime.get(ContextManagerToken).prepare({
+      session: session(),
+      messages: [
+        system,
+        { role: "user", content: "Old request." },
+        toolCall,
+        toolResult,
+        { role: "assistant", content: "Current answer." },
+      ],
+      instructions: "",
+      tools: [],
+    });
+
+    expect(prepared.messages).toEqual([
+      system,
+      toolCall,
+      toolResult,
+      { role: "assistant", content: "Current answer." },
+    ]);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test("summarizes older messages through the runtime provider and keeps recent messages", async () => {
   const generationRequests: unknown[] = [];

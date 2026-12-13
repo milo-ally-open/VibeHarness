@@ -428,3 +428,11 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Staged data comes from `git diff --cached`, never unstaged worktree text. The BFF rejects the request before a model call if no staged files exist. Model output and patch text are treated as untrusted input.
 - Tests cover helpers, staged context, no-tool model request/retry, the no-staged rejection, and a successful BFF route using an injected generator; the test confirms the message is returned as a draft while the staged index remains unchanged. A real provider-backed desktop round trip remains open.
 - Full `bun run test` passed 621 / 0 / 2,478 across 109 files. `bun run build` also passed and `assertSourceTreeClean.ts` confirmed there are no compiled outputs under `src/`.
+
+## Study — safe recent context windows (2026-12-13)
+
+- MeowCode's context tests show that a message-count window is not a simple array tail: all leading system messages are stable guidance, and an assistant tool-call message plus its tool results must remain one indivisible conversation unit.
+- Both the Agent context plugin and SDK default context plugin previously sliced the last N messages directly. A cut through that unit could send a provider an unmatched tool call; a cut at the start could silently drop system messages.
+- Added the reusable SDK function `selectRecentConversationMessages`. It returns the original list when it already fits, retains the leading system prefix, and backs the cut up to include a whole tool-call/result group. Both context managers use the same selector. Tests cover the helper and the concrete Agent plugin.
+- This does not port the rest of MeowCode's large `context.ts` utility surface. Exact usage-anchor accounting, output-token clamping, breakdowns, context warnings, document/thinking estimation, and general tool-pair repair are still separate audit items. Provider-native compaction stays implemented through each provider's supported `compact` interface.
+- Verification: focused context tests passed; `bun run build` passed and `assertSourceTreeClean.ts` found no generated files under `src/`. Full `bun run test` passed 625 tests / 0 failures / 2,482 expectations across 110 files.
