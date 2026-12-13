@@ -386,6 +386,45 @@
   color: inherit;
 }
 
+.tool-card__diagnostics {
+  display: grid;
+  gap: 10px;
+}
+
+.tool-card__diagnostic-file {
+  margin-bottom: 4px;
+  color: var(--fg-muted, #999);
+  font: 12px ui-monospace, Consolas, monospace;
+}
+
+.tool-card__diagnostic {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--fg, #eee);
+  font-size: 12px;
+}
+
+.tool-card__diagnostic > span {
+  color: var(--fg-muted, #999);
+  font: 11px ui-monospace, Consolas, monospace;
+}
+
+.tool-card__diagnostic strong {
+  color: #ff8275;
+  font-size: 11px;
+}
+
+.tool-card__diagnostic--warning strong {
+  color: #e7bd65;
+}
+
+.tool-card__diagnostic p {
+  margin: 0;
+}
+
 .tool-card__note {
   margin: 4px 0;
   color: var(--fg-muted, #999);

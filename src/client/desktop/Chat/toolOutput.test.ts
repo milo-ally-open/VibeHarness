@@ -5,6 +5,7 @@ import {
   parseBrowserSnapshot,
   parseEnhancementOutput,
   parseDirectoryOutput,
+  parseDiagnosticOutput,
   parseGitDiffOutput,
   parseGitStatusOutput,
   parseAskAnswers,
@@ -20,6 +21,38 @@ import {
   parseWebFetchOutput,
   parseWebSearchOutput,
 } from "./toolOutput.js";
+
+test("parses LSP diagnostics into file locations, severity, codes, and notes", () => {
+  expect(parseDiagnosticOutput([
+    "[diagnostics] 1 error, 1 warning in 1 file (typescript)",
+    "src/app.ts(4,8): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "src/app.ts(8,1): warning TS6133: 'unused' is declared but its value is never read.",
+    "[diagnostics] Partially unavailable: rust-analyzer: command not found.",
+  ].join("\n"))).toEqual({
+    diagnostics: [
+      {
+        file: "src/app.ts",
+        line: 4,
+        column: 8,
+        severity: "error",
+        code: "TS2322",
+        message: "Type 'string' is not assignable to type 'number'.",
+      },
+      {
+        file: "src/app.ts",
+        line: 8,
+        column: 1,
+        severity: "warning",
+        code: "TS6133",
+        message: "'unused' is declared but its value is never read.",
+      },
+    ],
+    notes: [
+      "[diagnostics] 1 error, 1 warning in 1 file (typescript)",
+      "[diagnostics] Partially unavailable: rust-analyzer: command not found.",
+    ],
+  });
+});
 
 test("parses workflow admission lanes without assuming optional evidence fields", () => {
   expect(parseAdmissionInput({

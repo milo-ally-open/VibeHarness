@@ -9,6 +9,44 @@ export interface SearchMatch {
   readonly text: string;
 }
 
+export interface DiagnosticItem {
+  readonly file: string;
+  readonly line: number;
+  readonly column: number;
+  readonly severity: "error" | "warning";
+  readonly code?: string;
+  readonly message: string;
+}
+
+export interface DiagnosticOutput {
+  readonly diagnostics: readonly DiagnosticItem[];
+  readonly notes: readonly string[];
+}
+
+export function parseDiagnosticOutput(output: string): DiagnosticOutput {
+  const diagnostics: DiagnosticItem[] = [];
+  const notes: string[] = [];
+  const pattern = /^(.+)\((\d+),(\d+)\): (error|warning)(?: ([^:]+))?: (.*)$/;
+
+  for (const line of output.split(/\r?\n/)) {
+    const match = pattern.exec(line);
+    if (match) {
+      diagnostics.push({
+        file: match[1]!,
+        line: Number(match[2]),
+        column: Number(match[3]),
+        severity: match[4] as DiagnosticItem["severity"],
+        ...(match[5] ? { code: match[5] } : {}),
+        message: match[6]!,
+      });
+    } else if (line.trim()) {
+      notes.push(line);
+    }
+  }
+
+  return { diagnostics, notes };
+}
+
 export interface WebSearchItem {
   readonly title: string;
   readonly url: string;

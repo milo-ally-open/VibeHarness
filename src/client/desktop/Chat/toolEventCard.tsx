@@ -5,6 +5,7 @@ import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary }
 import { Markdown } from "./markdown.js";
 import {
   parseDirectoryOutput,
+  parseDiagnosticOutput,
   parseAdmissionInput,
   parseBrowserPageSummary,
   parseBrowserSnapshot,
@@ -86,6 +87,7 @@ function label(tool: string, input: Record<string, unknown>): string {
     list_dir: "列出目录",
     glob: "查找文件",
     grep: "搜索内容",
+    diagnostics: "代码诊断",
     git: "Git",
     list_directory: "列出目录",
     web_search: "网页搜索",
@@ -656,6 +658,37 @@ function renderStructuredBody(
   }
 
   if (tool === "grep") return renderGrepMatches(result, input);
+
+  if (tool === "diagnostics") {
+    const parsed = parseDiagnosticOutput(result);
+    if (parsed.diagnostics.length === 0) {
+      return <div className="tool-card__diagnostics">
+        <pre className="tool-card__output">{result || "等待工具输出…"}</pre>
+      </div>;
+    }
+
+    const groups = new Map<string, typeof parsed.diagnostics[number][]>();
+    for (const diagnostic of parsed.diagnostics) {
+      const group = groups.get(diagnostic.file) ?? [];
+      group.push(diagnostic);
+      groups.set(diagnostic.file, group);
+    }
+
+    return <div className="tool-card__diagnostics">
+      {[...groups].map(([file, diagnostics]) => <section key={file}>
+        <div className="tool-card__diagnostic-file">{file}</div>
+        {diagnostics.map((diagnostic, index) => <div
+          className={`tool-card__diagnostic tool-card__diagnostic--${diagnostic.severity}`}
+          key={`${diagnostic.line}-${diagnostic.column}-${index}`}
+        >
+          <span>{diagnostic.line}:{diagnostic.column}</span>
+          <strong>{diagnostic.severity}{diagnostic.code ? ` ${diagnostic.code}` : ""}</strong>
+          <p>{diagnostic.message}</p>
+        </div>)}
+      </section>)}
+      {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    </div>;
+  }
 
   if (tool === "web_search") {
     const parsed = parseWebSearchOutput(result);

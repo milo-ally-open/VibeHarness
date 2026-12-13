@@ -81,6 +81,15 @@
       }
     },
     {
+      "name": "@vibeharness/agent.diagnostics",
+      "entry": "./tools/module.ts",
+      "exportName": "diagnostics",
+      "config": {
+        "workspaceRoot": "$workspace",
+        "protectedRoot": "$bundle"
+      }
+    },
+    {
       "name": "@vibeharness/agent.write",
       "entry": "./tools/module.ts",
       "exportName": "write",

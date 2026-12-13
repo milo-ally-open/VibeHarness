@@ -858,6 +858,16 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Verification: `bun run build` passed, including GUI typecheck/build and `assertSourceTreeClean`; `bun run test` passed 769 / 0 / 3,043 across 146 files. The existing Vite >500 kB chunk warning remains.
 - Remaining trajectory parity: exact ordering for legacy messages that predate timestamps and historical per-tool start/finish durations, which were never persisted. Live SSE ordering and durations remain authoritative.
 
+## Iteration — LSP diagnostics service and tool card (2026-12-14)
+
+- Re-read MeowCode's `src/lsp` config, JSON-RPC framing/client, TypeScript and generic LSP adapters, manager, diagnostic formatter, `runDiagnosticsTool`, and desktop `DiagnosticsView`. `diagnostics` is an actual language-server request, not grep/typecheck output: it supports project-configured servers, TypeScript `tsserver`, per-workspace process reuse, cancellation/timeouts, partial availability, and a bounded source-file scan.
+- Ported the reusable implementation into `src/kernel/lsp`, with lowercase domain root and responsibility folders (`Config`, `Diagnostics`, `Format`, `Protocol`, `Runtime`). The exported agent-facing unit remains `diagnostics`, registered in the tool catalog; provider-specific LSP servers remain configurable through `.meowcode/lsp.json`.
+- The tool resolves workspace paths through the existing realpath-aware workspace guard, rejects symbolic-link targets, scans at most 20 files and depth 6, skips generated/dependency directories, and releases server processes when its plugin deactivates. It returns the reference formatter's file/line/column/severity/code shape and preserves unavailable-server notes.
+- Added MeowCode-derived protocol/config/manager tests (including fake LSP and tsserver subprocesses), a catalog-level diagnostics integration test, and a desktop parser/card for file-grouped diagnostics. Tool results continue through the regular `tool_start`/`tool_result` SSE lifecycle; streamed assistant text/reasoning is untouched. LSP diagnostics arrive as a completed result, as they do in the source tool contract.
+- Security adaptation: VibeHarness's path resolver is deliberately stricter than the reference helper; diagnostic targets and the LSP config reject symlink files so a workspace link cannot make the language server read outside the workspace.
+- Verification for this iteration: focused LSP and tool-output tests passed 22 / 0; `bun run build` passed (including GUI typecheck/build and the source-artifact guard). Existing Vite chunk-size warning remains.
+- Follow-up parity remains: MeowCode's LSP write-feedback hook (diagnostics automatically appended after edits), clickable diagnostic locations, the rest of MeowCode's built-in LSP commands, and broader plugin/skills/MCP marketplace lifecycle parity.
+
 ## Iteration — chronological replay of persisted trajectory markers (2026-12-14)
 
 - Revisited MeowCode's turn-aware trajectory ordering and VibeHarness's reconstruction. Compaction and checkpoint rows had timestamps, but saved conversation messages did not, so historical markers were appended after the transcript even when they occurred between a user request and its tool/result rows.

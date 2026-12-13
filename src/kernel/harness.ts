@@ -65,6 +65,7 @@ function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
             "list_dir",
             "glob",
             "grep",
+            "diagnostics",
             "calculate",
             "spec",
             "admit",

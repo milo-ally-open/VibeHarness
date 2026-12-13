@@ -29,6 +29,7 @@ export * from "./WebSearchTool/webSearchTool.js";
 export * from "./VideoTool/videoTool.js";
 export * from "./VideoTool/video.js";
 export * from "./MCPTool/mcpTool.js";
+export { diagnostics } from "./DiagnosticsTool/diagnosticsTool.js";
 
 export const toolCatalog = createToolCatalog({
   name: "@vibeharness/agent.tool-catalog",

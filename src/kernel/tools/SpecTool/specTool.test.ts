@@ -65,6 +65,7 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       "git",
       "glob",
       "grep",
+      "diagnostics",
       "list_dir",
       "read",
       "read_many",
