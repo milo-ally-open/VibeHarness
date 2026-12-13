@@ -2,7 +2,10 @@ import { expect, test } from "bun:test";
 import {
   filterSlashCommands,
   findSlashCommandQuery,
+  encodePluginCommandPrompt,
+  encodeTypedPluginCommand,
   insertSlashCommand,
+  parsePluginCommandPrompt,
 } from "./slashCommands.js";
 
 test("slash completion only activates for a command token at the start of the draft", () => {
@@ -21,4 +24,25 @@ test("slash completion filters registered commands and inserts an argument-ready
     expect.objectContaining({ name: "status", description: "Show status" }),
   ]);
   expect(insertSlashCommand("status")).toBe("/status ");
+});
+
+test("plugin commands use a marked prompt and preserve their identity for rendering", () => {
+  const command = {
+    name: "review",
+    source: "plugin:reviewer",
+    pluginName: "Code Reviewer",
+  };
+  const prompt = encodePluginCommandPrompt(command, "src/main.ts");
+
+  expect(prompt).toBe(
+    "【插件命令】Code Reviewer · reviewer · review\n\n/review src/main.ts",
+  );
+  expect(encodeTypedPluginCommand("/review src/main.ts", [command])).toBe(prompt);
+  expect(encodeTypedPluginCommand("/unknown", [command])).toBe("/unknown");
+  expect(parsePluginCommandPrompt(prompt)).toEqual({
+    label: "Code Reviewer",
+    pluginId: "reviewer",
+    command: "review",
+    body: "/review src/main.ts",
+  });
 });

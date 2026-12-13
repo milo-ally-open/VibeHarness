@@ -33,6 +33,9 @@ test("Markdown commands use workspace precedence and merge with active plugin co
         { name: "review", source: "plugin:review-plugin" },
         { name: "release", description: "Prepare a release", source: "plugin:release" },
       ],
+      listExtensions: () => [
+        { id: "release", name: "Release Helper" },
+      ],
       resolveCommand: async (text) => text === "/release 1.2" ? "Release 1.2" : null,
     },
   });
@@ -40,7 +43,12 @@ test("Markdown commands use workspace precedence and merge with active plugin co
   try {
     expect(await catalog.list()).toEqual([
       { name: "explain", source: "user" },
-      { name: "release", description: "Prepare a release", source: "plugin:release" },
+      {
+        name: "release",
+        description: "Prepare a release",
+        source: "plugin:release",
+        pluginName: "Release Helper",
+      },
       { name: "review", description: "Workspace review", source: "workspace" },
     ]);
     await expect(catalog.resolve("/review src/main.ts"))
@@ -48,6 +56,11 @@ test("Markdown commands use workspace precedence and merge with active plugin co
     await expect(catalog.resolve("/explain"))
       .resolves.toBe("Explain the codebase.");
     await expect(catalog.resolve("/release 1.2")).resolves.toBe("Release 1.2");
+    await expect(catalog.resolve(
+      "【插件命令】Release Helper · release · release\n\n/release 1.2",
+    )).resolves.toBe(
+      "【插件命令】Release Helper · release · release\n\nRelease 1.2",
+    );
     await expect(catalog.resolve("/unknown")).resolves.toBeNull();
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -61,9 +61,13 @@ import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import {
   filterSlashCommands,
+  encodePluginCommandPrompt,
+  encodeTypedPluginCommand,
   findSlashCommandQuery,
+  isPluginCommand,
   insertSlashCommand,
   type SlashCommandSuggestion,
+  parsePluginCommandPrompt,
 } from "./Chat/slashCommands.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
 import type {
@@ -381,6 +385,8 @@ function App() {
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandSuggestion[]>([]);
   const [slashCommandActiveIndex, setSlashCommandActiveIndex] = useState(0);
+  const [selectedSlashCommand, setSelectedSlashCommand] =
+    useState<SlashCommandSuggestion | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("正在连接 Agent…");
   const [events, setEvents] = useState<AgentEvent[]>([]);
@@ -1166,6 +1172,15 @@ function App() {
   }
 
   function insertSlashSuggestion(command: SlashCommandSuggestion) {
+    if (isPluginCommand(command)) {
+      setSelectedSlashCommand(command);
+      setDraft("");
+      setDraftQueueId(null);
+      setMentionQuery(null);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
+    setSelectedSlashCommand(null);
     setDraft(insertSlashCommand(command.name));
     setDraftQueueId(null);
     requestAnimationFrame(() => {
@@ -1178,7 +1193,9 @@ function App() {
   }
 
   async function send() {
-    const text = draft.trim();
+    const text = selectedSlashCommand
+      ? encodePluginCommandPrompt(selectedSlashCommand, draft.trim())
+      : encodeTypedPluginCommand(draft.trim(), slashCommands);
     const queuedPromptId = draftQueueId;
     if (!session || !text) return;
     if (busy) {
@@ -1194,6 +1211,7 @@ function App() {
           },
         );
         setDraft("");
+        setSelectedSlashCommand(null);
         setDraftQueueId(null);
         setMentionQuery(null);
         setSession((current) => current?.id !== session.id ? current : {
@@ -1210,6 +1228,7 @@ function App() {
       return;
     }
     setDraft("");
+    setSelectedSlashCommand(null);
     setDraftQueueId(null);
     setMentionQuery(null);
     setBusy(true);
@@ -1832,7 +1851,11 @@ function App() {
                 <div className="mc-stream" ref={streamRef}>
                   <div className="mc-stream__inner">
                     {empty ? <div className="mc-empty"><img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} /><p className="mc-empty__text">今天想构建什么？</p><span className="empty-description">描述任务，Agent 会使用当前工作区中的工具协助你。</span></div> : <div className="mc-stream__list">
-                      {session?.messages?.map((message, index) => <div
+                      {session?.messages?.map((message, index) => {
+                        const pluginCommand = message.role === "user"
+                          ? parsePluginCommandPrompt(message.content)
+                          : null;
+                        return <div
                         className="mc-turn"
                         data-message-index={index}
                         key={`${index}-${message.role}`}
@@ -1852,11 +1875,21 @@ function App() {
                             <div className="message-content">
                               {message.role === "assistant"
                                 ? <Markdown content={message.content} />
-                                : message.content}
+                                : pluginCommand
+                                  ? <>
+                                    <span className="mc-message-command">
+                                      <LuBlocks size={14} />
+                                      <strong>{pluginCommand.label}</strong>
+                                      <code>/{pluginCommand.command}</code>
+                                    </span>
+                                    <div>{pluginCommand.body}</div>
+                                  </>
+                                  : message.content}
                             </div>
                           </article>
                         </div>
-                      </div>)}
+                      </div>;
+                      })}
                       {mergeToolLifecycleEvents(events).map((event, index) => (
                         <EventCard
                           key={`${index}-${String(event.type)}`}
@@ -1956,10 +1989,10 @@ function App() {
                 {slashQuery !== null && <div
                   className="mc-mention mc-slash-commands"
                   role="listbox"
-                  aria-label="插件命令"
+                  aria-label="斜杠命令"
                 >
                   <div className="mc-mention__head">
-                    <LuWorkflow size={14} />插件命令
+                    <LuWorkflow size={14} />命令
                     <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
                   </div>
                   {slashSuggestions.length > 0 ? <ul className="mc-mention__list">
@@ -1981,6 +2014,21 @@ function App() {
                       </button>
                     </li>)}
                   </ul> : <p className="mc-mention__empty">没有匹配的已启用插件命令</p>}
+                </div>}
+                {selectedSlashCommand && <div className="mc-composer__skillrow">
+                  <span className="mc-skillchip">
+                    <LuBlocks className="mc-skillchip__icon" size={14} />
+                    <span className="mc-skillchip__name">
+                      {selectedSlashCommand.pluginName ?? selectedSlashCommand.source.slice(7)}
+                    </span>
+                    <code className="mc-skillchip__cmd">/{selectedSlashCommand.name}</code>
+                    <button
+                      className="mc-skillchip__x"
+                      type="button"
+                      aria-label="移除命令"
+                      onClick={() => setSelectedSlashCommand(null)}
+                    ><LuX size={12} /></button>
+                  </span>
                 </div>}
                 <textarea
                   className="mc-composer__input"

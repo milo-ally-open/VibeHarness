@@ -6,10 +6,12 @@ export type AgentCommandInfo = {
   readonly name: string;
   readonly description?: string;
   readonly source: "workspace" | "user" | `plugin:${string}`;
+  readonly pluginName?: string;
 };
 
 export type ExtensionCommandSource = {
   listCommands(): readonly ExtensionCommandInfo[];
+  listExtensions?(): readonly { readonly id: string; readonly name: string }[];
   resolveCommand(text: string): Promise<string | null>;
 };
 
@@ -38,7 +40,15 @@ export function createCommandCatalog(options: {
       const markdown = await discoverMarkdownCommands(options.roots);
       const names = new Set(markdown.map((command) => command.name));
       const pluginCommands = options.extensions.listCommands()
-        .filter((command) => !names.has(command.name));
+        .filter((command) => !names.has(command.name))
+        .map((command) => {
+          const pluginName = options.extensions.listExtensions?.()
+            .find((extension) => `plugin:${extension.id}` === command.source)?.name;
+          return {
+            ...command,
+            ...(pluginName ? { pluginName } : {}),
+          };
+        });
       const markdownInfo = markdown.map(({ name, description, source }) => ({
         name,
         ...(description === undefined ? {} : { description }),
@@ -48,8 +58,14 @@ export function createCommandCatalog(options: {
         .sort((left, right) => left.name.localeCompare(right.name));
     },
     async resolve(text) {
-      const parsed = parseCommandLine(text);
+      const marked = splitPluginCommandPrompt(text);
+      const parsed = parseCommandLine(marked?.commandText ?? text);
       if (!parsed) return null;
+
+      if (marked) {
+        const expanded = await options.extensions.resolveCommand(marked.commandText);
+        return expanded === null ? null : `${marked.header}\n\n${expanded}`;
+      }
 
       const markdown = await discoverMarkdownCommands(options.roots);
       const command = markdown.find((item) => item.name === parsed.name);
@@ -57,6 +73,15 @@ export function createCommandCatalog(options: {
       return options.extensions.resolveCommand(text);
     },
   };
+}
+
+function splitPluginCommandPrompt(text: string): {
+  readonly header: string;
+  readonly commandText: string;
+} | null {
+  const match = /^(【插件命令】[^\n]+)\n+([\s\S]+)$/.exec(text.trim());
+  if (!match || !match[2]!.trimStart().startsWith("/")) return null;
+  return { header: match[1]!, commandText: match[2]!.trim() };
 }
 
 export async function discoverMarkdownCommands(
