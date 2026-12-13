@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadWorkspaceInstructions } from "./instructions.js";
+import {
+  createWorkspaceInstructionLoader,
+  instructionSourceSignature,
+  loadWorkspaceInstructions,
+} from "./instructions.js";
 import {
   learningRootFor,
   setSkillStatus,
@@ -166,4 +170,56 @@ test("caps injected project instructions to the configured token budget", async 
   const instructions = await loadWorkspaceInstructions(workspace);
   expect(instructions).toContain("workspace instructions truncated");
   expect(instructions!.length).toBeLessThan(5_000);
+});
+
+test("instruction source signatures track included and nested instruction files", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  await mkdir(join(workspace, ".vibeharness", "rules"), { recursive: true });
+  await writeFile(join(workspace, "AGENTS.md"), "Workspace rules.\n@style.md");
+  await writeFile(join(workspace, "style.md"), "Use tabs.");
+  await writeFile(
+    join(workspace, ".vibeharness", "rules", "review.md"),
+    "Review rule: check edge cases.",
+  );
+
+  const initial = await instructionSourceSignature(workspace, homeDirectory);
+  expect(await instructionSourceSignature(workspace, homeDirectory)).toBe(initial);
+  await writeFile(join(workspace, "style.md"), "Use spaces consistently.");
+  const afterIncludeChange = await instructionSourceSignature(workspace, homeDirectory);
+  expect(afterIncludeChange).not.toBe(initial);
+
+  await writeFile(
+    join(workspace, ".vibeharness", "rules", "review.md"),
+    "Review rule: check every important edge case.",
+  );
+  expect(await instructionSourceSignature(workspace, homeDirectory))
+    .not.toBe(afterIncludeChange);
+});
+
+test("cached workspace instructions reload after an included file changes", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  await writeFile(
+    join(workspace, "AGENTS.md"),
+    "Workspace rules.\n@style.md\n@future.md",
+  );
+  await writeFile(join(workspace, "style.md"), "Use tabs.");
+  const load = createWorkspaceInstructionLoader(workspace, homeDirectory);
+
+  const initial = await load();
+  expect(initial).toContain("Use tabs.");
+  expect(initial).not.toContain("Fresh include.");
+  expect(await load()).toBe(initial);
+
+  await writeFile(join(workspace, "future.md"), "Fresh include.");
+  const afterCreate = await load();
+  expect(afterCreate).toContain("Fresh include.");
+
+  await writeFile(join(workspace, "style.md"), "Use spaces consistently.");
+  const refreshed = await load();
+  expect(refreshed).toContain("Use spaces consistently.");
+  expect(refreshed).not.toContain("Use tabs.");
 });

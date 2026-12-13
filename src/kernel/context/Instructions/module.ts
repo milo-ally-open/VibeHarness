@@ -1,6 +1,6 @@
 import { createServiceToken, definePlugin, type ServiceToken } from "@vibeharness/sdk";
 import { z } from "zod";
-import { loadWorkspaceInstructions } from "./instructions.js";
+import { createWorkspaceInstructionLoader } from "./instructions.js";
 
 export interface WorkspaceInstructionProvider {
   readonly workspaceRoot?: string;
@@ -22,9 +22,10 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
   const workspace = context.config.workspaceRoot
     ?? process.env.VIBEHARNESS_WORKSPACE_ROOT
     ?? process.cwd();
+  const load = createWorkspaceInstructionLoader(workspace);
   context.provide(WorkspaceInstructionProviderToken, {
     workspaceRoot: workspace,
-    load: () => loadWorkspaceInstructions(workspace),
+    load,
   });
 });
 

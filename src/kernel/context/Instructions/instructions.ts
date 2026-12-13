@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { loadMemorySection } from "../Memory/memory.js";
@@ -230,4 +230,117 @@ export async function loadWorkspaceInstructions(
   return [instructions, memorySection]
     .filter(Boolean)
     .join("\n\n");
+}
+
+/** Builds a stable source fingerprint so instruction text is only rebuilt after an edit. */
+export async function instructionSourceSignature(
+  workspace: string,
+  homeDirectory = homedir(),
+): Promise<string> {
+  const workspaceRoot = resolve(workspace);
+  const homeRoot = resolve(homeDirectory);
+  const files = new Set<string>();
+  const rulesDirectory = join(workspaceRoot, ".vibeharness", "rules");
+  const directories = new Set<string>([
+    rulesDirectory,
+    join(workspaceRoot, ".vibeharness", "skills"),
+    join(workspaceRoot, ".vibeharness", "memory"),
+    join(workspaceRoot, ".vibeharness", "learning", "skills"),
+    join(homeRoot, ".vibeharness", "skills"),
+    join(homeRoot, ".vibeharness", "memory"),
+    join(homeRoot, ".vibeharness", "learning", "skills"),
+  ]);
+  const candidates = [
+    join(workspaceRoot, "AGENTS.md"),
+    join(workspaceRoot, "CLAUDE.md"),
+    join(workspaceRoot, "CLAUDE.local.md"),
+    join(workspaceRoot, ".vibeharness", "AGENTS.md"),
+    join(workspaceRoot, ".vibeharness", "learning", "profile.json"),
+    join(workspaceRoot, ".vibeharness", "learning", "guidelines.json"),
+    join(homeRoot, ".vibeharness", "learning", "profile.json"),
+    join(homeRoot, ".vibeharness", "learning", "guidelines.json"),
+    join(workspaceRoot, ".vibeharness", "memory", "MEMORY.md"),
+    join(homeRoot, ".vibeharness", "memory", "MEMORY.md"),
+  ];
+  for (const directory of await ancestorDirectories(workspaceRoot, homeRoot)) {
+    candidates.push(join(directory, "AGENTS.md"));
+  }
+
+  const entries: string[] = [];
+  const visited = new Set<string>();
+  const addPath = async (path: string): Promise<void> => {
+    if (visited.has(path) || visited.size >= 2_000) return;
+    visited.add(path);
+    try {
+      const info = await lstat(path);
+      entries.push(`${path}:${info.mtimeMs}:${info.size}:${info.mode}`);
+      if (info.isSymbolicLink()) {
+        const target = await realpath(path).catch(() => undefined);
+        if (target && isWithin(workspaceRoot, target)) await addPath(target);
+        return;
+      }
+      if (!info.isDirectory()) return;
+      const children = await readdir(path);
+      for (const child of children.sort()) {
+        await addPath(join(path, child));
+      }
+    } catch {
+      entries.push(`${path}:-`);
+    }
+  };
+  for (const path of candidates) files.add(path);
+  for (const path of files) await addPath(path);
+  for (const path of directories) await addPath(path);
+
+  const includeSources = [
+    ...files,
+    ...[...visited].filter((path) =>
+      isWithin(rulesDirectory, path) && path.endsWith(".md"),
+    ),
+  ];
+  for (const source of includeSources) {
+    const workspaceSource = isWithin(workspaceRoot, source);
+    if (!workspaceSource) continue;
+    let text: string;
+    try {
+      const safeSource = await safeWorkspaceFile(
+        workspaceRoot,
+        relative(workspaceRoot, source),
+      );
+      text = await readFile(safeSource, "utf8");
+    } catch {
+      continue;
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^@([\S]+)\s*$/.exec(line.trim());
+      if (!match) continue;
+      const include = match[1]!.replace(/^"|"$/g, "");
+      const includePath = resolve(workspaceRoot, include);
+      if (!isWithin(workspaceRoot, includePath)) continue;
+      await addPath(includePath);
+      try {
+        await addPath(await safeWorkspaceFile(workspaceRoot, include));
+      } catch {
+        // Invalid includes are ignored by the loader and do not affect its cache key.
+      }
+    }
+  }
+  return entries.sort().join("|");
+}
+
+/** Creates the per-runtime instruction cache used by the ReAct loop. */
+export function createWorkspaceInstructionLoader(
+  workspace: string,
+  homeDirectory = homedir(),
+): () => Promise<string | undefined> {
+  let signature: string | undefined;
+  let instructions: string | undefined;
+  return async () => {
+    const nextSignature = await instructionSourceSignature(workspace, homeDirectory);
+    if (nextSignature === signature) return instructions;
+    const nextInstructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+    signature = nextSignature;
+    instructions = nextInstructions;
+    return instructions;
+  };
 }

@@ -508,3 +508,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - The reference editor lets users rename the root Agent and tier IDs. A rename must update graph endpoints atomically so connected edges do not become dangling; selection must follow the new ID.
 - Added ID controls for those same node types. Local graph updates keep `node.id` and `node.data.id` synchronized, rewrite edge sources/targets, preserve selection, and reject duplicate or empty IDs before save.
 - Extended the workflow BFF integration test to save and reload a renamed tier plus its rewired incoming edge. `bun run test` passed 632 / 0 / 2,507 across 110 files; build and the `src/` generated-output guard passed.
+
+## Study — instruction source fingerprints (2026-12-13)
+
+- MeowCode checks a lightweight source signature once per loop iteration and reloads assembled instructions only when the active session or source signature changes. This preserves stable prompt-prefix bytes while allowing in-session edits to take effect.
+- VibeHarness had been rebuilding workspace instructions on every ReAct iteration. Added a per-runtime loader cache with stat signatures for direct guidance files, ancestor AGENTS.md, referenced workspace includes, and the rules, skills, memory, and learning inputs that feed the prompt. Directory traversal is sorted and bounded; symlinks are recorded but only followed inside the workspace.
+- Tests verify stable signatures, invalidation for included and nested rule changes, and actual prompt refresh after an included file edit. The signature only invalidates the cache; it never replaces existing loader realpath/access checks.
+- Focused instruction tests passed 9 / 0 / 35; full `bun run test` passed 634 / 0 / 2,516 across 110 files. `bun run build` passed and confirmed no generated files under `src/`.
