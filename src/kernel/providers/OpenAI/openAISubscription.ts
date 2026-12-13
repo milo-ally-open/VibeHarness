@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { toResponsesInput } from "./openAIResponses.js";
 import { openAIWebSearch } from "./openAIWebSearch.js";
+import { readSseEvents } from "../Stream/sse.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -400,15 +401,9 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     if (!response.ok) throw new Error(await this.#apiError(response));
     if (!response.body) throw new Error("ChatGPT Responses API returned no event stream.");
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
     let completed = false;
     const functionItems = new Map<string, { callId: string; name: string; arguments: string }>();
-    const processPacket = (packet: string): ModelEvent[] => {
-      const data = packet.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
-      if (!data || data === "[DONE]") return [];
-      const event = JSON.parse(data) as Record<string, unknown>;
+    const processEvent = (event: Record<string, unknown>): ModelEvent[] => {
       const type = event.type;
       if (type === "response.reasoning_summary_text.delta" && typeof event.delta === "string") {
         return [{ type: "reasoning_delta", text: event.delta }];
@@ -506,27 +501,15 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       return [];
     };
 
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        while (true) {
-          const boundary = buffer.search(/\r?\n\r?\n/);
-          if (boundary < 0) break;
-          const packet = buffer.slice(0, boundary);
-          const delimiter = buffer.slice(boundary).match(/^\r?\n\r?\n/)?.[0] ?? "\n\n";
-          buffer = buffer.slice(boundary + delimiter.length);
-          for (const event of processPacket(packet)) yield event;
-        }
-      }
-      buffer += decoder.decode();
-      if (buffer.trim()) for (const event of processPacket(buffer)) yield event;
-      if (!completed) throw new Error("ChatGPT Responses stream ended without a terminal response event.");
-    } finally {
-      await reader.cancel().catch(() => undefined);
-      reader.releaseLock();
+    for await (const packetEvent of readSseEvents(response.body, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      isProgress: (candidate) => typeof candidate.type === "string"
+        && candidate.type.endsWith(".delta")
+        && typeof candidate.delta === "string",
+    })) {
+      for (const event of processEvent(packetEvent)) yield event;
     }
+    if (!completed) throw new Error("ChatGPT Responses stream ended without a terminal response event.");
   }
 
   async compact(request: ModelRequest, options: ModelRequestOptions = {}): Promise<ModelCompactionResult> {
