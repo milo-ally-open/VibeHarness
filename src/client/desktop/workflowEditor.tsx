@@ -6,6 +6,7 @@ import {
   LuLink2,
   LuMaximize,
   LuPlus,
+  LuRotateCcw,
   LuShieldCheck,
   LuSave,
   LuTrash2,
@@ -388,6 +389,28 @@ export function WorkflowEditor({
     }
   };
 
+  const resetToSeed = async () => {
+    if (profile.startsWith("custom-")) return;
+    setBusy(true);
+    try {
+      const result = await request<{ document: WorkflowDocument }>(
+        `/api/workflow?profile=${encodeURIComponent(profile)}&seed=true`,
+      );
+      setDocument(result.document);
+      setSelected([]);
+      setConnectFrom(null);
+      onSelectNode?.(null);
+      requestAnimationFrame(() => fitToNodes(result.document.nodes));
+      setError("");
+      setStatus("已恢复内置模板，点击保存后生效。");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      setStatus("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const beginPan = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.closest(".mc-workflow-node")) return;
@@ -610,6 +633,16 @@ export function WorkflowEditor({
       <button className="btn-quiet" onClick={removeSelected} disabled={!selected.length}><LuTrash2 size={13} />删除所选</button>
       <button className="btn-quiet" onClick={() => document && fitToNodes(document.nodes)} disabled={!document}>
         <LuMaximize size={13} />适配画布
+      </button>
+      <button
+        className="btn-quiet"
+        onClick={() => void resetToSeed()}
+        disabled={!document || busy || profile.startsWith("custom-")}
+        title={profile.startsWith("custom-")
+          ? "自定义工作流没有内置模板"
+          : "恢复该内置工作流模板"}
+      >
+        <LuRotateCcw size={13} />恢复默认
       </button>
       <label className="mc-workflow-editor__zoom">
         {Math.round(zoom * 100)}%

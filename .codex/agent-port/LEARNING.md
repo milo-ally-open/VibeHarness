@@ -483,3 +483,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Ported those card information layers using VibeHarness labels, role data, and existing workflow edges. Role instances now show per-role ordinals, terminal tiers are identified from the graph, and gate failure policy is visible on the node.
 - Kept native VibeHarness interaction state and its existing workflow schema; no MeowCode branding or package dependencies were introduced.
 - `bun run build` passed and the source-output guard found no generated files under `src/`. Run the full suite before committing this iteration. Live screenshot comparison remains open, along with more of the editor parity checklist.
+
+## Iteration — restore built-in workflow templates (2026-12-13)
+
+- MeowCode's reset action requests a server-provided seed rather than maintaining a second copy of default graphs in the UI. It marks the editor dirty; the user chooses when to save the restored graph.
+- Added `GET /api/workflow?profile=...&seed=true` for built-in profiles. It returns the canonical Agent seed without reading or overwriting the saved workflow. Custom profiles have no implicit seed and are rejected by this endpoint.
+- Added a toolbar restore action that replaces the local graph, clears selection/connections, refits the canvas, and explains that saving is still required. It is disabled for custom profiles.
+- The BFF integration test verifies seed content, confirms the stored edited profile remains unchanged, and rejects custom-profile seed requests. `bun run test` passed 632 / 0 / 2,505 across 110 files; build and the source-tree output guard also passed. Vite retains the existing >500 kB bundle warning.

@@ -69,6 +69,7 @@ import {
   writePersistentSessionModel,
   writePersistentSessionTitle,
   saveAgentArchitecture,
+  createWorkflowSeed,
   readWorkflowDocument,
   listWorkflowProfiles,
   createWorkflowProfile,
@@ -777,7 +778,16 @@ export async function startServer(options: {
         }
         const profile = rawProfile as WorkflowProfile;
         if (request.method === "GET") {
-          const document = await readWorkflowDocument(workspaceRoot, profile);
+          const wantsSeed = url.searchParams.get("seed") === "true";
+          if (wantsSeed && profile.startsWith("custom-")) {
+            sendJson(response, 400, {
+              error: "Custom workflow profiles do not have a built-in seed.",
+            });
+            return;
+          }
+          const document = wantsSeed
+            ? createWorkflowSeed(profile)
+            : await readWorkflowDocument(workspaceRoot, profile);
           sendJson(response, 200, { profile, document });
           return;
         }

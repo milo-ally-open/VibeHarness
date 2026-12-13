@@ -70,6 +70,30 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
       document: { metadata: { name: "API edited workflow" } },
     });
 
+    const resetPreview = await fetch(
+      `${baseUrl}/api/workflow?profile=standard&seed=true`,
+    );
+    expect(resetPreview.status).toBe(200);
+    const resetValue = await resetPreview.json() as {
+      profile: string;
+      document: ReturnType<typeof createWorkflowSeed>;
+    };
+    expect(resetValue.profile).toBe("standard");
+    expect(resetValue.document.metadata?.name).toBe("standard");
+    expect(resetValue.document.nodes[0]).toMatchObject({
+      id: "main",
+      data: { name: "标准 Agent" },
+    });
+    const afterPreview = await fetch(`${baseUrl}/api/workflow?profile=standard`);
+    expect(await afterPreview.json()).toMatchObject({
+      document: { metadata: { name: "API edited workflow" } },
+    });
+
+    const invalidSeed = await fetch(
+      `${baseUrl}/api/workflow?profile=custom-nonexistent&seed=true`,
+    );
+    expect(invalidSeed.status).toBe(400);
+
     const selected = await fetch(`${baseUrl}/api/workflow/selection`, {
       method: "POST",
       headers: { "content-type": "application/json" },
