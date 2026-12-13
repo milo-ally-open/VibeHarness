@@ -7,6 +7,7 @@ import {
   LuSave,
   LuTrash2,
   LuUnlink,
+  LuX,
 } from "react-icons/lu";
 import type {
   WorkflowDocument,
@@ -43,7 +44,7 @@ type CanvasInteraction = {
   y: number;
 };
 
-const nodeSize = { width: 250, height: 82 };
+const nodeSize = { width: 288, height: 80 };
 const minZoom = 0.35;
 const maxZoom = 2;
 
@@ -682,9 +683,30 @@ export function WorkflowEditor({
           </div>)}
         </div>}
       </div>
-      <aside className="mc-workflow-inspector">
+      {(selectedNode || selectedEdge) && <aside
+        className="mc-workflow-inspector"
+        aria-label="工作流节点设置"
+      >
+        <header className="mc-workflow-inspector__header">
+          <div>
+            <strong>{selectedNode?.data.name ?? "工作流连接"}</strong>
+            <small>{selectedNode
+              ? `${selectedNode.type} · ${selectedNode.id}`
+              : `连接 · ${selectedEdge?.type ?? "flow"}`}</small>
+          </div>
+          <button
+            className="mc-workflow-inspector__close"
+            type="button"
+            aria-label="关闭工作流设置"
+            onClick={() => {
+              setSelected([]);
+              onSelectNode?.(null);
+            }}
+          >
+            <LuX size={15} />
+          </button>
+        </header>
         {selectedNode ? <>
-          <small>{selectedNode.type.toLocaleUpperCase()} · {selectedNode.id}</small>
           <label>名称<input value={selectedNode.data.name} onChange={(event) => updateNode(selectedNode.id, { name: event.target.value })} /></label>
           <label>描述<textarea rows={3} value={selectedNode.data.description ?? ""} onChange={(event) => updateNode(selectedNode.id, { description: event.target.value })} /></label>
           {selectedNode.type === "gate" && <>
@@ -911,8 +933,8 @@ export function WorkflowEditor({
             }));
             setSelected([]);
           }}><LuTrash2 size={13} />删除连接</button>
-        </> : <p>选择一个节点查看并编辑其配置。按住 Shift 可以多选节点并创建连接。</p>}
-      </aside>
+        </> : null}
+      </aside>}
       </div>
   </section>;
 }

@@ -821,7 +821,14 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-workflow-editor__toolbar > span { margin-right: 5px; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .mc-workflow-editor__zoom { display: flex; align-items: center; gap: 7px; margin-left: auto; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .mc-workflow-editor__zoom input { width: 112px; accent-color: var(--brand); }
-.mc-workflow-editor__body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; min-height: 560px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); }
+.mc-workflow-editor__body {
+  position: relative;
+  min-height: 560px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+}
 .mc-workflow-canvas { position: relative; min-width: 0; min-height: 560px; overflow: hidden; background-color: var(--bg); background-image: radial-gradient(var(--border-strong, var(--border)) 0.8px, transparent 0.8px); background-size: 20px 20px; cursor: grab; touch-action: none; }
 .mc-workflow-canvas[data-connecting="true"] { cursor: crosshair; }
 .mc-workflow-canvas:active { cursor: grabbing; }
@@ -833,7 +840,21 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-workflow-edge[data-selected="true"] path { stroke: var(--brand); stroke-width: 3; }
 .mc-workflow-edge marker path { fill: var(--fg-subtlest); }
 .mc-workflow-edge text { fill: var(--fg-subtle); font-size: 12px; }
-.mc-workflow-node { position: absolute; display: grid; grid-template-rows: auto auto 1fr; gap: 5px; width: 250px; height: 82px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-panel); box-shadow: 0 5px 15px rgb(0 0 0 / 14%); cursor: grab; user-select: none; }
+.mc-workflow-node {
+  position: absolute;
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 5px;
+  width: 288px;
+  height: 80px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  box-shadow: 0 5px 15px rgb(0 0 0 / 14%);
+  cursor: grab;
+  user-select: none;
+}
 .mc-workflow-node[data-selected="true"] { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 24%, transparent); }
 .mc-workflow-node[data-connecting="true"] { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 24%, transparent); }
 .mc-workflow-node[data-type="gate"] { border-left: 3px solid #d79443; }
@@ -842,7 +863,80 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-workflow-node small, .mc-workflow-inspector > small { color: var(--fg-subtlest); font-family: var(--font-mono, monospace); font-size: 10px; }
 .mc-workflow-node strong { overflow: hidden; font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .mc-workflow-node span { overflow: hidden; color: var(--fg-subtle); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.mc-workflow-inspector { display: flex; flex-direction: column; align-items: stretch; gap: 12px; min-width: 0; padding: 14px; overflow: auto; border-left: 1px solid var(--border); }
+.mc-workflow-inspector {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  width: 380px;
+  max-width: calc(100% - 24px);
+  min-width: 0;
+  padding: 0 14px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 22%);
+  backdrop-filter: blur(10px);
+}
+
+.mc-workflow-inspector__header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 -14px;
+  padding: 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+}
+
+.mc-workflow-inspector__header > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mc-workflow-inspector__header strong {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-workflow-inspector__header small {
+  color: var(--fg-subtle);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+}
+
+.mc-workflow-inspector__close {
+  display: grid;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+
+.mc-workflow-inspector__close:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
 .mc-workflow-inspector label { display: grid; gap: 6px; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .mc-workflow-inspector textarea { resize: vertical; }
 .mc-workflow-inspector p { margin: 0; color: var(--fg-subtle); font-size: var(--fs-xs); line-height: 1.6; }

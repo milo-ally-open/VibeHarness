@@ -469,3 +469,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Write the anchor after the assistant response is appended. That way the persisted count covers the complete request/response boundary; subsequent tool results, steer messages, or turns form the suffix.
 - If the prefix or model no longer matches, fall back to estimating conversation messages and do not show a context-window meter. That fallback omits system instructions/tool schemas and is explicitly labeled as a session-message estimate.
 - Remaining gap: instructions, tools, and provider configuration can change without altering the session transcript. A reusable request fingerprint would be needed to keep an anchor valid across those changes and provide system/tool/message breakdowns.
+
+## Study — workflow editor parity (2026-12-13)
+
+- MeowCode's workflow canvas keeps the full canvas width and opens node settings as a closable overlay drawer. A permanently reserved inspector column changes the canvas composition and is a visible parity gap even when the underlying graph operations work.
+- The reference node footprint is 288 × 80 px. Edge endpoints and fit-to-nodes calculations use the same dimensions, so the rendered card and geometry constants must change together.
+- VibeHarness retains its existing node/edge editing fields and selection state, but uses a floating inspector on selection and closes it by clearing local and parent selection. The drawer remains absent with no selected node or edge.
+- Verification: `bun run build` passed, including GUI typecheck/build and the source-tree output guard. `bun run test` passed 632 / 0 / 2,499 across 110 files. Pixel comparison in a live desktop window remains necessary; this slice does not complete workflow editor parity.
