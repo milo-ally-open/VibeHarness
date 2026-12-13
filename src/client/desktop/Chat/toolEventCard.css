@@ -71,6 +71,42 @@
   gap: 8px;
 }
 
+.tool-card__file-previews {
+  display: grid;
+  gap: 12px;
+}
+
+.tool-card__file-section {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.tool-card__file-path {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border, #333);
+  color: var(--fg, #eee);
+  font: 12px ui-monospace, Consolas, monospace;
+}
+
+.tool-card__file-path > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-card__file-path small {
+  color: var(--fg-muted, #999);
+  white-space: nowrap;
+}
+
+.tool-card__edit-preview + .tool-card__edit-preview {
+  margin-top: 8px;
+}
+
 .tool-card__removed, .tool-card__added {
   min-width: 0;
   margin: 0;

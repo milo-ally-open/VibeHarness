@@ -15,6 +15,7 @@ Updated: 2026-12-14
 - `.references/MeowCode/desktop/src/components/toolviews/parse.ts`
 - `.references/MeowCode/desktop/src/components/toolviews/TerminalViews.tsx`
 - `.references/MeowCode/desktop/src/components/toolviews/ToolViews.css`
+- `.references/MeowCode/desktop/src/components/toolviews/FileViews.tsx`
 - `.references/MeowCode/desktop/src/components/MessageList.tsx`
 - `.references/MeowCode/desktop/src/App.tsx`
 
@@ -29,6 +30,7 @@ Updated: 2026-12-14
 - Matched MeowCode's stream cadence in the desktop event consumer: the first text delta is rendered immediately, following deltas batch for 50 ms, and pending deltas flush before a non-text event or at run completion. Session/reset boundaries discard pending deltas to avoid carrying text into the next transcript.
 - Isolated that timing behavior in `Chat/streamDeltaBatch.ts` and covered immediate first-token delivery, timed batching, boundary flush, and reset discard in `Chat/streamDeltaBatch.test.ts`.
 - Added Git-specific status and diff views in the tool event card, following MeowCode's `GitView`: status changes are grouped as staged, unstaged, untracked, and conflicted; unified diffs show old/new line numbers, add/remove coloring, and change counts. Parsers consume the exact text format emitted by `kernel/tools/GitTool/gitTool.ts`.
+- Added file previews for `multi_edit` and `patch`, following MeowCode's `MultiEditView` and `ApplyPatchView`: edits group by path and preserve order, while Codex patch operations distinguish add/update/delete and preview changed hunks. Parsing is read-only and only inspects the model-supplied tool input; failures now retain the diff preview alongside the error.
 
 ## Verification
 
@@ -38,7 +40,8 @@ Updated: 2026-12-14
 - Final verification for the search/web output slice: `bun run build` passed, including GUI build and the `src` compiled-output guard; `bun run test` — 730 passed, 0 failed, 2,938 expectations across 139 files. `git diff --check` passed. Vite still reports a JavaScript chunk above 500 kB.
 - Final verification after stream-delta batching: `bun run build` and test TypeScript checks passed; `bun run test` — 732 passed, 0 failed, 2,942 expectations across 140 files. The `src` compiled-output guard passed. Vite still reports a JavaScript chunk above 500 kB.
 - Final verification after Git tool views: `bun run build` passed, including the `src` compiled-output guard; `bun run test` — 734 passed, 0 failed, 2,944 expectations across 140 files. Vite still reports a JavaScript chunk above 500 kB.
+- Final verification after file mutation previews: `bun run build` passed, including GUI checks and the `src` compiled-output guard; `bun run test` — 736 passed, 0 failed, 2,946 expectations across 140 files. Vite still reports a JavaScript chunk above 500 kB.
 
 ## Remaining parity
 
-This is a partial port. MeowCode has dedicated views for its full tool registry, tool summaries and previews, read-file panel actions, and plan-mode fallback paths for the temporary write/edit row. Specialized VibeHarness presentations for remaining tools (including multi-edit/patch, task/subagent, job, memory, and MCP-related outputs) remain. The search/web and Git views currently parse this repository's plain-text tool outputs, so a future structured output contract should retain a plain-text fallback for compatibility. Preserve the requirement that model text streams into a single growing assistant bubble, and that tool arguments stay ephemeral until the call is complete and executed.
+This is a partial port. MeowCode has dedicated views for its full tool registry, tool summaries and previews, read-file panel actions, and plan-mode fallback paths for the temporary write/edit row. Specialized VibeHarness presentations for remaining tools (including task/subagent, job, memory, and MCP-related outputs) remain. The search/web and Git views currently parse this repository's plain-text tool outputs, so a future structured output contract should retain a plain-text fallback for compatibility. Preserve the requirement that model text streams into a single growing assistant bubble, and that tool arguments stay ephemeral until the call is complete and executed.

@@ -3,6 +3,8 @@ import {
   parseDirectoryOutput,
   parseGitDiffOutput,
   parseGitStatusOutput,
+  parseMultiEditInput,
+  parsePatchPreview,
   parseGrepOutput,
   parsePathOutput,
   parseWebFetchOutput,
@@ -108,6 +110,63 @@ test("parses unified Git diff rows and line numbers", () => {
       { kind: "removed", text: "-old line", oldLine: 5 },
       { kind: "added", text: "+new line", newLine: 5 },
       { kind: "added", text: "+another line", newLine: 6 },
+    ],
+  });
+});
+
+test("groups multi-edit previews by path and preserves edit order", () => {
+  expect(parseMultiEditInput({
+    path: "src/main.ts",
+    edits: [
+      { oldText: "first", newText: "one" },
+      { path: "src/other.ts", oldText: "before", newText: "after" },
+      { path: "src/main.ts", oldText: "second", newText: "two", replaceAll: true },
+    ],
+  })).toEqual({
+    groups: [
+      {
+        path: "src/main.ts",
+        edits: [
+          { oldText: "first", newText: "one", replaceAll: false },
+          { oldText: "second", newText: "two", replaceAll: true },
+        ],
+      },
+      {
+        path: "src/other.ts",
+        edits: [{ oldText: "before", newText: "after", replaceAll: false }],
+      },
+    ],
+  });
+});
+
+test("parses Codex patch previews without touching workspace files", () => {
+  expect(parsePatchPreview([
+    "*** Begin Patch",
+    "*** Update File: src/main.ts",
+    "@@",
+    " const value = 1;",
+    "-return value;",
+    "+return value + 1;",
+    "*** Add File: src/new.ts",
+    "+export {};",
+    "*** End Patch",
+  ].join("\n"))).toEqual({
+    operations: [
+      {
+        kind: "update",
+        path: "src/main.ts",
+        hunks: [{
+          oldText: "const value = 1;\nreturn value;",
+          newText: "const value = 1;\nreturn value + 1;",
+        }],
+        addedLines: [],
+      },
+      {
+        kind: "add",
+        path: "src/new.ts",
+        hunks: [],
+        addedLines: ["export {};"],
+      },
     ],
   });
 });

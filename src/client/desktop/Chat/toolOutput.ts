@@ -35,6 +35,21 @@ export interface GitDiffLine {
   readonly newLine?: number;
 }
 
+export interface EditPreview {
+  readonly path: string;
+  readonly edits: { readonly oldText: string; readonly newText: string; readonly replaceAll: boolean }[];
+}
+
+export interface PatchPreview {
+  readonly operations: {
+    readonly kind: "update" | "add" | "delete";
+    readonly path: string;
+    readonly hunks: { readonly oldText: string; readonly newText: string }[];
+    readonly addedLines: string[];
+  }[];
+  readonly error?: string;
+}
+
 export function parseDirectoryOutput(output: string): {
   readonly entries: DirectoryItem[];
   readonly notes: string[];
@@ -233,4 +248,124 @@ export function parseGitDiffOutput(output: string): {
   }
 
   return { lines, added, removed };
+}
+
+export function parseMultiEditInput(input: unknown): {
+  readonly groups: EditPreview[];
+  readonly error?: string;
+} {
+  const args = asRecord(input);
+  const fallbackPath = typeof args.path === "string" ? args.path.trim() : "";
+  const rawEdits = Array.isArray(args.edits) ? args.edits : [];
+  if (rawEdits.length === 0) return { groups: [], error: "没有可显示的编辑项。" };
+
+  const groups = new Map<string, { path: string; edits: EditPreview["edits"][number][] }>();
+  for (const value of rawEdits) {
+    const edit = asRecord(value);
+    const path = typeof edit.path === "string" ? edit.path.trim() : fallbackPath;
+    if (!path) return { groups: [], error: "编辑项缺少文件路径。" };
+    if (typeof edit.oldText !== "string" || edit.oldText.length === 0) {
+      return { groups: [], error: `${path} 的编辑项缺少旧文本。` };
+    }
+    const current = groups.get(path) ?? { path, edits: [] };
+    current.edits.push({
+      oldText: edit.oldText,
+      newText: typeof edit.newText === "string" ? edit.newText : "",
+      replaceAll: edit.replaceAll === true,
+    });
+    groups.set(path, current);
+  }
+
+  return { groups: [...groups.values()] };
+}
+
+export function parsePatchPreview(patch: string): PatchPreview {
+  const lines = patch.replace(/\r\n/g, "\n").split("\n");
+  const operations: {
+    kind: "update" | "add" | "delete";
+    path: string;
+    hunks: { oldText: string[]; newText: string[] }[];
+    addedLines: string[];
+  }[] = [];
+  let current: (typeof operations)[number] | null = null;
+  let hunk: { oldText: string[]; newText: string[] } | null = null;
+  let started = false;
+  let ended = false;
+
+  const finishHunk = () => {
+    if (current && hunk) current.hunks.push(hunk);
+    hunk = null;
+  };
+  const finishOperation = () => {
+    finishHunk();
+    if (current) operations.push(current);
+    current = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (line === "*** Begin Patch") {
+      started = true;
+      continue;
+    }
+    if (line === "*** End Patch") {
+      finishOperation();
+      ended = true;
+      break;
+    }
+    const file = /^\*\*\* (Update|Add|Delete) File: (.+)$/.exec(line);
+    if (file) {
+      finishOperation();
+      current = {
+        kind: file[1]!.toLowerCase() as "update" | "add" | "delete",
+        path: file[2]!.trim(),
+        hunks: [],
+        addedLines: [],
+      };
+      continue;
+    }
+    if (!current || current.kind === "delete" || line === "") continue;
+    if (current.kind === "add") {
+      if (!rawLine.startsWith("+")) {
+        return { operations: [], error: `${current.path} 的新增内容格式无效。` };
+      }
+      current.addedLines.push(rawLine.slice(1));
+      continue;
+    }
+    if (line.startsWith("@@")) {
+      finishHunk();
+      hunk = { oldText: [], newText: [] };
+      continue;
+    }
+    if (!hunk) return { operations: [], error: `${current.path} 的更新缺少 @@ 区块。` };
+    if (rawLine.startsWith("+")) hunk.newText.push(rawLine.slice(1));
+    else if (rawLine.startsWith("-")) hunk.oldText.push(rawLine.slice(1));
+    else if (rawLine.startsWith(" ")) {
+      const context = rawLine.slice(1);
+      hunk.oldText.push(context);
+      hunk.newText.push(context);
+    } else {
+      hunk.oldText.push(rawLine);
+      hunk.newText.push(rawLine);
+    }
+  }
+
+  if (!started || !ended || operations.length === 0) {
+    return { operations: [], error: "无法解析补丁预览。" };
+  }
+  return {
+    operations: operations.map((operation) => ({
+      ...operation,
+      hunks: operation.hunks.map((part) => ({
+        oldText: part.oldText.join("\n"),
+        newText: part.newText.join("\n"),
+      })),
+    })),
+  };
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
 }

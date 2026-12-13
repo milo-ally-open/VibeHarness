@@ -6,7 +6,9 @@ import {
   parseGitDiffOutput,
   parseGitStatusOutput,
   parseGrepOutput,
+  parseMultiEditInput,
   parsePathOutput,
+  parsePatchPreview,
   parseWebFetchOutput,
   parseWebSearchOutput,
 } from "./toolOutput.js";
@@ -58,6 +60,7 @@ function label(tool: string, input: Record<string, unknown>): string {
     edit_file: "编辑文件",
     multi_edit: "批量编辑",
     apply_patch: "应用补丁",
+    patch: "应用补丁",
     exec: "运行命令",
     run_command: "运行命令",
     list_dir: "列出目录",
@@ -157,6 +160,57 @@ function renderGitOutput(action: string, result: string) {
   return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
 }
 
+function renderTextDiff(oldText: string, newText: string, label?: string) {
+  return <div className="tool-card__edit-preview">
+    {label ? <div className="tool-card__label">{label}</div> : null}
+    <div className="tool-card__diff">
+      <pre className="tool-card__removed">{oldText || "（空）"}</pre>
+      <pre className="tool-card__added">{newText || "（空）"}</pre>
+    </div>
+  </div>;
+}
+
+function renderMultiEdit(input: Record<string, unknown>) {
+  const parsed = parseMultiEditInput(input);
+  return <div className="tool-card__file-previews">
+    {parsed.error ? <p className="tool-card__note">{parsed.error}</p> : null}
+    {parsed.groups.map((group) => <section className="tool-card__file-section" key={group.path}>
+      <div className="tool-card__file-path">{group.path}</div>
+      {group.edits.map((edit, index) => <div key={index}>
+        {renderTextDiff(
+          edit.oldText,
+          edit.newText,
+          group.edits.length > 1 ? `编辑 ${index + 1}` : undefined,
+        )}
+        {edit.replaceAll ? <p className="tool-card__note">替换所有匹配项</p> : null}
+      </div>)}
+    </section>)}
+  </div>;
+}
+
+function renderPatchPreview(input: Record<string, unknown>) {
+  const parsed = parsePatchPreview(stringValue(input.patch));
+  return <div className="tool-card__file-previews">
+    {parsed.error ? <p className="tool-card__note">{parsed.error}</p> : null}
+    {parsed.operations.map((operation, index) => <section
+      className="tool-card__file-section"
+      key={`${operation.path}-${index}`}
+    >
+      <div className="tool-card__file-path">
+        <span>{operation.path}</span>
+        <small>{operation.kind === "add" ? "新增" : operation.kind === "delete" ? "删除" : "更新"}</small>
+      </div>
+      {operation.kind === "add"
+        ? <pre className="tool-card__added">{operation.addedLines.join("\n")}</pre>
+        : operation.kind === "update"
+          ? operation.hunks.map((hunk, hunkIndex) => <div key={hunkIndex}>
+            {renderTextDiff(hunk.oldText, hunk.newText)}
+          </div>)
+          : null}
+    </section>)}
+  </div>;
+}
+
 function renderStructuredBody(tool: string, input: Record<string, unknown>, result: string) {
   if (tool === "read" || tool === "read_file" || tool === "exec" || tool === "run_command") {
     const terminal = tool === "exec" || tool === "run_command";
@@ -186,6 +240,10 @@ function renderStructuredBody(tool: string, input: Record<string, unknown>, resu
       {result ? <p className="tool-card__result">{result}</p> : null}
     </div>;
   }
+
+  if (tool === "multi_edit") return renderMultiEdit(input);
+
+  if (tool === "patch" || tool === "apply_patch") return renderPatchPreview(input);
 
   if (tool === "list_dir") {
     const parsed = parseDirectoryOutput(result);
@@ -297,6 +355,8 @@ export function ToolEventCard({ event, compact = false }: {
     ? "tool-card__summary tool-card__summary--failed"
     : "tool-card__summary";
   const cardClassName = compact ? "tool-card tool-card--compact" : "tool-card";
+  const hasFailurePreview = ["edit", "edit_file", "multi_edit", "patch", "apply_patch"]
+    .includes(tool);
 
   return (
     <details className={cardClassName}>
@@ -324,7 +384,10 @@ export function ToolEventCard({ event, compact = false }: {
       </summary>
       <div className="tool-card__body">
         {failed
-          ? <pre className="tool-card__output tool-card__output--error">{result}</pre>
+          ? <>
+            {hasFailurePreview ? renderStructuredBody(tool, input, result) : null}
+            <pre className="tool-card__output tool-card__output--error">{result}</pre>
+          </>
           : renderStructuredBody(tool, input, result)}
         {images.map((image, index) => (
           <img
