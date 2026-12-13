@@ -44,7 +44,8 @@ export const spec = definePlugin({
                 id: target.id,
                 name: target.definition.name,
                 description: target.definition.description,
-                inputSchema: z.toJSONSchema(target.definition.inputSchema),
+                inputSchema: target.definition.inputJsonSchema
+                  ?? z.toJSONSchema(target.definition.inputSchema),
               },
               program,
               programmable: program.capabilities.length > 0,

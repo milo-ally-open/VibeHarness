@@ -36,6 +36,8 @@ import {
   assessCommandRisk,
   createWorkspaceWatcher,
   previewToolDiff,
+  McpManager,
+  readMcpConfig,
 } from "@vibeharness/agent";
 import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
 import { ActiveRuns } from "./Runtime/module.js";
@@ -54,6 +56,7 @@ import {
   handleProviderRoutes,
 } from "./Providers/module.js";
 import { readJson, sendJson } from "./Http/module.js";
+import { handleMcpRoutes } from "./Mcp/module.js";
 import {
   createScheduler,
   type AutomationRecord,
@@ -82,6 +85,7 @@ export async function startServer(options: {
   readonly host?: string;
   readonly askUserTimeoutMs?: number;
   readonly commitMessageGenerator?: typeof generateCommitMessage;
+  readonly mcpHomeDirectory?: string;
 } = {}): Promise<RunningServer> {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
@@ -186,6 +190,13 @@ export async function startServer(options: {
     onSubagentProgress: (event) => broadcast("subagent", event),
   });
   const runtime = harness.runtime;
+  const mcpHomeDirectory = options.mcpHomeDirectory ?? homedir();
+  const mcpManager = new McpManager(runtime.get(ToolCatalogToken));
+  const initialMcpConfig = await readMcpConfig({
+    homeDirectory: mcpHomeDirectory,
+    workspaceRoot,
+  });
+  await mcpManager.start(initialMcpConfig.servers);
   const fallbackPolicy = runtime.get(ModelFallbackPolicyToken);
   fallbackPolicy.setEnabled?.(providerFallbackEnabled);
   const steeringQueue = runtime.get(SteeringQueueToken);
@@ -426,6 +437,14 @@ export async function startServer(options: {
       if (await handleProviderRoutes({ request, response, pathname: url.pathname })) {
         return;
       }
+      if (await handleMcpRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        manager: mcpManager,
+        homeDirectory: mcpHomeDirectory,
+        workspaceRoot,
+      })) return;
       const handledBySessionReads = await handleSessionReadRoutes({
         method: request.method,
         pathname: url.pathname,
@@ -911,6 +930,7 @@ export async function startServer(options: {
     unsubscribeAskUsers();
     unsubscribeAskUserResolutions();
     askUsers.close();
+    await mcpManager.dispose();
     await harness.dispose();
     throw new Error("The built-in server only binds to loopback. Add an authenticated TLS reverse proxy for remote access.");
   }
@@ -944,6 +964,7 @@ export async function startServer(options: {
       eventClients.clear();
       approvals.close();
       askUsers.close();
+      await mcpManager.dispose();
       await new Promise<void>((resolveClose, reject) => {
         server.close((error) => error ? reject(error) : resolveClose());
       });

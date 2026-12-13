@@ -162,7 +162,9 @@ function toolsForModel(
     .filter((tool) => includeWebSearch || tool.definition.name !== "web_search")
     .filter((tool) => allowedTools === undefined || allowedTools.has(tool.definition.name))
     .map((tool) => {
-      const schema = z.toJSONSchema(tool.definition.inputSchema) as Record<string, unknown>;
+      const schema = tool.definition.inputJsonSchema
+        ? structuredClone(tool.definition.inputJsonSchema)
+        : z.toJSONSchema(tool.definition.inputSchema) as Record<string, unknown>;
       if (tool.definition.name === "ask_user") {
         const properties = schema.properties as Record<string, unknown> | undefined;
         if (properties) {

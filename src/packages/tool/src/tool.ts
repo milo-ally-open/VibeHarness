@@ -7,6 +7,8 @@ export interface ToolDefinition<Args = unknown> {
   readonly name: string;
   readonly description: string;
   readonly inputSchema: ZodType<Args>;
+  /** Provider-ready schema for tools whose authoritative contract is defined externally. */
+  readonly inputJsonSchema?: Readonly<Record<string, unknown>>;
   readonly timeoutMs?: number;
   readonly permissions?: readonly string[];
   readonly surface?: ToolSurface;

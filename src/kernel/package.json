@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.71",
+    "@modelcontextprotocol/sdk": "^1.32.1",
     "@vibeharness/sdk": "workspace:*",
     "@vscode/ripgrep": "^1.18.0",
     "pdfjs-dist": "^6.4.299",

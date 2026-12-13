@@ -13,6 +13,7 @@ import {
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
 import { LearningView } from "../Learning/module.js";
+import { McpSettingsView } from "./Mcp/mcpSettingsView.js";
 import { ProviderFallbackView } from "./ProviderFallback/module.js";
 
 type Model = { id: string; provider: string; displayName: string };
@@ -173,6 +174,7 @@ function GeneralSettings(props: SettingsViewProps) {
         </select>
       </div>
     </SettingSection>
+    <McpSettingsView />
   </div>;
 }
 

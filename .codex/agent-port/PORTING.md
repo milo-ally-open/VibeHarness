@@ -584,3 +584,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Moved create, branch, model selection, rename, and delete routes into `src/server/Sessions/sessionMutationRoutes.ts`; the `Sessions` domain now owns read/recovery and mutation route modules.
 - Existing HTTP integration coverage exercises creation, rename, model selection validation, branch inheritance, delete cleanup, and replacement-session behavior. Focused tests passed 2 / 0 / 55; build and the `src/` output guard passed. Full suite pending.
 - Reference audit confirms MCP is a separate plugin lifecycle (`src/plugins/mcp.ts`, OAuth and lifecycle tests), not covered by provider web search. VibeHarness has no MCP implementation yet. Packaged/built-in skill sources and session skill browsing/management UI are also still open.
+
+## Capability slice — MCP first integration (2026-12-13)
+
+- **Implemented:** MCP SDK client support for stdio and Streamable HTTP; user/workspace JSON configuration merge with workspace override; environment interpolation and missing-variable state; dynamic ToolCatalog tools with external JSON Schema; bounded ToolProgram timeout evolution; text/image result forwarding; registration rollback; restart/disposal; server status/reload routes; desktop connection status and config example.
+- **Approval:** MCP task calls go through the existing host approval callback. This is intentionally conservative and currently asks on every call, including remote tools marked read-only.
+- **Verification:** `bun run build`; focused MCP tool + HTTP tests (5 pass); `bun run test` (659 pass / 0 fail / 2,664 expectations / 117 files). Compiled-output guard passed.
+- **Gaps:** MeowCode OAuth lifecycle (`needs_auth`), GUI config CRUD, reconnect event/race coverage, and full HTTP transport/error/output parity are not ported. Skills already have workspace/user/learned indexing; packaged built-ins and browse/manage UI remain open. Full Agent feature and visual parity remain active.
