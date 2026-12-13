@@ -12,6 +12,7 @@ import {
   parsePatchPreview,
   parseReadManyOutput,
   parseSpecOutput,
+  parseVideoFrameLabels,
   parseGrepOutput,
   parsePathOutput,
   parseWebFetchOutput,
@@ -102,6 +103,19 @@ test("parses a catalog specification and validated enhancement result", () => {
     committed: true,
   }))).toEqual({ toolId: "read", version: "2", committed: true });
   expect(parseEnhancementOutput("Candidate rejected: outside the declared range")).toBeUndefined();
+});
+
+test("keeps successful video frame labels aligned while skipping failed extractions", () => {
+  expect(parseVideoFrameLabels([
+    "Video: sample.mp4 (00:14.0, 1920x1080, 30fps, audio: yes, 8MB, h264) — 3 frame(s), max edge 1280px.",
+    "frame 1 = 00:01.0",
+    "frame 2 = 00:04.0 — FAILED: decode error",
+    "frame 3 = 00:09.5",
+  ].join("\n"))).toEqual([
+    { index: 1, timestamp: "00:01.0", failed: false },
+    { index: 2, timestamp: "00:04.0", failed: true, failure: "decode error" },
+    { index: 3, timestamp: "00:09.5", failed: false },
+  ]);
 });
 
 test("parses directory entries and preserves unrecognized notes", () => {

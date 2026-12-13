@@ -98,6 +98,29 @@ export interface EnhancementPreview {
   readonly committed: boolean;
 }
 
+export interface VideoFrameLabel {
+  readonly index: number;
+  readonly timestamp: string;
+  readonly failed: boolean;
+  readonly failure?: string;
+}
+
+export function parseVideoFrameLabels(output: string): VideoFrameLabel[] {
+  return output.split(/\r?\n/).flatMap((line) => {
+    const match = /^frame\s+(\d+)\s*=\s*(.*)$/.exec(line.trim());
+    if (!match) return [];
+    const index = Number(match[1]);
+    const value = match[2] ?? "";
+    const failure = /\s+—\s+FAILED:\s*(.*)$/.exec(value);
+    return [{
+      index,
+      timestamp: failure ? value.slice(0, failure.index).trim() : value.trim(),
+      failed: failure !== null,
+      ...(failure ? { failure: failure[1]!.trim() } : {}),
+    }];
+  });
+}
+
 export function parseSpecOutput(output: string): SpecPreview | undefined {
   let parsed: unknown;
   try {

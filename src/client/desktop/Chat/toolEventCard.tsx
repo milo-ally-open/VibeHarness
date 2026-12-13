@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { LuArrowDown, LuCheck, LuExternalLink, LuFolder, LuLoaderCircle, LuX } from "react-icons/lu";
 import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary } from "./toolProgress.js";
 import { Markdown } from "./markdown.js";
@@ -15,6 +17,7 @@ import {
   parsePathOutput,
   parsePatchPreview,
   parseReadManyOutput,
+  parseVideoFrameLabels,
   parseSpecOutput,
   parseWebFetchOutput,
   parseWebSearchOutput,
@@ -29,6 +32,8 @@ type ToolEvent = Record<string, unknown> & {
   readonly result?: string;
   readonly isError?: boolean;
 };
+
+type ToolImage = { readonly mimeType: string; readonly data: string };
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -485,6 +490,21 @@ function renderStructuredBody(
 
   if (tool === "read_many") return renderReadMany(result, running);
 
+  if (tool === "read_video") {
+    const mode = stringValue(input.mode) || "meta";
+    const timestamps = Array.isArray(input.timestamps)
+      ? input.timestamps.filter((value): value is string => typeof value === "string")
+      : [];
+    return <div className="tool-card__video">
+      <div className="tool-card__video-meta">
+        <strong>{stringValue(input.path) || "视频文件"}</strong>
+        <span>{mode === "meta" ? "媒体信息" : mode === "storyboard" ? "九宫格分镜" : "指定时间帧"}</span>
+      </div>
+      {timestamps.length > 0 ? <p className="tool-card__note">时间点：{timestamps.join(" · ")}</p> : null}
+      <pre className="tool-card__output">{result || (running ? "正在分析视频…" : "没有视频分析结果。")}</pre>
+    </div>;
+  }
+
   if (tool === "delete_file") {
     return <div className="tool-card__file-path">
       <span>{stringValue(input.path)}</span>
@@ -624,13 +644,27 @@ export function ToolEventCard({ event, compact = false }: {
   const failed = !running && event.isError === true;
   const result = stringValue(event.result);
   const images = Array.isArray(event.images)
-    ? event.images.filter((value): value is { mimeType: string; data: string } => {
+    ? event.images.filter((value): value is ToolImage => {
         const item = record(value);
         return typeof item.mimeType === "string"
           && /^image\/(png|jpeg|webp|gif)$/.test(item.mimeType)
           && typeof item.data === "string";
       })
     : [];
+  const videoMode = stringValue(input.mode);
+  const videoFrames = tool === "read_video"
+    ? parseVideoFrameLabels(result).filter((frame) => !frame.failed)
+    : [];
+  const [zoomImage, setZoomImage] = useState<ToolImage | null>(null);
+
+  useEffect(() => {
+    if (!zoomImage) return;
+    const closeOnEscape = (keyboardEvent: KeyboardEvent) => {
+      if (keyboardEvent.key === "Escape") setZoomImage(null);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [zoomImage]);
 
   const summaryClassName = failed
     ? "tool-card__summary tool-card__summary--failed"
@@ -672,15 +706,52 @@ export function ToolEventCard({ event, compact = false }: {
             <pre className="tool-card__output tool-card__output--error">{result}</pre>
           </>
           : renderStructuredBody(tool, input, result, running)}
-        {images.map((image, index) => (
-          <img
-            className="tool-card__image"
-            key={`${event.callId ?? tool}-${index}`}
-            src={`data:${image.mimeType};base64,${image.data}`}
-            alt={`工具结果图片 ${index + 1}`}
-          />
-        ))}
+        {images.length > 0 ? <div className={tool === "read_video"
+          ? "tool-card__image-gallery tool-card__image-gallery--video"
+          : "tool-card__image-gallery"}>
+          {images.map((image, index) => {
+            const caption = tool !== "read_video"
+              ? `工具结果图片 ${index + 1}`
+              : videoMode === "storyboard"
+                ? "3×3 视频分镜"
+                : `帧 ${videoFrames[index]?.index ?? index + 1}${videoFrames[index]?.timestamp
+                  ? ` · ${videoFrames[index]!.timestamp}`
+                  : ""}`;
+            return <button
+              className="tool-card__image-button"
+              key={`${event.callId ?? tool}-${index}`}
+              type="button"
+              title={`${caption}（点击放大）`}
+              onClick={() => setZoomImage(image)}
+            >
+              <img
+                className="tool-card__image"
+                src={`data:${image.mimeType};base64,${image.data}`}
+                alt={caption}
+                loading="lazy"
+              />
+              {tool === "read_video" && videoMode !== "storyboard"
+                ? <small>{caption}</small>
+                : null}
+            </button>;
+          })}
+        </div> : null}
       </div>
+      {zoomImage ? createPortal(
+        <div
+          className="tool-card__image-zoom"
+          role="dialog"
+          aria-modal="true"
+          aria-label="工具图片预览"
+          onClick={() => setZoomImage(null)}
+        >
+          <img
+            src={`data:${zoomImage.mimeType};base64,${zoomImage.data}`}
+            alt="放大的工具结果图片"
+          />
+        </div>,
+        document.body,
+      ) : null}
     </details>
   );
 }

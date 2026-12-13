@@ -706,3 +706,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added reference-aligned admission presentation and VibeHarness-specific Spec/Enhance views. Spec exposes the tool program contract/state/observations; Enhance displays the activated candidate version. Both are data-driven from actual tool results and preserve meta/task surface separation.
 - Focused SSE/parser tests and GUI type checks pass. Full `bun run test` after the new Spec/Enhance cards passed 744 tests / 0 failures / 2,958 expectations across 141 files, including GUI build and source-tree output guard.
 - Remaining: audit and render all actual tools (`read_video`, browser actions, MCP tools) against the reference where analogous behavior exists; continue the source-by-source desktop/server/kernel port and pixel-level UI verification. Do not infer overall parity from this slice.
+
+## Iteration — read_video tool view and image gallery (2026-12-14)
+
+- Read MeowCode `FileViews.tsx` and `ShotGallery.tsx` and VibeHarness `VideoTool/video.ts`. Added path/mode/timestamp metadata and retained the tool output; storyboard uses one contact-sheet image, exact-frame mode captions successful images with their requested timestamps, and failed frame extractions are skipped during pairing.
+- Tool images now open in a modal gallery and close on Escape, matching the reference interaction.
+- Verification: `bun run test` passed 745 / 0 / 2,959 expectations across 141 files; GUI types/build and the `src` output guard passed. Vite still reports the existing chunk-size warning.
+- Remaining tool-view parity includes richer browser action details and dynamic MCP outputs. Pixel-level comparison of the complete GUI remains incomplete.
