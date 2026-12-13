@@ -3,6 +3,8 @@ import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary }
 import { Markdown } from "./markdown.js";
 import {
   parseDirectoryOutput,
+  parseGitDiffOutput,
+  parseGitStatusOutput,
   parseGrepOutput,
   parsePathOutput,
   parseWebFetchOutput,
@@ -100,6 +102,59 @@ function renderGrepMatches(result: string, input: Record<string, unknown>) {
       ))}
     </div>
   );
+}
+
+function renderGitOutput(action: string, result: string) {
+  if (action === "status") {
+    const parsed = parseGitStatusOutput(result);
+    const groups = [
+      { label: "暂存", entries: parsed.staged },
+      { label: "未暂存", entries: parsed.unstaged },
+      { label: "未跟踪", entries: parsed.untracked },
+      { label: "冲突", entries: parsed.conflicted },
+    ].filter((group) => group.entries.length > 0);
+
+    if (groups.length === 0 && parsed.notes.length === 0) {
+      return <p className="tool-card__note">{parsed.clean ? "工作区干净" : result || "等待工具输出…"}</p>;
+    }
+
+    return <div className="tool-card__git-status">
+      {parsed.header ? <p className="tool-card__note">{parsed.header}</p> : null}
+      {groups.map((group) => <section className="tool-card__git-section" key={group.label}>
+        <div className="tool-card__label">{group.label} · {group.entries.length}</div>
+        {group.entries.map((entry) => <div
+          className="tool-card__git-file"
+          key={`${entry.index}${entry.worktree}-${entry.path}`}
+        >
+          <code>{entry.index}{entry.worktree}</code>
+          <span>{entry.path}</span>
+        </div>)}
+      </section>)}
+      {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
+    </div>;
+  }
+
+  if (action === "diff" && result) {
+    const parsed = parseGitDiffOutput(result);
+    return <div className="tool-card__git-diff">
+      <div className="tool-card__git-summary">
+        <span>+{parsed.added}</span>
+        <span>−{parsed.removed}</span>
+      </div>
+      <div className="tool-card__git-lines">
+        {parsed.lines.map((line, index) => <div
+          className={`tool-card__git-line tool-card__git-line--${line.kind}`}
+          key={`${index}-${line.text}`}
+        >
+          <span>{line.oldLine ?? ""}</span>
+          <span>{line.newLine ?? ""}</span>
+          <code>{line.text}</code>
+        </div>)}
+      </div>
+    </div>;
+  }
+
+  return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
 }
 
 function renderStructuredBody(tool: string, input: Record<string, unknown>, result: string) {
@@ -203,6 +258,10 @@ function renderStructuredBody(tool: string, input: Record<string, unknown>, resu
       {parsed.body ? <Markdown content={parsed.body} /> : null}
       {parsed.truncated ? <p className="tool-card__note">页面内容已截断</p> : null}
     </div>;
+  }
+
+  if (tool === "git") {
+    return renderGitOutput(stringValue(input.action), result);
   }
 
   const parameters = Object.entries(input).filter(([, value]) => value !== undefined);

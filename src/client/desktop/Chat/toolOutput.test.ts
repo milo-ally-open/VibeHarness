@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   parseDirectoryOutput,
+  parseGitDiffOutput,
+  parseGitStatusOutput,
   parseGrepOutput,
   parsePathOutput,
   parseWebFetchOutput,
@@ -61,5 +63,51 @@ test("parses fetched page metadata and removes truncation notice from the body",
     status: 200,
     body: "# Documentation\n\nRead carefully.",
     truncated: true,
+  });
+});
+
+test("groups Git status entries from the workspace tool format", () => {
+  expect(parseGitStatusOutput([
+    "E:/repo · main · ahead 1 / behind 0",
+    "M  staged.ts",
+    " M unstaged.ts",
+    "?? new file.ts",
+    "UU conflicted.ts",
+  ].join("\n"))).toEqual({
+    header: "E:/repo · main · ahead 1 / behind 0",
+    staged: [{ index: "M", worktree: " ", path: "staged.ts" }],
+    unstaged: [{ index: " ", worktree: "M", path: "unstaged.ts" }],
+    untracked: [{ index: "?", worktree: "?", path: "new file.ts" }],
+    conflicted: [{ index: "U", worktree: "U", path: "conflicted.ts" }],
+    clean: false,
+    notes: [],
+  });
+});
+
+test("parses unified Git diff rows and line numbers", () => {
+  expect(parseGitDiffOutput([
+    "diff --git a/file.ts b/file.ts",
+    "index 1111111..2222222 100644",
+    "--- a/file.ts",
+    "+++ b/file.ts",
+    "@@ -4,2 +4,3 @@",
+    " before",
+    "-old line",
+    "+new line",
+    "+another line",
+  ].join("\n"))).toEqual({
+    added: 2,
+    removed: 1,
+    lines: [
+      { kind: "meta", text: "diff --git a/file.ts b/file.ts" },
+      { kind: "meta", text: "index 1111111..2222222 100644" },
+      { kind: "meta", text: "--- a/file.ts" },
+      { kind: "meta", text: "+++ b/file.ts" },
+      { kind: "hunk", text: "@@ -4,2 +4,3 @@" },
+      { kind: "context", text: " before", oldLine: 4, newLine: 4 },
+      { kind: "removed", text: "-old line", oldLine: 5 },
+      { kind: "added", text: "+new line", newLine: 5 },
+      { kind: "added", text: "+another line", newLine: 6 },
+    ],
   });
 });

@@ -208,6 +208,91 @@
   color: inherit;
 }
 
+.tool-card__git-status {
+  display: grid;
+  gap: 10px;
+}
+
+.tool-card__git-section {
+  display: grid;
+  gap: 4px;
+}
+
+.tool-card__git-file {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font: 12px/1.5 ui-monospace, Consolas, monospace;
+}
+
+.tool-card__git-file code {
+  color: var(--fg-muted, #999);
+}
+
+.tool-card__git-file > span {
+  overflow-wrap: anywhere;
+}
+
+.tool-card__git-summary {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 6px;
+  font: 12px ui-monospace, Consolas, monospace;
+}
+
+.tool-card__git-summary > span:first-child,
+.tool-card__git-line--added {
+  color: #55c58b;
+}
+
+.tool-card__git-summary > span:last-child,
+.tool-card__git-line--removed {
+  color: #ff7777;
+}
+
+.tool-card__git-lines {
+  max-height: 420px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--surface-raised, #202020);
+  font: 12px/1.55 ui-monospace, Consolas, monospace;
+}
+
+.tool-card__git-line {
+  display: grid;
+  grid-template-columns: 36px 36px minmax(0, 1fr);
+  min-height: 19px;
+}
+
+.tool-card__git-line > span {
+  padding-right: 7px;
+  color: var(--fg-muted, #777);
+  text-align: right;
+  user-select: none;
+}
+
+.tool-card__git-line code {
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.tool-card__git-line--hunk {
+  background: color-mix(in srgb, #4a78b8 18%, transparent);
+  color: #a9c7f0;
+}
+
+.tool-card__git-line--added {
+  background: color-mix(in srgb, #39a66a 12%, transparent);
+}
+
+.tool-card__git-line--removed {
+  background: color-mix(in srgb, #d94444 12%, transparent);
+}
+
 .tool-card__image {
   display: block;
   max-width: min(100%, 640px);
