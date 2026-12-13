@@ -4,6 +4,7 @@ import { readMcpConfig } from "@vibeharness/agent";
 import { readJson, sendJson } from "../Http/module.js";
 import { type MarketType, MarketplaceStoreError } from "./marketplaceStore.js";
 import { listManagedMarketplaceEntries, readManagedSkillDetail } from "./Mine/managedEntries.js";
+import { importManualSkill, ManualSkillImportError } from "./Mine/manualSkill.js";
 
 type MarketplaceStore = ReturnType<typeof import("./marketplaceStore.js").createMarketplaceStore>;
 type CommunityCatalog = ReturnType<typeof import("./Community/Catalog/communityCatalog.js").createCommunityCatalog>;
@@ -112,6 +113,26 @@ export async function handleMarketplaceRoutes(input: {
       return true;
     }
     sendJson(response, 200, await store.list());
+    return true;
+  }
+  if (request.method === "POST" && pathname === "/api/marketplace/skills/import") {
+    const body = await readJson(request);
+    if (typeof body.sourcePath !== "string" || body.sourcePath.length === 0 || body.sourcePath.length > 4_096) {
+      sendJson(response, 400, { error: "sourcePath must be a local path shorter than 4096 characters." });
+      return true;
+    }
+    try {
+      const skill = await importManualSkill({
+        sourcePath: body.sourcePath,
+        skillsDirectory: input.skillsDirectory,
+        markerDirectory: input.markerDirectory,
+      });
+      sendJson(response, 201, { skill });
+    } catch (error) {
+      sendJson(response, error instanceof ManualSkillImportError ? error.statusCode : 400, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
     return true;
   }
   if (request.method === "GET" && pathname === "/api/marketplace/detail") {

@@ -90,6 +90,62 @@ test("marketplace BFF lists bundled entries and completes an official skill life
   }
 }, 20_000);
 
+test("marketplace BFF imports, lists, and uninstalls a manually owned Skill", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-manual-skill-api-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const bundles = join(root, "resources", "marketplace");
+  const home = join(root, "home");
+  const sourceSkill = join(root, "imports", "local-review");
+  await mkdir(workspace, { recursive: true });
+  await mkdir(bundles, { recursive: true });
+  await mkdir(sourceSkill, { recursive: true });
+  await mkdir(home, { recursive: true });
+  await writeFile(join(bundles, "index.json"), JSON.stringify({ items: [] }));
+  await writeFile(join(sourceSkill, "SKILL.md"), "---\nname: Local Review\n---\nImported by the user.");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({
+    port: 0,
+    marketplaceDirectory: bundles,
+    mcpHomeDirectory: home,
+    builtinSkillsDirectory: join(root, "empty-builtin-skills"),
+  });
+  try {
+    const baseUrl = "http://127.0.0.1:" + server.port;
+    const imported = await fetch(baseUrl + "/api/marketplace/skills/import", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sourcePath: sourceSkill }),
+    });
+    expect(imported.status).toBe(201);
+    expect(await imported.json()).toEqual({ skill: { id: "local-review", name: "Local Review" } });
+
+    const mine = await fetch(baseUrl + "/api/marketplace?channel=mine")
+      .then((response) => response.json()) as {
+        entries: Array<{ id: string; source: string; installed: boolean }>;
+      };
+    expect(mine.entries).toContainEqual(expect.objectContaining({
+      id: "local-review",
+      source: "manual",
+      installed: true,
+    }));
+
+    const removed = await fetch(baseUrl + "/api/marketplace/uninstall", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "skill", id: "local-review" }),
+    });
+    expect(removed.status).toBe(200);
+    expect(await readFile(join(home, ".vibeharness", "skills", "local-review", "SKILL.md"))
+      .then(() => true, () => false)).toBe(false);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
 test("marketplace BFF serves the community channel and channel-specific details", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-community-api-"));
   roots.push(root);

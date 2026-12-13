@@ -665,3 +665,10 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - `/api/marketplace?channel=mine` now joins manual MCP ownership, scoped config presence, and live status. Responses contain no credentials. The UI shows connection state and removes the item through the scoped MCP route.
 - Verification: full `bun run test` passed 699 / 0 / 2,832 expectations across 130 files; build and `src` artifact guard passed.
 - Open reference parity: manual Skill import, “add MCP” directly in Mine, extension/plugin aggregation in the same view, and authorization/reconnect actions.
+
+## Follow-up — manual Skill import in “mine”
+
+- MeowCode reference read: `marketplace.mineList` and `marketplace.manualImport` use explicit marker ownership and import a local Skill directory or `SKILL.md`; the desktop Mine page provides the add action. VibeHarness now provides equivalent desktop selection, staged import, marker creation, mine listing, and owner-guarded uninstall.
+- Import rejects symlinked source trees and target collisions, preserves file mode bits, and rolls back the copied directory if the ownership marker cannot be committed.
+- Verification: `bun run test` passed 702 tests / 0 failures / 2,844 assertions across 131 files; GUI build and `src` artifact guard passed.
+- Next parity slice: audit MeowCode’s installed plugin rows and runtime descriptors, then unify imported extension records into the Plugin “mine” view with lifecycle controls. MCP in-view add/authorization/reconnect remains open.

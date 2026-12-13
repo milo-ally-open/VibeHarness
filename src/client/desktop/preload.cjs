@@ -18,6 +18,9 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   selectExtensionSource(kind) {
     return ipcRenderer.invoke("vibeharness:select-extension-source", kind);
   },
+  selectSkillSource(kind) {
+    return ipcRenderer.invoke("vibeharness:select-skill-source", kind);
+  },
   activateWorkspace(workspace) {
     return ipcRenderer.invoke("vibeharness:activate-workspace", workspace);
   },

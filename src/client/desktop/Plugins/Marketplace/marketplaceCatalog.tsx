@@ -3,9 +3,11 @@ import {
   LuBookOpen,
   LuCheck,
   LuDownload,
+  LuFolderOpen,
   LuPlug,
   LuRefreshCw,
   LuSearch,
+  LuSparkles,
   LuTrash2,
 } from "react-icons/lu";
 import { Markdown } from "../../Chat/module.js";
@@ -214,6 +216,32 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     await mutate(entry, "install");
   };
 
+  const importSkill = async (kind: "file" | "directory") => {
+    if (!window.vibeHarness) {
+      setError("手动导入 Skill 需要通过桌面应用选择本地文件。");
+      return;
+    }
+    setBusyId("manual-skill");
+    try {
+      const selection = await window.vibeHarness.selectSkillSource(kind);
+      if (selection.cancelled || !selection.sourcePath) return;
+      const response = await fetch("/api/marketplace/skills/import", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sourcePath: selection.sourcePath }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
+      setError("");
+      if (channel === "mine") await refresh();
+      else setChannel("mine");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusyId("");
+    }
+  };
+
   const uninstall = async (entry: CatalogEntry) => {
     const itemType = type === "skill" ? " Skill" : " MCP";
     if (!window.confirm("确定移除市场管理的" + itemType + "“" + entry.name + "”吗？")) return;
@@ -260,10 +288,20 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
           : "浏览官方 MCP 服务配置。安装前会提示连接行为。"}
         </p>
       </div>
-      <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
-        <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
-        刷新
-      </button>
+      <div className="mc-plugin-view__actions">
+        {type === "skill" && channel === "mine" && <>
+          <button className="btn-quiet" onClick={() => void importSkill("directory")} disabled={busyId !== ""}>
+            <LuFolderOpen size={14} />导入目录
+          </button>
+          <button className="btn-quiet" onClick={() => void importSkill("file")} disabled={busyId !== ""}>
+            <LuSparkles size={14} />导入 SKILL.md
+          </button>
+        </>}
+        <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
+          <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
+          刷新
+        </button>
+      </div>
     </header>
 
     <label className="mc-plugin-search">

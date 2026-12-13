@@ -11,6 +11,7 @@ export {
   removeManualMcpMarker,
   writeManualMcpMarker,
 } from "./Mine/manualMcp.js";
+export { importManualSkill, ManualSkillImportError } from "./Mine/manualSkill.js";
 export {
   createMarketplaceStore,
   MarketplaceStoreError,
