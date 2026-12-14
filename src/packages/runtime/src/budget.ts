@@ -258,6 +258,7 @@ export class MeteredModelProvider implements ModelProvider {
           if (event.type === "text_delta"
             || event.type === "reasoning_delta"
             || event.type === "tool_call_delta"
+            || event.type === "tool_call_ready"
             || event.type === "tool_call") {
             streamedOutput = true;
           }

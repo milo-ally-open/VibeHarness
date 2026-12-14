@@ -121,6 +121,14 @@ test("uses the Responses API for custom providers and returns text, tools, and u
     arguments: { path: "a.ts" },
   });
   expect(events).toContainEqual({
+    type: "tool_call_ready",
+    id: "call-1",
+    name: "read",
+    arguments: { path: "a.ts" },
+  });
+  expect(events.findIndex((event) => event.type === "tool_call_ready"))
+    .toBeLessThan(events.findIndex((event) => event.type === "tool_call"));
+  expect(events).toContainEqual({
     type: "tool_call_delta",
     id: "call-1",
     name: "read",

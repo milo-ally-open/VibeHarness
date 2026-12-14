@@ -156,6 +156,14 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     argumentsDelta: '{"path":"README.md"}',
   });
   expect(generatedEvents).toContainEqual({
+    type: "tool_call_ready",
+    id: "call-tool",
+    name: "read_file",
+    arguments: { path: "README.md" },
+  });
+  expect(generatedEvents.findIndex((event) => event.type === "tool_call_ready"))
+    .toBeLessThan(generatedEvents.findIndex((event) => event.type === "tool_call"));
+  expect(generatedEvents).toContainEqual({
     type: "reasoning_delta",
     text: "Checking the file.",
   });

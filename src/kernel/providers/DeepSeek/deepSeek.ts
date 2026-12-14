@@ -15,6 +15,7 @@ import {
 import { z } from "zod";
 import { deepSeekWebSearch } from "./deepSeekSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -265,6 +266,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     if (!response.body) throw new ProviderError("network", "DeepSeek Messages returned no event stream.");
 
     const toolUses = new Map<number, ToolUseBlock>();
+    const readyToolUses = new Set<number>();
     const contentBlocks = new Map<number, Record<string, unknown>>();
     let completed = false;
     let stopReason: string | undefined;
@@ -287,12 +289,21 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
         const block = event.content_block;
         if (typeof event.index === "number") contentBlocks.set(event.index, { ...block });
         if (block.type === "tool_use" && typeof event.index === "number") {
-          toolUses.set(event.index, {
+          const tool = {
             id: String(block.id ?? ""),
             name: String(block.name ?? ""),
             input: block.input ?? {},
             partialJson: "",
-          });
+          };
+          toolUses.set(event.index, tool);
+          if (tool.id && tool.name) {
+            yield {
+              type: "tool_call_delta",
+              id: tool.id,
+              name: tool.name,
+              argumentsDelta: "",
+            };
+          }
         } else if (block.type === "text" && typeof block.text === "string") {
           yield { type: "text_delta", text: block.text };
         }
@@ -319,6 +330,19 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
               name: tool.name,
               argumentsDelta: delta.partial_json,
             };
+            const argumentsValue = parseCompleteToolArguments(tool.partialJson);
+            if (argumentsValue
+              && tool.id
+              && tool.name
+              && !readyToolUses.has(event.index)) {
+              readyToolUses.add(event.index);
+              yield {
+                type: "tool_call_ready",
+                id: tool.id,
+                name: tool.name,
+                arguments: argumentsValue,
+              };
+            }
           }
         }
       } else if (type === "content_block_stop" && typeof event.index === "number") {
@@ -343,6 +367,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
           }
           yield { type: "tool_call", id: tool.id, name: tool.name, arguments: args };
           toolUses.delete(event.index);
+          readyToolUses.delete(event.index);
         }
       } else if (type === "message_delta") {
         if (isRecord(event.delta) && typeof event.delta.stop_reason === "string") {

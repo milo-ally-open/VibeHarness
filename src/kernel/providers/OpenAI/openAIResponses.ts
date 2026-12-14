@@ -14,6 +14,7 @@ import {
 } from "@vibeharness/sdk";
 import type { ConfiguredProvider } from "./providerSettings.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 
 export type ResponsesFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -266,6 +267,19 @@ export class OpenAIResponsesProvider implements ModelProvider {
     }
 
     const calls = new Map<string, FunctionCall>();
+    const readyCalls = new Set<string>();
+    const readyEvent = (call: FunctionCall): ModelEvent | undefined => {
+      if (readyCalls.has(call.id)) return undefined;
+      const argumentsValue = parseCompleteToolArguments(call.arguments);
+      if (!argumentsValue) return undefined;
+      readyCalls.add(call.id);
+      return {
+        type: "tool_call_ready",
+        id: call.callId,
+        name: call.name,
+        arguments: argumentsValue,
+      };
+    };
     let completed = false;
     let stopReason: "end_turn" | "tool_use" = "end_turn";
     for await (const event of readSseEvents(response.body, {
@@ -280,12 +294,13 @@ export class OpenAIResponsesProvider implements ModelProvider {
       } else if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
         yield { type: "text_delta", text: event.delta };
       } else if (event.type === "response.output_item.added" && isFunctionCall(event.item)) {
-        calls.set(event.item.id, {
+        const call: FunctionCall = {
           id: event.item.id,
           callId: event.item.call_id ?? event.item.id,
           name: event.item.name,
           arguments: typeof event.item.arguments === "string" ? event.item.arguments : "",
-        });
+        };
+        calls.set(event.item.id, call);
         stopReason = "tool_use";
         yield {
           type: "tool_call_delta",
@@ -293,6 +308,8 @@ export class OpenAIResponsesProvider implements ModelProvider {
           name: event.item.name,
           argumentsDelta: typeof event.item.arguments === "string" ? event.item.arguments : "",
         };
+        const ready = readyEvent(call);
+        if (ready) yield ready;
       } else if (event.type === "response.function_call_arguments.delta"
         && typeof event.item_id === "string" && typeof event.delta === "string") {
         const call = calls.get(event.item_id);
@@ -304,6 +321,8 @@ export class OpenAIResponsesProvider implements ModelProvider {
             name: call.name,
             argumentsDelta: event.delta,
           };
+          const ready = readyEvent(call);
+          if (ready) yield ready;
         }
       } else if (event.type === "response.output_item.done" && isFunctionCall(event.item)) {
         const call = calls.get(event.item.id);
@@ -319,6 +338,7 @@ export class OpenAIResponsesProvider implements ModelProvider {
           );
         }
         calls.delete(event.item.id);
+        readyCalls.delete(event.item.id);
         yield {
           type: "tool_call",
           id: call?.callId ?? event.item.call_id ?? event.item.id,

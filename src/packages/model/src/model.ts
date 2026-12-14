@@ -116,11 +116,18 @@ export type ModelEvent =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
   | {
-      /** Incremental tool arguments; consumers must wait for `tool_call` before execution. */
+      /** Incremental arguments; these fragments alone are never executable tool input. */
       readonly type: "tool_call_delta";
       readonly id: string;
       readonly name: string;
       readonly argumentsDelta: string;
+    }
+  | {
+      /** Complete JSON snapshot for speculative safe-tool dispatch; `tool_call` remains authoritative. */
+      readonly type: "tool_call_ready";
+      readonly id: string;
+      readonly name: string;
+      readonly arguments: Readonly<Record<string, unknown>>;
     }
   | { readonly type: "tool_call"; readonly id: string; readonly name: string; readonly arguments: unknown }
   | ({ readonly type: "usage" } & Usage)

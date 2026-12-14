@@ -108,6 +108,12 @@ async function createLoopRuntime(
     }[];
     readonly toolCallDeltaGate?: Promise<void>;
     readonly onToolCallDeltasDelivered?: () => void;
+    readonly readyToolCalls?: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly arguments: Readonly<Record<string, unknown>>;
+    }[];
+    readonly onToolCallReadyDelivered?: () => void;
     readonly toolCallCompleteGate?: Promise<void>;
     readonly reasoningDeltas?: readonly string[];
   } = {},
@@ -184,10 +190,14 @@ async function createLoopRuntime(
       }
       options.onToolCallDeltasDelivered?.();
       await options.toolCallDeltaGate;
+      for (const call of options.readyToolCalls ?? []) {
+        yield { type: "tool_call_ready", ...call };
+        options.onToolCallReadyDelivered?.();
+      }
+      await options.toolCallCompleteGate;
       for (const call of batch) {
         yield { type: "tool_call", ...call };
       }
-      await options.toolCallCompleteGate;
       yield { type: "done", stopReason: "tool_use" };
     },
   };
@@ -1247,7 +1257,7 @@ it("reports streamed tool preparation before executing the completed tool call",
   }
 });
 
-it("starts a read-only parallel-safe tool after complete arguments while the model is still streaming", async () => {
+it("starts a read-only parallel-safe tool when arguments complete while the model is still streaming", async () => {
   let releaseArguments!: () => void;
   const argumentsGate = new Promise<void>((resolve) => { releaseArguments = resolve; });
   let releaseModel!: () => void;
@@ -1293,6 +1303,11 @@ it("starts a read-only parallel-safe tool after complete arguments while the mod
           argumentsDelta: " ",
         },
       ],
+      readyToolCalls: [{
+        id: "early-read",
+        name: "read_file",
+        arguments: { path: "README.md" },
+      }],
       toolCallDeltaGate: argumentsGate,
       onToolCallDeltasDelivered: markDeltasDelivered,
       toolCallCompleteGate: modelGate,
@@ -1329,6 +1344,12 @@ it("does not start a mutating tool while its arguments are streaming", async () 
   const deltasDelivered = new Promise<void>((resolve) => {
     markDeltasDelivered = resolve;
   });
+  let releaseFinalCall!: () => void;
+  const finalCallGate = new Promise<void>((resolve) => { releaseFinalCall = resolve; });
+  let markReadyDelivered!: () => void;
+  const readyDelivered = new Promise<void>((resolve) => {
+    markReadyDelivered = resolve;
+  });
   let executions = 0;
   const runtime = await createLoopRuntime(
     [{ id: "streaming-write", name: "write", arguments: {} }],
@@ -1351,8 +1372,15 @@ it("does not start a mutating tool while its arguments are streaming", async () 
         name: "write",
         argumentsDelta: "{}",
       }],
+      readyToolCalls: [{
+        id: "streaming-write",
+        name: "write",
+        arguments: {},
+      }],
       toolCallDeltaGate: modelGate,
       onToolCallDeltasDelivered: markDeltasDelivered,
+      onToolCallReadyDelivered: markReadyDelivered,
+      toolCallCompleteGate: finalCallGate,
     },
   );
 
@@ -1361,10 +1389,14 @@ it("does not start a mutating tool while its arguments are streaming", async () 
     await deltasDelivered;
     expect(executions).toBe(0);
     releaseModel();
+    await readyDelivered;
+    expect(executions).toBe(0);
+    releaseFinalCall();
     await eventsPromise;
     expect(executions).toBe(1);
   } finally {
     releaseModel();
+    releaseFinalCall();
     await runtime.dispose();
   }
 });
@@ -1527,6 +1559,11 @@ it("keeps a mixed read and write batch serial", async () => {
       { id: "read-1", name: "read-one", argumentsDelta: "{}" },
       { id: "write-1", name: "write", argumentsDelta: "{}" },
       { id: "read-2", name: "read-two", argumentsDelta: "{}" },
+    ],
+    readyToolCalls: [
+      { id: "read-1", name: "read-one", arguments: {} },
+      { id: "write-1", name: "write", arguments: {} },
+      { id: "read-2", name: "read-two", arguments: {} },
     ],
   });
 

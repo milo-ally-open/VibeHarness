@@ -780,10 +780,30 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           readonly result: Promise<ToolResult & { readonly loopBlocked?: boolean }>;
         }>();
         const earlyToolStarts = new Set<string>();
-        const startEarlyToolRun = (call: ModelToolCall): AgentEventPayload | undefined => {
+        const canStartEarlyAfter = (
+          callId: string,
+          precedingCalls: readonly ModelToolCall[],
+        ): boolean => {
+          if (!canRunTogether(runtime, precedingCalls)) return false;
+          const streamedCalls = [...partialToolCalls.entries()];
+          const currentIndex = streamedCalls.findIndex(([id]) => id === callId);
+          if (currentIndex < 0) return false;
+          return streamedCalls.slice(0, currentIndex).every(([id, partial]) => {
+            if (precedingCalls.some((call) => call.id === id)) return true;
+            const previousTool = runtime.tools.list("task")
+              .find((tool) => tool.definition.name === partial.name);
+            return previousTool?.definition.readOnly === true
+              && previousTool.definition.parallelSafe === true;
+          });
+        };
+        const startEarlyToolRun = (
+          call: ModelToolCall,
+          precedingCalls: readonly ModelToolCall[],
+        ): AgentEventPayload | undefined => {
           if (earlyToolRuns.size >= MAX_PARALLEL_TOOL_CALLS
+            || earlyToolRuns.has(call.id)
             || !partialToolCalls.has(call.id)
-            || !canRunTogether(runtime, toolCalls.slice(0, -1))
+            || !canStartEarlyAfter(call.id, precedingCalls)
             || !prepared.tools?.some((tool) => tool.name === call.name)) return undefined;
           const candidate = runtime.tools.list("task")
             .find((tool) => tool.definition.name === call.name);
@@ -830,7 +850,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           } else if (event.type === "tool_call") {
             const call = { id: event.id, name: event.name, arguments: event.arguments };
             toolCalls.push(call);
-            const earlyStart = startEarlyToolRun(call);
+            const earlyStart = startEarlyToolRun(call, toolCalls.slice(0, -1));
+            if (earlyStart) yield earlyStart;
+          } else if (event.type === "tool_call_ready") {
+            const earlyStart = startEarlyToolRun({
+              id: event.id,
+              name: event.name,
+              arguments: event.arguments,
+            }, toolCalls);
             if (earlyStart) yield earlyStart;
           } else if (event.type === "tool_call_delta") {
             const partial = partialToolCalls.get(event.id) ?? {

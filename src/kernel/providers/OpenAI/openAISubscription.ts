@@ -21,6 +21,7 @@ import { z } from "zod";
 import { toResponsesInput } from "./openAIResponses.js";
 import { openAIWebSearch } from "./openAIWebSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -411,6 +412,22 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
 
     let completed = false;
     const functionItems = new Map<string, { callId: string; name: string; arguments: string }>();
+    const readyItems = new Set<string>();
+    const readyEvent = (
+      itemId: string,
+      item: { callId: string; name: string; arguments: string },
+    ): ModelEvent | undefined => {
+      if (readyItems.has(itemId)) return undefined;
+      const argumentsValue = parseCompleteToolArguments(item.arguments);
+      if (!argumentsValue) return undefined;
+      readyItems.add(itemId);
+      return {
+        type: "tool_call_ready",
+        id: item.callId,
+        name: item.name,
+        arguments: argumentsValue,
+      };
+    };
     const processEvent = (event: Record<string, unknown>): ModelEvent[] => {
       const type = event.type;
       if (type === "response.reasoning_summary_text.delta" && typeof event.delta === "string") {
@@ -419,24 +436,35 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       if (type === "response.output_text.delta" && typeof event.delta === "string") return [{ type: "text_delta", text: event.delta }];
       if (type === "response.output_item.added" && isFunctionCall(event.item)) {
         const item = event.item;
-        functionItems.set(item.id, { callId: item.call_id ?? item.id, name: item.name, arguments: typeof item.arguments === "string" ? item.arguments : "" });
-        return [{
+        const functionItem = {
+          callId: item.call_id ?? item.id,
+          name: item.name,
+          arguments: typeof item.arguments === "string" ? item.arguments : "",
+        };
+        functionItems.set(item.id, functionItem);
+        const events: ModelEvent[] = [{
           type: "tool_call_delta",
           id: item.call_id ?? item.id,
           name: item.name,
           argumentsDelta: typeof item.arguments === "string" ? item.arguments : "",
         }];
+        const ready = readyEvent(item.id, functionItem);
+        if (ready) events.push(ready);
+        return events;
       }
       if (type === "response.function_call_arguments.delta" && typeof event.item_id === "string" && typeof event.delta === "string") {
         const item = functionItems.get(event.item_id);
         if (!item) return [];
         item.arguments += event.delta;
-        return [{
+        const events: ModelEvent[] = [{
           type: "tool_call_delta",
           id: item.callId,
           name: item.name,
           argumentsDelta: event.delta,
         }];
+        const ready = readyEvent(event.item_id, item);
+        if (ready) events.push(ready);
+        return events;
       }
       if (type === "response.output_item.done" && isFunctionCall(event.item)) {
         const item = event.item;
@@ -446,6 +474,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
         try { args = JSON.parse(encodedArguments); }
         catch { throw new Error(`Model returned invalid JSON arguments for tool '${item.name}'.`); }
         functionItems.delete(item.id);
+        readyItems.delete(item.id);
         return [{ type: "tool_call", id: pending?.callId ?? item.call_id ?? item.id, name: item.name, arguments: args }];
       }
       if (type === "response.completed") {
