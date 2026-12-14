@@ -151,6 +151,16 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
       return { lane: "runtime", label: "本轮完成", status: "complete" };
     case "model_fallback":
       return { lane: "runtime", label: "模型切换", status: "info" };
+    case "provider_retry":
+      return {
+        lane: "runtime",
+        label: "模型重连",
+        status: event.phase === "recovered"
+          ? "complete"
+          : event.phase === "stopped"
+            ? "failed"
+            : "running",
+      };
     case "compaction":
       return {
         lane: "runtime",

@@ -166,7 +166,11 @@ describe("provider retry policy", () => {
       },
       async *generate(): AsyncIterable<ModelEvent> {
         calls += 1;
-        if (calls === 1) throw new ProviderError("rate_limit", "429", { status: 429 });
+        if (calls === 1) {
+          yield { type: "usage", inputTokens: 99, outputTokens: 0 };
+          throw new ProviderError("rate_limit", "429", { status: 429 });
+        }
+        yield { type: "usage", inputTokens: 2, outputTokens: 1 };
         yield { type: "text_delta", text: "ok" };
         yield { type: "done" };
       },
@@ -176,6 +180,7 @@ describe("provider retry policy", () => {
       async *run(_input, capabilities) {
         for await (const event of capabilities.model.generate({ messages: [] })) {
           if (event.type === "text_delta") yield { type: "text_delta", text: event.text };
+          if (event.type === "provider_retry") yield event;
         }
         yield { type: "done", runId: "run-retry" };
       },
@@ -189,6 +194,19 @@ describe("provider retry policy", () => {
     try {
       const events = await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-retry" }));
       expect(events.some((event) => event.type === "text_delta" && event.text === "ok")).toBe(true);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "provider_retry",
+        phase: "started",
+        attempt: 2,
+        maxAttempts: 2,
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "provider_retry",
+        phase: "recovered",
+        attempt: 2,
+        maxAttempts: 2,
+      }));
+      expect(runtime.usage("run-retry")).toEqual({ inputTokens: 2, outputTokens: 1 });
       expect(calls).toBe(2);
     } finally {
       await runtime.dispose();

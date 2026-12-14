@@ -7,6 +7,7 @@ import {
   CompactionPolicyToken,
   CompactionUnavailableError,
   ModelProviderToken,
+  ProviderPolicyToken,
   createRuntime,
   definePlugin,
   type ModelProvider,
@@ -21,6 +22,40 @@ function session() {
   const now = new Date();
   return { id: "compact-test", createdAt: now, updatedAt: now, messages: [] };
 }
+
+test("uses the reference retry count and exponential reconnect delays", async () => {
+  const provider: ModelProvider = {
+    id: "window-retry-test-model",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: this.id };
+    },
+    async *generate() { yield { type: "done" }; },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "window-retry-test.provider",
+          version: "1",
+          provides: [ModelProviderToken],
+        }, (context) => {
+          context.provide(ModelProviderToken, provider);
+        }),
+      },
+      { plugin: compactionPolicy, config: {} },
+    ],
+  });
+
+  try {
+    expect(runtime.get(ProviderPolicyToken).retry).toEqual({
+      attempts: 5,
+      delaysMs: [2_000, 4_000, 8_000, 16_000],
+    });
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test("context window keeps system guidance and complete tool-call turns", async () => {
   const runtime = await createRuntime({

@@ -131,6 +131,15 @@ export type ModelEvent =
       readonly reason: ProviderErrorKind;
     }
   | {
+      /** Runtime retry lifecycle; it does not represent provider-generated content. */
+      readonly type: "provider_retry";
+      readonly phase: "started" | "recovered" | "stopped";
+      readonly attempt: number;
+      readonly maxAttempts: number;
+      readonly delayMs?: number;
+      readonly reason?: string;
+    }
+  | {
       readonly type: "done";
       readonly stopReason?: StopReason;
       /** Opaque provider output retained on the assistant message for future protocol round-trips. */

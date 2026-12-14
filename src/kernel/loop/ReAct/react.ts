@@ -869,6 +869,15 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               provider: event.provider,
               reason: event.reason,
             };
+          } else if (event.type === "provider_retry") {
+            yield {
+              type: "provider_retry",
+              phase: event.phase,
+              attempt: event.attempt,
+              maxAttempts: event.maxAttempts,
+              ...(event.delayMs === undefined ? {} : { delayMs: event.delayMs }),
+              ...(event.reason === undefined ? {} : { reason: event.reason }),
+            };
           } else if (event.type === "done") {
             sawDone = true;
             assistantMetadata = event.metadata;

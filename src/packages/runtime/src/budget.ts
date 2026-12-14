@@ -236,32 +236,65 @@ export class MeteredModelProvider implements ModelProvider {
     const fallbackState = this.#fallbackPolicy && runId
       ? this.#fallbackState(runId, request.model)
       : undefined;
+    let retryCount = 0;
     for (let attempt = 1; ; attempt += 1) {
       const report = this.#budget?.describe();
       if (report) throw new BudgetExceededError(report.reason, report.used, report.limit);
-      let emitted = false;
+      let surfacedEvent = false;
       let streamedOutput = false;
+      const pendingUsage: Extract<ModelEvent, { type: "usage" }>[] = [];
+      let pendingDone: Extract<ModelEvent, { type: "done" }> | undefined;
+      const meter = this.#meter;
+      const flushUsage = function* (): Generator<ModelEvent, void, unknown> {
+        for (const event of pendingUsage.splice(0)) {
+          meter.add(event);
+          yield event;
+        }
+      };
       try {
         for await (const event of this.#inner.generate(current, options)) {
-          emitted = true;
+          if (event.type !== "usage") yield* flushUsage();
           if (event.type === "text_delta"
             || event.type === "reasoning_delta"
             || event.type === "tool_call_delta"
             || event.type === "tool_call") {
             streamedOutput = true;
           }
-          if (event.type === "usage") this.#meter.add(event);
+          if (event.type === "usage") {
+            pendingUsage.push(event);
+            continue;
+          }
+          if (event.type === "done") {
+            pendingDone = event;
+            continue;
+          }
+          surfacedEvent = true;
           yield event;
         }
+        if (retryCount > 0) {
+          yield {
+            type: "provider_retry",
+            phase: "recovered",
+            attempt,
+            maxAttempts: attempts,
+          };
+        }
+        yield* flushUsage();
+        if (pendingDone) yield pendingDone;
         return;
       } catch (error) {
+        if (streamedOutput) yield* flushUsage();
         const kind = classifyProviderError(error);
         // A thrown overflow means the prompt did not fit: summarize once and retry the call with
         // the compacted messages. `recovered` is the loop guard (a second overflow ends the run
         // instead of compacting forever) and streamed output blocks recovery like any retry.
         // A provider that reports through a yielded `error` event is not recovered here: the loop
         // already received that event, so a silent second attempt would contradict what it saw.
-        if (overflow !== undefined && kind === "overflow" && !emitted && !recovered && !cancelled(signal)) {
+        if (overflow !== undefined
+          && kind === "overflow"
+          && !surfacedEvent
+          && !recovered
+          && !cancelled(signal)) {
           recovered = true;
           let compacted: readonly ConversationMessage[] | undefined;
           try {
@@ -279,14 +312,53 @@ export class MeteredModelProvider implements ModelProvider {
           }
         }
         const retryable = RETRYABLE_KINDS.has(kind);
-        if (streamedOutput || !retryable) throw error;
+        if (streamedOutput || !retryable) {
+          if (retryCount > 0) {
+            yield {
+              type: "provider_retry",
+              phase: "stopped",
+              attempt,
+              maxAttempts: attempts,
+              reason: error instanceof Error ? error.message : String(error),
+            };
+          }
+          throw error;
+        }
 
-        if (!emitted && attempt < attempts) {
+        if (attempt < attempts) {
           const delays = this.#policy?.retry?.delaysMs ?? [];
           const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
           const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;
-          if (!(await this.#retryWait(safeDelay, signal))) throw error;
+          retryCount += 1;
+          yield {
+            type: "provider_retry",
+            phase: "started",
+            attempt: attempt + 1,
+            maxAttempts: attempts,
+            delayMs: safeDelay,
+            reason: error instanceof Error ? error.message : String(error),
+          };
+          if (!(await this.#retryWait(safeDelay, signal))) {
+            yield {
+              type: "provider_retry",
+              phase: "stopped",
+              attempt,
+              maxAttempts: attempts,
+              reason: error instanceof Error ? error.message : String(error),
+            };
+            throw error;
+          }
           continue;
+        }
+
+        if (retryCount > 0) {
+          yield {
+            type: "provider_retry",
+            phase: "stopped",
+            attempt,
+            maxAttempts: attempts,
+            reason: error instanceof Error ? error.message : String(error),
+          };
         }
 
         const currentModel = current.model;

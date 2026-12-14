@@ -3133,6 +3133,18 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   if (type === "model_fallback") {
     return <div className="event-note">模型暂时不可用，已切换到 {String(event.toModel ?? "备用模型")}。</div>;
   }
+  if (type === "provider_retry") {
+    const phase = String(event.phase ?? "");
+    if (phase === "started") {
+      const reason = typeof event.reason === "string" ? `：${event.reason}` : "";
+      return <div className="event-note">
+        模型连接中断，将在 {Math.ceil(Number(event.delayMs ?? 0) / 1_000)} 秒后重试
+        （{String(event.attempt ?? "?")}/{String(event.maxAttempts ?? "?")}）{reason}
+      </div>;
+    }
+    if (phase === "recovered") return <div className="event-note">模型连接已恢复。</div>;
+    if (phase === "stopped") return <div className="event-note">模型自动重试已停止。</div>;
+  }
   return <div className="event-note">{type === "done" ? "本轮完成" : type === "budget_exhausted" ? "已达到预算限制" : type}</div>;
 }
 

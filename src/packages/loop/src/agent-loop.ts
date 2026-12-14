@@ -151,6 +151,15 @@ export type AgentEventPayload =
       readonly provider: string;
       readonly reason: string;
     }
+  | {
+      /** Runtime retry lifecycle; shown to the host while the model stream is recovering. */
+      readonly type: "provider_retry";
+      readonly phase: "started" | "recovered" | "stopped";
+      readonly attempt: number;
+      readonly maxAttempts: number;
+      readonly delayMs?: number;
+      readonly reason?: string;
+    }
   | { readonly type: "budget_exhausted"; readonly reason: BudgetReason; readonly used: number; readonly limit: number }
   | { readonly type: "done"; readonly runId: string }
   | { readonly type: "error"; readonly error: Error };

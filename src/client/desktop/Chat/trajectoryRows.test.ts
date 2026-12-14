@@ -22,6 +22,29 @@ test("builds live model and tool rows with elapsed tool time", () => {
   expect(rows[1]?.durationMs).toBe(125);
 });
 
+test("shows provider retry progress and recovery in the trajectory", () => {
+  const rows = buildTrajectoryRows([
+    {
+      type: "provider_retry",
+      phase: "started",
+      attempt: 2,
+      maxAttempts: 5,
+      delayMs: 2_000,
+    },
+    {
+      type: "provider_retry",
+      phase: "recovered",
+      attempt: 2,
+      maxAttempts: 5,
+    },
+  ]);
+
+  expect(rows.map(({ label, status }) => [label, status])).toEqual([
+    ["模型重连", "running"],
+    ["模型重连", "complete"],
+  ]);
+});
+
 test("attributes streamed file change statistics to the originating tool call", () => {
   const [row] = buildTrajectoryRows([
     { type: "tool_start", callId: "edit-1", tool: "edit", input: { path: "src/main.ts" } },
