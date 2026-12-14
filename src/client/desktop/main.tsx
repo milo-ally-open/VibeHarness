@@ -51,6 +51,7 @@ import {
 import {
   Markdown,
   flattenSessionSearchRows,
+  groupToolActivityEvents,
   mergeToolLifecycleEvents,
   createStreamDeltaBatch,
   toolPreparingLabel,
@@ -59,6 +60,7 @@ import {
   type ToolProgressSummary,
 } from "./Chat/module.js";
 import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
+import { ToolActivityGroup } from "./Chat/toolActivityGroup.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import {
   filterSlashCommands,
@@ -1337,6 +1339,14 @@ function App() {
       }
       return;
     }
+    const sentSessionId = session.id;
+    setSession((current) => current?.id !== sentSessionId ? current : {
+      ...current,
+      messages: [
+        ...(current.messages ?? []),
+        { role: "user", content: text, createdAt: new Date().toISOString() },
+      ],
+    });
     setDraft("");
     setSelectedSlashCommand(null);
     setSelectedSlashSkills([]);
@@ -1373,6 +1383,14 @@ function App() {
       await refreshSessions(session.id);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+      try {
+        const result = await api<{ session: Session }>(
+          `/api/sessions/${encodeURIComponent(sentSessionId)}`,
+        );
+        setSession((current) => current?.id === sentSessionId ? result.session : current);
+      } catch {
+        // Keep the submitted message visible if the session cannot be reloaded.
+      }
     } finally {
       textDeltaBatchRef.current?.flush();
       setBusy(false);
@@ -1764,7 +1782,10 @@ function App() {
     }
   }
 
-  const empty = !session?.messages?.length;
+  const empty = !session?.messages?.length
+    && events.length === 0
+    && !busy
+    && !toolProgress;
   const activeSubagentCount = subagentRuns.filter(
     (run) => run.parentSessionId === session?.id && run.status === "running",
   ).length;
@@ -2019,12 +2040,21 @@ function App() {
                         </div>
                       </div>;
                       })}
-                      {mergeToolLifecycleEvents(events).map((event, index) => (
-                        <EventCard
-                          key={`${index}-${String(event.type)}`}
-                          event={event}
-                        />
-                      ))}
+                      {groupToolActivityEvents(mergeToolLifecycleEvents(events)).map((item) =>
+                        item.kind === "activity"
+                          ? <ToolActivityGroup
+                            key={item.key}
+                            events={item.events}
+                            running={busy}
+                            renderEvent={(event) => <EventCard
+                              event={event as AgentEvent}
+                            />}
+                          />
+                          : <EventCard
+                            key={item.key}
+                            event={item.event as AgentEvent}
+                          />,
+                      )}
                       {busy && toolProgress && (
                         <ToolPreparationCard progress={toolProgress} />
                       )}

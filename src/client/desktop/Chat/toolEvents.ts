@@ -3,6 +3,54 @@ export type ToolLifecycleEvent = Record<string, unknown> & {
   readonly callId?: string;
 };
 
+export type ToolActivityTimelineItem =
+  | {
+    readonly kind: "activity";
+    readonly key: string;
+    readonly events: readonly ToolLifecycleEvent[];
+  }
+  | {
+    readonly kind: "event";
+    readonly key: string;
+    readonly event: ToolLifecycleEvent;
+  };
+
+/** Group adjacent reasoning and tool events like the reference chat timeline. */
+export function groupToolActivityEvents(
+  events: readonly ToolLifecycleEvent[],
+): ToolActivityTimelineItem[] {
+  const items: ToolActivityTimelineItem[] = [];
+  let activity: ToolLifecycleEvent[] = [];
+
+  const flush = () => {
+    if (activity.length === 0) return;
+    items.push({
+      kind: "activity",
+      key: `activity:${String(activity[0]?.callId ?? items.length)}`,
+      events: activity,
+    });
+    activity = [];
+  };
+
+  for (const event of events) {
+    if (event.type === "assistant_reasoning_stream"
+      || event.type === "tool_start"
+      || event.type === "tool_result") {
+      activity.push(event);
+      continue;
+    }
+    flush();
+    items.push({
+      kind: "event",
+      key: `event:${String(event.callId ?? event.type)}:${items.length}`,
+      event,
+    });
+  }
+
+  flush();
+  return items;
+}
+
 /** Fold a tool's start/result pair into one timeline row while preserving event order. */
 export function mergeToolLifecycleEvents(
   events: readonly ToolLifecycleEvent[],

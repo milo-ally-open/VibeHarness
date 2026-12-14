@@ -1,5 +1,31 @@
 import { expect, test } from "bun:test";
-import { mergeToolLifecycleEvents } from "./toolEvents.js";
+import { groupToolActivityEvents, mergeToolLifecycleEvents } from "./toolEvents.js";
+
+test("groups reasoning and tool events between assistant messages", () => {
+  const groups = groupToolActivityEvents([
+    { type: "assistant_reasoning_stream", text: "Inspecting the request." },
+    { type: "tool_result", callId: "read-1", tool: "read_file", isError: false },
+    { type: "assistant_stream", text: "I found the relevant file." },
+    { type: "assistant_reasoning_stream", text: "Checking another detail." },
+  ]);
+
+  expect(groups.map((group) => group.kind)).toEqual(["activity", "event", "activity"]);
+  expect(groups[0]).toMatchObject({
+    kind: "activity",
+    events: [
+      { type: "assistant_reasoning_stream" },
+      { type: "tool_result", callId: "read-1" },
+    ],
+  });
+  expect(groups[1]).toMatchObject({
+    kind: "event",
+    event: { type: "assistant_stream" },
+  });
+  expect(groups[2]).toMatchObject({
+    kind: "activity",
+    events: [{ type: "assistant_reasoning_stream" }],
+  });
+});
 
 test("merges tool start and result into one structured timeline row", () => {
   const rows = mergeToolLifecycleEvents([

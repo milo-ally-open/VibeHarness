@@ -14,9 +14,11 @@ export async function openAIWebSearch(
   query: string,
   options: WebSearchOptions = {},
   fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = fetch,
+  formatInput: (prompt: string) => unknown = (prompt) => prompt,
 ): Promise<WebSearchResult> {
   const normalizedQuery = query.replace(/\s+/gu, " ").trim();
   if (!normalizedQuery) throw new Error("Web search needs a non-empty query.");
+  const prompt = `Perform a web search for the query: ${normalizedQuery}`;
   const response = await fetcher(RESPONSES_ENDPOINT, {
     method: "POST",
     headers: {
@@ -27,7 +29,7 @@ export async function openAIWebSearch(
       model,
       tools: [{ type: "web_search" }],
       include: ["web_search_call.action.sources"],
-      input: `Perform a web search for the query: ${normalizedQuery}`,
+      input: formatInput(prompt),
       max_output_tokens: 2_048,
       store: false,
     }),

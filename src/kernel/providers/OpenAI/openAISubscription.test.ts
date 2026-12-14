@@ -53,6 +53,18 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
         models: [{ slug: "gpt-test", display_name: "GPT test", visibility: "list" }],
       });
     }
+    if (Array.isArray(body.tools)
+      && body.tools.some((tool) => (tool as { type?: unknown }).type === "web_search")) {
+      return Response.json({
+        output: [{
+          type: "web_search_call",
+          action: {
+            type: "search",
+            sources: [{ url: "https://example.com/search-result" }],
+          },
+        }],
+      });
+    }
     if (url.endsWith("/responses/compact")) {
       return Response.json({
         output: nativeItems,
@@ -127,6 +139,9 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     cacheWriteTokens: 5,
   });
 
+  const searchResult = await provider.searchWeb("gpt-test", "  current   release  ");
+  expect(searchResult.sources).toEqual([{ url: "https://example.com/search-result" }]);
+
   await provider.updateReasoningSettings({
     reasoningEffort: "high",
     reasoningSummary: "concise",
@@ -190,12 +205,20 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     "https://api.openai.com/v1/responses/compact",
     "https://api.openai.com/v1/responses",
     "https://api.openai.com/v1/responses",
+    "https://api.openai.com/v1/responses",
   ]);
-  expect(bodies[2]?.body.input).toEqual(nativeItems);
+  expect(bodies[2]?.body).toMatchObject({
+    tools: [{ type: "web_search" }],
+    input: [{
+      role: "user",
+      content: "Perform a web search for the query: current release",
+    }],
+  });
+  expect(bodies[3]?.body.input).toEqual(nativeItems);
   expect(bodies[1]?.body.model).toBe("gpt-test");
-  expect(bodies[2]?.body.max_output_tokens).toBe(96);
-  expect(bodies[2]?.body.reasoning).toEqual({ effort: "high", summary: "concise" });
-  expect(bodies[3]?.body.input).toEqual([{
+  expect(bodies[3]?.body.max_output_tokens).toBe(96);
+  expect(bodies[3]?.body.reasoning).toEqual({ effort: "high", summary: "concise" });
+  expect(bodies[4]?.body.input).toEqual([{
     role: "user",
     content: [
       { type: "input_text", text: "Inspect this image." },

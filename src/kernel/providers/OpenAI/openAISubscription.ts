@@ -352,7 +352,14 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     options: WebSearchOptions = {},
   ): Promise<WebSearchResult> {
     const profile = await this.#validProfile();
-    return openAIWebSearch(profile.accessToken, model, query, options, this.#fetch);
+    return openAIWebSearch(
+      profile.accessToken,
+      model,
+      query,
+      options,
+      this.#fetch,
+      (prompt) => [{ role: "user", content: prompt }],
+    );
   }
 
   getCompactionReplayIdentity(modelId?: string): string | undefined {

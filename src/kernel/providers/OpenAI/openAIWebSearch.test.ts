@@ -45,6 +45,7 @@ test("OpenAI Responses search parses provider sources and URL citations", async 
     model: "gpt-test",
     tools: [{ type: "web_search" }],
     include: ["web_search_call.action.sources"],
+    input: "Perform a web search for the query: current release",
     store: false,
   });
   expect(result.sources).toEqual([{
