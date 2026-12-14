@@ -19,12 +19,14 @@ test("extensions remain unloaded until enabled and register tools through their 
     name: "Sample extension",
     version: "1.0.0",
     apiVersion: 1,
-    permissions: ["tools", "tool-hooks", "commands"],
+    permissions: ["tools", "tool-hooks", "commands", "storage"],
     main: "index.mjs",
   }));
   await writeFile(join(extensionDirectory, "index.mjs"), `
     globalThis.__vibeharnessExtensionLoaded = true;
-    export default (api) => {
+    export default async (api) => {
+      const activationCount = (await api.storage.get("activationCount") || 0) + 1;
+      await api.storage.set("activationCount", activationCount);
       api.beforeToolCall(({ tool }) => tool === "read"
         ? { block: true, reason: "Blocked by extension." }
         : undefined);
@@ -34,7 +36,8 @@ test("extensions remain unloaded until enabled and register tools through their 
       api.registerCommand({
         name: "sample-greet",
         description: "Create a greeting prompt.",
-        run: (argumentsText) => "Greet the user: " + argumentsText,
+        run: async (argumentsText) => "Greet the user: " + argumentsText
+          + "; activation " + await api.storage.get("activationCount"),
       });
       api.registerTool({
         id: "sample.extension-tool",
@@ -59,6 +62,7 @@ test("extensions remain unloaded until enabled and register tools through their 
   const priorDisposed = Reflect.get(globalThis, "__vibeharnessExtensionDisposed");
   const harness = await createAgentHarness({
     watch: false,
+    extensionStorageRoot: join(directory, "extension-data"),
     extensionRoots: [{ path: root, source: "user" }],
   });
   try {
@@ -85,7 +89,7 @@ test("extensions remain unloaded until enabled and register tools through their 
       source: "plugin:sample-extension",
     }]);
     await expect(extensionHost.resolveCommand("/sample-greet Ada"))
-      .resolves.toBe("Greet the user: Ada");
+      .resolves.toBe("Greet the user: Ada; activation 1");
     await expect(extensionHost.resolveCommand("/unknown Ada")).resolves.toBeNull();
     const hookRegistry = harness.runtime.get(BeforeToolCallHookRegistryToken);
     expect(hookRegistry.list()).toHaveLength(1);
@@ -125,6 +129,8 @@ test("extensions remain unloaded until enabled and register tools through their 
     const reenabled = await extensionHost.setEnabled("sample-extension", true);
     expect(reenabled.state).toBe("active");
     expect(extensionHost.listCommands()).toHaveLength(1);
+    await expect(extensionHost.resolveCommand("/sample-greet Ada"))
+      .resolves.toBe("Greet the user: Ada; activation 2");
     expect(harness.runtime.get(ToolCatalogToken).list("task")
       .some((tool) => tool.definition.name === "sample_extension_tool")).toBe(true);
   } finally {
@@ -134,6 +140,40 @@ test("extensions remain unloaded until enabled and register tools through their 
     else Reflect.set(globalThis, "__vibeharnessExtensionLoaded", priorLoaded);
     if (priorDisposed === undefined) Reflect.deleteProperty(globalThis, "__vibeharnessExtensionDisposed");
     else Reflect.set(globalThis, "__vibeharnessExtensionDisposed", priorDisposed);
+  }
+});
+
+test("extensions cannot use persistent storage without declaring the storage permission", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-extension-storage-permission-"));
+  const root = join(directory, "extensions");
+  const extensionDirectory = join(root, "storage-extension");
+  await mkdir(extensionDirectory, { recursive: true });
+  await writeFile(join(extensionDirectory, "plugin.json"), JSON.stringify({
+    id: "storage-extension",
+    name: "Storage extension",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+    main: "index.mjs",
+  }));
+  await writeFile(join(extensionDirectory, "index.mjs"), `
+    export default async (api) => {
+      await api.storage.set("secret", "denied");
+    };
+  `);
+  const harness = await createAgentHarness({
+    watch: false,
+    extensionRoots: [{ path: root, source: "user" }],
+    extensionStorageRoot: join(directory, "extension-data"),
+  });
+  try {
+    const result = await harness.extensions.setEnabled("storage-extension", true);
+    expect(result).toMatchObject({ enabled: false, state: "failed" });
+    expect(result.error).toContain("failed during activation");
+    expect(harness.extensions.list().extensions[0]?.tools).toEqual([]);
+  } finally {
+    await harness.dispose();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

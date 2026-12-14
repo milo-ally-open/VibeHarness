@@ -22,13 +22,18 @@ import {
   askUserInteractionPlugin,
   type AskUserInteraction,
 } from "./tools/AskUserTool/askUserTool.js";
-import { ExtensionHost, type ExtensionRoot } from "./extensions/module.js";
+import {
+  ExtensionHost,
+  type ExtensionHostOptions,
+  type ExtensionRoot,
+} from "./extensions/module.js";
 
 export interface AgentHarnessOptions {
   readonly manifestPath?: string;
   readonly learningEnabled?: boolean;
   readonly builtinSkillsDirectory?: string;
   readonly extensionRoots?: readonly ExtensionRoot[];
+  readonly extensionStorageRoot?: ExtensionHostOptions["storageRoot"];
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
   readonly requestUserInput?: AskUserInteraction["request"];
@@ -123,7 +128,13 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
         throw new Error("The host does not provide an interactive user-input channel.");
       }),
     ));
-    const extensions = new ExtensionHost(bundle.runtime, options.extensionRoots ?? []);
+    const extensions = new ExtensionHost(
+      bundle.runtime,
+      options.extensionRoots ?? [],
+      options.extensionStorageRoot === undefined
+        ? {}
+        : { storageRoot: options.extensionStorageRoot },
+    );
     await extensions.discover();
     return {
       runtime: bundle.runtime,

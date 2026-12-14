@@ -179,6 +179,7 @@ export async function startServer(options: {
   };
   const harness = await createAgentHarness({
     learningEnabled,
+    extensionStorageRoot: join(configRoot, "VibeHarness", "plugin-data"),
     extensionRoots: [
       { path: join(workspaceRoot, ".vibeharness", "extensions"), source: "workspace" },
       { path: userExtensionRoot, source: "user" },

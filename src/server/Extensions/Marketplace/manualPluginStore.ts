@@ -212,7 +212,8 @@ async function validatePackage(directory: string, id: string): Promise<void> {
   if (manifest.id !== id || manifest.apiVersion !== 1 || !Array.isArray(manifest.permissions)
     || manifest.permissions.length === 0
     || manifest.permissions.some((permission) => permission !== "tools"
-      && permission !== "tool-hooks" && permission !== "commands")) {
+      && permission !== "tool-hooks" && permission !== "commands"
+      && permission !== "storage")) {
     throw new ManualPluginStoreError("Plugin manifest is incompatible with VibeHarness extensions.");
   }
   if (typeof manifest.main !== "string" || !pluginExtensions.has(extname(manifest.main).toLowerCase())) {
@@ -232,16 +233,17 @@ async function validatePackage(directory: string, id: string): Promise<void> {
 
 function normalizePermissions(
   value: unknown,
-): readonly ("tools" | "tool-hooks" | "commands")[] {
+): readonly ("tools" | "tool-hooks" | "commands" | "storage")[] {
   if (value === undefined) return ["tools"];
   if (!Array.isArray(value) || value.length === 0
     || value.some((permission) => permission !== "tools"
-      && permission !== "tool-hooks" && permission !== "commands")) {
+      && permission !== "tool-hooks" && permission !== "commands"
+      && permission !== "storage")) {
     throw new ManualPluginStoreError(
-      "Extensions may request only the 'tools', 'tool-hooks', and 'commands' permissions.",
+      "Extensions may request only the 'tools', 'tool-hooks', 'commands', and 'storage' permissions.",
     );
   }
-  return [...new Set(value)] as ("tools" | "tool-hooks" | "commands")[];
+  return [...new Set(value)] as ("tools" | "tool-hooks" | "commands" | "storage")[];
 }
 
 async function copyExtensionTree(source: string, destination: string): Promise<void> {

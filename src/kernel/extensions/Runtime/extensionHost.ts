@@ -9,6 +9,7 @@ import type {
   ExtensionCommand,
   ExtensionCommandInfo,
   ExtensionDescriptor,
+  ExtensionHostOptions,
   ExtensionRoot,
 } from "../Manifest/extensionTypes.js";
 
@@ -21,6 +22,7 @@ type ExtensionRecord = {
 export class ExtensionHost {
   readonly #runtime: AgentRuntime;
   readonly #roots: readonly ExtensionRoot[];
+  readonly #options: ExtensionHostOptions;
   readonly #records = new Map<string, ExtensionRecord>();
   readonly #commands = new Map<string, {
     readonly extensionId: string;
@@ -28,9 +30,14 @@ export class ExtensionHost {
   }>();
   #errors: string[] = [];
 
-  constructor(runtime: AgentRuntime, roots: readonly ExtensionRoot[]) {
+  constructor(
+    runtime: AgentRuntime,
+    roots: readonly ExtensionRoot[],
+    options: ExtensionHostOptions = {},
+  ) {
     this.#runtime = runtime;
     this.#roots = roots;
+    this.#options = options;
   }
 
   async discover(): Promise<void> {
@@ -127,6 +134,9 @@ export class ExtensionHost {
         await this.#runtime.setPluginEnabled(pluginName, true);
       } else {
         await this.#runtime.addPlugin(await createExtensionPlugin(record.extension, {
+          ...(this.#options.storageRoot === undefined
+            ? {}
+            : { storageRoot: this.#options.storageRoot }),
           onToolsRegistered: (tools) => {
             record.descriptor = { ...record.descriptor, tools };
           },

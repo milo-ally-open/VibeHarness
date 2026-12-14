@@ -222,6 +222,23 @@ try {
 
 运行结果是 `Hello, Ada!`。循环是示例自己的策略；可以独立替换模型、工具、上下文插件或 Loop，而 runtime 继续负责组合、用量和事件信封。
 
+### 桌面端扩展的持久化状态
+
+桌面端扩展通过 `plugin.json` 声明 API 版本与能力。扩展默认不加载；用户启用后，宿主才执行其入口。需要保存设置或任务数据时，扩展必须声明 `storage` 权限：
+
+```json
+{
+  "id": "task-notes",
+  "name": "Task Notes",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["tools", "commands", "storage"],
+  "main": "index.mjs"
+}
+```
+
+扩展入口通过 `api.storage.get<T>(key)`、`api.storage.set(key, value)` 和 `api.storage.delete(key)` 读写 JSON 值。每个扩展有独立命名空间，数据保存在用户配置目录下的 `VibeHarness/plugin-data/<extension-id>.json`，停用或重启不会清除。没有 `storage` 权限的扩展调用这些方法会在激活时失败；宿主没有配置存储目录时也会明确报错。
+
 ## 内核包（`src/packages/`）
 
 | 包 | 提供什么 |

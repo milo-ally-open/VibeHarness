@@ -15,13 +15,19 @@ import {
 import type {
   DiscoveredExtension,
   ExtensionCommand,
+  ExtensionPermission,
   ExtensionFactory,
   ExtensionToolApi,
 } from "../Manifest/extensionTypes.js";
+import {
+  createExtensionStorage,
+  type ExtensionStorage,
+} from "../Storage/extensionStorage.js";
 
 export async function createExtensionPlugin(
   extension: DiscoveredExtension,
   options: {
+    readonly storageRoot?: string;
     readonly onError?: (message: string) => void;
     readonly onToolsRegistered?: (tools: readonly string[]) => void;
     readonly onHooksRegistered?: (hooks: readonly string[]) => void;
@@ -35,6 +41,9 @@ export async function createExtensionPlugin(
   const loaded: unknown = await import(moduleUrl);
   const factory = getFactory(loaded);
   const pluginName = extensionPluginName(extension.manifest.id);
+  const storage = options.storageRoot
+    ? createExtensionStorage(options.storageRoot, extension.manifest.id)
+    : undefined;
 
   return definePlugin({
     name: pluginName,
@@ -109,6 +118,11 @@ export async function createExtensionPlugin(
         }));
         commands.push(command.name);
       },
+      storage: {
+        get: (key) => requireExtensionStorage(storage, extension).get(key),
+        set: (key, value) => requireExtensionStorage(storage, extension).set(key, value),
+        delete: (key) => requireExtensionStorage(storage, extension).delete(key),
+      },
     };
 
     let factoryCleanup: void | (() => void | Promise<void>);
@@ -136,9 +150,20 @@ export async function createExtensionPlugin(
   });
 }
 
+function requireExtensionStorage(
+  storage: ExtensionStorage | undefined,
+  extension: DiscoveredExtension,
+): ExtensionStorage {
+  requirePermission(extension, "storage");
+  if (!storage) {
+    throw new Error("The host has not configured persistent extension storage.");
+  }
+  return storage;
+}
+
 function requirePermission(
   extension: DiscoveredExtension,
-  permission: "tools" | "tool-hooks" | "commands",
+  permission: ExtensionPermission,
 ): void {
   if (!extension.manifest.permissions.includes(permission)) {
     throw new TypeError(

@@ -6,7 +6,7 @@ import type {
 } from "@vibeharness/tool";
 
 export type ExtensionSource = "user" | "workspace" | "builtin";
-export type ExtensionPermission = "tools" | "tool-hooks" | "commands";
+export type ExtensionPermission = "tools" | "tool-hooks" | "commands" | "storage";
 export type AfterToolCallHook = (
   call: ToolCallContext,
   result: ToolResult,
@@ -38,6 +38,11 @@ export type ExtensionToolApi = {
   beforeToolCall(hook: BeforeToolCallHook): void;
   afterToolCall(hook: AfterToolCallHook): void;
   registerCommand(command: ExtensionCommand): void;
+  readonly storage: {
+    get<T>(key: string): Promise<T | undefined>;
+    set(key: string, value: unknown): Promise<void>;
+    delete(key: string): Promise<void>;
+  };
   readonly logger: {
     info(...values: unknown[]): void;
     warn(...values: unknown[]): void;
@@ -66,6 +71,10 @@ export type ExtensionDescriptor = {
 export type ExtensionRoot = {
   readonly path: string;
   readonly source: ExtensionSource;
+};
+
+export type ExtensionHostOptions = {
+  readonly storageRoot?: string;
 };
 
 export type DiscoveredExtension = {
