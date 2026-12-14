@@ -463,7 +463,7 @@ function providerError(status: number, message: string): ProviderError {
     : status === 408 ? "timeout"
       : status === 429 ? "rate_limit"
         : status === 413 ? "overflow"
-          : status >= 500 ? "network" : "invalid_request";
+          : status >= 500 ? "server" : "invalid_request";
   return new ProviderError(kind, message, { status });
 }
 
@@ -475,5 +475,11 @@ function responseError(event: Record<string, unknown>): ProviderError {
     ? error.message
     : `Responses stream ended with ${String(event.type)}.`;
   const code = typeof error?.code === "string" ? error.code : "";
-  return new ProviderError(/context|token.*limit/i.test(`${code} ${message}`) ? "overflow" : "unknown", message);
+  const status = typeof response?.status === "number" ? response.status : undefined;
+  const kind = /context|token.*limit/i.test(`${code} ${message}`) ? "overflow"
+    : status === 408 ? "timeout"
+      : status === 429 ? "rate_limit"
+        : status !== undefined && status >= 500 ? "server"
+          : "unknown";
+  return new ProviderError(kind, message, status === undefined ? {} : { status });
 }

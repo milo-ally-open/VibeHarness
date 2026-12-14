@@ -151,14 +151,12 @@ function providerError(status: number, message: string): ProviderError {
     ? "overflow"
     : status === 401 || status === 403
       ? "auth"
-    : status === 408
-      ? "timeout"
-      : status === 429
-        ? "rate_limit"
-        : status === 413
-          ? "overflow"
+      : status === 408
+        ? "timeout"
+        : status === 429
+          ? "rate_limit"
           : status >= 500
-            ? "network"
+            ? "server"
             : "invalid_request";
   return new ProviderError(kind, message, { status });
 }

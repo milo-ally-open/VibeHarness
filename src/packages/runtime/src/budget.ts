@@ -223,6 +223,7 @@ export class MeteredModelProvider implements ModelProvider {
 
   async *generate(request: ModelRequest, options?: ModelRequestOptions): AsyncIterable<ModelEvent> {
     const attempts = normalizeAttempts(this.#policy?.retry?.attempts);
+    const retryKinds = new Set(this.#policy?.retry?.kinds ?? RETRYABLE_KINDS);
     // The one place the overflow policy is read. Only `"compact"` paired with a registered
     // compactor changes behaviour: the default `"error"` (and a host with no compaction policy,
     // which the runtime wires as no compactor) surfaces the classified overflow unchanged.
@@ -311,8 +312,8 @@ export class MeteredModelProvider implements ModelProvider {
             continue;
           }
         }
-        const retryable = RETRYABLE_KINDS.has(kind);
-        if (streamedOutput || !retryable) {
+        const transient = RETRYABLE_KINDS.has(kind) || kind === "server";
+        if (streamedOutput || !transient) {
           if (retryCount > 0) {
             yield {
               type: "provider_retry",
@@ -325,7 +326,7 @@ export class MeteredModelProvider implements ModelProvider {
           throw error;
         }
 
-        if (attempt < attempts) {
+        if (retryKinds.has(kind) && attempt < attempts) {
           const delays = this.#policy?.retry?.delaysMs ?? [];
           const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
           const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;

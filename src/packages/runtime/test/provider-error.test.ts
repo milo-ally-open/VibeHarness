@@ -22,8 +22,9 @@ describe("provider error classification", () => {
     expect(classifyProviderError(withStatus(403))).toBe("auth");
     expect(classifyProviderError(withStatus(429))).toBe("rate_limit");
     expect(classifyProviderError(withStatus(408))).toBe("timeout");
-    expect(classifyProviderError(withStatus(504))).toBe("timeout");
-    expect(classifyProviderError(withStatus(500))).toBe("network");
+    expect(classifyProviderError(withStatus(500))).toBe("server");
+    expect(classifyProviderError(withStatus(503))).toBe("server");
+    expect(classifyProviderError(withStatus(504))).toBe("server");
     expect(classifyProviderError(withStatus(422))).toBe("invalid_request");
   });
 

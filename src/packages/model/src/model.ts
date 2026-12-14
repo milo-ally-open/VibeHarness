@@ -105,6 +105,7 @@ export type ProviderErrorKind =
   | "aborted"
   | "timeout"
   | "rate_limit"
+  | "server"
   | "auth"
   | "invalid_request"
   | "overflow"
@@ -175,6 +176,8 @@ export interface ProviderRetryPolicy {
    * repeats when `attempts` outgrows the list. An empty list means retry immediately.
    */
   readonly delaysMs: readonly number[];
+  /** Failure kinds allowed to retry the same provider; omitted means all generic retryable kinds. */
+  readonly kinds?: readonly ProviderErrorKind[];
 }
 
 /**
@@ -279,8 +282,8 @@ export function classifyProviderError(error: unknown): ProviderErrorKind {
   const status = statusOf(error);
   if (status === 401 || status === 403) return "auth";
   if (status === 429) return "rate_limit";
-  if (status === 408 || status === 504) return "timeout";
-  if (status !== undefined && status >= 500) return "network";
+  if (status === 408) return "timeout";
+  if (status !== undefined && status >= 500) return "server";
   if (status !== undefined && status >= 400) return "invalid_request";
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (/timeout|timed out|ETIMEDOUT/i.test(message)) return "timeout";

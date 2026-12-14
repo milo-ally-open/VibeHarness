@@ -7,6 +7,7 @@ import {
   createServiceToken,
   definePlugin,
   CompactionUnavailableError,
+  ProviderError,
   type ModelCompactionResult,
   type ModelEvent,
   type ModelInfo,
@@ -398,7 +399,14 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       body: JSON.stringify(body),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
-    if (!response.ok) throw new Error(await this.#apiError(response));
+    if (!response.ok) {
+      const kind = response.status === 408 ? "timeout"
+        : response.status === 429 ? "rate_limit"
+          : response.status >= 500 ? "server"
+            : response.status === 401 || response.status === 403 ? "auth"
+              : "invalid_request";
+      throw new ProviderError(kind, await this.#apiError(response), { status: response.status });
+    }
     if (!response.body) throw new Error("ChatGPT Responses API returned no event stream.");
 
     let completed = false;
@@ -509,7 +517,12 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     })) {
       for (const event of processEvent(packetEvent)) yield event;
     }
-    if (!completed) throw new Error("ChatGPT Responses stream ended without a terminal response event.");
+    if (!completed) {
+      throw new ProviderError(
+        "network",
+        "ChatGPT Responses stream ended without a terminal response event.",
+      );
+    }
   }
 
   async compact(request: ModelRequest, options: ModelRequestOptions = {}): Promise<ModelCompactionResult> {

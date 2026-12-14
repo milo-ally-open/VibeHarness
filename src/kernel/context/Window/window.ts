@@ -702,7 +702,11 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
   };
   context.provide(CompactionPolicyToken, policy);
   context.provide(ProviderPolicyToken, {
-    retry: { attempts: 5, delaysMs: [2_000, 4_000, 8_000, 16_000] },
+    retry: {
+      attempts: 5,
+      delaysMs: [2_000, 4_000, 8_000, 16_000],
+      kinds: ["timeout", "network"],
+    },
     overflow: "compact",
   });
   return () => {

@@ -6,7 +6,7 @@ import type {
   ModelProvider,
   ModelRequest,
 } from "@vibeharness/model";
-import { ProviderError } from "@vibeharness/model";
+import { classifyProviderError, ProviderError } from "@vibeharness/model";
 import { MeteredModelProvider, UsageMeter } from "../src/budget.js";
 import type { CompactionPolicy, CompactionRequest, ContextManager, Session, SessionStore } from "@vibeharness/context";
 import type { ConversationMessage } from "@vibeharness/model";
@@ -154,6 +154,69 @@ describe("tool approval policy", () => {
 });
 
 describe("provider retry policy", () => {
+  it("routes rate limits and server failures to fallback without same-provider retries", async () => {
+    for (const kind of ["rate_limit", "server"] as const) {
+      const calls: string[] = [];
+      const model: ModelProvider = {
+        id: `primary-${kind}`,
+        async listModels() { return []; },
+        async resolveModel(modelId) {
+          return { id: modelId, displayName: modelId, provider: this.id };
+        },
+        async *generate(request) {
+          const modelId = request.model ?? "primary/model";
+          calls.push(modelId);
+          if (modelId === "primary/model") {
+            throw new ProviderError(kind, `${kind} response`, {
+              status: kind === "rate_limit" ? 429 : 503,
+            });
+          }
+          yield { type: "text_delta", text: "fallback" };
+          yield { type: "done" };
+        },
+      };
+      const fallback: ModelFallbackPolicy = {
+        enabled: () => true,
+        async candidates() { return [{ model: "backup/model", provider: "backup" }]; },
+      };
+      const metered = new MeteredModelProvider(
+        model,
+        new UsageMeter(),
+        undefined,
+        {
+          retry: {
+            attempts: 5,
+            delaysMs: [2_000, 4_000, 8_000, 16_000],
+            kinds: ["timeout", "network"],
+          },
+        },
+        undefined,
+        undefined,
+        fallback,
+      );
+
+      const events = await collect(metered.generate({
+        model: "primary/model",
+        messages: [],
+        metadata: { runId: `fallback-${kind}` },
+      }));
+
+      expect(calls).toEqual(["primary/model", "backup/model"]);
+      expect(events.some((event) => event.type === "provider_retry")).toBe(false);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "model_fallback",
+        reason: kind,
+      }));
+    }
+  });
+
+  it("classifies server statuses separately from transport failures", () => {
+    expect(classifyProviderError({ status: 408 })).toBe("timeout");
+    expect(classifyProviderError({ status: 429 })).toBe("rate_limit");
+    expect(classifyProviderError({ status: 503 })).toBe("server");
+    expect(classifyProviderError(new Error("fetch failed"))).toBe("network");
+  });
+
   it("retries a clean transient failure before any output", async () => {
     let calls = 0;
     const model: ModelProvider = {
