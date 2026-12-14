@@ -108,6 +108,7 @@ async function createLoopRuntime(
     }[];
     readonly toolCallDeltaGate?: Promise<void>;
     readonly onToolCallDeltasDelivered?: () => void;
+    readonly toolCallCompleteGate?: Promise<void>;
     readonly reasoningDeltas?: readonly string[];
   } = {},
 ): Promise<AgentRuntime> {
@@ -186,6 +187,7 @@ async function createLoopRuntime(
       for (const call of batch) {
         yield { type: "tool_call", ...call };
       }
+      await options.toolCallCompleteGate;
       yield { type: "done", stopReason: "tool_use" };
     },
   };
@@ -1245,9 +1247,15 @@ it("reports streamed tool preparation before executing the completed tool call",
   }
 });
 
-it("starts a read-only parallel-safe tool while the model is still streaming", async () => {
+it("starts a read-only parallel-safe tool after complete arguments while the model is still streaming", async () => {
+  let releaseArguments!: () => void;
+  const argumentsGate = new Promise<void>((resolve) => { releaseArguments = resolve; });
   let releaseModel!: () => void;
   const modelGate = new Promise<void>((resolve) => { releaseModel = resolve; });
+  let markDeltasDelivered!: () => void;
+  const deltasDelivered = new Promise<void>((resolve) => {
+    markDeltasDelivered = resolve;
+  });
   let markExecutionStarted!: () => void;
   const executionStarted = new Promise<void>((resolve) => {
     markExecutionStarted = resolve;
@@ -1273,18 +1281,31 @@ it("starts a read-only parallel-safe tool while the model is still streaming", a
     undefined,
     undefined,
     {
-      toolCallDeltas: [{
-        id: "early-read",
-        name: "read_file",
-        argumentsDelta: '{"path":"README.md"}',
-      }],
-      toolCallDeltaGate: modelGate,
+      toolCallDeltas: [
+        {
+          id: "early-read",
+          name: "read_file",
+          argumentsDelta: '{"path":"README.md"}',
+        },
+        {
+          id: "early-read",
+          name: "read_file",
+          argumentsDelta: " ",
+        },
+      ],
+      toolCallDeltaGate: argumentsGate,
+      onToolCallDeltasDelivered: markDeltasDelivered,
+      toolCallCompleteGate: modelGate,
     },
   );
 
   try {
     const eventsPromise = runTurn(runtime);
+    await deltasDelivered;
+    expect(executions).toBe(0);
+    releaseArguments();
     await executionStarted;
+    expect(executions).toBe(1);
     releaseModel();
     const events = await eventsPromise;
     expect(executions).toBe(1);
@@ -1295,6 +1316,7 @@ it("starts a read-only parallel-safe tool while the model is still streaming", a
       result: "read result",
     });
   } finally {
+    releaseArguments();
     releaseModel();
     await runtime.dispose();
   }
@@ -1499,6 +1521,13 @@ it("keeps a mixed read and write batch serial", async () => {
     peakConcurrency = Math.max(peakConcurrency, activeCalls);
     await Promise.resolve();
     activeCalls -= 1;
+  }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+  undefined, undefined, undefined, undefined, {
+    toolCallDeltas: [
+      { id: "read-1", name: "read-one", argumentsDelta: "{}" },
+      { id: "write-1", name: "write", argumentsDelta: "{}" },
+      { id: "read-2", name: "read-two", argumentsDelta: "{}" },
+    ],
   });
 
   try {

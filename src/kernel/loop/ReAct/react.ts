@@ -780,6 +780,34 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           readonly result: Promise<ToolResult & { readonly loopBlocked?: boolean }>;
         }>();
         const earlyToolStarts = new Set<string>();
+        const startEarlyToolRun = (call: ModelToolCall): AgentEventPayload | undefined => {
+          if (earlyToolRuns.size >= MAX_PARALLEL_TOOL_CALLS
+            || !partialToolCalls.has(call.id)
+            || !canRunTogether(runtime, toolCalls.slice(0, -1))
+            || !prepared.tools?.some((tool) => tool.name === call.name)) return undefined;
+          const candidate = runtime.tools.list("task")
+            .find((tool) => tool.definition.name === call.name);
+          if (candidate?.definition.readOnly !== true
+            || candidate.definition.parallelSafe !== true
+            || typeof call.arguments !== "object"
+            || call.arguments === null
+            || Array.isArray(call.arguments)) return undefined;
+
+          const serializedArguments = JSON.stringify(call.arguments);
+          const execution = executeToolCall(call);
+          earlyToolRuns.set(call.id, {
+            name: call.name,
+            arguments: serializedArguments,
+            result: execution,
+          });
+          earlyToolStarts.add(call.id);
+          return {
+            type: "tool_start",
+            tool: call.name,
+            callId: call.id,
+            input: call.arguments,
+          };
+        };
         let actualRequestModel = request.model;
         for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
           if (event.type === "text_delta") {
@@ -800,7 +828,10 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             }
             yield { type: "reasoning_delta", text: event.text };
           } else if (event.type === "tool_call") {
-            toolCalls.push({ id: event.id, name: event.name, arguments: event.arguments });
+            const call = { id: event.id, name: event.name, arguments: event.arguments };
+            toolCalls.push(call);
+            const earlyStart = startEarlyToolRun(call);
+            if (earlyStart) yield earlyStart;
           } else if (event.type === "tool_call_delta") {
             const partial = partialToolCalls.get(event.id) ?? {
               name: event.name,
@@ -809,42 +840,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             partial.name = event.name;
             partial.arguments += event.argumentsDelta;
             partialToolCalls.set(event.id, partial);
-            if (!earlyToolRuns.has(event.id)
-              && earlyToolRuns.size < MAX_PARALLEL_TOOL_CALLS
-              && prepared.tools?.some((tool) => tool.name === partial.name)) {
-              const candidate = runtime.tools.list("task")
-                .find((tool) => tool.definition.name === partial.name);
-              let parsedArguments: unknown;
-              try {
-                parsedArguments = JSON.parse(partial.arguments);
-              } catch {
-                parsedArguments = undefined;
-              }
-              if (candidate?.definition.readOnly === true
-                && candidate.definition.parallelSafe === true
-                && typeof parsedArguments === "object"
-                && parsedArguments !== null
-                && !Array.isArray(parsedArguments)) {
-                const call = {
-                  id: event.id,
-                  name: partial.name,
-                  arguments: parsedArguments,
-                };
-                const execution = executeToolCall(call);
-                earlyToolRuns.set(event.id, {
-                  name: partial.name,
-                  arguments: JSON.stringify(parsedArguments),
-                  result: execution,
-                });
-                earlyToolStarts.add(event.id);
-                yield {
-                  type: "tool_start",
-                  tool: call.name,
-                  callId: call.id,
-                  input: call.arguments,
-                };
-              }
-            }
             const progress = sampleToolProgress([...partialToolCalls.values()]);
             if (progress) yield { type: "tool_call_progress", ...progress };
           } else if (event.type === "error") {

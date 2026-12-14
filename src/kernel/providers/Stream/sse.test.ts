@@ -50,13 +50,17 @@ test("times out when no new progress arrives", async () => {
 
 test("resets the no-progress deadline only for content events", async () => {
   let cancelled = false;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const encoder = new TextEncoder();
       controller.enqueue(encoder.encode("data: {\"type\":\"usage\"}\n\n"));
-      setTimeout(() => controller.close(), 60);
+      closeTimer = setTimeout(() => controller.close(), 60);
     },
-    cancel() { cancelled = true; },
+    cancel() {
+      cancelled = true;
+      if (closeTimer !== undefined) clearTimeout(closeTimer);
+    },
   });
   const iterator = readSseEvents(stream, {
     firstProgressTimeoutMs: 200,
