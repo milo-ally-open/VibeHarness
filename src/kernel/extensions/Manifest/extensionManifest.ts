@@ -13,7 +13,13 @@ const manifestSchema = z.object({
   name: z.string().trim().min(1).max(120),
   version: z.string().trim().min(1).max(80),
   apiVersion: z.literal(1),
-  permissions: z.array(z.enum(["tools", "tool-hooks", "commands", "storage"]))
+  permissions: z.array(z.enum([
+    "tools",
+    "tool-hooks",
+    "commands",
+    "storage",
+    "lifecycle-hooks",
+  ]))
     .min(1)
     .refine((permissions) => new Set(permissions).size === permissions.length),
   main: z.string().min(1).optional(),

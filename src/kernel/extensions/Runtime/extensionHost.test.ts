@@ -19,7 +19,7 @@ test("extensions remain unloaded until enabled and register tools through their 
     name: "Sample extension",
     version: "1.0.0",
     apiVersion: 1,
-    permissions: ["tools", "tool-hooks", "commands", "storage"],
+    permissions: ["tools", "tool-hooks", "commands", "storage", "lifecycle-hooks"],
     main: "index.mjs",
   }));
   await writeFile(join(extensionDirectory, "index.mjs"), `
@@ -33,6 +33,12 @@ test("extensions remain unloaded until enabled and register tools through their 
       api.afterToolCall((call, result) => call.tool === "sample_extension_tool"
         ? { ...result, content: result.content + " after extension" }
         : result);
+      api.on("turn_end", (event) => {
+        globalThis.__vibeharnessTurnEndEvents = [
+          ...(globalThis.__vibeharnessTurnEndEvents || []),
+          event,
+        ];
+      });
       api.registerCommand({
         name: "sample-greet",
         description: "Create a greeting prompt.",
@@ -60,6 +66,7 @@ test("extensions remain unloaded until enabled and register tools through their 
 
   const priorLoaded = Reflect.get(globalThis, "__vibeharnessExtensionLoaded");
   const priorDisposed = Reflect.get(globalThis, "__vibeharnessExtensionDisposed");
+  const priorTurnEndEvents = Reflect.get(globalThis, "__vibeharnessTurnEndEvents");
   const harness = await createAgentHarness({
     watch: false,
     extensionStorageRoot: join(directory, "extension-data"),
@@ -80,7 +87,7 @@ test("extensions remain unloaded until enabled and register tools through their 
       enabled: true,
       state: "active",
       tools: ["sample_extension_tool"],
-      hooks: ["beforeToolCall", "afterToolCall"],
+      hooks: ["beforeToolCall", "afterToolCall", "turn_end"],
       commands: ["sample-greet"],
     });
     expect(extensionHost.listCommands()).toEqual([{
@@ -116,6 +123,22 @@ test("extensions remain unloaded until enabled and register tools through their 
     expect(harness.runtime.get(ToolCatalogToken).list("task")
       .some((tool) => tool.definition.name === "sample_extension_tool")).toBe(true);
 
+    const abortedRun = new AbortController();
+    abortedRun.abort(new DOMException("Cancelled for lifecycle test.", "AbortError"));
+    for await (const _event of harness.runtime.run({
+      sessionId: "extension-turn-end-session",
+      message: "This run is cancelled before model execution.",
+      runId: "extension-turn-end-run",
+      signal: abortedRun.signal,
+    })) { /* Drain the run so the lifecycle hook completes. */ }
+    expect(Reflect.get(globalThis, "__vibeharnessTurnEndEvents")).toEqual([{
+      hook: "turn_end",
+      sessionId: "extension-turn-end-session",
+      turnId: "extension-turn-end-run",
+      status: "aborted",
+      error: "Cancelled for lifecycle test.",
+    }]);
+
     const disabled = await extensionHost.setEnabled("sample-extension", false);
     expect(disabled.enabled).toBe(false);
     expect(extensionHost.listCommands()).toEqual([]);
@@ -125,6 +148,15 @@ test("extensions remain unloaded until enabled and register tools through their 
     expect(harness.runtime.get(ToolCatalogToken).list("task")
       .some((tool) => tool.definition.name === "sample_extension_tool")).toBe(false);
     expect(Reflect.get(globalThis, "__vibeharnessExtensionDisposed")).toBe(true);
+
+    const cancelledAfterDisable = new AbortController();
+    cancelledAfterDisable.abort(new DOMException("Cancelled.", "AbortError"));
+    for await (const _event of harness.runtime.run({
+      sessionId: "extension-turn-end-disabled-session",
+      message: "This hook should already be disposed.",
+      signal: cancelledAfterDisable.signal,
+    })) { /* Drain the run. */ }
+    expect(Reflect.get(globalThis, "__vibeharnessTurnEndEvents")).toHaveLength(1);
 
     const reenabled = await extensionHost.setEnabled("sample-extension", true);
     expect(reenabled.state).toBe("active");
@@ -140,6 +172,8 @@ test("extensions remain unloaded until enabled and register tools through their 
     else Reflect.set(globalThis, "__vibeharnessExtensionLoaded", priorLoaded);
     if (priorDisposed === undefined) Reflect.deleteProperty(globalThis, "__vibeharnessExtensionDisposed");
     else Reflect.set(globalThis, "__vibeharnessExtensionDisposed", priorDisposed);
+    if (priorTurnEndEvents === undefined) Reflect.deleteProperty(globalThis, "__vibeharnessTurnEndEvents");
+    else Reflect.set(globalThis, "__vibeharnessTurnEndEvents", priorTurnEndEvents);
   }
 });
 

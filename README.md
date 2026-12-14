@@ -239,6 +239,8 @@ try {
 
 扩展入口通过 `api.storage.get<T>(key)`、`api.storage.set(key, value)` 和 `api.storage.delete(key)` 读写 JSON 值。每个扩展有独立命名空间，数据保存在用户配置目录下的 `VibeHarness/plugin-data/<extension-id>.json`，停用或重启不会清除。没有 `storage` 权限的扩展调用这些方法会在激活时失败；宿主没有配置存储目录时也会明确报错。
 
+扩展可声明 `lifecycle-hooks` 权限后注册 `api.on("turn_end", handler)`。宿主在回合结束时等待该观察钩子完成，再发送终止事件；事件携带 `sessionId`、`turnId`、`status`（`completed`、`aborted`、`error` 或 `interrupted`）及可选错误信息。钩子异常会被隔离，不会阻止回合收尾；扩展停用或热卸载时订阅会自动注销。
+
 ## 内核包（`src/packages/`）
 
 | 包 | 提供什么 |

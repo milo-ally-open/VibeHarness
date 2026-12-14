@@ -22,6 +22,84 @@ async function collect(runtime: Awaited<ReturnType<typeof runtimeWithLoop>>, ses
 }
 
 describe("agent event envelope", () => {
+  it("notifies run-end observers before yielding done and isolates observer failures", async () => {
+    const runtime = await runtimeWithLoop(scriptedLoop([
+      { type: "text_delta", text: "answer" },
+      { type: "done", runId: "loop-run" },
+    ]));
+    const order: string[] = [];
+    runtime.onRunEnd(async (event) => {
+      order.push(`hook:${event.status}:${event.runId}`);
+      throw new Error("observer failure");
+    });
+    try {
+      for await (const event of runtime.run({
+        sessionId: "s1",
+        message: "hello",
+        runId: "run-end-order",
+      })) {
+        order.push(event.type);
+      }
+      expect(order).toEqual([
+        "text_delta",
+        "hook:completed:run-end-order",
+        "done",
+      ]);
+      expect(runtime.activeRun("s1")).toBeUndefined();
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  it("reports thrown errors and consumer interruption to run-end observers", async () => {
+    const runtime = await runtimeWithLoop({
+      id: "scripted-failure",
+      async *run() {
+        throw new Error("provider failed");
+      },
+      async cancel() {},
+      async dispose() {},
+    });
+    const events: Array<{ status: string; error?: string }> = [];
+    runtime.onRunEnd((event) => {
+      events.push({
+        status: event.status,
+        ...(event.error === undefined ? {} : { error: event.error }),
+      });
+    });
+    try {
+      await expect(async () => {
+        for await (const _event of runtime.run({
+          sessionId: "s1",
+          message: "hello",
+          runId: "run-error",
+        })) { /* Drain the failed stream. */ }
+      }).toThrow("provider failed");
+      expect(events).toEqual([{ status: "error", error: "provider failed" }]);
+
+      const interrupted = await runtimeWithLoop({
+        id: "scripted-long-run",
+        async *run() {
+          yield { type: "iteration", index: 1 };
+          await new Promise<void>(() => undefined);
+        },
+        async cancel() {},
+        async dispose() {},
+      });
+      const interruptedEvents: string[] = [];
+      interrupted.onRunEnd((event) => {
+        interruptedEvents.push(event.status);
+      });
+      const iterator = interrupted.run({ sessionId: "s2", message: "hello" })[Symbol.asyncIterator]();
+      await iterator.next();
+      await iterator.return?.();
+      expect(interruptedEvents).toEqual(["interrupted"]);
+      await interrupted.dispose();
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
   it("stamps runId, monotonic seq, and non-decreasing timestamps", async () => {
     const runtime = await runtimeWithLoop(
       scriptedLoop([

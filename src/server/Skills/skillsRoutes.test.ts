@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { startServer } from "../server.js";
 
 const roots: string[] = [];
-const keys = ["VIBEHARNESS_WORKSPACE_ROOT", "VIBEHARNESS_CONFIG_DIR", "XDG_DATA_HOME"] as const;
+const keys = [
+  "VIBEHARNESS_WORKSPACE_ROOT",
+  "VIBEHARNESS_CONFIG_DIR",
+  "XDG_DATA_HOME",
+  "USERPROFILE",
+  "HOME",
+] as const;
 const previous = new Map(keys.map((key) => [key, process.env[key]]));
 
 afterEach(async () => {
@@ -21,11 +27,13 @@ test("skills API lists available sources and reads one selected entry", async ()
   const root = await mkdtemp(join(tmpdir(), "vibeharness-skills-api-"));
   roots.push(root);
   const workspace = join(root, "workspace");
+  const home = join(root, "home");
   const builtin = join(root, "resources", "builtin-skills");
   const projectEntry = join(workspace, ".vibeharness", "skills", "project-guide");
   const builtinEntry = join(builtin, "base-guide");
   await mkdir(projectEntry, { recursive: true });
   await mkdir(builtinEntry, { recursive: true });
+  await mkdir(home, { recursive: true });
   await writeFile(join(projectEntry, "SKILL.md"),
     "---\nname: project-guide\ndescription: Workspace-authored procedure\n---\nProject body");
   await writeFile(join(builtinEntry, "SKILL.md"),
@@ -33,6 +41,8 @@ test("skills API lists available sources and reads one selected entry", async ()
   process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
   process.env.XDG_DATA_HOME = join(root, "data");
+  process.env.USERPROFILE = home;
+  process.env.HOME = home;
 
   const server = await startServer({ port: 0, builtinSkillsDirectory: builtin });
   try {

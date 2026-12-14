@@ -60,7 +60,7 @@ test("manual directory import preserves declared extension permissions", async (
     name: "Hook plugin",
     version: "1.0.0",
     apiVersion: 1,
-    permissions: ["tools", "tool-hooks", "commands", "storage"],
+    permissions: ["tools", "tool-hooks", "commands", "storage", "lifecycle-hooks"],
     main: "index.mjs",
   }));
   await writeFile(join(source, "index.mjs"), "export default () => undefined;");
@@ -73,7 +73,13 @@ test("manual directory import preserves declared extension permissions", async (
       join(extensionRoot, imported.id, "plugin.json"),
       "utf8",
     )) as { permissions: string[] };
-    expect(manifest.permissions).toEqual(["tools", "tool-hooks", "commands", "storage"]);
+    expect(manifest.permissions).toEqual([
+      "tools",
+      "tool-hooks",
+      "commands",
+      "storage",
+      "lifecycle-hooks",
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

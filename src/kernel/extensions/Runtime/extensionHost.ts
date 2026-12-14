@@ -147,6 +147,13 @@ export class ExtensionHost {
             record.descriptor = { ...record.descriptor, commands };
           },
           onCommandRegistered: (command) => this.registerCommand(id, command),
+          onTurnEndRegistered: (handler) => this.#runtime.onRunEnd((event) => handler({
+            hook: "turn_end",
+            sessionId: event.sessionId,
+            turnId: event.runId,
+            status: event.status,
+            ...(event.error === undefined ? {} : { error: event.error }),
+          })),
         }));
       }
       record.descriptor = {

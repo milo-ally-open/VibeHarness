@@ -6,7 +6,17 @@ import type {
 } from "@vibeharness/tool";
 
 export type ExtensionSource = "user" | "workspace" | "builtin";
-export type ExtensionPermission = "tools" | "tool-hooks" | "commands" | "storage";
+export type ExtensionPermission = "tools" | "tool-hooks" | "commands" | "storage" | "lifecycle-hooks";
+export type ExtensionTurnEndEvent = {
+  readonly hook: "turn_end";
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly status: "completed" | "aborted" | "error" | "interrupted";
+  readonly error?: string;
+};
+export type ExtensionHook = "turn_end";
+export type ExtensionHookEvents = { readonly turn_end: ExtensionTurnEndEvent };
+export type ExtensionHookHandler<Event> = (event: Event) => void | Promise<void>;
 export type AfterToolCallHook = (
   call: ToolCallContext,
   result: ToolResult,
@@ -37,6 +47,10 @@ export type ExtensionToolApi = {
   registerTool(tool: Tool<unknown>): void;
   beforeToolCall(hook: BeforeToolCallHook): void;
   afterToolCall(hook: AfterToolCallHook): void;
+  on<Event extends ExtensionHook>(
+    event: Event,
+    handler: ExtensionHookHandler<ExtensionHookEvents[Event]>,
+  ): void;
   registerCommand(command: ExtensionCommand): void;
   readonly storage: {
     get<T>(key: string): Promise<T | undefined>;

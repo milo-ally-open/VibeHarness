@@ -225,13 +225,21 @@ export async function loadWorkspaceInstructions(
     if (estimateTokens(candidate) > MAX_INSTRUCTIONS_TOKENS) break;
     text = candidate;
   }
-  if (estimateTokens(text) > MAX_INSTRUCTIONS_TOKENS) {
-    text = `${sliceHeadToTokens(text, MAX_INSTRUCTIONS_TOKENS)}\n... [workspace instructions truncated]`;
-  }
   if (!text.trim()) {
     return memorySection;
   }
-  const instructions = `${INSTRUCTIONS_PREFIX}\n\n${INSTRUCTIONS_PRECEDENCE}\n\n${text}`;
+  const instructionHeader = `${INSTRUCTIONS_PREFIX}\n\n${INSTRUCTIONS_PRECEDENCE}\n\n`;
+  let instructions = `${instructionHeader}${text}`;
+  if (estimateTokens(instructions) > MAX_INSTRUCTIONS_TOKENS) {
+    const marker = "\n... [workspace instructions truncated]";
+    const remaining = Math.max(
+      0,
+      MAX_INSTRUCTIONS_TOKENS
+        - estimateTokens(instructionHeader)
+        - estimateTokens(marker),
+    );
+    instructions = `${instructionHeader}${sliceHeadToTokens(text, remaining)}${marker}`;
+  }
   return [instructions, memorySection]
     .filter(Boolean)
     .join("\n\n");

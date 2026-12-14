@@ -11,13 +11,16 @@ import {
   type Tool,
   type BeforeToolCallHookRegistry,
   type ToolExecutionMiddlewareRegistry,
+  type AgentRunEndEvent,
 } from "@vibeharness/sdk";
 import type {
   DiscoveredExtension,
   ExtensionCommand,
   ExtensionPermission,
   ExtensionFactory,
+  ExtensionHookHandler,
   ExtensionToolApi,
+  ExtensionTurnEndEvent,
 } from "../Manifest/extensionTypes.js";
 import {
   createExtensionStorage,
@@ -33,6 +36,9 @@ export async function createExtensionPlugin(
     readonly onHooksRegistered?: (hooks: readonly string[]) => void;
     readonly onCommandsRegistered?: (commands: readonly string[]) => void;
     readonly onCommandRegistered?: (command: ExtensionCommand) => { dispose(): void };
+    readonly onTurnEndRegistered?: (
+      handler: ExtensionHookHandler<ExtensionTurnEndEvent>,
+    ) => { dispose(): void };
   } = {},
 ): Promise<PluginDefinition> {
   const fileInfo = await stat(extension.entry);
@@ -98,6 +104,25 @@ export async function createExtensionPlugin(
           return hook(call, result);
         }, owner));
         hooks.push("afterToolCall");
+      },
+      on(event, handler) {
+        requirePermission(extension, "lifecycle-hooks");
+        if (event !== "turn_end" || typeof handler !== "function") {
+          throw new TypeError(`Extension '${extension.manifest.id}' registered an invalid lifecycle hook.`);
+        }
+        if (!options.onTurnEndRegistered) {
+          throw new Error("The host does not provide an extension lifecycle hook registry.");
+        }
+        const typedHandler = handler as ExtensionHookHandler<ExtensionTurnEndEvent>;
+        registrations.push(options.onTurnEndRegistered(async (event) => {
+          const release = context.acquireOperation();
+          try {
+            await typedHandler(event);
+          } finally {
+            release();
+          }
+        }));
+        hooks.push("turn_end");
       },
       registerCommand(command) {
         requirePermission(extension, "commands");

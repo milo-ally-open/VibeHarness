@@ -40,6 +40,15 @@ import {
 
 export type { PluginEntry, PluginManifest, PluginManifestEntry, ReloadResult, PluginReplacementTransaction, RuntimeOptions };
 
+export type AgentRunEndEvent = {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly status: "completed" | "aborted" | "error" | "interrupted";
+  readonly error?: string;
+};
+
+export type AgentRunEndHook = (event: AgentRunEndEvent) => void | Promise<void>;
+
 /** How many finished runs keep their event log for `eventsSince()`. */
 const MAX_TRACKED_RUNS = 16;
 /** Events retained per run; older events fall out of the replay window first. */
@@ -208,6 +217,7 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
 export class AgentRuntime implements ReloadablePluginRuntime {
   readonly #runs = new Map<string, RunRecord>();
   readonly #locks = new Map<string, string>();
+  readonly #runEndHooks = new Set<AgentRunEndHook>();
 
   constructor(readonly plugins: PluginRuntime) {}
 
@@ -221,6 +231,12 @@ export class AgentRuntime implements ReloadablePluginRuntime {
 
   has<T>(token: ServiceToken<T>): boolean {
     return this.plugins.has(token);
+  }
+
+  /** Register a host lifecycle observer. Disposing the registration removes the observer. */
+  onRunEnd(hook: AgentRunEndHook): { dispose(): void } {
+    this.#runEndHooks.add(hook);
+    return { dispose: () => this.#runEndHooks.delete(hook) };
   }
 
   /**
@@ -344,6 +360,9 @@ export class AgentRuntime implements ReloadablePluginRuntime {
     }
     let seq = 0;
     let ts = 0;
+    let status: AgentRunEndEvent["status"] = "interrupted";
+    let failure: string | undefined;
+    let runEndNotified = false;
     const stamp = (payload: AgentEventPayload): AgentEvent => {
       seq += 1;
       ts = Math.max(ts, Date.now());
@@ -352,8 +371,36 @@ export class AgentRuntime implements ReloadablePluginRuntime {
       if (record.events.length > MAX_EVENTS_PER_RUN) record.events.shift();
       return event;
     };
+    const notifyRunEnd = async (): Promise<void> => {
+      if (runEndNotified) return;
+      runEndNotified = true;
+      if (input.signal?.aborted && status !== "completed") {
+        status = "aborted";
+      }
+      const event: AgentRunEndEvent = {
+        runId,
+        sessionId: input.sessionId,
+        status,
+        ...(failure === undefined ? {} : { error: failure }),
+      };
+      for (const hook of [...this.#runEndHooks]) {
+        try {
+          await hook(event);
+        } catch {
+          // Lifecycle observers must not prevent the run lock from being released.
+        }
+      }
+    };
     try {
       for await (const payload of loop.run(input, capabilities)) {
+        if (payload.type === "done") status = "completed";
+        else if (payload.type === "error") {
+          status = "error";
+          failure = payload.error.message;
+        }
+        if (payload.type === "done" || payload.type === "error") {
+          await notifyRunEnd();
+        }
         yield stamp(payload);
         const report = budget?.describe();
         if (report) {
@@ -366,8 +413,11 @@ export class AgentRuntime implements ReloadablePluginRuntime {
         yield stamp({ type: "budget_exhausted", reason: error.reason, used: error.used, limit: error.limit });
         return;
       }
+      status = input.signal?.aborted ? "aborted" : "error";
+      failure = error instanceof Error ? error.message : String(error);
       throw error;
     } finally {
+      await notifyRunEnd();
       this.#locks.delete(input.sessionId);
     }
   }
@@ -407,6 +457,7 @@ export class AgentRuntime implements ReloadablePluginRuntime {
   async dispose(): Promise<void> {
     this.#locks.clear();
     this.#runs.clear();
+    this.#runEndHooks.clear();
     await this.plugins.dispose();
   }
 }
