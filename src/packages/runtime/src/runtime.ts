@@ -49,6 +49,14 @@ export type AgentRunEndEvent = {
 
 export type AgentRunEndHook = (event: AgentRunEndEvent) => void | Promise<void>;
 
+export type AgentRunStartEvent = {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly text: string;
+};
+
+export type AgentRunStartHook = (event: AgentRunStartEvent) => void | Promise<void>;
+
 /** How many finished runs keep their event log for `eventsSince()`. */
 const MAX_TRACKED_RUNS = 16;
 /** Events retained per run; older events fall out of the replay window first. */
@@ -217,6 +225,7 @@ export class SurfaceScopedToolCatalog implements ToolCatalog {
 export class AgentRuntime implements ReloadablePluginRuntime {
   readonly #runs = new Map<string, RunRecord>();
   readonly #locks = new Map<string, string>();
+  readonly #runStartHooks = new Set<AgentRunStartHook>();
   readonly #runEndHooks = new Set<AgentRunEndHook>();
 
   constructor(readonly plugins: PluginRuntime) {}
@@ -237,6 +246,12 @@ export class AgentRuntime implements ReloadablePluginRuntime {
   onRunEnd(hook: AgentRunEndHook): { dispose(): void } {
     this.#runEndHooks.add(hook);
     return { dispose: () => this.#runEndHooks.delete(hook) };
+  }
+
+  /** Register a host lifecycle observer for the start of each user turn. */
+  onRunStart(hook: AgentRunStartHook): { dispose(): void } {
+    this.#runStartHooks.add(hook);
+    return { dispose: () => this.#runStartHooks.delete(hook) };
   }
 
   /**
@@ -392,6 +407,18 @@ export class AgentRuntime implements ReloadablePluginRuntime {
       }
     };
     try {
+      const startEvent: AgentRunStartEvent = {
+        runId,
+        sessionId: input.sessionId,
+        text: input.message,
+      };
+      for (const hook of [...this.#runStartHooks]) {
+        try {
+          await hook(startEvent);
+        } catch {
+          // Lifecycle observers must not prevent a turn from starting.
+        }
+      }
       for await (const payload of loop.run(input, capabilities)) {
         if (payload.type === "done") status = "completed";
         else if (payload.type === "error") {
@@ -457,6 +484,7 @@ export class AgentRuntime implements ReloadablePluginRuntime {
   async dispose(): Promise<void> {
     this.#locks.clear();
     this.#runs.clear();
+    this.#runStartHooks.clear();
     this.#runEndHooks.clear();
     await this.plugins.dispose();
   }

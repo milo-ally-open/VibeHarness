@@ -28,6 +28,9 @@ describe("agent event envelope", () => {
       { type: "done", runId: "loop-run" },
     ]));
     const order: string[] = [];
+    runtime.onRunStart((event) => {
+      order.push(`start:${event.sessionId}:${event.runId}:${event.text}`);
+    });
     runtime.onRunEnd(async (event) => {
       order.push(`hook:${event.status}:${event.runId}`);
       throw new Error("observer failure");
@@ -41,6 +44,7 @@ describe("agent event envelope", () => {
         order.push(event.type);
       }
       expect(order).toEqual([
+        "start:s1:run-end-order:hello",
         "text_delta",
         "hook:completed:run-end-order",
         "done",

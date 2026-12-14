@@ -1008,3 +1008,10 @@ Continue the broader source checklist in `PORTING.md`. Cache diagnostics are par
 - Focused runtime/extension tests verify ordering, error isolation, interruption/error statuses, activation, and unsubscribe-on-disable. Focused suite: 9 pass / 0 fail / 53 assertions. Full `bun run test --only-failures` passed 820 / 0 / 3,223 across 160 files; it includes `bun run build`, GUI typecheck/build, test typecheck, and the source artifact guard. Existing Vite >500 kB advisory remains.
 - The full run also exposed two existing test/environment edges, fixed without relaxing assertions: the Skills-route test now uses a temporary home instead of discovering the developer's real user Skills; the workspace-instruction budget now counts its fixed instruction header and truncation marker in the 4,000-token ceiling.
 - Scope boundary: this is one lifecycle event, not full MeowCode `PluginAPI.on` parity. Remaining plugin events include tool/session/permission/compaction/provider events and need separate source-by-source ports with appropriate host contracts and permissions.
+
+## Iteration — extension `turn_start` lifecycle hook (2026-12-14)
+
+- Re-read MeowCode's `TurnStartHookEvent` and runtime dispatch: the hook runs at the beginning of a turn and carries session id, turn id, and submitted text.
+- Added `AgentRuntime.onRunStart()` and exposed `api.on("turn_start", handler)` under the same declared `lifecycle-hooks` permission. Registration is owner-scoped, awaited before the loop begins, isolated from turn execution errors, and held as a plugin operation so disable/reload waits for an active hook.
+- Extension lifecycle integration test verifies both start and end events and confirms disable removes both observers. Focused runtime/extension suite passed 9 / 0 / 55. Full `bun run test --only-failures` passed 820 / 0 / 3,225 across 160 files, including build, GUI typecheck/build, test typecheck, and source artifact guard.
+- This ports the two core turn boundary events only; continue reading the remaining MeowCode hook dispatch points before expanding the typed event map.

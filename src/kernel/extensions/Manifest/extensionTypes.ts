@@ -14,8 +14,17 @@ export type ExtensionTurnEndEvent = {
   readonly status: "completed" | "aborted" | "error" | "interrupted";
   readonly error?: string;
 };
-export type ExtensionHook = "turn_end";
-export type ExtensionHookEvents = { readonly turn_end: ExtensionTurnEndEvent };
+export type ExtensionTurnStartEvent = {
+  readonly hook: "turn_start";
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly text: string;
+};
+export type ExtensionHook = "turn_start" | "turn_end";
+export type ExtensionHookEvents = {
+  readonly turn_start: ExtensionTurnStartEvent;
+  readonly turn_end: ExtensionTurnEndEvent;
+};
 export type ExtensionHookHandler<Event> = (event: Event) => void | Promise<void>;
 export type AfterToolCallHook = (
   call: ToolCallContext,

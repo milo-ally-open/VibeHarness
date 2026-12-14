@@ -39,6 +39,12 @@ test("extensions remain unloaded until enabled and register tools through their 
           event,
         ];
       });
+      api.on("turn_start", (event) => {
+        globalThis.__vibeharnessTurnStartEvents = [
+          ...(globalThis.__vibeharnessTurnStartEvents || []),
+          event,
+        ];
+      });
       api.registerCommand({
         name: "sample-greet",
         description: "Create a greeting prompt.",
@@ -67,6 +73,7 @@ test("extensions remain unloaded until enabled and register tools through their 
   const priorLoaded = Reflect.get(globalThis, "__vibeharnessExtensionLoaded");
   const priorDisposed = Reflect.get(globalThis, "__vibeharnessExtensionDisposed");
   const priorTurnEndEvents = Reflect.get(globalThis, "__vibeharnessTurnEndEvents");
+  const priorTurnStartEvents = Reflect.get(globalThis, "__vibeharnessTurnStartEvents");
   const harness = await createAgentHarness({
     watch: false,
     extensionStorageRoot: join(directory, "extension-data"),
@@ -87,7 +94,7 @@ test("extensions remain unloaded until enabled and register tools through their 
       enabled: true,
       state: "active",
       tools: ["sample_extension_tool"],
-      hooks: ["beforeToolCall", "afterToolCall", "turn_end"],
+      hooks: ["beforeToolCall", "afterToolCall", "turn_end", "turn_start"],
       commands: ["sample-greet"],
     });
     expect(extensionHost.listCommands()).toEqual([{
@@ -131,6 +138,12 @@ test("extensions remain unloaded until enabled and register tools through their 
       runId: "extension-turn-end-run",
       signal: abortedRun.signal,
     })) { /* Drain the run so the lifecycle hook completes. */ }
+    expect(Reflect.get(globalThis, "__vibeharnessTurnStartEvents")).toEqual([{
+      hook: "turn_start",
+      sessionId: "extension-turn-end-session",
+      turnId: "extension-turn-end-run",
+      text: "This run is cancelled before model execution.",
+    }]);
     expect(Reflect.get(globalThis, "__vibeharnessTurnEndEvents")).toEqual([{
       hook: "turn_end",
       sessionId: "extension-turn-end-session",
@@ -157,6 +170,7 @@ test("extensions remain unloaded until enabled and register tools through their 
       signal: cancelledAfterDisable.signal,
     })) { /* Drain the run. */ }
     expect(Reflect.get(globalThis, "__vibeharnessTurnEndEvents")).toHaveLength(1);
+    expect(Reflect.get(globalThis, "__vibeharnessTurnStartEvents")).toHaveLength(1);
 
     const reenabled = await extensionHost.setEnabled("sample-extension", true);
     expect(reenabled.state).toBe("active");
@@ -174,6 +188,8 @@ test("extensions remain unloaded until enabled and register tools through their 
     else Reflect.set(globalThis, "__vibeharnessExtensionDisposed", priorDisposed);
     if (priorTurnEndEvents === undefined) Reflect.deleteProperty(globalThis, "__vibeharnessTurnEndEvents");
     else Reflect.set(globalThis, "__vibeharnessTurnEndEvents", priorTurnEndEvents);
+    if (priorTurnStartEvents === undefined) Reflect.deleteProperty(globalThis, "__vibeharnessTurnStartEvents");
+    else Reflect.set(globalThis, "__vibeharnessTurnStartEvents", priorTurnStartEvents);
   }
 });
 

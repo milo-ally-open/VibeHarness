@@ -21,6 +21,7 @@ import type {
   ExtensionHookHandler,
   ExtensionToolApi,
   ExtensionTurnEndEvent,
+  ExtensionTurnStartEvent,
 } from "../Manifest/extensionTypes.js";
 import {
   createExtensionStorage,
@@ -38,6 +39,9 @@ export async function createExtensionPlugin(
     readonly onCommandRegistered?: (command: ExtensionCommand) => { dispose(): void };
     readonly onTurnEndRegistered?: (
       handler: ExtensionHookHandler<ExtensionTurnEndEvent>,
+    ) => { dispose(): void };
+    readonly onTurnStartRegistered?: (
+      handler: ExtensionHookHandler<ExtensionTurnStartEvent>,
     ) => { dispose(): void };
   } = {},
 ): Promise<PluginDefinition> {
@@ -107,22 +111,38 @@ export async function createExtensionPlugin(
       },
       on(event, handler) {
         requirePermission(extension, "lifecycle-hooks");
-        if (event !== "turn_end" || typeof handler !== "function") {
+        if ((event !== "turn_start" && event !== "turn_end")
+          || typeof handler !== "function") {
           throw new TypeError(`Extension '${extension.manifest.id}' registered an invalid lifecycle hook.`);
         }
-        if (!options.onTurnEndRegistered) {
-          throw new Error("The host does not provide an extension lifecycle hook registry.");
-        }
-        const typedHandler = handler as ExtensionHookHandler<ExtensionTurnEndEvent>;
-        registrations.push(options.onTurnEndRegistered(async (event) => {
-          const release = context.acquireOperation();
-          try {
-            await typedHandler(event);
-          } finally {
-            release();
+        if (event === "turn_start") {
+          if (!options.onTurnStartRegistered) {
+            throw new Error("The host does not provide an extension lifecycle hook registry.");
           }
-        }));
-        hooks.push("turn_end");
+          const typedHandler = handler as ExtensionHookHandler<ExtensionTurnStartEvent>;
+          registrations.push(options.onTurnStartRegistered(async (event) => {
+            const release = context.acquireOperation();
+            try {
+              await typedHandler(event);
+            } finally {
+              release();
+            }
+          }));
+        } else {
+          if (!options.onTurnEndRegistered) {
+            throw new Error("The host does not provide an extension lifecycle hook registry.");
+          }
+          const typedHandler = handler as ExtensionHookHandler<ExtensionTurnEndEvent>;
+          registrations.push(options.onTurnEndRegistered(async (event) => {
+            const release = context.acquireOperation();
+            try {
+              await typedHandler(event);
+            } finally {
+              release();
+            }
+          }));
+        }
+        hooks.push(event);
       },
       registerCommand(command) {
         requirePermission(extension, "commands");

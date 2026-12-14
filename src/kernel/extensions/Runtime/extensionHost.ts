@@ -154,6 +154,12 @@ export class ExtensionHost {
             status: event.status,
             ...(event.error === undefined ? {} : { error: event.error }),
           })),
+          onTurnStartRegistered: (handler) => this.#runtime.onRunStart((event) => handler({
+            hook: "turn_start",
+            sessionId: event.sessionId,
+            turnId: event.runId,
+            text: event.text,
+          })),
         }));
       }
       record.descriptor = {
