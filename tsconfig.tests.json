@@ -15,6 +15,7 @@
     "src/client/desktop/Chat/toolCatalog.ts",
     "src/client/desktop/Chat/trajectoryRows.ts",
     "src/client/desktop/Chat/streamDeltaBatch.ts",
+    "src/client/desktop/Chat/streamingMarkdown.ts",
     "src/client/desktop/Chat/sseFrame.ts",
     "src/client/desktop/Chat/toolOutput.ts",
     "src/client/desktop/Chat/slashCommands.ts",

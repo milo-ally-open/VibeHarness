@@ -15,7 +15,11 @@ test("merges tool start and result into one structured timeline row", () => {
   ]);
 
   expect(rows).toHaveLength(2);
-  expect(rows[0]).toEqual({ type: "assistant_stream", text: "Checking the file." });
+  expect(rows[0]).toEqual({
+    type: "assistant_stream",
+    text: "Checking the file.",
+    streaming: false,
+  });
   expect(rows[1]).toEqual({
     type: "tool_result",
     callId: "call-1",
@@ -81,6 +85,21 @@ test("starts a new streamed assistant block after an intervening tool event", ()
     "tool_result",
     "assistant_stream",
   ]);
+  expect(rows[0]?.streaming).toBe(false);
+  expect(rows[2]?.streaming).toBe(true);
+});
+
+test("closes a streamed assistant row when the run emits a terminal event", () => {
+  const rows = mergeToolLifecycleEvents([
+    { type: "text_delta", text: "Answer" },
+    { type: "done" },
+  ]);
+
+  expect(rows[0]).toEqual({
+    type: "assistant_stream",
+    text: "Answer",
+    streaming: false,
+  });
 });
 
 test("coalesces reasoning deltas into a separate stream row and closes it at the next event", () => {
@@ -90,6 +109,6 @@ test("coalesces reasoning deltas into a separate stream row and closes it at the
     { type: "text_delta", text: "Answer." },
   ])).toEqual([
     { type: "assistant_reasoning_stream", text: "Checking the request.", streaming: false },
-    { type: "assistant_stream", text: "Answer." },
+    { type: "assistant_stream", text: "Answer.", streaming: true },
   ]);
 });

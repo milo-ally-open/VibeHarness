@@ -69,6 +69,19 @@
 .mc-markdown {
   overflow-wrap: anywhere;
   line-height: 1.7;
+  white-space: normal;
+}
+
+.mc-markdown__block {
+  display: contents;
+}
+
+.mc-markdown__block > :first-child {
+  margin-top: 0;
+}
+
+.mc-markdown__block:last-child > :last-child {
+  margin-bottom: 0;
 }
 
 .mc-markdown > :first-child {

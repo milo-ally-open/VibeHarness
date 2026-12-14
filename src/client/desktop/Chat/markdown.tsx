@@ -12,6 +12,7 @@ import python from "highlight.js/lib/languages/python";
 import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
 import { marked } from "marked";
+import { splitMarkdownBlocks, splitStreamingMarkdown } from "./streamingMarkdown.js";
 
 const languages = {
   bash,
@@ -77,8 +78,63 @@ function renderMarkdown(source: string): string {
   return document.body.innerHTML;
 }
 
-export function Markdown({ content }: { readonly content: string }) {
-  const html = useMemo(() => renderMarkdown(content), [content]);
+const stableBlockHtml = new Map<string, string>();
+
+function renderStableBlock(block: string): string {
+  const cached = stableBlockHtml.get(block);
+  if (cached !== undefined) {
+    stableBlockHtml.delete(block);
+    stableBlockHtml.set(block, cached);
+    return cached;
+  }
+
+  const html = renderMarkdown(block);
+  stableBlockHtml.set(block, html);
+  if (stableBlockHtml.size > 160) {
+    const oldest = stableBlockHtml.keys().next().value;
+    if (oldest !== undefined) stableBlockHtml.delete(oldest);
+  }
+  return html;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function Markdown({
+  content,
+  streaming = false,
+}: {
+  readonly content: string;
+  readonly streaming?: boolean;
+}) {
+  const parts = useMemo(
+    () => streaming ? splitStreamingMarkdown(content) : undefined,
+    [content, streaming],
+  );
+  const stableBlocks = useMemo(
+    () => parts ? splitMarkdownBlocks(parts.stable).map(renderStableBlock) : [],
+    [parts],
+  );
+  const tailHtml = useMemo(() => {
+    if (!parts) return "";
+    if (parts.openFence) {
+      const language = parts.openFence.lang
+        ? ` class="language-${parts.openFence.lang}"`
+        : "";
+      return `<pre><code${language}>${escapeHtml(parts.openFence.body)}</code></pre>`;
+    }
+    return parts.tail ? renderMarkdown(parts.tail) : "";
+  }, [parts]);
+  const html = useMemo(
+    () => streaming ? "" : renderMarkdown(content),
+    [content, streaming],
+  );
 
   async function copyCode(event: MouseEvent<HTMLDivElement>) {
     const target = event.target;
@@ -101,11 +157,23 @@ export function Markdown({ content }: { readonly content: string }) {
     }
   }
 
-  return (
-    <div
-      className="mc-markdown"
-      onClick={(event) => void copyCode(event)}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
-  );
+  if (streaming) {
+    return <div className="mc-markdown" onClick={(event) => void copyCode(event)}>
+      {stableBlocks.map((block, index) => <div
+        className="mc-markdown__block"
+        key={index}
+        dangerouslySetInnerHTML={{ __html: block }}
+      />)}
+      {tailHtml ? <div
+        className="mc-markdown__block"
+        dangerouslySetInnerHTML={{ __html: tailHtml }}
+      /> : null}
+    </div>;
+  }
+
+  return <div
+    className="mc-markdown"
+    onClick={(event) => void copyCode(event)}
+    dangerouslySetInnerHTML={{ __html: html }}
+  />;
 }

@@ -16,6 +16,11 @@ export function mergeToolLifecycleEvents(
       && event.type !== "reasoning_delta") {
       merged[merged.length - 1] = { ...previous, streaming: false };
     }
+    if (previous?.type === "assistant_stream"
+      && previous.streaming === true
+      && event.type !== "text_delta") {
+      merged[merged.length - 1] = { ...previous, streaming: false };
+    }
 
     if (event.type === "text_delta") {
       const previous = merged.at(-1);
@@ -23,9 +28,14 @@ export function mergeToolLifecycleEvents(
         merged[merged.length - 1] = {
           ...previous,
           text: `${String(previous.text ?? "")}${String(event.text ?? "")}`,
+          streaming: true,
         };
       } else {
-        merged.push({ type: "assistant_stream", text: String(event.text ?? "") });
+        merged.push({
+          type: "assistant_stream",
+          text: String(event.text ?? ""),
+          streaming: true,
+        });
       }
       continue;
     }

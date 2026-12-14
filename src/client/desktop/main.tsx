@@ -3118,7 +3118,12 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   if (type === "text_delta" || type === "assistant_stream") {
     return <div className="message message--assistant">
       <div className="message-author">VibeHarness</div>
-      <div className="message-content">{String(event.text ?? "")}</div>
+      <div className="message-content">
+        <Markdown
+          content={String(event.text ?? "")}
+          streaming={event.streaming === true}
+        />
+      </div>
     </div>;
   }
   if (type === "tool_result" || type === "tool_start") {
