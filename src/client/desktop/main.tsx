@@ -1742,7 +1742,7 @@ function App() {
     next: ComposerMode,
     targetSession?: Session | null,
     preserveOnFailure = false,
-  ) {
+  ): Promise<boolean> {
     const target = targetSession === undefined ? session : targetSession;
     const intentRevision = ++composerModeRevisionRef.current;
     composerModeRef.current = next;
@@ -1751,11 +1751,11 @@ function App() {
       pendingComposerModeRef.current = next !== "default";
       if (next === "default") localStorage.removeItem("vibeharness.pendingComposerMode");
       else localStorage.setItem("vibeharness.pendingComposerMode", next);
-      return;
+      return true;
     }
     pendingComposerModeRef.current = false;
     localStorage.removeItem("vibeharness.pendingComposerMode");
-    if ((target.mode ?? "default") === next) return;
+    if ((target.mode ?? "default") === next) return true;
     try {
       await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(target.id)}/mode`, {
         method: "PUT",
@@ -1765,8 +1765,9 @@ function App() {
         ? { ...current, mode: next }
         : current);
       if (composerModeRevisionRef.current === intentRevision) setComposerMode(next);
+      return true;
     } catch (error) {
-      if (composerModeRevisionRef.current !== intentRevision) return;
+      if (composerModeRevisionRef.current !== intentRevision) return false;
       setStatus(`无法切换会话模式：${error instanceof Error ? error.message : String(error)}`);
       if (!preserveOnFailure) {
         const previousMode = target.mode ?? "default";
@@ -1776,6 +1777,7 @@ function App() {
           ? { ...current, mode: previousMode }
           : current);
       }
+      return false;
     }
   }
 
@@ -1879,9 +1881,9 @@ function App() {
   async function persistSubagentComposerMode(
     next: ComposerMode,
     targetSession = openedSubagentSession,
-  ) {
+  ): Promise<boolean> {
     setSubagentComposerMode(next);
-    if (!targetSession || (targetSession.mode ?? "default") === next) return;
+    if (!targetSession || (targetSession.mode ?? "default") === next) return true;
     const workspacePath = sessionWorkspaceRef.current.get(targetSession.id) ?? workspace;
     try {
       await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(targetSession.id)}/mode`, {
@@ -1891,8 +1893,10 @@ function App() {
       setOpenedSubagentSession((current) => current?.id === targetSession.id
         ? { ...current, mode: next }
         : current);
+      return true;
     } catch (error) {
       setSubagentComposerError(`无法切换子 Agent 模式：${error instanceof Error ? error.message : String(error)}`);
+      return false;
     }
   }
 
@@ -2006,7 +2010,7 @@ function App() {
       return;
     }
 
-    await persistSubagentComposerMode(modeForSend, child);
+    if (!await persistSubagentComposerMode(modeForSend, child)) return;
 
     setOpenedSubagentSession((current) => current?.id !== child.id ? current : {
       ...current,
@@ -2584,6 +2588,11 @@ function App() {
         ? encodeSkillReferencePrompt(selectedSlashSkills, draft.trim())
         : encodeTypedPluginCommand(draft.trim(), slashCommands));
     const text = content;
+    const submittedDraft = draft;
+    const submittedImages = composerImages;
+    const submittedSlashCommand = selectedSlashCommand;
+    const submittedSlashSkills = selectedSlashSkills;
+    const submittedMentionQuery = mentionQuery;
     const queuedPromptId = draftQueueId;
     if ((!text && composerImages.length === 0)
       || (selectedSlashSkills.length > 0 && !draft.trim())) return;
@@ -2643,32 +2652,21 @@ function App() {
       }
       return;
     }
-    await persistComposerMode(modeForSend, targetSession, true);
+    if (!await persistComposerMode(modeForSend, targetSession, true)) return;
     const sentSessionId = targetSession.id;
     const sentWorkspace = sessionWorkspaceRef.current.get(sentSessionId) ?? workspace;
-    const sentImages = composerImages;
+    const sentImages = submittedImages;
+    const initialMessageCount = targetSession.messages?.length ?? 0;
+    const clearSubmittedInput = () => {
+      setDraft((current) => current === submittedDraft ? "" : current);
+      setComposerImages((current) => current === submittedImages ? [] : current);
+      setSelectedSlashCommand((current) => current === submittedSlashCommand ? null : current);
+      setSelectedSlashSkills((current) => current === submittedSlashSkills ? [] : current);
+      setDraftQueueId((current) => current === queuedPromptId ? null : current);
+      setMentionQuery((current) => current === submittedMentionQuery ? null : current);
+    };
     sessionWorkspaceRef.current.set(sentSessionId, sentWorkspace);
     stickToBottomRef.current = true;
-    setSession((current) => current?.id !== sentSessionId ? current : {
-      ...current,
-      messages: [
-        ...(current.messages ?? []),
-        {
-          role: "user",
-          content: text,
-          createdAt: new Date().toISOString(),
-          ...(sentImages.length
-            ? { images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })) }
-            : {}),
-        },
-      ],
-    });
-    setDraft("");
-    setComposerImages([]);
-    setSelectedSlashCommand(null);
-    setSelectedSlashSkills([]);
-    setDraftQueueId(null);
-    setMentionQuery(null);
     updateSessionRun(sentSessionId, () => ({
       busy: true,
       events: [],
@@ -2700,6 +2698,21 @@ function App() {
         }),
       });
       if (!response.ok || !response.body) throw new Error((await response.text()) || `HTTP ${response.status}`);
+      setSession((current) => current?.id !== sentSessionId ? current : {
+        ...current,
+        messages: [
+          ...(current.messages ?? []),
+          {
+            role: "user",
+            content: text,
+            createdAt: new Date().toISOString(),
+            ...(sentImages.length
+              ? { images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })) }
+              : {}),
+          },
+        ],
+      });
+      clearSubmittedInput();
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -2737,6 +2750,10 @@ function App() {
           {},
           sentWorkspace,
         );
+        const lastUserMessage = [...(result.session.messages ?? [])].reverse()
+          .find((message) => message.role === "user");
+        if ((result.session.messages?.length ?? 0) > initialMessageCount
+          && lastUserMessage?.content === text) clearSubmittedInput();
         setSession((current) => current?.id === sentSessionId ? result.session : current);
       } catch {
         // Keep the submitted message visible if the session cannot be reloaded.
