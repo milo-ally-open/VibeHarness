@@ -69,6 +69,29 @@ describe("ApprovalBroker subagent routing", () => {
     broker.close();
   });
 
+  it("lists pending approvals for renderer recovery and removes resolved requests", async () => {
+    const broker = new ApprovalBroker(1_000);
+    let approvalId = "";
+    broker.subscribe((event) => { approvalId = event.approvalId; });
+    const decision = broker.request({
+      tool: "write",
+      arguments: { path: "report.txt" },
+      context: { runId: "recovery-run", sessionId: "recovery-session" },
+    });
+
+    expect(broker.listPending()).toHaveLength(1);
+    expect(broker.listPending()[0]).toMatchObject({
+      approvalId,
+      runId: "recovery-run",
+      sessionId: "recovery-session",
+      tool: "write",
+    });
+    expect(await broker.resolve(approvalId, false)).toBe(true);
+    expect(await decision).toBe(false);
+    expect(broker.listPending()).toEqual([]);
+    broker.close();
+  });
+
   it("exposes risk and only offers remembered approval for unclassified exec commands", async () => {
     const broker = new ApprovalBroker(1_000);
     const events: ApprovalRequestEvent[] = [];
@@ -118,5 +141,31 @@ describe("ApprovalBroker subagent routing", () => {
     expect(rolledBack).toBe(true);
     expect(settledReason).toBe("cancelled");
     broker.close();
+  });
+
+  it("cancels an approval that is still saving its side effect when the broker closes", async () => {
+    const broker = new ApprovalBroker(1_000);
+    let approvalId = "";
+    broker.subscribe((event) => { approvalId = event.approvalId; });
+    const decision = broker.request({
+      tool: "exec",
+      arguments: { command: "bun run test" },
+      context: { runId: "closing-run", sessionId: "closing-session" },
+    });
+    let finishPreparation!: (rollback: () => Promise<void>) => void;
+    const preparation = new Promise<() => Promise<void>>((resolve) => {
+      finishPreparation = resolve;
+    });
+    let rolledBack = false;
+    const resolution = broker.resolve(approvalId, true, () => preparation);
+
+    await Promise.resolve();
+    broker.close();
+    finishPreparation(async () => { rolledBack = true; });
+
+    expect(await resolution).toBe(true);
+    expect(await decision).toBe(false);
+    expect(rolledBack).toBe(true);
+    expect(broker.listPending()).toEqual([]);
   });
 });

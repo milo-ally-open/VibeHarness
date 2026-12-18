@@ -112,6 +112,9 @@ describe("subagent delegation", () => {
       readonly runId: string;
       readonly sessionId: string;
       readonly message: string;
+      readonly model?: string;
+      readonly reasoningEffort?: string;
+      readonly sessionMode?: "default" | "plan" | "goal";
       readonly instructions?: string;
       readonly budget?: {
         readonly maxTokens?: number;
@@ -160,6 +163,7 @@ describe("subagent delegation", () => {
           instructions: "Review only.",
           maxTokens: 3_000,
           maxToolCalls: 4,
+          deadlineMs: 18 * 60_000,
         }],
       });
       const runner = runtime.get(SubagentRunnerToken);
@@ -167,18 +171,31 @@ describe("subagent delegation", () => {
         parentRunId: "parent-run",
         sessionId: "parent-session",
         task: "[vibeharness-role:reviewer]\nInspect this change.",
+        model: "openai/gpt-6-luna",
+        reasoningEffort: "medium",
         depth: 0,
       });
       const childSessionId = first.sessionId!;
-      const second = await runner.continueSession!(childSessionId, "Check one more edge case.");
+      const continuation = `Check one more edge case. ${"context ".repeat(1_050)}`.trimEnd();
+      const second = await runner.continueSession!(childSessionId, continuation, {
+        model: "deepseek/deepseek-chat",
+        reasoningEffort: "high",
+        sessionMode: "plan",
+      });
 
       expect(second.sessionId).toBe(childSessionId);
       expect(runInputs).toHaveLength(2);
-      expect(runInputs[1]?.message).toBe("Check one more edge case.");
+      expect(runInputs[1]?.message).toBe(continuation);
+      expect(runInputs[0]?.model).toBe("openai/gpt-6-luna");
+      expect(runInputs[0]?.reasoningEffort).toBe("medium");
+      expect(runInputs[1]?.model).toBe("deepseek/deepseek-chat");
+      expect(runInputs[1]?.reasoningEffort).toBe("high");
+      expect(runInputs[1]?.sessionMode).toBe("plan");
       expect(runInputs[1]?.instructions).toBe(runInputs[0]?.instructions);
       expect(runInputs[1]?.budget).toMatchObject({
         maxTokens: 3_000,
         maxToolCalls: 4,
+        deadlineMs: 18 * 60_000,
       });
       expect(runInputs[1]?.runId).not.toBe(runInputs[0]?.runId);
       expect(activeToolSets).toEqual([["read"], ["read"]]);
@@ -217,6 +234,8 @@ describe("subagent delegation", () => {
       readonly runId: string;
       readonly sessionId: string;
       readonly message: string;
+      readonly model?: string;
+      readonly reasoningEffort?: string;
       readonly instructions?: string;
       readonly budget?: {
         readonly maxTokens?: number;
@@ -266,6 +285,7 @@ describe("subagent delegation", () => {
           instructions: "Review only.",
           maxTokens: 3_000,
           maxToolCalls: 4,
+          deadlineMs: 18 * 60_000,
         }],
       });
       activeRuntime = await createHost();
@@ -274,12 +294,16 @@ describe("subagent delegation", () => {
         parentCallId: "delegate-1",
         sessionId: "parent-session",
         task: "[vibeharness-role:reviewer]\nInspect the patch.",
+        model: "openai/gpt-6-luna",
+        reasoningEffort: "medium",
         depth: 0,
       });
       const original = inputs[0];
       expect(await readChildContext(sessionDirectory, first.sessionId!)).toMatchObject({
         parentCallId: "delegate-1",
         task: "Inspect the patch.",
+        model: "openai/gpt-6-luna",
+        reasoningEffort: "medium",
         runs: [{ status: "completed", runId: first.runId }],
       });
       await activeRuntime.dispose();
@@ -292,10 +316,12 @@ describe("subagent delegation", () => {
       expect(continued.sessionId).toBe(first.sessionId);
       expect(inputs).toHaveLength(2);
       expect(inputs[1]?.instructions).toBe(original?.instructions);
+      expect(inputs[1]?.model).toBe("openai/gpt-6-luna");
+      expect(inputs[1]?.reasoningEffort).toBe("medium");
       expect(inputs[1]?.budget).toEqual({
         maxTokens: 3_000,
         maxToolCalls: 4,
-        deadlineMs: 5 * 60_000,
+        deadlineMs: 18 * 60_000,
       });
       expect(inputs[1]?.message).toBe("Check cancellation paths.");
     } finally {
@@ -650,10 +676,12 @@ describe("subagent delegation", () => {
     let childMessage = "";
     let childInstructions = "";
     let childTools: string[] = [];
+    let childBudget: { readonly maxTokens?: number | null; readonly maxToolCalls?: number | null; readonly deadlineMs?: number | null } | undefined;
     const fakeRuntime = {
-      run(input: { readonly runId?: string; readonly sessionId: string; readonly message: string; readonly instructions?: string }) {
+      run(input: { readonly runId?: string; readonly sessionId: string; readonly message: string; readonly instructions?: string; readonly budget?: typeof childBudget }) {
         childMessage = input.message;
         childInstructions = input.instructions ?? "";
+        childBudget = input.budget;
         childTools = [...runtime.get(SubagentToolPolicyToken).allowedTools(
           input.sessionId,
           ["read", "write", "exec"],
@@ -677,8 +705,8 @@ describe("subagent delegation", () => {
     });
     try {
       await saveAgentArchitecture({
-        maxDepth: 3,
-        maxChildrenPerRun: 4,
+        maxDepth: 0,
+        maxChildrenPerRun: 0,
         roles: [{
           id: "reviewer",
           name: "代码审查员",
@@ -694,7 +722,11 @@ describe("subagent delegation", () => {
           ...workflow.nodes.map((node) => node.id === "main"
             ? {
                 ...node,
-                data: { ...node.data, maxChildrenPerRun: 1 },
+                data: {
+                  ...node.data,
+                  maxDepth: null,
+                  maxChildrenPerRun: null,
+                },
               }
             : node.id === "reviewer"
               ? {
@@ -704,6 +736,9 @@ describe("subagent delegation", () => {
                     name: "代码审查员",
                     systemPrompt: "Use the graph's review rubric.",
                     tools: ["read", "write"],
+                    maxTokens: null,
+                    maxToolCalls: null,
+                    deadlineMs: null,
                   },
                 }
               : node),
@@ -736,6 +771,7 @@ describe("subagent delegation", () => {
       expect(childInstructions).toContain("Use the graph's review rubric.");
       expect(childInstructions).not.toContain("检查风险并给出可复现证据");
       expect(childTools).toEqual(["read"]);
+      expect(childBudget).toEqual({});
 
       childMessage = "";
       childInstructions = "";
@@ -754,12 +790,6 @@ describe("subagent delegation", () => {
       expect(childInstructions).not.toContain("检查风险并给出可复现证据");
       expect(childTools).toEqual(["read"]);
 
-      await expect(runtime.get(SubagentRunnerToken).run({
-        parentRunId: "configured-parent",
-        sessionId: "configured-session",
-        task: "[vibeharness-role:reviewer]\n第二个任务",
-        depth: 0,
-      })).rejects.toThrow("at most 1 child agents");
     } finally {
       await runtime.dispose();
       if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;

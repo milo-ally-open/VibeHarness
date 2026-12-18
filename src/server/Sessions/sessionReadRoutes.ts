@@ -5,12 +5,13 @@ import {
 } from "@vibeharness/sdk";
 import {
   exportSessionMarkdown,
-  listPersistentSessions,
+  listPersistentSessionSummaries,
   listWorkspaceCheckpoints,
   readChildContexts,
   readCompactionHistory,
   readPartialResponse,
   readPersistentSessionModel,
+  readPersistentSessionMode,
   readPersistentSessionTitle,
   readPersistentSessionTraceId,
   readQueuedPrompts,
@@ -55,19 +56,7 @@ export async function handleSessionReadRoutes(input: {
   const sessionStore = runtime.get(SessionStoreToken);
 
   if (method === "GET" && pathname === "/api/sessions") {
-    const sessions = (await listPersistentSessions(sessionsDirectory))
-      .filter((session) => !session.id.startsWith("subagent-"));
-    const sessionsWithTitles = await Promise.all(sessions.map(async (session) => {
-      const title = await readPersistentSessionTitle(sessionsDirectory, session.id);
-      const preview = session.messages.find((message) => message.role === "user")?.content;
-      return {
-        id: session.id,
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        title,
-        preview: preview?.slice(0, 120) ?? "",
-      };
-    }));
+    const sessionsWithTitles = await listPersistentSessionSummaries(sessionsDirectory);
     sendJson(response, 200, { sessions: sessionsWithTitles });
     return true;
   }
@@ -228,6 +217,7 @@ export async function handleSessionReadRoutes(input: {
     const compactions = await readCompactionHistory(sessionsDirectory, sessionId);
     const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
     const selectedModel = await readPersistentSessionModel(sessionsDirectory, sessionId);
+    const mode = await readPersistentSessionMode(sessionsDirectory, sessionId);
     const usage = await summarizePersistentSessionUsage(
       sessionsDirectory,
       sessionId,
@@ -241,6 +231,7 @@ export async function handleSessionReadRoutes(input: {
         ...session,
         title: await readPersistentSessionTitle(sessionsDirectory, sessionId),
         model: selectedModel,
+        mode,
         traceId: await readPersistentSessionTraceId(sessionsDirectory, sessionId),
         turns,
         compactions,

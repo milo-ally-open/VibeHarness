@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { childProcessEnvironment } from "../../platform/childEnvironment.js";
 import { realpath } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -70,6 +71,7 @@ export async function runRipgrep(
   return await new Promise((resolveResult, reject) => {
     const child = spawn(rgPath, [...args], {
       cwd: workspaceRoot,
+      env: childProcessEnvironment(),
       signal,
       windowsHide: true,
     });

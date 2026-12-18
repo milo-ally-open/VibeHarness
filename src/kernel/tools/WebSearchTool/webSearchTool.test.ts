@@ -133,8 +133,13 @@ test("routes an OpenAI search to the selected Responses model and forwards usage
   }
 });
 
-test("does not silently fall back for an unsupported custom provider", async () => {
+test("uses the free DuckDuckGo fallback for an unsupported custom provider", async () => {
   let deepSeekCalled = false;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(`
+    <a class="result__a" href="https://example.com/guide">Guide</a>
+    <a class="result__snippet">Fallback result snippet.</a>
+  `)) as unknown as typeof fetch;
   const runtime = await createSearchRuntime({
     deepSeek: {
       searchWeb: async () => {
@@ -154,11 +159,14 @@ test("does not silently fall back for an unsupported custom provider", async () 
       },
     );
 
-    expect(result.isError).toBe(true);
-    expect(result.content).toContain("unavailable");
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain("DuckDuckGo fallback");
+    expect(result.content).toContain("https://example.com/guide");
+    expect(result.billing).toBeUndefined();
     expect(deepSeekCalled).toBe(false);
   } finally {
     await runtime.dispose();
+    globalThis.fetch = previousFetch;
   }
 });
 

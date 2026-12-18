@@ -3,6 +3,7 @@ import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpManager, McpServerConfig, McpServerUpdate } from "@vibeharness/agent";
 import {
+  mcpEnvironmentNames,
   readMcpConfig,
   readMcpConfigFile,
   removeMcpServerConfig,
@@ -206,6 +207,7 @@ function toConfiguredServers(
     ...(server.command === undefined ? {} : { command: server.command }),
     ...(server.url === undefined ? {} : { endpoint: safeEndpoint(server.url) }),
     ...(server.timeoutMs === undefined ? {} : { timeoutMs: server.timeoutMs }),
+    envNames: mcpEnvironmentNames(server),
     envKeys: Object.keys(server.env ?? {}),
     headerKeys: Object.keys(server.headers ?? {}),
   }));

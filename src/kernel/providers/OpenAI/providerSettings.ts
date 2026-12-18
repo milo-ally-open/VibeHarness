@@ -31,6 +31,7 @@ const profileSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   name: z.string().trim().min(1).max(100),
   baseUrl: httpUrlSchema,
+  apiFormat: z.enum(["openai-responses", "anthropic-messages"]).default("openai-responses"),
   apiKey: z.string().max(4_000).optional(),
   reasoningEffort: z.string().trim().min(1).max(50).optional(),
   reasoningSummary: z.enum(["none", "auto", "concise", "detailed"]).optional(),

@@ -2,6 +2,7 @@ import {
   definePlugin,
   loadRuntimeBundle,
   ToolApprovalPolicyToken,
+  ToolCatalogToken,
   type AgentRuntime,
   type LoadRuntimeBundleOptions,
   type ToolApprovalRequest,
@@ -59,30 +60,22 @@ function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
   return definePlugin({
     name: "@vibeharness/agent.host-approval",
     version: "0.1.0",
+    inject: [ToolCatalogToken],
     provides: [ToolApprovalPolicyToken],
   }, (context) => {
+    const catalog = context.get(ToolCatalogToken);
     context.provide(ToolApprovalPolicyToken, {
       async decide(request) {
-        if (
-          [
-            "read",
-            "read_many",
-            "list_dir",
-            "glob",
-            "grep",
-            "diagnostics",
-            "calculate",
-            "spec",
-            "admit",
-            "ask_user",
-            "memory_read",
-            "memory_write",
-            "memory_delete",
-            "web_fetch",
-            "web_search",
-          ]
-            .includes(request.tool)
-        ) return "allow";
+        // Read-only is a property of the registered tool contract, not an ever-growing
+        // name allowlist. Query on each call so tools registered later by extensions work too.
+        // MCP annotations are remote hints, so they remain subject to the host's approval mode.
+        const registeredTool = [...catalog.list("task"), ...catalog.list("meta")]
+          .find((tool) => tool.definition.name === request.tool);
+        if (registeredTool?.definition.readOnly && !registeredTool.id.startsWith("mcp:")) {
+          return "allow";
+        }
+        // Admission updates the Agent's workflow gate, not workspace or system state.
+        if (request.tool === "admit") return "allow";
         if (request.tool === "git") {
           const action = (request.arguments as { action?: unknown } | undefined)?.action;
           if (["status", "diff", "log", "branches"].includes(String(action))) return "allow";
@@ -114,6 +107,7 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
   let bundle: Awaited<ReturnType<typeof loadRuntimeBundle>> | undefined;
   try {
     bundle = await loadRuntimeBundle(runtimeManifest.path, {
+      bundleRoot: dirname(manifestPath),
       ...(options.watch === undefined ? {} : { watch: options.watch }),
       ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
       ...(options.reload === undefined ? {} : { reload: options.reload }),

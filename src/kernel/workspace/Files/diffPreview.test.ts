@@ -77,3 +77,47 @@ it("does not read through a symlink that escapes the workspace", async () => {
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+it("folds distant context around a small edit in a long file", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-diff-long-file-"));
+  try {
+    const before = Array.from({ length: 2_000 }, (_, index) => `line ${index}`).join("\n") + "\n";
+    const after = before.replace("line 1000", "updated 1000");
+    await writeFile(join(workspace, "long.txt"), before, "utf8");
+
+    const preview = await previewToolDiff(workspace, "write", {
+      path: "long.txt",
+      content: after,
+    });
+
+    expect(preview).toContain("… 997 unchanged lines …");
+    expect(preview).toContain("  line 999");
+    expect(preview).toContain("- line 1000");
+    expect(preview).toContain("+ updated 1000");
+    expect(preview).toContain("  line 1001");
+    expect(preview).not.toContain("line 20\n");
+    expect(preview!.split("\n").length).toBeLessThanOrEqual(14);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("summarizes a very large rewrite instead of building a quadratic diff table", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-diff-large-rewrite-"));
+  try {
+    const before = Array.from({ length: 2_100 }, (_, index) => `before ${index}`).join("\n");
+    const after = Array.from({ length: 2_100 }, (_, index) => `after ${index}`).join("\n");
+    await writeFile(join(workspace, "rewrite.txt"), before, "utf8");
+
+    const preview = await previewToolDiff(workspace, "write", {
+      path: "rewrite.txt",
+      content: after,
+    });
+
+    expect(preview).toContain("diff omitted: 2100 lines removed, 2100 lines added");
+    expect(preview).not.toContain("before 0");
+    expect(preview).not.toContain("after 0");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

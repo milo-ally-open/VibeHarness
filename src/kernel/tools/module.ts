@@ -2,6 +2,7 @@ import { createToolCatalog } from "@vibeharness/sdk";
 
 export * from "./CalculateTool/calculateTool.js";
 export * from "./AdmitTool/admitTool.js";
+export * from "./UpdatePlanTool/updatePlanTool.js";
 export * from "./AskUserTool/askUserTool.js";
 export * from "./BrowserTool/browserTool.js";
 export * from "./DeleteFileTool/deleteFileTool.js";

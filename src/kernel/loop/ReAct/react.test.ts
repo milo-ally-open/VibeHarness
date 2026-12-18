@@ -42,7 +42,11 @@ import { SteeringQueueToken, type SteeringQueue } from "./react.js";
 import { WorkspaceInstructionProviderToken } from "../../context/Instructions/module.js";
 import { createWorkspaceInstructionLoader } from "../../context/Instructions/instructions.js";
 import { cacheDiagnostics, CacheDiagnosticsToken } from "../../context/Cache/cacheDiagnostics.js";
-import { memoryExtraction } from "../../context/Memory/module.js";
+import {
+  MemoryExtractionServiceToken,
+  memoryExtraction,
+  type MemoryExtractionService,
+} from "../../context/Memory/module.js";
 import {
   LearningServiceToken,
   type LearningService,
@@ -100,6 +104,7 @@ async function createLoopRuntime(
     readonly onCompactionWarmup?: () => void;
     readonly learningWorkspaceRoot?: string;
     readonly learningService?: LearningService;
+    readonly memoryExtractionService?: MemoryExtractionService;
     readonly workspaceInstructionLoader?: () => Promise<string | undefined>;
     readonly toolCallDeltas?: readonly {
       readonly id: string;
@@ -284,6 +289,15 @@ async function createLoopRuntime(
       ...(memoryWorkspace === undefined ? [] : [{
         plugin: memoryExtraction,
         config: { workspaceRoot: memoryWorkspace },
+      }]),
+      ...(options.memoryExtractionService === undefined ? [] : [{
+        plugin: definePlugin({
+          name: "react-loop-test.memory-extraction",
+          version: "1",
+          provides: [MemoryExtractionServiceToken],
+        }, (context) => {
+          context.provide(MemoryExtractionServiceToken, options.memoryExtractionService!);
+        }),
       }]),
       ...(workflowWorkspace === undefined ? [] : [{
         plugin: workflowSessions,
@@ -768,6 +782,23 @@ it("persists provider usage for model calls and web search tools", async () => {
   }
 });
 
+it("persists user image attachments on the session message", async () => {
+  const image = { mimeType: "image/png", data: "aGVsbG8=" };
+  const runtime = await createLoopRuntime([], async () => undefined);
+
+  try {
+    await runTurn(runtime, undefined, [image]);
+    const session = await runtime.get(SessionStoreToken)
+      .getOrCreate("react-loop-test-session");
+    expect(session.messages[0]).toMatchObject({
+      role: "user",
+      images: [image],
+    });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it("keeps tool image attachments in session history and the live event", async () => {
   const image = { mimeType: "image/png", data: "aGVsbG8=" };
   const runtime = await createLoopRuntime(
@@ -821,6 +852,107 @@ it("streams file changes with the originating tool call identity", async () => {
       added: 2,
       removed: 1,
     });
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("nudges for a checklist on the next model request after a workspace mutation", async () => {
+  const requests: Array<readonly { readonly role: string; readonly content: string }[]> = [];
+  const write = { id: "plan-freshness-write", name: "write", arguments: {} };
+  const runtime = await createLoopRuntime(
+    [write],
+    async () => ({
+      content: "Updated src/main.ts.",
+      fileChanges: [{ path: "src/main.ts", operation: "write_file" as const }],
+    }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (messages) => { requests.push(messages); },
+    [[write]],
+  );
+
+  try {
+    const events = await runTurn(runtime, undefined, undefined, undefined, "plan-freshness-session");
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.some((message) => message.content.includes("no checklist exists yet")))
+      .toBe(false);
+    expect(requests[1]?.at(-1)).toMatchObject({
+      role: "user",
+      content: expect.stringContaining("[plan] This turn changed workspace files"),
+    });
+    expect(events.filter((event) => event.type === "done")).toHaveLength(1);
+    expect(events.at(-1)?.type).toBe("done");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+it("gates one final reply until an open checklist is reconciled after file changes", async () => {
+  const requests: Array<readonly { readonly role: string; readonly content: string }[]> = [];
+  const initialPlan = {
+    id: "plan-open",
+    name: "update_plan",
+    arguments: { steps: [{ title: "Implement", status: "in_progress" }] },
+  };
+  const write = { id: "plan-gate-write", name: "write", arguments: {} };
+  const closePlan = {
+    id: "plan-close",
+    name: "update_plan",
+    arguments: { steps: [{ title: "Implement", status: "completed" }] },
+  };
+  const runtime = await createLoopRuntime(
+    [initialPlan, write, closePlan],
+    async (name) => name === "write"
+      ? {
+          content: "Updated src/main.ts.",
+          fileChanges: [{ path: "src/main.ts", operation: "write_file" as const }],
+        }
+      : { content: "Plan updated." },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (messages) => { requests.push(messages); },
+    [[initialPlan], [write], [], [closePlan]],
+  );
+
+  try {
+    const events = await runTurn(runtime, undefined, undefined, undefined, "plan-end-gate-session");
+    expect(requests).toHaveLength(5);
+    expect(requests[3]?.at(-1)).toMatchObject({
+      role: "user",
+      content: expect.stringContaining("[plan] This turn changed files"),
+    });
+    expect(events.filter((event) => event.type === "text_delta")).toHaveLength(1);
+    expect(events.filter((event) => event.type === "done")).toHaveLength(1);
+    const planEvents = events.filter((event) => event.type === "plan_updated");
+    expect(planEvents).toHaveLength(2);
+    expect(planEvents[0]).toMatchObject({
+      type: "plan_updated",
+      sessionId: "plan-end-gate-session",
+      callId: "plan-open",
+      steps: [{ title: "Implement", status: "in_progress" }],
+    });
+    expect(planEvents[1]).toMatchObject({
+      type: "plan_updated",
+      sessionId: "plan-end-gate-session",
+      callId: "plan-close",
+      steps: [{ title: "Implement", status: "completed" }],
+    });
+    expect(events.findIndex((event) => event.type === "plan_updated"))
+      .toBeGreaterThan(events.findIndex((event) => event.type === "tool_result" && event.callId === "plan-open"));
+    expect(events.at(-1)?.type).toBe("done");
   } finally {
     await runtime.dispose();
   }
@@ -1044,13 +1176,18 @@ it("runs memory extraction from ReAct after three completed turns", async () => 
     process.cwd(),
   );
 
+  let disposed = false;
   try {
     await runTurn(runtime);
     await runTurn(runtime);
     await runTurn(runtime);
+    // Memory extraction is deliberately detached from the visible turn. Wait
+    // for the acquired background operation before asserting its provider call.
+    await runtime.dispose();
+    disposed = true;
     expect(instructions.some((value) => value?.includes("You extract durable memory"))).toBe(true);
   } finally {
-    await runtime.dispose();
+    if (!disposed) await runtime.dispose();
   }
 });
 
@@ -1192,17 +1329,219 @@ it("applies workflow root prompt and tool overrides to the model and tool host",
   }
 });
 
-async function runTurn(runtime: AgentRuntime, model?: string) {
+async function runTurn(
+  runtime: AgentRuntime,
+  model?: string,
+  images?: readonly { readonly mimeType: string; readonly data: string }[],
+  sessionMode?: "default" | "plan" | "goal",
+  sessionId = "react-loop-test-session",
+) {
   const events = [];
   for await (const event of runtime.run({
-    sessionId: "react-loop-test-session",
+    sessionId,
     message: "Run the requested tools.",
     ...(model === undefined ? {} : { model }),
+    ...(images === undefined ? {} : { images }),
+    ...(sessionMode === undefined ? {} : { sessionMode }),
   })) {
     events.push(event);
   }
   return events;
 }
+
+it("applies plan and goal modes as runtime instructions without rewriting the user message", async () => {
+  for (const mode of ["plan", "goal"] as const) {
+    let instructions = "";
+    const runtime = await createLoopRuntime(
+      [],
+      async () => undefined,
+      undefined,
+      undefined,
+      (value) => { instructions = value ?? ""; },
+    );
+    try {
+      await runTurn(runtime, undefined, undefined, mode);
+      expect(instructions).toContain(mode === "plan" ? "workspace plans/ directory" : "calling admit");
+      if (mode === "plan") expect(instructions).toContain("wait for the user's confirmation");
+      if (mode === "goal") expect(instructions).toContain("update_plan");
+      const session = await runtime.get(SessionStoreToken).get("react-loop-test-session");
+      expect(session?.messages.find((message) => message.role === "user")?.content)
+        .toBe("Run the requested tools.");
+    } finally {
+      await runtime.dispose();
+    }
+  }
+});
+
+it("finishes the visible turn before background memory extraction and injects its notice on the next turn", async () => {
+  let finishExtraction!: (notice: string | undefined) => void;
+  const extraction = new Promise<string | undefined>((resolve) => {
+    finishExtraction = resolve;
+  });
+  let extractionCalls = 0;
+  let capturedMessages: readonly { readonly role: string; readonly content: string }[] = [];
+  const runtime = await createLoopRuntime(
+    [],
+    async () => undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (messages) => { capturedMessages = messages; },
+    undefined,
+    undefined,
+    undefined,
+    {
+      memoryExtractionService: {
+        afterTurn: async () => {
+          extractionCalls += 1;
+          return extractionCalls === 1 ? extraction : undefined;
+        },
+      },
+    },
+  );
+
+  try {
+    const firstTurn = await runTurn(runtime);
+    expect(firstTurn.at(-1)?.type).toBe("done");
+    expect(extractionCalls).toBe(1);
+    const session = await runtime.get(SessionStoreToken).get("react-loop-test-session");
+    expect(session?.messages.some((message) => message.content.includes("[memory]"))).toBe(false);
+
+    const notice = "[memory] Background extraction changed memory: wrote bun-preference (user).";
+    finishExtraction(notice);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    await runTurn(runtime);
+    expect(capturedMessages.some((message) => message.content === notice)).toBe(true);
+    const updatedSession = await runtime.get(SessionStoreToken).get("react-loop-test-session");
+    expect(updatedSession?.messages.some((message) => message.content === notice)).toBe(false);
+  } finally {
+    finishExtraction(undefined);
+    await runtime.dispose();
+  }
+});
+
+it("emits the documented plan event immediately after a successful plans/ writer result", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-plan-document-"));
+  const documentPath = "plans/implementation.md";
+  const call = {
+    id: "plan-document-write",
+    name: "write",
+    arguments: { path: documentPath, content: "# Implementation plan\n" },
+  };
+  const runtime = await createLoopRuntime(
+    [call],
+    async (_name, argumentsValue) => {
+      const args = argumentsValue as { path: string; content: string };
+      const target = join(workspace, args.path);
+      await mkdir(join(workspace, "plans"), { recursive: true });
+      await writeFile(target, args.content, "utf8");
+      return { content: `Wrote ${args.path}.` };
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    workspace,
+  );
+
+  try {
+    const events = await runTurn(runtime, undefined, undefined, "plan");
+    const toolResultIndex = events.findIndex((event) =>
+      event.type === "tool_result" && event.callId === call.id);
+    const documentedIndex = events.findIndex((event) => event.type === "plan_documented");
+
+    expect(await readFile(join(workspace, documentPath), "utf8"))
+      .toBe("# Implementation plan\n");
+    expect(events[toolResultIndex]).toMatchObject({
+      type: "tool_result",
+      tool: "write",
+      callId: call.id,
+    });
+    expect(events[documentedIndex]).toMatchObject({
+      type: "plan_documented",
+      sessionId: "react-loop-test-session",
+      path: documentPath,
+    });
+    expect(documentedIndex).toBe(toolResultIndex + 1);
+  } finally {
+    await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("uses the root workflow iteration limit in the live ReAct loop", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-workflow-iterations-"));
+  const seed = createWorkflowSeed();
+  await saveWorkflowDocument({
+    ...seed,
+    nodes: seed.nodes.map((node) => node.id === "main"
+      ? { ...node, data: { ...node.data, maxIterations: 1 } }
+      : node),
+  }, workspace);
+  const runtime = await createLoopRuntime(
+    [],
+    async () => "done",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    workspace,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    [[{ id: "first", name: "read", arguments: {} }], [{ id: "second", name: "read", arguments: {} }]],
+  );
+  try {
+    const events = await runTurn(runtime);
+    expect(events.some((event) => event.type === "error"
+      && event.error.message.includes("1-iteration limit"))).toBe(true);
+  } finally {
+    await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("keeps running beyond 64 iterations by default when no workflow limit is configured", async () => {
+  const batches = Array.from({ length: 66 }, (_, index) => [{
+    id: `iteration-${index + 1}`,
+    name: "read",
+    arguments: { iteration: index + 1 },
+  }]);
+  const runtime = await createLoopRuntime(
+    [],
+    async (_name, args) => JSON.stringify(args),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    batches,
+  );
+  try {
+    const events = await runTurn(runtime);
+    expect(events.filter((event) => event.type === "iteration")).toHaveLength(67);
+    expect(events.some((event) => event.type === "error"
+      && event.error.message.includes("iteration limit"))).toBe(false);
+    expect(events.some((event) => event.type === "text_delta" && event.text === "Finished."))
+      .toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 it("reports streamed tool preparation before executing the completed tool call", async () => {
   const runtime = await createLoopRuntime(
@@ -1475,6 +1814,14 @@ it("continues the turn on the fallback model after a transient provider failure"
 });
 
 it("runs read-only parallel-safe tool calls concurrently and keeps result order", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-react-parallel-budget-"));
+  const seed = createWorkflowSeed();
+  await saveWorkflowDocument({
+    ...seed,
+    nodes: seed.nodes.map((node) => node.id === "main"
+      ? { ...node, data: { ...node.data, maxParallelToolCalls: 3 } }
+      : node),
+  }, workspace);
   let activeCalls = 0;
   let peakConcurrency = 0;
   const calls: ModelToolCall[] = [
@@ -1487,13 +1834,13 @@ it("runs read-only parallel-safe tool calls concurrently and keeps result order"
     peakConcurrency = Math.max(peakConcurrency, activeCalls);
     await Promise.resolve();
     activeCalls -= 1;
-  });
+  }, undefined, undefined, undefined, undefined, workspace);
 
   try {
     const events = await runTurn(runtime);
     const results = events.filter((event) => event.type === "tool_result");
 
-    expect(peakConcurrency).toBe(2);
+    expect(peakConcurrency).toBe(3);
     expect(results.map((event) => event.type === "tool_result" ? event.callId : "")).toEqual([
       "read-1",
       "read-2",
@@ -1501,6 +1848,7 @@ it("runs read-only parallel-safe tool calls concurrently and keeps result order"
     ]);
   } finally {
     await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
   }
 });
 
@@ -1747,7 +2095,12 @@ it("settles a recovered steer only after adding it to the session", async () => 
   queue.enqueue(sessionId, "Continue from the recovered instruction.", queueId);
 
   try {
-    await collectEvents(runtime, sessionId, "recovered-steer-run");
+    const events = await collectEvents(runtime, sessionId, "recovered-steer-run");
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "steer_delivered",
+      queueId,
+      text: "Continue from the recovered instruction.",
+    }));
     const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
     expect(session.messages).toContainEqual({
       role: "user",

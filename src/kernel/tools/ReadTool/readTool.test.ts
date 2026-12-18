@@ -350,7 +350,7 @@ test("read tool extracts a selected PDF page range", async () => {
   }
 });
 
-test("read tool rejects PDF page options for ordinary text files", async () => {
+test("read tool ignores a PDF page range when reading an ordinary text file", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   await writeFile(join(workspaceRoot, "notes.txt"), "plain text", "utf8");
 
@@ -360,8 +360,8 @@ test("read tool rejects PDF page options for ordinary text files", async () => {
       pages: "1-2",
     }, { sessionId: "session-1", runId: "run-text-pages" });
 
-    expect(result.isError).toBe(true);
-    expect(result.content).toContain("only supported for PDF files");
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain("1: plain text");
   } finally {
     await runtime.dispose();
   }

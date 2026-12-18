@@ -43,13 +43,18 @@ import {
   WorkflowSessionToken,
   type WorkflowSessionService,
 } from "../../architecture/Workflow/workflowSessions.js";
+import { resolveWorkflowLimit } from "../../architecture/Workflow/workflowRuntime.js";
 
 const MAX_TRACKED_PARENTS = 2_000;
 const MAX_TRACKED_CHILDREN = 2_000;
 const MAX_BACKGROUND_SUBAGENTS = 4;
 const TRACKING_TTL_MS = 30 * 60_000;
 const DEFAULT_BACKGROUND_WAIT_MS = 30_000;
-const MAX_BACKGROUND_WAIT_MS = 60_000;
+// Node clamps setTimeout delays above 2^31 - 1 ms to an almost immediate
+// timeout. Retain only that platform boundary; callers may request longer
+// waits than one minute and can wait again after a timeout.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const DEFAULT_CHILD_DEADLINE_MS = 5 * 60_000;
 
 export interface SubagentHostOptions {
   readonly linkSession?: (
@@ -142,14 +147,28 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
     isChildSession(sessionId: string): boolean {
       return childContexts.has(sessionId);
     },
+    parentSessionId(sessionId: string): string | undefined {
+      return childContexts.get(sessionId)?.parentSessionId;
+    },
     async run(
       request: SubagentRequest,
       runOptions?: { readonly signal?: AbortSignal },
     ): Promise<SubagentResult> {
       if (request.background && !request.childSessionId) {
-        if (activeBackgrounds.size >= MAX_BACKGROUND_SUBAGENTS) {
+        const workflowLimits = await workflows?.get(request.sessionId)
+          .then((workflow) => workflow.agentLimits)
+          .catch(() => undefined);
+        const maxBackgroundSubagents = resolveWorkflowLimit(
+          workflowLimits?.maxBackgroundSubagents,
+          MAX_BACKGROUND_SUBAGENTS,
+        );
+        const activeForSession = [...activeBackgrounds]
+          .filter((childSessionId) => backgroundParents.get(childSessionId) === request.sessionId)
+          .length;
+        if (maxBackgroundSubagents !== undefined
+          && activeForSession >= maxBackgroundSubagents) {
           throw new Error(
-            `Background subagent limit reached: at most ${MAX_BACKGROUND_SUBAGENTS} may run at once.`,
+            `Background subagent limit reached: at most ${maxBackgroundSubagents} may run at once.`,
           );
         }
         const childSessionId = `subagent-${randomUUID()}`;
@@ -176,15 +195,17 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       const workflowLimits = workflow?.agentLimits;
       const parentDepth = depthByRun.get(request.parentRunId) ?? 0;
       const depth = parentDepth + 1;
-      const maxDepth = workflowLimits?.maxDepth ?? architecture.maxDepth;
-      if (depth > maxDepth) {
+      const maxDepth = resolveWorkflowLimit(workflowLimits?.maxDepth, architecture.maxDepth);
+      if (maxDepth !== undefined && depth > maxDepth) {
         throw new Error(`Subagent depth limit reached (maximum depth: ${maxDepth}).`);
       }
 
       const activity = activityByParent.get(request.parentRunId) ?? { count: 0, touchedAt: Date.now() };
-      const maxChildrenPerRun = workflowLimits?.maxChildrenPerRun
-        ?? architecture.maxChildrenPerRun;
-      if (activity.count >= maxChildrenPerRun) {
+      const maxChildrenPerRun = resolveWorkflowLimit(
+        workflowLimits?.maxChildrenPerRun,
+        architecture.maxChildrenPerRun,
+      );
+      if (maxChildrenPerRun !== undefined && activity.count >= maxChildrenPerRun) {
         throw new Error(`A run may start at most ${maxChildrenPerRun} child agents.`);
       }
       const roleMatch = /^\[vibeharness-role:([a-z0-9-]+)\]\n/.exec(request.task);
@@ -221,9 +242,21 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           : []),
       ].join(" ");
       const budget = {
-        maxTokens: workflowRole?.maxTokens ?? role.maxTokens,
-        maxToolCalls: workflowRole?.maxToolCalls ?? role.maxToolCalls,
-        deadlineMs: 5 * 60_000,
+        maxTokens: resolveWorkflowLimit(
+          request.budget?.maxTokens,
+          resolveWorkflowLimit(workflowRole?.maxTokens, role.maxTokens),
+        ),
+        maxToolCalls: resolveWorkflowLimit(
+          request.budget?.maxToolCalls,
+          resolveWorkflowLimit(workflowRole?.maxToolCalls, role.maxToolCalls),
+        ),
+        deadlineMs: resolveWorkflowLimit(
+          request.budget?.deadlineMs,
+          resolveWorkflowLimit(
+            workflowRole?.deadlineMs,
+            resolveWorkflowLimit(role.deadlineMs, DEFAULT_CHILD_DEADLINE_MS),
+          ),
+        ),
       };
       const childContext: ChildExecutionContext = {
         parentSessionId: request.sessionId,
@@ -235,8 +268,11 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         roleName: workflowRole?.name ?? role.name,
         ...(laneId === undefined ? {} : { laneId }),
         instructions,
-        maxTokens: budget.maxTokens,
-        maxToolCalls: budget.maxToolCalls,
+        ...(request.model === undefined ? {} : { model: request.model }),
+        ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+        ...(budget.maxTokens === undefined ? {} : { maxTokens: budget.maxTokens }),
+        ...(budget.maxToolCalls === undefined ? {} : { maxToolCalls: budget.maxToolCalls }),
+        ...(budget.deadlineMs === undefined ? {} : { deadlineMs: budget.deadlineMs }),
         ...(workflowRole?.tools === undefined ? {} : { tools: workflowRole.tools }),
         depth,
       };
@@ -292,8 +328,14 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           sessionId,
           runId,
           message: task,
+          ...(request.model === undefined ? {} : { model: request.model }),
+          ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
           instructions,
-          budget,
+          budget: {
+            ...(budget.maxTokens === undefined ? {} : { maxTokens: budget.maxTokens }),
+            ...(budget.maxToolCalls === undefined ? {} : { maxToolCalls: budget.maxToolCalls }),
+            ...(budget.deadlineMs === undefined ? {} : { deadlineMs: budget.deadlineMs }),
+          },
           signal,
         })) {
           notify(options.onProgress, {
@@ -444,7 +486,13 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
     async continueSession(
       sessionId: string,
       message: string,
-      runOptions?: { readonly runId?: string; readonly signal?: AbortSignal },
+      runOptions?: {
+        readonly runId?: string;
+        readonly signal?: AbortSignal;
+        readonly model?: string;
+        readonly reasoningEffort?: string;
+        readonly sessionMode?: "default" | "plan" | "goal";
+      },
     ): Promise<SubagentResult> {
       const child = childContexts.get(sessionId);
       if (!child) {
@@ -454,9 +502,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       }
       const task = message.trim();
       if (!task) throw new Error("A non-empty continuation message is required.");
-      if (task.length > 8_000) {
-        throw new Error("Child continuation messages are limited to 8000 characters.");
-      }
       if (activeContinuations.has(sessionId)) {
         throw new Error("This child Agent already has an active continuation.");
       }
@@ -509,11 +554,16 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           sessionId,
           runId,
           message: task,
+          ...((runOptions?.model ?? child.model) === undefined ? {} : { model: runOptions?.model ?? child.model }),
+          ...((runOptions?.reasoningEffort ?? child.reasoningEffort) === undefined
+            ? {}
+            : { reasoningEffort: runOptions?.reasoningEffort ?? child.reasoningEffort }),
+          ...(runOptions?.sessionMode === undefined ? {} : { sessionMode: runOptions.sessionMode }),
           instructions: child.instructions,
           budget: {
-            maxTokens: child.maxTokens,
-            maxToolCalls: child.maxToolCalls,
-            deadlineMs: 5 * 60_000,
+            ...(child.maxTokens == null ? {} : { maxTokens: child.maxTokens }),
+            ...(child.maxToolCalls == null ? {} : { maxToolCalls: child.maxToolCalls }),
+            ...(child.deadlineMs == null ? {} : { deadlineMs: child.deadlineMs }),
           },
           signal,
         })) {
@@ -714,7 +764,7 @@ async function waitForBackgroundCompletion(
 
 function clampBackgroundWait(timeoutMs: number | undefined): number {
   if (!Number.isFinite(timeoutMs)) return DEFAULT_BACKGROUND_WAIT_MS;
-  return Math.max(0, Math.min(MAX_BACKGROUND_WAIT_MS, Math.trunc(timeoutMs ?? 0)));
+  return Math.max(0, Math.min(MAX_TIMER_DELAY_MS, Math.trunc(timeoutMs ?? 0)));
 }
 
 function pruneBackgroundRuns(

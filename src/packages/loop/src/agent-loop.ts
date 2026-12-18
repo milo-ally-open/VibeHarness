@@ -7,8 +7,13 @@ import type { CompactionPolicy, ContextManager, SessionStore } from "@vibeharnes
 export interface AgentInput {
   readonly sessionId: string;
   readonly message: string;
+  readonly images?: readonly ImageAttachment[];
   readonly runId?: string;
   readonly model?: string;
+  /** Optional per-run provider reasoning override selected in the desktop composer. */
+  readonly reasoningEffort?: string;
+  /** Durable session execution mode selected by the host. */
+  readonly sessionMode?: "default" | "plan" | "goal";
   readonly instructions?: string;
   readonly maxIterations?: number;
   readonly budget?: TurnBudgetLimits;
@@ -17,9 +22,9 @@ export interface AgentInput {
 
 /** Spending limits for one run. Omitted fields mean "no limit". */
 export interface TurnBudgetLimits {
-  readonly maxTokens?: number;
-  readonly maxToolCalls?: number;
-  readonly deadlineMs?: number;
+  readonly maxTokens?: number | null;
+  readonly maxToolCalls?: number | null;
+  readonly deadlineMs?: number | null;
 }
 
 export type BudgetReason = "tokens" | "deadline" | "tool_calls";
@@ -68,6 +73,10 @@ export interface SubagentRequest {
   /** Session the child runs in; a host may reuse the parent session or fork a child session. */
   readonly sessionId: string;
   readonly task: string;
+  /** Parent turn's selected opaque model id, when one was explicitly selected. */
+  readonly model?: string;
+  /** Parent turn's reasoning effort, when explicitly selected. */
+  readonly reasoningEffort?: string;
   /** Start independently of the parent turn and return an address for later `wait`. */
   readonly background?: boolean;
   /** Host-assigned child identity used when the runner starts work asynchronously. */
@@ -108,13 +117,23 @@ export interface SubagentRunner {
   continueSession?(
     sessionId: string,
     message: string,
-    options?: { readonly runId?: string; readonly signal?: AbortSignal },
+    options?: {
+      readonly runId?: string;
+      readonly signal?: AbortSignal;
+      readonly model?: string;
+      readonly reasoningEffort?: string;
+      readonly sessionMode?: "default" | "plan" | "goal";
+    },
   ): Promise<SubagentResult>;
+  /** Parent session for a known child, used to inherit the active host permission policy. */
+  parentSessionId?(sessionId: string): string | undefined;
 }
 
 export type AgentEventPayload =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
+  /** A queued user instruction has been appended to the session and will steer the next model request. */
+  | { readonly type: "steer_delivered"; readonly queueId?: string; readonly text: string }
   | {
       /** Ephemeral model-side progress; the Agent does not write it to session history. */
       readonly type: "tool_call_progress";
@@ -140,6 +159,23 @@ export type AgentEventPayload =
       readonly result: string;
       readonly images?: readonly ImageAttachment[];
       readonly isError?: boolean;
+    }
+  | {
+      /** Durable plan state changed after a successful update_plan tool call. */
+      readonly type: "plan_updated";
+      readonly sessionId: string;
+      readonly callId: string;
+      readonly steps: readonly {
+        readonly title: string;
+        readonly status: "pending" | "in_progress" | "completed" | "cancelled";
+      }[];
+      readonly explanation?: string;
+    }
+  | {
+      /** A plan-mode writer successfully saved a plan document under plans/. */
+      readonly type: "plan_documented";
+      readonly sessionId: string;
+      readonly path: string;
     }
   | ({ readonly type: "file_changed"; readonly callId: string } & ToolFileChange)
   | { readonly type: "iteration"; readonly index: number }

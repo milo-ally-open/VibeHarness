@@ -14,13 +14,14 @@ import {
   WorkflowSessionToken,
 } from "../../architecture/module.js";
 import type { ChildResult } from "../../subagents/Results/childResult.js";
+import { resolveWorkflowLimit } from "../../architecture/Workflow/workflowRuntime.js";
 
 const inputSchema = z.object({
   mode: z.enum(["spawn", "wait"]).optional(),
-  task: z.string().trim().min(1).max(8_000).optional(),
+  task: z.string().trim().min(1).optional(),
   background: z.boolean().optional(),
   agent_id: z.string().trim().min(1).max(500).optional(),
-  timeout_ms: z.number().int().min(0).max(60_000).optional(),
+  timeout_ms: z.number().safe().int().min(0).optional(),
   role: z.string().trim().min(1).max(40).optional(),
   laneId: z.string().trim().min(1).max(41).optional(),
 }).superRefine((input, refinement) => {
@@ -58,9 +59,9 @@ export const taskTool = definePlugin({
     setting: "maxTaskCharacters",
     initialValue: 8_000,
     minimum: 1,
-    maximum: 8_000,
+    maximum: Number.MAX_SAFE_INTEGER,
     constraints: [
-      "A child assignment is limited to 1 through 8000 characters.",
+      "This setting controls the maximum character count for a child assignment.",
       "Role selection, workflow gates, child budgets, nesting limits, and host result validation cannot be changed.",
     ],
   });
@@ -74,7 +75,6 @@ export const taskTool = definePlugin({
         "For an active governed workflow, dispatch the role named by the current gate; include laneId for T2 lanes.",
       ].join(" "),
       inputSchema,
-      timeoutMs: 6 * 60_000,
       permissions: ["agent:delegate"],
       maxOutputBytes: 16_000,
     },
@@ -126,6 +126,8 @@ export const taskTool = definePlugin({
             ? {}
             : { parentCallId: execution.toolCallId }),
           sessionId: execution.sessionId,
+          ...(execution.model === undefined ? {} : { model: execution.model }),
+          ...(execution.reasoningEffort === undefined ? {} : { reasoningEffort: execution.reasoningEffort }),
           background: background === true,
           task: [
             `[vibeharness-role:${roleId}]`,
@@ -134,9 +136,12 @@ export const taskTool = definePlugin({
           ].join("\n"),
           depth: 0,
           budget: {
-            maxTokens: workflowRole?.maxTokens ?? role.maxTokens,
-            maxToolCalls: workflowRole?.maxToolCalls ?? role.maxToolCalls,
-            deadlineMs: 5 * 60_000,
+            maxTokens: resolveWorkflowLimit(workflowRole?.maxTokens, role.maxTokens) ?? null,
+            maxToolCalls: resolveWorkflowLimit(workflowRole?.maxToolCalls, role.maxToolCalls) ?? null,
+            deadlineMs: resolveWorkflowLimit(
+              workflowRole?.deadlineMs,
+              resolveWorkflowLimit(role.deadlineMs, 5 * 60_000),
+            ) ?? null,
           },
         }, { ...(execution.signal === undefined ? {} : { signal: execution.signal }) });
         const report = result.summary.trim() || "The child Agent returned no text summary.";

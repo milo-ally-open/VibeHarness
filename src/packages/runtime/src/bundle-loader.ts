@@ -25,6 +25,8 @@ export interface AgentBundleManifest {
 }
 
 export interface LoadRuntimeBundleOptions {
+  /** Root used to resolve and watch plugin entries when the manifest is stored elsewhere. */
+  readonly bundleRoot?: string;
   readonly watch?: boolean;
   readonly runtime?: Omit<RuntimeOptions, "plugins">;
   readonly reload?: Omit<ReloadManagerOptions, "sourceRoot">;
@@ -88,8 +90,9 @@ function resolveBundleConfig(value: unknown, bundleRoot: string): unknown {
   if (typeof value === "string") {
     if (value === "$bundle") return bundleRoot;
     if (value.startsWith("$bundle/")) return resolve(bundleRoot, value.slice("$bundle/".length));
-    if (value === "$workspace") return resolve(process.cwd());
-    if (value.startsWith("$workspace/")) return resolve(process.cwd(), value.slice("$workspace/".length));
+    const workspaceRoot = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
+    if (value === "$workspace") return workspaceRoot;
+    if (value.startsWith("$workspace/")) return resolve(workspaceRoot, value.slice("$workspace/".length));
       if (value === "$localData") return localDataRoot();
       if (value.startsWith("$localData/")) {
         return resolve(localDataRoot(), value.slice("$localData/".length));
@@ -114,7 +117,7 @@ function createReloadManagerPlugin(name: string, version: string, manager: Reloa
 
 export async function loadRuntimeBundle(manifestFile: string, options: LoadRuntimeBundleOptions = {}): Promise<LoadedRuntimeBundle> {
   const manifestPath = manifestFile.startsWith("file:") ? fileURLToPath(manifestFile) : resolve(manifestFile);
-  const bundleRoot = resolve(manifestPath, "..");
+  const bundleRoot = resolve(options.bundleRoot ?? resolve(manifestPath, ".."));
   const manifest = parseManifest(JSON.parse(await readFile(manifestPath, "utf8")) as unknown);
   const moduleLoader = new DevelopmentModuleLoader();
   const loadedEntries: LoadedEntry[] = [];

@@ -10,8 +10,10 @@ test("OpenAI Responses search parses provider sources and URL citations", async 
     requestUrl = String(input);
     requestHeaders = new Headers(init?.headers);
     body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    return Response.json({
-      output: [
+    return responseStream({
+      type: "response.completed",
+      response: {
+        output: [
         {
           type: "web_search_call",
           action: { type: "search", sources: [{ url: "https://example.com/a" }] },
@@ -30,11 +32,12 @@ test("OpenAI Responses search parses provider sources and URL citations", async 
             }],
           }],
         },
-      ],
-      usage: {
+        ],
+        usage: {
         input_tokens: 120,
         output_tokens: 30,
         input_tokens_details: { cached_tokens: 20 },
+        },
       },
     });
   });
@@ -47,6 +50,7 @@ test("OpenAI Responses search parses provider sources and URL citations", async 
     include: ["web_search_call.action.sources"],
     input: "Perform a web search for the query: current release",
     store: false,
+    stream: true,
   });
   expect(result.sources).toEqual([{
     url: "https://example.com/a",
@@ -63,5 +67,14 @@ test("OpenAI Responses search parses provider sources and URL citations", async 
 test("OpenAI Responses search rejects empty queries and unusable sources", async () => {
   await expect(openAIWebSearch("token", "model", "  ")).rejects.toThrow(/non-empty/);
   await expect(openAIWebSearch("token", "model", "query", {}, async () =>
-    Response.json({ output: [] }))).rejects.toThrow(/no usable sources/);
+    responseStream({ type: "response.completed", response: { output: [] } })))
+    .rejects.toThrow(/no usable sources/);
+  await expect(openAIWebSearch("token", "model", "query", {}, async () =>
+    responseStream({ type: "response.failed", response: { error: { message: "provider failure" } } })))
+    .rejects.toThrow("provider failure");
 });
+
+function responseStream(...events: readonly Record<string, unknown>[]): Response {
+  const body = [...events.map((event) => `data: ${JSON.stringify(event)}\n\n`), "data: [DONE]\n\n"].join("");
+  return new Response(body, { headers: { "content-type": "text/event-stream" } });
+}

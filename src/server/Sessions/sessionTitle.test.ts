@@ -81,5 +81,8 @@ function sessionStore(exists: boolean): SessionStore {
     async append(id) {
       return { id, createdAt: new Date(), updatedAt: new Date(), messages: [] };
     },
+    async setPlan(id, plan) {
+      return { id, createdAt: new Date(), updatedAt: new Date(), messages: [], ...(plan === undefined ? {} : { plan }) };
+    },
   };
 }

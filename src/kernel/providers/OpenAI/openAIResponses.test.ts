@@ -6,6 +6,7 @@ test("exposes the configured output limit as model metadata", async () => {
     id: "custom-output-budget",
     name: "Custom output budget",
     baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
     models: [{
       id: "model-a",
       contextWindow: 64_000,
@@ -54,6 +55,7 @@ test("uses the Responses API for custom providers and returns text, tools, and u
     id: "custom-test",
     name: "Custom Responses",
     baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
     apiKey: "test-key",
     models: [{ id: "model-a", contextWindow: 64_000, enabled: true }],
   }, async (input, init) => {
@@ -193,6 +195,7 @@ test("requests configured Responses reasoning summaries and leaves them disabled
     id: "reasoning-provider",
     name: "Reasoning API",
     baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
     reasoningEffort: "high",
     reasoningSummary: "auto",
     models: [
@@ -223,6 +226,7 @@ test("requests configured Responses reasoning summaries and leaves them disabled
     id: "plain-provider",
     name: "Plain API",
     baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
     models: [{ id: "plain-model", contextWindow: 64_000, enabled: true }],
   }, async (_input, init) => {
     bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -246,6 +250,7 @@ test("reports Responses output-limit completion instead of treating it as a tran
     id: "custom-test",
     name: "Custom Responses",
     baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
     apiKey: "test-key",
     models: [{ id: "model-a", contextWindow: 64_000, enabled: true }],
   }, async () => new Response([
@@ -281,6 +286,7 @@ test("uses a stable opaque session cache key only for the official OpenAI endpoi
     id: "openai",
     name: "OpenAI",
     baseUrl: "https://api.openai.com/v1",
+    apiFormat: "openai-responses",
     apiKey: "test-key",
     models: [{ id: "model-a", contextWindow: 64_000, enabled: true }],
   }, async (_input, init) => {
@@ -304,6 +310,7 @@ test("uses a stable opaque session cache key only for the official OpenAI endpoi
     id: "openai-compatible",
     name: "OpenAI Compatible",
     baseUrl: "https://gateway.example.invalid/v1",
+    apiFormat: "openai-responses",
     models: [{ id: "model-a", contextWindow: 64_000, enabled: true }],
   }, async (_input, init) => {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;

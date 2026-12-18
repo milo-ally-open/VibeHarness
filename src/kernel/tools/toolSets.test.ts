@@ -34,6 +34,7 @@ test("assembled tool surfaces stay synchronized with workflow admission", async 
     expect(taskNames.has("enhance")).toBe(false);
     expect(metaNames.has("spec")).toBe(true);
     expect(metaNames.has("enhance")).toBe(true);
+    expect(metaNames.has("update_plan")).toBe(true);
 
     const programmableNames = new Set(
       taskTools

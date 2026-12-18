@@ -1,0 +1,129 @@
+.mc-wallpaper__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 14px;
+}
+
+.mc-wallpaper__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 10px;
+  padding-bottom: 18px;
+}
+
+.mc-wallpaper__item {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-chrome);
+}
+
+.mc-wallpaper__item[data-active="true"] {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+
+.mc-wallpaper__select {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mc-wallpaper__select img,
+.mc-wallpaper__select video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+
+.mc-wallpaper__select span {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-wallpaper__remove {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-chrome);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.mc-wallpaper__remove:hover {
+  background: var(--danger, #a33);
+}
+
+.mc-wallpaper__controls {
+  display: grid;
+  gap: 13px;
+}
+
+.mc-wallpaper__controls > label {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(180px, 2fr);
+  align-items: center;
+  gap: 14px;
+  color: var(--fg-subtle);
+  font-size: var(--fs-sm);
+}
+
+.mc-wallpaper__controls input[type="range"] {
+  width: 100%;
+  accent-color: var(--brand);
+}
+
+.mc-wallpaper__controls input[type="number"] {
+  width: 110px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome);
+  color: var(--fg);
+}
+
+.mc-wallpaper__controls > .mc-wallpaper__toggle {
+  display: flex;
+  justify-content: space-between;
+}
+
+.mc-wallpaper__toggle input {
+  accent-color: var(--brand);
+}
+
+.mc-wallpaper__empty {
+  margin: 0;
+  padding: 12px 0;
+  color: var(--fg-subtle);
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 720px) {
+  .mc-wallpaper__controls > label {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}

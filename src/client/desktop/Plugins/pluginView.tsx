@@ -17,7 +17,7 @@ export type PluginCategory = "plugins" | "skills" | "mcp";
 
 const categories = [
   { id: "plugins", label: "插件", icon: LuPuzzle },
-  { id: "skills", label: "Skills", icon: LuSparkles },
+  { id: "skills", label: "技能", icon: LuSparkles },
   { id: "mcp", label: "MCP", icon: LuPlug },
 ] as const;
 
@@ -70,7 +70,7 @@ export function PluginNavigation({
 }) {
   return <section className="mc-panel mc-panel--conversations mc-plugin-nav">
     <h1>插件市场</h1>
-    <p>发现并管理扩展，拓展 VibeHarness 的能力。</p>
+    <p>发现并安装插件、技能和 MCP，拓展 VibeHarness 的能力。</p>
     <nav className="mc-plugin-nav__categories" aria-label="市场类型">
       {categories.map((item) => <button
         className="mc-plugin-nav__item"
@@ -259,12 +259,14 @@ function PluginExtensionView() {
   }
 
   return <section className="mc-plugin-view">
-    <header className="mc-plugin-view__header">
-      <div>
-        <span className="inspector-eyebrow">VIBEHARNESS EXTENSIONS</span>
-        <h1>插件市场</h1>
-        <p>发现、安装并管理可扩展 Agent 能力的插件。</p>
-      </div>
+    <div className="mc-plugin-search mc-plugin-toolbar">
+      <LuSearch size={16} />
+      <input
+        aria-label="搜索插件"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder="搜索插件"
+      />
       <div className="mc-plugin-view__actions">
         <div className="mc-plugin-import">
           <button
@@ -289,16 +291,7 @@ function PluginExtensionView() {
           刷新
         </button>
       </div>
-    </header>
-
-    <label className="mc-plugin-search">
-      <LuSearch size={16} />
-      <input
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
-        placeholder="搜索插件"
-      />
-    </label>
+    </div>
 
     <nav className="mc-plugin-sources" aria-label="插件来源">
       {(Object.keys(sourceLabels) as Source[]).map((item) => (
@@ -375,31 +368,13 @@ function PluginExtensionView() {
     )}
     {source === "official" && visibleMarketplacePlugins.length > 0 && <>
       <h2 className="mc-plugin-section-title">官方目录（{visibleMarketplacePlugins.length}）</h2>
-      <div className="mc-plugin-view__list">
-        {visibleMarketplacePlugins.map((plugin) => <article
-          className="mc-plugin-card mc-plugin-card--interactive"
+      <div className="mc-plugin-view__market-grid">
+        {visibleMarketplacePlugins.map((plugin) => <MarketplacePluginCard
           key={plugin.id}
-          onClick={() => setSelectedPluginId(plugin.id)}
-        >
-          <div className="mc-plugin-card__icon">
-            {marketplaceIcons["plugin:" + plugin.id]
-              ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
-              : <LuBlocks size={16} />}
-          </div>
-          <div className="mc-plugin-card__body">
-            <strong>{plugin.name}</strong>
-            <span>{plugin.category} · {plugin.source} · v{plugin.version}</span>
-            <span>{plugin.description}</span>
-          </div>
-          <button
-            className="btn-quiet"
-            onClick={(event) => {
-              event.stopPropagation();
-              setSelectedPluginId(plugin.id);
-            }}
-            title="该插件仍使用 MeowCode 专属运行时 API，移植适配后即可安装。"
-          >查看详情</button>
-        </article>)}
+          plugin={plugin}
+          iconUrl={marketplaceIcons["plugin:" + plugin.id]}
+          onOpen={() => setSelectedPluginId(plugin.id)}
+        />)}
       </div>
     </>}
     {source === "official" && visibleMarketplacePlugins.length === 0
@@ -412,31 +387,14 @@ function PluginExtensionView() {
     )}
     {source === "community" && (visibleMarketplacePlugins.length > 0 ? <>
       <h2 className="mc-plugin-section-title">社区目录（{visibleMarketplacePlugins.length}）</h2>
-      <div className="mc-plugin-view__list">
-        {visibleMarketplacePlugins.map((plugin) => <article
-          className="mc-plugin-card mc-plugin-card--interactive"
+      <div className="mc-plugin-view__market-grid">
+        {visibleMarketplacePlugins.map((plugin) => <MarketplacePluginCard
           key={plugin.id}
-          onClick={() => setSelectedPluginId(plugin.id)}
-        >
-          <div className="mc-plugin-card__icon">
-            {marketplaceIcons["plugin:" + plugin.id]
-              ? <img src={marketplaceIcons["plugin:" + plugin.id]} alt="" />
-              : <LuBlocks size={16} />}
-          </div>
-          <div className="mc-plugin-card__body">
-            <strong>{plugin.name}</strong>
-            <span>{plugin.category} · 社区 · v{plugin.version}</span>
-            <span>{plugin.description}</span>
-          </div>
-          <button
-            className="btn-quiet"
-            onClick={(event) => {
-              event.stopPropagation();
-              setSelectedPluginId(plugin.id);
-            }}
-            title="社区插件使用 MeowCode 专属运行时 API；兼容适配和权限审查尚未完成。"
-          >查看详情</button>
-        </article>)}
+          plugin={plugin}
+          iconUrl={marketplaceIcons["plugin:" + plugin.id]}
+          community
+          onOpen={() => setSelectedPluginId(plugin.id)}
+        />)}
       </div>
     </> : <div className="mc-plugin-empty">
       <LuPuzzle size={25} />
@@ -444,4 +402,52 @@ function PluginExtensionView() {
       <span>可调整搜索词，或刷新社区目录。</span>
     </div>)}
   </section>;
+}
+
+function MarketplacePluginCard({
+  plugin,
+  iconUrl,
+  community = false,
+  onOpen,
+}: {
+  readonly plugin: MarketplacePlugin;
+  readonly iconUrl?: string;
+  readonly community?: boolean;
+  readonly onOpen: () => void;
+}) {
+  return <article
+    className="mc-market-plugin-card"
+    role="button"
+    tabIndex={0}
+    aria-label={`${plugin.name} 查看详情`}
+    onClick={onOpen}
+    onKeyDown={(event) => {
+      if (event.target !== event.currentTarget) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onOpen();
+      }
+    }}
+  >
+    <div className="mc-market-plugin-card__head">
+      <div className="mc-plugin-card__icon">
+        {iconUrl ? <img src={iconUrl} alt="" /> : <LuBlocks size={16} />}
+      </div>
+      <div className="mc-plugin-card__body">
+        <strong>{plugin.name}</strong>
+        <span>{plugin.category} · {community ? "社区" : plugin.source} · v{plugin.version}</span>
+      </div>
+    </div>
+    <p>{plugin.description}</p>
+    <button
+      className="btn-quiet"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+      title={community
+        ? "社区插件仍使用 MeowCode 专属运行时 API，适配和权限审查完成后才能安装。"
+        : "该插件仍使用 MeowCode 专属运行时 API，移植适配后即可安装。"}
+    >查看详情</button>
+  </article>;
 }

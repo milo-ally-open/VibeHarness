@@ -12,8 +12,11 @@ export interface PersistedChildContext {
   readonly roleName: string;
   readonly laneId?: string;
   readonly instructions: string;
-  readonly maxTokens: number;
-  readonly maxToolCalls: number;
+  readonly model?: string;
+  readonly reasoningEffort?: string;
+  readonly maxTokens?: number | null;
+  readonly maxToolCalls?: number | null;
+  readonly deadlineMs?: number | null;
   readonly depth: number;
   readonly tools?: readonly string[];
   readonly runs: readonly PersistedChildRun[];
@@ -42,7 +45,7 @@ export interface PersistedChildRun {
 
 const childRunSchema = z.object({
   runId: z.string().min(1).max(200),
-  task: z.string().max(1_200),
+  task: z.string().max(Number.MAX_SAFE_INTEGER),
   startedAt: z.string().datetime(),
   status: z.enum(["running", "completed", "failed", "aborted", "interrupted"]),
   background: z.boolean().default(false),
@@ -67,14 +70,17 @@ const childContextSchema = z.object({
   sessionId: z.string().min(1).max(500),
   parentSessionId: z.string().min(1).max(500),
   parentCallId: z.string().min(1).max(200).optional(),
-  task: z.string().max(8_000).default(""),
+  task: z.string().max(Number.MAX_SAFE_INTEGER).default(""),
   roleId: z.string().min(1).max(100),
   roleName: z.string().min(1).max(200),
   laneId: z.string().min(1).max(100).optional(),
   instructions: z.string().min(1).max(20_000),
-  maxTokens: z.number().int().positive().max(10_000_000),
-  maxToolCalls: z.number().int().positive().max(100_000),
-  depth: z.number().int().nonnegative().max(100),
+  model: z.string().min(1).max(300).optional(),
+  reasoningEffort: z.string().max(50).optional(),
+  maxTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  maxToolCalls: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  deadlineMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+  depth: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   tools: z.array(z.string().min(1).max(100)).max(200).optional(),
   runs: z.array(childRunSchema).max(20).default([]),
   createdAt: z.string().datetime(),
@@ -284,8 +290,11 @@ function normalizeContext(
     roleName: value.roleName,
     ...(value.laneId === undefined ? {} : { laneId: value.laneId }),
     instructions: value.instructions,
-    maxTokens: value.maxTokens,
-    maxToolCalls: value.maxToolCalls,
+    ...(value.model === undefined ? {} : { model: value.model }),
+    ...(value.reasoningEffort === undefined ? {} : { reasoningEffort: value.reasoningEffort }),
+    ...(value.maxTokens === undefined ? {} : { maxTokens: value.maxTokens }),
+    ...(value.maxToolCalls === undefined ? {} : { maxToolCalls: value.maxToolCalls }),
+    ...(value.deadlineMs === undefined ? {} : { deadlineMs: value.deadlineMs }),
     depth: value.depth,
     ...(value.tools === undefined ? {} : { tools: value.tools }),
     runs,

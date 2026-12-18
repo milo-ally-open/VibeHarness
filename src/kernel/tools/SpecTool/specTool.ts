@@ -12,7 +12,7 @@ export const spec = definePlugin({
     definition: {
       name: "spec",
       description: [
-        "Read-only view of task tools, their supported improvements, structured state, recent calls, and errors.",
+        "Read-only view of registered task and meta tools, their supported improvements, structured state, recent calls, and errors.",
         "It does not expose or modify Agent internals.",
       ].join(" "),
       inputSchema: z.object({ tool: z.string().optional() }),
@@ -22,16 +22,22 @@ export const spec = definePlugin({
     },
     execute: async ({ tool }) => {
       const taskTools = catalog.list("task");
+      const metaTools = catalog.list("meta");
+      const registeredTools = [...taskTools, ...metaTools];
       const programs = evolution.list();
       if (tool) {
-        const target = taskTools.find((item) => item.definition.name === tool);
+        const target = registeredTools.find((item) => item.definition.name === tool);
         if (!target) {
           return {
-            content: `'${tool}' is not an available task tool.`,
-            isError: true,
+            content: JSON.stringify({
+              available: false,
+              requestedTool: tool,
+              message: `'${tool}' is not registered in this Agent runtime's task or meta tool catalog. Provider-managed wrappers are not Agent tools and cannot be inspected here.`,
+            }, null, 2),
           };
         }
-        const program = programs.find((item) => item.toolId === target.id)
+        const evolutionProgram = programs.find((item) => item.toolId === target.id);
+        const program = evolutionProgram
           ?? target.program.describe();
         const observations = catalog
           .observations(40)
@@ -48,8 +54,11 @@ export const spec = definePlugin({
                   ?? z.toJSONSchema(target.definition.inputSchema),
               },
               program,
-              programmable: program.capabilities.length > 0,
-              state: evolution.inspect(target.id),
+              surface: target.definition.surface,
+              programmable: evolutionProgram !== undefined && program.capabilities.length > 0,
+              state: evolutionProgram === undefined
+                ? target.program.inspect()
+                : evolution.inspect(target.id),
               observations,
             },
             null,
@@ -59,18 +68,22 @@ export const spec = definePlugin({
       }
       const observations = catalog
         .observations(40)
-        .filter((entry) => taskTools.some((item) => item.definition.name === entry.toolId))
+        .filter((entry) => registeredTools.some((item) => item.definition.name === entry.toolId))
         .slice(-20);
-      const tools = taskTools.map((item) => {
-        const program = programs.find((entry) => entry.toolId === item.id)
+      const tools = registeredTools.map((item) => {
+        const evolutionProgram = programs.find((entry) => entry.toolId === item.id);
+        const program = evolutionProgram
           ?? item.program.describe();
         return {
           id: item.id,
           name: item.definition.name,
           description: item.definition.description,
+          surface: item.definition.surface,
           program,
-          programmable: program.capabilities.length > 0,
-          state: item.program.inspect(),
+          programmable: evolutionProgram !== undefined && program.capabilities.length > 0,
+          state: evolutionProgram === undefined
+            ? item.program.inspect()
+            : evolution.inspect(item.id),
         };
       });
       return {

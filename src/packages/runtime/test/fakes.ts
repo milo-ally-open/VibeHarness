@@ -97,6 +97,9 @@ export function fakeSessions(): SessionStore {
     async append() {
       return session;
     },
+    async setPlan(_sessionId, plan) {
+      return { ...session, ...(plan === undefined ? {} : { plan }) };
+    },
   };
 }
 

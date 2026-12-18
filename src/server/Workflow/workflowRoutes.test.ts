@@ -42,6 +42,10 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
   const server = await startServer({ port: 0 });
   const baseUrl = `http://127.0.0.1:${server.port}`;
   try {
+    const pendingApprovals = await fetch(`${baseUrl}/api/approvals/pending`);
+    expect(pendingApprovals.status).toBe(200);
+    expect(await pendingApprovals.json()).toEqual({ approvals: [] });
+
     const architecture = await readAgentArchitecture(workspace);
     const architectureResponse = await fetch(`${baseUrl}/api/architecture`);
     expect(architectureResponse.status).toBe(200);

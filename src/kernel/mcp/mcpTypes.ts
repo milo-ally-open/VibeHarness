@@ -43,6 +43,7 @@ export type McpClientFactory = (
   config: McpServerConfig,
   serverName: string,
   homeDirectory?: string,
+  environment?: Readonly<Record<string, string | undefined>>,
 ) => Promise<McpClient>;
 
 export type McpToolCall = (

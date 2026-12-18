@@ -22,6 +22,8 @@ import {
   saveMcpServerConfig,
   readMcpConfig,
   writeWorkspaceMcpConfig,
+  mcpEnvironmentNames,
+  missingMcpEnvironment,
   type McpServerConfig,
 } from "./mcpConfig.js";
 import type { McpClient } from "./mcpTypes.js";
@@ -107,6 +109,58 @@ test("MCP manager reports missing environment and rolls back partial registratio
     expect(manager.statuses().duplicate?.status).toBe("failed");
     expect(catalog.list("task")).toHaveLength(0);
     expect(client?.closed).toBe(true);
+  } finally {
+    await manager.dispose();
+    await runtime.dispose();
+  }
+});
+
+test("MCP manager reconnects unchanged config when any referenced credential changes", async () => {
+  const runtime = await createRuntime({
+    plugins: [{ plugin: createToolCatalog({ name: "mcp-credential-refresh.catalog", version: "1" }) }],
+  });
+  const catalog = runtime.get(ToolCatalogToken);
+  const credentials: Record<string, string> = {};
+  const clients: FakeMcpClient[] = [];
+  let observedCredential: string | undefined;
+  const manager = new McpManager(
+    catalog,
+    async (_config, serverName, _home, environment) => {
+      observedCredential = environment?.THIRD_PARTY_MCP_TOKEN;
+      const client = new FakeMcpClient(serverName);
+      clients.push(client);
+      return client;
+    },
+    ".",
+    credentials,
+  );
+  const config = {
+    url: "https://mcp.example.test/server",
+    headers: { Authorization: "Bearer ${THIRD_PARTY_MCP_TOKEN}" },
+  } satisfies McpServerConfig;
+  try {
+    expect(mcpEnvironmentNames(config)).toEqual(["THIRD_PARTY_MCP_TOKEN"]);
+    expect(missingMcpEnvironment(config, credentials)).toEqual(["THIRD_PARTY_MCP_TOKEN"]);
+    await manager.start({ remote: config });
+    expect(manager.statuses().remote).toMatchObject({
+      status: "unconfigured",
+      missingEnv: ["THIRD_PARTY_MCP_TOKEN"],
+    });
+    expect(catalog.list("task")).toHaveLength(0);
+
+    credentials.THIRD_PARTY_MCP_TOKEN = "test-credential";
+    await manager.restart({ remote: config });
+    expect(observedCredential).toBe("test-credential");
+    expect(manager.statuses().remote).toEqual({ status: "ready", toolCount: 1 });
+    expect(catalog.list("task").some((tool) =>
+      tool.definition.name === mcpToolName("remote", "lookup"),
+    )).toBe(true);
+
+    delete credentials.THIRD_PARTY_MCP_TOKEN;
+    await manager.restart({ remote: config });
+    expect(clients[0]?.closed).toBe(true);
+    expect(manager.statuses().remote).toMatchObject({ status: "unconfigured", toolCount: 0 });
+    expect(catalog.list("task")).toHaveLength(0);
   } finally {
     await manager.dispose();
     await runtime.dispose();

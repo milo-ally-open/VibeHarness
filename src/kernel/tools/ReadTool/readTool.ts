@@ -105,6 +105,7 @@ async function readSlice(
   offset: number,
   limit: number,
   budgetTokens = MAX_READ_OUTPUT_TOKENS,
+  signal?: AbortSignal,
 ): Promise<ReadSlice> {
   const decoder = new StringDecoder("utf8");
   const hash = createHash("sha256");
@@ -140,11 +141,12 @@ async function readSlice(
   const acceptChunk = (chunk: string): void => {
     if (chunk.includes("\u0000")) hasBinaryData = true;
     let start = 0;
-    for (let index = 0; index < chunk.length; index += 1) {
-      if (chunk[index] !== "\n") continue;
+    let index = chunk.indexOf("\n");
+    while (index !== -1) {
       appendLinePart(chunk.slice(start, index));
       commitLine();
       start = index + 1;
+      index = chunk.indexOf("\n", start);
     }
     appendLinePart(chunk.slice(start));
   };
@@ -156,7 +158,7 @@ async function readSlice(
     if (part.length > remaining) lineWasTruncated = true;
   };
 
-  for await (const chunk of createReadStream(file)) {
+  for await (const chunk of createReadStream(file, signal ? { signal } : undefined)) {
     hash.update(chunk as Buffer);
     acceptChunk(decoder.write(chunk as Buffer));
   }
@@ -277,11 +279,7 @@ export async function readWorkspaceFile(
     await recordRead(target);
     return { content: pdf.output };
   }
-  if (options.pages !== undefined) {
-    throw new Error("The pages parameter is only supported for PDF files.");
-  }
-
-  const slice = await readSlice(target, offset, limit, options.budgetTokens);
+  const slice = await readSlice(target, offset, limit, options.budgetTokens, options.signal);
   await recordRead(target, slice.contentHash);
   return {
     content: slice.content,

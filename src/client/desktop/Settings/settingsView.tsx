@@ -11,18 +11,23 @@ import {
   LuShieldCheck,
   LuSettings,
   LuSparkles,
+  LuX,
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
+import type { WallpaperKind, WallpaperSettings } from "../Background/wallpaper.js";
+import "../Background/wallpaperSettings.css";
 import { LearningView } from "../Learning/module.js";
 import { McpSettingsView } from "./Mcp/mcpSettingsView.js";
 import { SkillsView } from "./Skills/module.js";
 import { ProviderFallbackView } from "./ProviderFallback/module.js";
+import { ConnectionSettings } from "./Connections/module.js";
 
 type Model = { id: string; provider: string; displayName: string };
 type ProviderProfile = {
   id: string;
   name: string;
   baseUrl: string;
+  apiFormat: "openai-responses" | "anthropic-messages";
   reasoningEffort?: string;
   reasoningSummary?: "none" | "auto" | "concise" | "detailed";
   models: Array<{ id: string; displayName?: string; vision?: boolean }>;
@@ -58,6 +63,10 @@ type SettingsViewProps = {
   modelError: string;
   theme: ThemePreference;
   onTheme: (theme: ThemePreference) => void;
+  wallpaper: WallpaperSettings | null;
+  onWallpaperChange: (patch: Partial<WallpaperSettings>) => void;
+  onImportWallpaper: (kind: WallpaperKind) => void;
+  onRemoveWallpaper: (fileName: string) => void;
   onModel: (model: string) => void;
   onConnect: () => void;
   onRefreshModels: () => void;
@@ -70,6 +79,7 @@ type SettingsViewProps = {
     id?: string;
     name: string;
     baseUrl: string;
+    apiFormat: "openai-responses" | "anthropic-messages";
     apiKey?: string;
     reasoningEffort?: string;
     reasoningSummary?: "none" | "auto" | "concise" | "detailed";
@@ -79,6 +89,7 @@ type SettingsViewProps = {
   onDiscoverProviderModels: (
     baseUrl: string,
     apiKey: string,
+    apiFormat: "openai-responses" | "anthropic-messages",
   ) => Promise<{ models: Array<{ id: string; displayName?: string }> }>;
   approvalRules: readonly ApprovalRule[];
   approvalRulesLoading: boolean;
@@ -202,6 +213,11 @@ function AppearanceSettings(props: SettingsViewProps) {
     ["light", "浅色"],
     ["dark", "深色"],
   ];
+  const activeWallpaper = props.wallpaper?.items.find((item) =>
+    item.fileName === props.wallpaper?.active);
+  const carouselPoolSize = activeWallpaper
+    ? props.wallpaper?.items.filter((item) => item.kind === activeWallpaper.kind).length ?? 0
+    : 0;
   return <div className="mc-settings__inner">
     <SettingSection
       title="主题"
@@ -221,6 +237,142 @@ function AppearanceSettings(props: SettingsViewProps) {
           </button>
         ))}
       </div>
+    </SettingSection>
+    <SettingSection
+      title="背景"
+      description="导入图片或视频作为主界面背景，并调整面板透明度。"
+    >
+      <div className="mc-wallpaper__toolbar">
+        <button className="mc-settings__button" onClick={() => props.onImportWallpaper("image")}>
+          导入图片
+        </button>
+        <button className="mc-settings__button" onClick={() => props.onImportWallpaper("video")}>
+          导入视频
+        </button>
+        {props.wallpaper && <button
+          className="mc-settings__button"
+          aria-pressed={props.wallpaper.enabled}
+          onClick={() => props.onWallpaperChange({ enabled: !props.wallpaper?.enabled })}
+        >
+          {props.wallpaper.enabled ? "关闭背景" : "启用背景"}
+        </button>}
+      </div>
+      {props.wallpaper ? <>
+        <div className="mc-wallpaper__grid">
+          {props.wallpaper.items.map((item) => (
+            <div
+              className="mc-wallpaper__item"
+              data-active={props.wallpaper?.active === item.fileName}
+              key={item.fileName}
+            >
+              <button
+                className="mc-wallpaper__select"
+                onClick={() => props.onWallpaperChange({ active: item.fileName })}
+                title={item.fileName}
+              >
+                {item.kind === "image"
+                  ? <img src={`vibe-media://wallpaper/${encodeURIComponent(item.fileName)}`} alt="" />
+                  : <video
+                    src={`vibe-media://wallpaper/${encodeURIComponent(item.fileName)}#t=0.1`}
+                    muted
+                    preload="metadata"
+                  />}
+                <span>{item.kind === "image" ? "图片" : "视频"}</span>
+              </button>
+              <button
+                className="mc-wallpaper__remove"
+                aria-label={`删除背景 ${item.fileName}`}
+                title="删除背景"
+                onClick={() => props.onRemoveWallpaper(item.fileName)}
+              >
+                <LuX size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="mc-wallpaper__controls">
+          <label>
+            <span>背景透明度</span>
+            <input
+              type="range"
+              min="0.05"
+              max="1"
+              step="0.05"
+              value={props.wallpaper.opacity}
+              onChange={(event) => props.onWallpaperChange({ opacity: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            <span>背景亮度</span>
+            <input
+              type="range"
+              min="0.2"
+              max="2"
+              step="0.05"
+              value={props.wallpaper.brightness}
+              onChange={(event) => props.onWallpaperChange({ brightness: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            <span>背景模糊</span>
+            <input
+              type="range"
+              min="0"
+              max="40"
+              step="1"
+              value={props.wallpaper.blur}
+              onChange={(event) => props.onWallpaperChange({ blur: Number(event.target.value) })}
+            />
+          </label>
+          <label>
+            <span>面板不透明度</span>
+            <input
+              type="range"
+              min="0.2"
+              max="1"
+              step="0.05"
+              value={props.wallpaper.uiOpacity}
+              onChange={(event) => props.onWallpaperChange({ uiOpacity: Number(event.target.value) })}
+            />
+          </label>
+          <label className="mc-wallpaper__toggle">
+            <span>自动轮播</span>
+            <input
+              type="checkbox"
+              checked={props.wallpaper.carousel.enabled}
+              onChange={(event) => props.onWallpaperChange({
+                carousel: { ...props.wallpaper!.carousel, enabled: event.target.checked },
+              })}
+              disabled={carouselPoolSize < 2}
+            />
+          </label>
+          {props.wallpaper.carousel.enabled && <label>
+            <span>轮播间隔（秒）</span>
+            <input
+              type="number"
+              min="5"
+              max="3600"
+              step="5"
+              value={props.wallpaper.carousel.intervalSec}
+              onChange={(event) => props.onWallpaperChange({
+                carousel: {
+                  ...props.wallpaper!.carousel,
+                  intervalSec: Math.max(5, Number(event.target.value) || 5),
+                },
+              })}
+            />
+          </label>}
+          {activeWallpaper?.kind === "video"
+            && <label className="mc-wallpaper__toggle">
+              <span>视频声音</span>
+              <input
+                type="checkbox"
+                checked={props.wallpaper.videoSound}
+                onChange={(event) => props.onWallpaperChange({ videoSound: event.target.checked })}
+              />
+            </label>}
+        </div>
+      </> : <p className="mc-wallpaper__empty">尚未导入背景。选择图片或视频后即可预览。</p>}
     </SettingSection>
   </div>;
 }
@@ -242,7 +394,7 @@ function ModelSettings(props: SettingsViewProps) {
       <div className="mc-settings__toolbar">
         <strong>已配置 {props.models.length} 个模型</strong>
         <button className="mc-settings__button" onClick={() => setEditing(null)}>
-          添加 Responses Provider
+          添加供应商
         </button>
       </div>
       {props.providers.map((provider) => (
@@ -250,7 +402,7 @@ function ModelSettings(props: SettingsViewProps) {
           <div className="mc-settings__provider-head">
             <div>
               <h3>{provider.name}</h3>
-              <span>{provider.baseUrl}</span>
+              <span>{provider.apiFormat === "anthropic-messages" ? "Anthropic Messages" : "OpenAI Responses"} · {provider.baseUrl}</span>
             </div>
             <div className="mc-settings__provider-actions">
               <button className="mc-settings__button" onClick={() => setEditing(provider)}>
@@ -316,6 +468,7 @@ function ProviderEditor({
 }) {
   const [name, setName] = useState(profile?.name ?? "");
   const [baseUrl, setBaseUrl] = useState(profile?.baseUrl ?? "");
+  const [apiFormat, setApiFormat] = useState<"openai-responses" | "anthropic-messages">(profile?.apiFormat ?? "openai-responses");
   const [apiKey, setApiKey] = useState("");
   const [reasoningEffort, setReasoningEffort] = useState(profile?.reasoningEffort ?? "");
   const [reasoningSummary, setReasoningSummary] = useState(
@@ -332,7 +485,7 @@ function ProviderEditor({
     setBusy(true);
     setError("");
     try {
-      const result = await onDiscover(baseUrl, apiKey);
+      const result = await onDiscover(baseUrl, apiKey, apiFormat);
       setModelIds(result.models.map((model) => model.id).join("\n"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -354,6 +507,7 @@ function ProviderEditor({
         ...(profile ? { id: profile.id } : {}),
         name,
         baseUrl,
+        apiFormat,
         ...(apiKey ? { apiKey } : {}),
         ...(reasoningEffort ? { reasoningEffort } : {}),
         reasoningSummary,
@@ -372,8 +526,12 @@ function ProviderEditor({
   }
 
   return <section className="mc-provider-editor">
-    <header><h3>{profile ? "编辑 Provider" : "添加 Responses Provider"}</h3></header>
+    <header><h3>{profile ? "编辑供应商" : "添加模型供应商"}</h3><p>选择 API 协议，填写端点和密钥，再添加或自动发现模型。</p></header>
     <label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：本地模型服务" /></label>
+    <label>API 格式<select value={apiFormat} onChange={(event) => setApiFormat(event.target.value as typeof apiFormat)}>
+      <option value="openai-responses">OpenAI Responses API</option>
+      <option value="anthropic-messages">Anthropic Messages API</option>
+    </select></label>
     <label>API Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label>
     <label>API Key<input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile?.hasApiKey ? "留空以保留已保存的 Key" : "API Key（可选）"} /></label>
     <label>模型 ID<textarea rows={4} value={modelIds} onChange={(event) => setModelIds(event.target.value)} placeholder="每行一个模型 ID，也可自动发现" /></label>
@@ -415,117 +573,6 @@ function ProviderEditor({
       </button>
     </div>
   </section>;
-}
-
-function ConnectionSettings(props: SettingsViewProps) {
-  const openAIModels = props.models.filter((model) => model.provider === "openai");
-  const [reasoningEffort, setReasoningEffort] = useState(props.openAIReasoningEffort);
-  const [reasoningSummary, setReasoningSummary] = useState(props.openAIReasoningSummary);
-  const [savingReasoning, setSavingReasoning] = useState(false);
-  const [reasoningError, setReasoningError] = useState("");
-
-  useEffect(() => {
-    setReasoningEffort(props.openAIReasoningEffort);
-    setReasoningSummary(props.openAIReasoningSummary);
-  }, [props.openAIReasoningEffort, props.openAIReasoningSummary]);
-
-  async function saveReasoning() {
-    setSavingReasoning(true);
-    setReasoningError("");
-    try {
-      await props.onSaveOpenAIReasoning({ reasoningEffort, reasoningSummary });
-    } catch (error) {
-      setReasoningError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setSavingReasoning(false);
-    }
-  }
-
-  return <div className="mc-settings__inner">
-    <SettingSection title="连接" description="配置 VibeHarness 可以访问的模型账户。">
-      <div className="mc-settings__row">
-        <div>
-          <strong>OpenAI Codex 订阅</strong>
-          <span>{props.connected ? "已连接，可在模型列表中选择 Codex 模型。" : "使用 ChatGPT 账户授权，不需要单独的 API Key。"}</span>
-        </div>
-        <button className="mc-settings__button" disabled={props.connecting} onClick={props.onConnect}>
-          {props.connecting ? "正在连接…" : props.connected ? "重新连接" : "连接账户"}
-        </button>
-      </div>
-      {props.connectionError && <p className="checkpoint-error">OpenAI 连接失败：{props.connectionError}</p>}
-      <div className="mc-settings__row">
-        <div>
-          <strong>OpenAI 可选模型</strong>
-          <span>{props.connected
-            ? `当前账户返回 ${openAIModels.length} 个可选模型。`
-            : "连接账户后从 OpenAI 获取当前账户可用模型。"}</span>
-        </div>
-        <div className="mc-settings__actions">
-          <button
-            className="mc-settings__button"
-            disabled={!props.connected || props.connecting}
-            onClick={props.onRefreshModels}
-          >
-            刷新模型
-          </button>
-          <button className="mc-settings__button" onClick={() => props.onSection("models")}>
-            管理模型
-          </button>
-        </div>
-      </div>
-      {props.modelError && <p className="checkpoint-error">读取 OpenAI 模型失败：{props.modelError}</p>}
-      {props.connected && <div className="mc-settings__row">
-        <div>
-          <strong>Codex 推理流</strong>
-          <span>推理摘要会以流式事件送入对话；摘要可能增加输出 token。</span>
-        </div>
-        <div className="mc-settings__actions">
-          <select
-            aria-label="Codex 推理强度"
-            value={reasoningEffort}
-            disabled={savingReasoning}
-            onChange={(event) => setReasoningEffort(event.target.value)}
-          >
-            <option value="">服务商默认</option>
-            <option value="low">低</option>
-            <option value="medium">中</option>
-            <option value="high">高</option>
-            <option value="xhigh">极高</option>
-          </select>
-          <select
-            aria-label="Codex 推理摘要"
-            value={reasoningSummary}
-            disabled={savingReasoning}
-            onChange={(event) => setReasoningSummary(
-              event.target.value as "none" | "auto" | "concise" | "detailed",
-            )}
-          >
-            <option value="none">关闭摘要</option>
-            <option value="auto">自动摘要</option>
-            <option value="concise">简洁摘要</option>
-            <option value="detailed">详细摘要</option>
-          </select>
-          <button
-            className="mc-settings__button"
-            disabled={savingReasoning}
-            onClick={() => void saveReasoning()}
-          >{savingReasoning ? "保存中…" : "保存"}</button>
-        </div>
-      </div>}
-      {reasoningError && <p className="checkpoint-error">保存 Codex 推理设置失败：{reasoningError}</p>}
-      <div className="mc-settings__row">
-        <div>
-          <strong>DeepSeek</strong>
-          <span>通过宿主环境中的 DEEPSEEK_API_KEY 接入。</span>
-        </div>
-        <span className="mc-settings__status">
-          {props.models.some((item) => item.provider === "deepseek")
-            ? "已配置"
-            : "未配置"}
-        </span>
-      </div>
-    </SettingSection>
-  </div>;
 }
 
 function AboutSettings() {

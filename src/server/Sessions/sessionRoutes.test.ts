@@ -47,6 +47,7 @@ test("session routes delete a chat and replace the active chat", async () => {
   process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
   process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(process.env.VIBEHARNESS_WORKSPACE_ROOT, { recursive: true });
 
   const server = await startServer({ port: 0 });
   const baseUrl = `http://127.0.0.1:${server.port}`;
@@ -54,6 +55,16 @@ test("session routes delete a chat and replace the active chat", async () => {
     const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
     expect(created.status).toBe(201);
     const { session } = await created.json() as { session: { id: string } };
+    const switchedMode = await fetch(`${baseUrl}/api/sessions/${session.id}/mode`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "plan" }),
+    });
+    expect(switchedMode.status).toBe(200);
+    expect(await switchedMode.json()).toEqual({ mode: "plan" });
+    expect(await fetch(`${baseUrl}/api/sessions/${session.id}`)
+      .then((response) => response.json()))
+      .toMatchObject({ session: { id: session.id, mode: "plan" } });
     const pendingAsks = await fetch(
       `${baseUrl}/api/ask-user/pending?sessionId=${encodeURIComponent(session.id)}`,
     );
@@ -90,13 +101,16 @@ test("session routes delete a chat and replace the active chat", async () => {
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: "Continue this child." }),
+        body: JSON.stringify({ message: "Continue this child.", sessionMode: "plan" }),
       },
     );
     expect(continueUnscopedSession.status).toBe(409);
     expect(await continueUnscopedSession.json()).toMatchObject({
       error: expect.stringContaining("role context is unavailable"),
     });
+    expect(await fetch(`${baseUrl}/api/sessions/${session.id}`)
+      .then((response) => response.json()))
+      .toMatchObject({ session: { id: session.id, mode: "plan" } });
     const ordinaryRunOnUnknownChild = await fetch(
       `${baseUrl}/api/sessions/subagent-unknown/run`,
       {
@@ -427,6 +441,7 @@ test("subagent history route restores child run summaries for a parent session",
   process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
   process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(process.env.VIBEHARNESS_WORKSPACE_ROOT, { recursive: true });
 
   const server = await startServer({ port: 0 });
   const baseUrl = `http://127.0.0.1:${server.port}`;

@@ -83,6 +83,33 @@ export async function listWorkspaceFiles(
   });
 }
 
+export async function listWorkspaceFilePaths(
+  workspaceRoot: string,
+  limit = 20_000,
+): Promise<readonly string[]> {
+  const root = await realpath(resolve(workspaceRoot));
+  const paths: string[] = [];
+  const pending = [""];
+
+  while (pending.length > 0 && paths.length < limit) {
+    const directory = pending.pop()!;
+    const entries = await listWorkspaceFiles(root, directory);
+
+    for (const entry of entries) {
+      if (entry.type === "directory") {
+        pending.push(entry.path);
+      } else {
+        paths.push(entry.path);
+      }
+      if (paths.length >= limit) break;
+    }
+  }
+
+  return paths.sort((left, right) =>
+    left.localeCompare(right, undefined, { sensitivity: "base" }),
+  );
+}
+
 export async function readWorkspaceFile(
   workspaceRoot: string,
   path: string,

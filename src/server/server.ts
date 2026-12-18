@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
@@ -23,35 +23,43 @@ import {
   readQueuedPrompts,
   settleQueuedPrompt,
   readPersistentSessionModel,
+  readPersistentSessionMode,
   readPersistentSessionTitle,
   SessionDirectoryToken,
   CacheDiagnosticsToken,
   SteeringQueueToken,
   writePersistentSessionModel,
+  writePersistentSessionMode,
+  WorkflowSessionToken,
   addApprovalRule,
   clearApprovalRules,
-  matchApprovalRule,
   readApprovalRules,
   removeApprovalRule,
-  assessCommandRisk,
   createWorkspaceWatcher,
-  previewToolDiff,
   McpManager,
+  type McpClientFactory,
   readMcpConfig,
+  mcpEnvironmentNames,
+  isSafeMcpCredentialName,
   listSkills,
 } from "@vibeharness/agent";
 import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
+import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
+import { resolveWorkflowLimit } from "@vibeharness/agent";
 import { ActiveRuns } from "./Runtime/module.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
   handleSessionMutationRoutes,
+  MAX_RUN_REQUEST_BYTES,
+  parseRunImages,
 } from "./Sessions/module.js";
 import { handleLearningRoutes } from "./Learning/module.js";
 import { handleGitRoutes } from "./Git/module.js";
 import { handleWorkspaceRoutes } from "./Workspace/module.js";
 import { handleWorkflowRoutes } from "./Workflow/module.js";
 import { handleToolCatalogRoutes } from "./Tools/module.js";
+import { handlePromptRoutes } from "./Prompt/promptRoutes.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
@@ -75,6 +83,16 @@ import {
   type AutomationScheduler,
 } from "./Automations/module.js";
 import { z } from "zod";
+
+type PermissionMode = "read-only" | "ask" | "auto" | "full";
+
+function isPermissionMode(value: unknown): value is PermissionMode {
+  return value === "read-only" || value === "ask" || value === "auto" || value === "full";
+}
+
+function isSessionMode(value: unknown): value is "default" | "plan" | "goal" {
+  return value === "default" || value === "plan" || value === "goal";
+}
 
 function sse(response: ServerResponse, event: string, value: unknown): void {
   const json = JSON.stringify(value, (_key, item: unknown) =>
@@ -102,7 +120,17 @@ export async function startServer(options: {
   readonly marketplaceDirectory?: string;
   readonly communityCatalog?: ReturnType<typeof createCommunityCatalog>;
   readonly thirdPartyCatalog?: ReturnType<typeof createThirdPartyCatalog>;
+  readonly approvalBroker?: ApprovalBroker;
+  readonly mcpClientFactory?: McpClientFactory;
 } = {}): Promise<RunningServer> {
+  // This token is only for authenticated calls from the Electron host. Remove it
+  // before tools or plugin-launched processes can inherit process.env.
+  const hostControlToken = process.env.VIBEHARNESS_HOST_TOKEN;
+  delete process.env.VIBEHARNESS_HOST_TOKEN;
+  const mcpCredentialEnvironment = readMcpCredentialEnvironment(
+    process.env.VIBEHARNESS_MCP_CREDENTIALS,
+  );
+  delete process.env.VIBEHARNESS_MCP_CREDENTIALS;
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
   );
@@ -137,7 +165,15 @@ export async function startServer(options: {
     providerFallbackSettingsPath,
     providerFallbackDefault,
   );
-  const approvals = new ApprovalBroker();
+  const approvals = options.approvalBroker ?? new ApprovalBroker();
+  const permissionModes = new Map<string, PermissionMode>();
+  const permissionBlockedRunEvents = new Map<string, (event: {
+    readonly sessionId: string;
+    readonly runId: string;
+    readonly toolCallId?: string;
+    readonly tool: string;
+    readonly mode: "read-only";
+  }) => void>();
   const askUsers = new AskUserBroker(options.askUserTimeoutMs);
   const eventClients = new Set<ServerResponse>();
   const activeRuns = new ActiveRuns();
@@ -145,7 +181,16 @@ export async function startServer(options: {
   const titleGenerations = new Map<string, Promise<void>>();
   const broadcast = (event: string, value: unknown): void => {
     for (const client of eventClients) {
-      if (!client.writableEnded) sse(client, event, value);
+      if (client.writableEnded || client.destroyed) {
+        eventClients.delete(client);
+        continue;
+      }
+      try {
+        sse(client, event, value);
+      } catch {
+        eventClients.delete(client);
+        client.destroy();
+      }
     }
   };
   const startSessionTitle = (
@@ -187,24 +232,25 @@ export async function startServer(options: {
     builtinSkillsDirectory: options.builtinSkillsDirectory
       ?? join(marketplaceDirectory, "builtin-skills"),
     watch: process.env.VIBEHARNESS_WATCH === "1",
-    approveTool: async (request) => {
-      const argumentsValue = typeof request.arguments === "object" && request.arguments !== null
-        ? request.arguments as Record<string, unknown>
-        : {};
-      const command = request.tool === "exec" && typeof argumentsValue.command === "string"
-        ? argumentsValue.command
-        : undefined;
-      if (command !== undefined && !assessCommandRisk(command)) {
-        try {
-          const rules = await readApprovalRules(workspaceRoot);
-          if (matchApprovalRule(rules, { tool: request.tool, command })) return true;
-        } catch {
-          // Invalid or unsafe rule storage falls back to interactive approval.
-        }
-      }
-      const preview = await previewToolDiff(workspaceRoot, request.tool, request.arguments);
-      return approvals.request(request, preview);
-    },
+    approveTool: createHostApprovalHandler({
+      broker: approvals,
+      workspaceRoot,
+      permissionModeForSession: (sessionId) => {
+        const parentSessionId = runtime.get(SubagentRunnerToken).parentSessionId?.(sessionId);
+        return permissionModes.get(sessionId)
+          ?? (parentSessionId ? permissionModes.get(parentSessionId) : undefined)
+          ?? "ask";
+      },
+      sessionModeForSession: async (sessionId) => {
+        const parentSessionId = runtime.get(SubagentRunnerToken).parentSessionId?.(sessionId);
+        const stored = await readPersistentSessionMode(
+          runtime.get(SessionDirectoryToken),
+          sessionId,
+        );
+        if (stored !== "default" || !parentSessionId) return stored;
+        return await readPersistentSessionMode(runtime.get(SessionDirectoryToken), parentSessionId);
+      },
+    }),
     requestUserInput: (request) => askUsers.request(request),
     linkSubagentSession: (child, parent, controller) => {
       if (!activeRuns.register(child, controller)) {
@@ -238,7 +284,12 @@ export async function startServer(options: {
   });
   const mcpHomeDirectory = options.mcpHomeDirectory ?? homedir();
   const marketplaceSkillsDirectory = join(mcpHomeDirectory, ".vibeharness", "skills");
-  const mcpManager = new McpManager(runtime.get(ToolCatalogToken), undefined, mcpHomeDirectory);
+  const mcpManager = new McpManager(
+    runtime.get(ToolCatalogToken),
+    options.mcpClientFactory,
+    mcpHomeDirectory,
+    mcpCredentialEnvironment,
+  );
   const marketplace = createMarketplaceStore({
     bundlesDirectory: marketplaceDirectory,
     skillsDirectory: marketplaceSkillsDirectory,
@@ -324,6 +375,11 @@ export async function startServer(options: {
     });
   });
   const unsubscribeApprovalSettled = approvals.subscribeSettled(({ approval, approved, reason }) => {
+    broadcast("approval_resolved", {
+      approvalId: approval.approvalId,
+      approved,
+      reason,
+    });
     void appendApprovalResolved(
       runtime.get(SessionDirectoryToken),
       approval.sourceSessionId,
@@ -356,11 +412,49 @@ export async function startServer(options: {
         });
         response.flushHeaders();
         eventClients.add(response);
-        request.once("close", () => eventClients.delete(response));
+        // IncomingMessage "close" fires as soon as the GET request body is
+        // complete, which is immediately for this bodyless SSE request. Keep
+        // the subscriber registered until the streaming response actually closes.
+        response.once("close", () => eventClients.delete(response));
         return;
       }
       if (request.method === "GET" && url.pathname === "/healthz") {
         sendJson(response, 200, { ok: true });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/mcp/credentials") {
+        const suppliedToken = request.headers.authorization?.replace(/^Bearer\s+/i, "");
+        const expected = hostControlToken ?? "";
+        const supplied = suppliedToken ?? "";
+        const tokenMatches = expected.length > 0 && supplied.length === expected.length
+          && timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+        if (!tokenMatches) {
+          sendJson(response, 404, { error: "Not found." });
+          return;
+        }
+        const body = await readJson(request);
+        if (!body.env || typeof body.env !== "object" || Array.isArray(body.env)) {
+          sendJson(response, 400, { error: "An MCP credential map is required." });
+          return;
+        }
+        const credentials = Object.entries(body.env as Record<string, unknown>);
+        if (credentials.length === 0 || credentials.some(([name, value]) =>
+          !isSafeMcpCredentialName(name)
+          || (value !== null && (typeof value !== "string" || !value.trim() || value.length > 10_000)))) {
+          sendJson(response, 400, { error: "Unsupported or invalid MCP credentials." });
+          return;
+        }
+        const config = await readMcpConfig({ homeDirectory: mcpHomeDirectory, workspaceRoot });
+        const referencedNames = new Set(Object.values(config.servers).flatMap(mcpEnvironmentNames));
+        for (const [name, value] of credentials) {
+          // The Electron host updates every live workspace server. Ignore names
+          // that this workspace does not use; another workspace may use them.
+          if (!referencedNames.has(name)) continue;
+          if (value === null) delete mcpCredentialEnvironment[name];
+          else mcpCredentialEnvironment[name] = (value as string).trim();
+        }
+        await mcpManager.restart(config.servers);
+        sendJson(response, 200, { servers: mcpManager.statuses(), errors: config.errors });
         return;
       }
       const handledByWorkspace = await handleWorkspaceRoutes({
@@ -674,6 +768,24 @@ export async function startServer(options: {
           sendJson(response, 413, { error: "Continuation messages are limited to 8000 characters." });
           return;
         }
+        const requestedModel = typeof body.model === "string" ? body.model.trim() : undefined;
+        if (requestedModel !== undefined && (!requestedModel || requestedModel.length > 300)) {
+          sendJson(response, 400, { error: "A model id between 1 and 300 characters is required." });
+          return;
+        }
+        if (body.reasoningEffort !== undefined
+          && (typeof body.reasoningEffort !== "string" || body.reasoningEffort.length > 50)) {
+          sendJson(response, 400, { error: "Reasoning effort must be text up to 50 characters." });
+          return;
+        }
+        if (body.permissionMode !== undefined && !isPermissionMode(body.permissionMode)) {
+          sendJson(response, 400, { error: "Invalid permission mode." });
+          return;
+        }
+        if (body.sessionMode !== undefined && !isSessionMode(body.sessionMode)) {
+          sendJson(response, 400, { error: "Invalid session mode." });
+          return;
+        }
         if (activeRuns.has(sessionId) || mutatingSessions.has(sessionId)) {
           sendJson(response, 409, { error: "This child session already has an active operation." });
           return;
@@ -688,29 +800,54 @@ export async function startServer(options: {
           sendJson(response, 501, { error: "This Agent runtime does not support child continuation." });
           return;
         }
+        let continuationMessage: string;
+        try {
+          continuationMessage = await commandCatalog.resolve(body.message.trim()) ?? body.message.trim();
+        } catch (error) {
+          sendJson(response, 422, {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
 
         const runId = randomUUID();
+        const controller = new AbortController();
         const sessionsDirectory = runtime.get(SessionDirectoryToken);
         mutatingSessions.add(sessionId);
+        let sessionMode: "default" | "plan" | "goal";
         try {
+          if (body.sessionMode !== undefined) {
+            await writePersistentSessionMode(sessionsDirectory, sessionId, body.sessionMode);
+          }
+          sessionMode = body.sessionMode
+            ?? await readPersistentSessionMode(sessionsDirectory, sessionId);
           await appendTurnStarted(sessionsDirectory, sessionId, { runId });
         } catch (error) {
+          mutatingSessions.delete(sessionId);
           sendJson(response, 500, {
             error: error instanceof Error ? error.message : String(error),
           });
           return;
-        } finally {
-          mutatingSessions.delete(sessionId);
         }
 
         steeringQueue.begin(sessionId);
+        permissionModes.set(sessionId, body.permissionMode ?? "ask");
+        response.once("close", () => {
+          if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
+        });
         let turnStatus: "completed" | "aborted" | "error" = "completed";
         let turnError: string | undefined;
         try {
           const result = await runner.continueSession(
             sessionId,
-            body.message.trim(),
-            { runId },
+            continuationMessage,
+            {
+              runId,
+              signal: controller.signal,
+              ...(requestedModel === undefined ? {} : { model: requestedModel }),
+              ...(typeof body.reasoningEffort === "string" ? { reasoningEffort: body.reasoningEffort } : {}),
+              sessionMode,
+            },
           );
           const status = (result as typeof result & {
             readonly status?: "completed" | "failed" | "aborted";
@@ -734,7 +871,9 @@ export async function startServer(options: {
           } catch (error) {
             console.error("Could not close the child continuation turn journal.", error);
           } finally {
+            permissionModes.delete(sessionId);
             steeringQueue.finish(sessionId);
+            mutatingSessions.delete(sessionId);
           }
         }
         return;
@@ -762,9 +901,18 @@ export async function startServer(options: {
           sendJson(response, 409, { error: "This session is being changed." });
           return;
         }
-        const body = await readJson(request);
-        if (typeof body.message !== "string" || !body.message.trim()) {
-          sendJson(response, 400, { error: "A non-empty message is required." });
+        const body = await readJson(request, MAX_RUN_REQUEST_BYTES);
+        let images: ReturnType<typeof parseRunImages>;
+        try {
+          images = parseRunImages(body.images);
+        } catch (error) {
+          sendJson(response, 400, {
+            error: error instanceof Error ? error.message : "Invalid image attachments.",
+          });
+          return;
+        }
+        if (typeof body.message !== "string" || (!body.message.trim() && !images?.length)) {
+          sendJson(response, 400, { error: "A non-empty message or image is required." });
           return;
         }
         const requestedModel = typeof body.model === "string" ? body.model.trim() : undefined;
@@ -772,6 +920,20 @@ export async function startServer(options: {
           sendJson(response, 400, { error: "A model id between 1 and 300 characters is required." });
           return;
         }
+        if (body.permissionMode !== undefined && !isPermissionMode(body.permissionMode)) {
+          sendJson(response, 400, { error: "Invalid permission mode." });
+          return;
+        }
+        if (body.reasoningEffort !== undefined
+          && (typeof body.reasoningEffort !== "string" || body.reasoningEffort.length > 50)) {
+          sendJson(response, 400, { error: "Reasoning effort must be text up to 50 characters." });
+          return;
+        }
+        if (body.sessionMode !== undefined && !isSessionMode(body.sessionMode)) {
+          sendJson(response, 400, { error: "Invalid session mode." });
+          return;
+        }
+        const permissionMode = body.permissionMode ?? "ask";
         if (activeRuns.has(sessionId)) {
           sendJson(response, 409, { error: "This session already has an active run." });
           return;
@@ -781,6 +943,7 @@ export async function startServer(options: {
           return;
         }
         const sessionsDirectory = runtime.get(SessionDirectoryToken);
+        const requestedSessionMode = body.sessionMode as "default" | "plan" | "goal" | undefined;
         const queuedPromptId = typeof body.queuedPromptId === "string"
           ? body.queuedPromptId.trim()
           : undefined;
@@ -795,6 +958,7 @@ export async function startServer(options: {
         mutatingSessions.add(sessionId);
         let message = body.message.trim();
         let selectedModel: string | undefined;
+        let sessionMode: "default" | "plan" | "goal";
         try {
           try {
             message = await commandCatalog.resolve(message) ?? message;
@@ -807,8 +971,13 @@ export async function startServer(options: {
           if (requestedModel) {
             await writePersistentSessionModel(sessionsDirectory, sessionId, requestedModel);
           }
+          if (requestedSessionMode) {
+            await writePersistentSessionMode(sessionsDirectory, sessionId, requestedSessionMode);
+          }
           selectedModel = requestedModel
             ?? await readPersistentSessionModel(sessionsDirectory, sessionId);
+          sessionMode = requestedSessionMode
+            ?? await readPersistentSessionMode(sessionsDirectory, sessionId);
         } finally {
           mutatingSessions.delete(sessionId);
         }
@@ -818,6 +987,7 @@ export async function startServer(options: {
           return;
         }
         steeringQueue.begin(sessionId);
+        permissionModes.set(sessionId, permissionMode);
         response.once("close", () => {
           if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
         });
@@ -829,11 +999,28 @@ export async function startServer(options: {
         });
         response.flushHeaders();
         const runId = randomUUID();
+        permissionBlockedRunEvents.set(runId, (event) => {
+          if (!response.writableEnded) {
+            sse(response, "agent", { type: "permission_blocked", ...event });
+          }
+        });
         const startedAt = Date.now();
         let firstTokenAt: number | undefined;
         let recoveredPromptDelivered = false;
         let turnStatus: "completed" | "aborted" | "error" | "budget_exhausted" = "completed";
         let turnError: string | undefined;
+        const workflowLimits = await runtime.get(WorkflowSessionToken).get(sessionId)
+          .then((workflow) => workflow.agentLimits)
+          .catch(() => ({
+            maxTokens: 100_000,
+            maxToolCalls: 100,
+            deadlineMs: 30 * 60_000,
+          }));
+        const turnBudget = {
+          maxTokens: resolveWorkflowLimit(workflowLimits.maxTokens, 100_000),
+          maxToolCalls: resolveWorkflowLimit(workflowLimits.maxToolCalls, 100),
+          deadlineMs: resolveWorkflowLimit(workflowLimits.deadlineMs, 30 * 60_000),
+        };
         try {
           const storedSession = await runtime.get(SessionStoreToken).get(sessionId);
           const firstMessage = storedSession?.messages.find((message) => message.role === "user")?.content
@@ -856,9 +1043,18 @@ export async function startServer(options: {
             sessionId,
             runId,
             message,
+            ...(images?.length ? { images } : {}),
             ...(selectedModel === undefined ? {} : { model: selectedModel }),
+            ...(typeof body.reasoningEffort === "string"
+              ? { reasoningEffort: body.reasoningEffort }
+              : {}),
+            sessionMode,
             signal: controller.signal,
-            budget: { maxTokens: 100_000, maxToolCalls: 100, deadlineMs: 30 * 60_000 },
+            budget: {
+              ...(turnBudget.maxTokens === undefined ? {} : { maxTokens: turnBudget.maxTokens }),
+              ...(turnBudget.maxToolCalls === undefined ? {} : { maxToolCalls: turnBudget.maxToolCalls }),
+              ...(turnBudget.deadlineMs === undefined ? {} : { deadlineMs: turnBudget.deadlineMs }),
+            },
           })) {
             if (queuedPromptId && !recoveredPromptDelivered) {
               await settleQueuedPrompt(sessionsDirectory, sessionId, {
@@ -910,6 +1106,8 @@ export async function startServer(options: {
               });
             }
           } finally {
+            permissionBlockedRunEvents.delete(runId);
+            permissionModes.delete(sessionId);
             steeringQueue.finish(sessionId);
             activeRuns.finish(sessionId, controller);
             if (!response.writableEnded) response.end();
@@ -922,6 +1120,10 @@ export async function startServer(options: {
           workspace: workspaceRoot,
           rules: await readApprovalRules(workspaceRoot),
         });
+        return;
+      }
+      if (url.pathname === "/api/approvals/pending" && request.method === "GET") {
+        sendJson(response, 200, { approvals: approvals.listPending() });
         return;
       }
       if (url.pathname === "/api/approval-rules" && request.method === "DELETE") {
@@ -1006,6 +1208,11 @@ export async function startServer(options: {
         pathname: url.pathname,
         provider: harness.openAI,
       })) return;
+      if (await handlePromptRoutes({
+        request,
+        response,
+        provider: runtime.get(ModelProviderToken),
+      })) return;
       sendJson(response, 404, { error: "Route not found." });
     } catch (error) {
       if (response.headersSent) {
@@ -1072,6 +1279,20 @@ export async function startServer(options: {
       await harness.dispose();
     },
   };
+}
+
+function readMcpCredentialEnvironment(raw: string | undefined): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([name, value]) =>
+      isSafeMcpCredentialName(name) && typeof value === "string" && value.length > 0,
+    )) as Record<string, string>;
+  } catch {
+    console.error("Saved MCP credentials could not be loaded; MCP servers requiring them will remain disconnected.");
+    return {};
+  }
 }
 
 if (import.meta.main) {

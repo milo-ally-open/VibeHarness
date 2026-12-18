@@ -10,7 +10,7 @@ import {
   type ModelRequestOptions,
   type ModelFallbackCandidate,
 } from "@vibeharness/sdk";
-import { DeepSeekModelToken } from "./DeepSeek/deepSeek.js";
+import { DeepSeekModelToken, DeepSeekProvider } from "./DeepSeek/deepSeek.js";
 import { OpenAISubscriptionModelToken } from "./OpenAI/openAISubscription.js";
 import { OpenAIResponsesProvider } from "./OpenAI/openAIResponses.js";
 import { readProviderSettings } from "./OpenAI/providerSettings.js";
@@ -68,7 +68,7 @@ class ModelRouter implements ModelProvider {
     });
 
     const custom = readProviderSettings().then((profiles) => profiles.flatMap((profile) => {
-      const provider = new OpenAIResponsesProvider(profile);
+      const provider = configuredProvider(profile);
       return profile.models
         .filter((model) => model.enabled)
         .map((model) => ({
@@ -93,11 +93,18 @@ class ModelRouter implements ModelProvider {
       const profile = (await readProviderSettings())
         .find((candidate) => candidate.id === selection.profileId);
       if (!profile) throw new Error(`Custom model provider '${selection.profileId}' was not found.`);
-      const resolved = await new OpenAIResponsesProvider(profile).resolveModel(selection.model);
+      const configuredModel = profile.models.find((model) => model.id === selection.model && model.enabled);
+      if (!configuredModel) throw new Error(`Custom model '${selection.model}' is not enabled for provider '${profile.name}'.`);
+      const resolved = await configuredProvider(profile, selection.model).resolveModel(selection.model);
       return {
         ...resolved,
         id: modelId,
         provider: profile.name,
+        contextWindow: configuredModel.contextWindow,
+        ...(configuredModel.maxOutputTokens === undefined ? {} : { maxOutputTokens: configuredModel.maxOutputTokens }),
+        ...(configuredModel.vision === undefined ? {} : { vision: configuredModel.vision }),
+        ...(configuredModel.reasoningEffort === undefined ? {} : { reasoningEffort: configuredModel.reasoningEffort }),
+        ...(configuredModel.reasoningSummary === undefined ? {} : { reasoningSummary: configuredModel.reasoningSummary }),
       };
     }
 
@@ -187,7 +194,7 @@ class ModelRouter implements ModelProvider {
       const profile = (await readProviderSettings())
         .find((candidate) => candidate.id === selection.profileId);
       if (!profile) throw new Error(`Custom model provider '${selection.profileId}' was not found.`);
-      yield* new OpenAIResponsesProvider(profile).generate({
+      yield* configuredProvider(profile, selection.model).generate({
         ...request,
         model: selection.model,
       }, options);
@@ -209,7 +216,9 @@ class ModelRouter implements ModelProvider {
       const profile = (await readProviderSettings())
         .find((candidate) => candidate.id === selection.profileId);
       if (!profile) throw new CompactionUnavailableError(`Custom provider '${selection.profileId}' was not found.`);
-      return new OpenAIResponsesProvider(profile).compact({
+      const provider = configuredProvider(profile, selection.model);
+      if (!provider.compact) throw new CompactionUnavailableError(`${profile.name} does not expose native compaction.`);
+      return provider.compact({
         ...request,
         model: selection.model,
       }, options);
@@ -232,6 +241,20 @@ class ModelRouter implements ModelProvider {
     }
     return provider;
   }
+}
+
+function configuredProvider(
+  profile: Awaited<ReturnType<typeof readProviderSettings>>[number],
+  modelId?: string,
+): ModelProvider {
+  if (profile.apiFormat === "anthropic-messages") {
+    return new DeepSeekProvider({
+      apiKey: profile.apiKey,
+      baseUrl: profile.baseUrl,
+      model: modelId ?? profile.models.find((model) => model.enabled)?.id ?? profile.models[0]!.id,
+    });
+  }
+  return new OpenAIResponsesProvider(profile);
 }
 
 export const modelRouter = definePlugin({

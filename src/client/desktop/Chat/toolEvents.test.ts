@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
-import { groupToolActivityEvents, mergeToolLifecycleEvents } from "./toolEvents.js";
+import {
+  combinePersistedAndLiveToolEvents,
+  filterPersistedToolDuplicates,
+  groupToolActivityEvents,
+  mergeToolLifecycleEvents,
+  removePersistedAssistantDuplicates,
+} from "./toolEvents.js";
 
 test("groups reasoning and tool events between assistant messages", () => {
   const groups = groupToolActivityEvents([
     { type: "assistant_reasoning_stream", text: "Inspecting the request." },
     { type: "tool_result", callId: "read-1", tool: "read_file", isError: false },
+    { type: "plan_updated", callId: "read-1", steps: [{ title: "Inspect", status: "completed" }] },
     { type: "assistant_stream", text: "I found the relevant file." },
     { type: "assistant_reasoning_stream", text: "Checking another detail." },
   ]);
@@ -15,6 +22,7 @@ test("groups reasoning and tool events between assistant messages", () => {
     events: [
       { type: "assistant_reasoning_stream" },
       { type: "tool_result", callId: "read-1" },
+      { type: "plan_updated", callId: "read-1" },
     ],
   });
   expect(groups[1]).toMatchObject({
@@ -24,6 +32,37 @@ test("groups reasoning and tool events between assistant messages", () => {
   expect(groups[2]).toMatchObject({
     kind: "activity",
     events: [{ type: "assistant_reasoning_stream" }],
+  });
+});
+
+test("keeps tool calls around a later thought in one chronological activity group", () => {
+  const groups = groupToolActivityEvents([
+    { type: "tool_result", callId: "first-search", tool: "web_search" },
+    { type: "assistant_reasoning_stream", text: "Refining the search." },
+    { type: "tool_result", callId: "second-search", tool: "web_search" },
+  ]);
+  expect(groups).toHaveLength(1);
+  expect(groups[0]).toMatchObject({
+    kind: "activity",
+    events: [
+      { type: "tool_result", callId: "first-search" },
+      { type: "assistant_reasoning_stream", text: "Refining the search." },
+      { type: "tool_result", callId: "second-search" },
+    ],
+  });
+});
+
+test("omits internal iteration markers from the visible tool timeline", () => {
+  const groups = groupToolActivityEvents([
+    { type: "tool_result", callId: "read-1", tool: "read_file" },
+    { type: "iteration", iteration: 2 },
+    { type: "tool_result", callId: "read-2", tool: "read_file" },
+  ]);
+
+  expect(groups).toHaveLength(1);
+  expect(groups[0]).toMatchObject({
+    kind: "activity",
+    events: [{ callId: "read-1" }, { callId: "read-2" }],
   });
 });
 
@@ -53,6 +92,161 @@ test("merges tool start and result into one structured timeline row", () => {
     input: { path: "src/main.ts" },
     result: "1: export {};",
   });
+});
+
+test("keeps persisted tool cards and uses live events only for calls not saved yet", () => {
+  const persisted = [
+    { type: "tool_start", callId: "old", tool: "read", input: { path: "README.md" } },
+    { type: "tool_result", callId: "old", tool: "read", result: "saved result" },
+    { type: "tool_start", callId: "current", tool: "grep", input: { query: "todo" } },
+  ];
+  const live = [
+    { type: "tool_start", callId: "current", tool: "grep", input: { query: "todo" } },
+    { type: "tool_result", callId: "current", tool: "grep", result: "live result" },
+  ];
+  const combined = combinePersistedAndLiveToolEvents(persisted, live);
+
+  expect(combined.filter((event) => event.type === "tool_start" && event.callId === "current"))
+    .toHaveLength(1);
+  expect(mergeToolLifecycleEvents(combined).map((event) => [event.callId, event.result])).toEqual([
+    ["old", "saved result"],
+    ["current", "live result"],
+  ]);
+});
+
+test("uses completed transcript outcomes when provider rewrites tool call ids", () => {
+  const persisted = [
+    {
+      type: "tool_start",
+      callId: "saved-read",
+      tool: "read",
+      input: { path: ".alma-snapshots/history.json" },
+      turnIndex: 7,
+    },
+    {
+      type: "tool_result",
+      callId: "saved-read",
+      tool: "read",
+      input: { path: ".alma-snapshots/history.json" },
+      result: "three entries",
+      turnIndex: 7,
+    },
+  ];
+  const live = [
+    {
+      type: "tool_start",
+      callId: "stream-read",
+      tool: "read",
+      input: { path: ".alma-snapshots/history.json" },
+    },
+    {
+      type: "tool_result",
+      callId: "stream-read",
+      tool: "read",
+      input: { path: ".alma-snapshots/history.json" },
+      result: "app restarted before execution",
+      isError: true,
+    },
+    {
+      type: "tool_result",
+      callId: "new-call",
+      tool: "read",
+      input: { path: "another-file.json" },
+      result: "not represented in the transcript",
+      isError: true,
+    },
+  ];
+
+  const combined = combinePersistedAndLiveToolEvents(persisted, live, {
+    preferPersistedOutcomes: true,
+  });
+  const rows = mergeToolLifecycleEvents(combined);
+  expect(rows.map((event) => [event.callId, event.isError, event.result])).toEqual([
+    ["saved-read", undefined, "three entries"],
+    ["new-call", true, "not represented in the transcript"],
+  ]);
+});
+
+test("does not reconcile live tool calls against an older turn while a run is active", () => {
+  const persisted = [{
+    type: "tool_result",
+    callId: "old-read",
+    tool: "read",
+    input: { path: "README.md" },
+    result: "old output",
+    turnIndex: 4,
+  }];
+  const live = [{
+    type: "tool_result",
+    callId: "current-read",
+    tool: "read",
+    input: { path: "README.md" },
+    result: "current failure",
+    isError: true,
+  }];
+
+  expect(filterPersistedToolDuplicates(persisted, live, {
+    preferPersistedOutcomes: false,
+  })).toEqual(live);
+});
+
+test("uses saved tool outcomes after a run ends and drops stale unmatched SSE tool errors", () => {
+  const persisted = [
+    {
+      type: "tool_start",
+      callId: "saved-call",
+      tool: "read",
+      input: { path: "config.json" },
+      turnIndex: 3,
+    },
+    {
+      type: "tool_result",
+      callId: "saved-call",
+      tool: "read",
+      input: { path: "config.json" },
+      result: "{}",
+      turnIndex: 3,
+    },
+  ];
+  const live = [
+    {
+      type: "tool_start",
+      callId: "stale-call",
+      tool: "read",
+      input: { path: "other.json" },
+    },
+    {
+      type: "tool_result",
+      callId: "stale-call",
+      tool: "read",
+      input: { path: "other.json" },
+      result: "Tool call not executed: the app restarted before it completed.",
+      isError: true,
+    },
+    { type: "done" },
+  ];
+
+  const combined = combinePersistedAndLiveToolEvents(persisted, live, {
+    preferPersistedOutcomes: true,
+    discardUnmatchedLiveTools: true,
+  });
+  expect(mergeToolLifecycleEvents(combined).filter((event) =>
+    event.type === "tool_result")).toEqual([persisted[1]!]);
+  expect(combined).toContainEqual({ type: "done" });
+});
+
+test("keeps unmatched live tool events while a run is active", () => {
+  const live = [{
+    type: "tool_result",
+    callId: "current-call",
+    tool: "read",
+    input: { path: "config.json" },
+    result: "in progress result",
+  }];
+  expect(combinePersistedAndLiveToolEvents([], live, {
+    preferPersistedOutcomes: false,
+    discardUnmatchedLiveTools: false,
+  })).toEqual(live);
 });
 
 test("keeps parallel tool rows in start order and standalone results", () => {
@@ -137,4 +331,64 @@ test("coalesces reasoning deltas into a separate stream row and closes it at the
     { type: "assistant_reasoning_stream", text: "Checking the request.", streaming: false },
     { type: "assistant_stream", text: "Answer.", streaming: true },
   ]);
+});
+
+test("preserves the first streamed reasoning timestamp for chronological chat placement", () => {
+  expect(mergeToolLifecycleEvents([
+    { type: "reasoning_delta", text: "Thinking ", receivedAt: "2026-12-15T10:00:00.000Z", turnIndex: 2 },
+    { type: "reasoning_delta", text: "first.", receivedAt: "2026-12-15T10:00:01.000Z", turnIndex: 2 },
+    { type: "tool_start", callId: "lookup", tool: "web_search", receivedAt: "2026-12-15T10:00:02.000Z", turnIndex: 2 },
+    { type: "text_delta", text: "Answer.", receivedAt: "2026-12-15T10:00:03.000Z", turnIndex: 2 },
+  ])).toMatchObject([
+    { type: "assistant_reasoning_stream", text: "Thinking first.", receivedAt: "2026-12-15T10:00:00.000Z", turnIndex: 2 },
+    { type: "tool_start", callId: "lookup", receivedAt: "2026-12-15T10:00:02.000Z", turnIndex: 2 },
+    { type: "assistant_stream", text: "Answer.", receivedAt: "2026-12-15T10:00:03.000Z", turnIndex: 2 },
+  ]);
+});
+
+test("does not render a streamed assistant reply again after it is persisted", () => {
+  const events = [
+    { type: "assistant_stream", text: "I read .gitignore. It contains:\\n\\n.alma-snapshots", streaming: false },
+    { type: "assistant_stream", text: "A distinct current answer.", streaming: false },
+  ];
+  expect(removePersistedAssistantDuplicates([
+    { role: "user", content: "Read the file." },
+    { role: "assistant", content: "I read .gitignore. It contains:\\n\\n.alma-snapshots" },
+  ], events)).toEqual([events[1]!]);
+});
+
+test("does not render persisted reasoning twice after the assistant turn is saved", () => {
+  const reasoning = { type: "assistant_reasoning_stream", text: "Check the coordinates.", streaming: false };
+  const reply = { type: "assistant_stream", text: "The coordinates are invalid.", streaming: false };
+  expect(removePersistedAssistantDuplicates([
+    { role: "user", content: "Find this place." },
+    { role: "assistant", content: "The coordinates are invalid.", reasoning: "Check the coordinates." },
+  ], [reasoning, reply])).toEqual([]);
+});
+
+test("marks a tool with no result as failed when the run ends", () => {
+  const rows = mergeToolLifecycleEvents([
+    { type: "tool_start", callId: "pending", tool: "list_dir", input: { path: "." } },
+    { type: "done", receivedAt: 200 },
+  ]);
+  expect(rows[0]).toMatchObject({
+    type: "tool_result",
+    callId: "pending",
+    isError: true,
+    interrupted: true,
+    finishedAt: 200,
+  });
+});
+
+test("closes a persisted tool start when rendering an idle recovered session", () => {
+  const rows = mergeToolLifecycleEvents([
+    { type: "tool_start", callId: "recovered", tool: "read", input: { path: "README.md" } },
+  ], { closeUnfinished: true });
+  expect(rows[0]).toMatchObject({
+    type: "tool_result",
+    callId: "recovered",
+    isError: true,
+    interrupted: true,
+    result: "No tool result was recorded before this run ended or the session was reopened.",
+  });
 });

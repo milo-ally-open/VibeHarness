@@ -26,12 +26,17 @@ import { buildFileMentionContext } from "../../context/FileMentions/fileMentions
 import { formatToolRejection, serializeToolArguments } from "./toolFeedback.js";
 import { applyReadCoverage } from "../../context/ReadState/readCoverage.js";
 import { boundToolOutput } from "../../context/ToolOutput/toolOutput.js";
-import { MemoryExtractionServiceToken } from "../../context/Memory/module.js";
+import {
+  MemoryExtractionServiceToken,
+  type MemoryExtractionService,
+} from "../../context/Memory/module.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
+import { estimateRequestBreakdown, scaleContextBreakdown } from "../../context/Sessions/contextBreakdown.js";
 import {
   appendPersistentSessionUsage,
   createSessionUsageAnchor,
   readPersistentSessionModel,
+  type ContextTokenBreakdown,
 } from "../../context/Sessions/sessions.js";
 import { DeepSeekModelToken } from "../../providers/DeepSeek/deepSeek.js";
 import { OpenAISubscriptionModelToken } from "../../providers/OpenAI/openAISubscription.js";
@@ -42,6 +47,7 @@ import {
 } from "../../context/Turns/partialResponse.js";
 import { settleQueuedPrompt } from "../../context/Turns/turnJournal.js";
 import { WorkflowSessionToken } from "../../architecture/module.js";
+import { DEFAULT_PARALLEL_TOOL_CALL_LIMIT } from "../../architecture/Workflow/workflowRuntime.js";
 import { SubagentToolPolicyToken } from "../../subagents/Runner/toolPolicy.js";
 import { LoopGuard } from "./loopGuard.js";
 import { learningRoots, readGuidelines, recordApplied } from "../../context/Learning/store.js";
@@ -60,6 +66,17 @@ import {
   resolveOutputTokenBudget,
 } from "../../context/Window/tokenBudget.js";
 import { createToolProgressSampler } from "./toolProgress.js";
+import {
+  planFreshnessFromMessages,
+  planNudge,
+  recordPlanFreshnessToolResult,
+} from "./planFreshness.js";
+import {
+  isPlanModeToolAllowed,
+  isPlanDocumentWriter,
+  planDocumentPaths,
+  validatePlanDocumentPaths,
+} from "./planDocumentMode.js";
 
 export interface SteeringQueue {
   begin(sessionId: string): void;
@@ -87,7 +104,16 @@ export const SteeringQueueToken: ServiceToken<SteeringQueue> = createServiceToke
 );
 
 const MAX_STEERING_MESSAGES = 20;
-const MAX_PARALLEL_TOOL_CALLS = 2;
+const NO_PLAN_NUDGE_SESSIONS = new Set<string>();
+
+function rememberNoPlanNudge(sessionId: string): void {
+  NO_PLAN_NUDGE_SESSIONS.delete(sessionId);
+  NO_PLAN_NUDGE_SESSIONS.add(sessionId);
+  if (NO_PLAN_NUDGE_SESSIONS.size > 512) {
+    const oldest = NO_PLAN_NUDGE_SESSIONS.values().next().value;
+    if (oldest !== undefined) NO_PLAN_NUDGE_SESSIONS.delete(oldest);
+  }
+}
 interface ActivePartialDraft {
   readonly runId: string;
   readonly iteration: number;
@@ -142,7 +168,9 @@ function createSteeringQueue(): SteeringQueue {
 }
 
 const configSchema = z.object({
-  maxIterations: z.number().int().min(1).max(64).default(10),
+  // A value of 0 leaves iteration count open-ended; users can still control
+  // token, tool-call, deadline, and cancellation budgets independently.
+  maxIterations: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),
   instructions: z.string().default([
     "You are a coding agent. Use task tools only in the user workspace.",
     "Delegate independent or substantial work with task when useful.",
@@ -242,6 +270,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
   const activeRuns = new Map<string, AbortController>();
   const activeSessions = new Set<string>();
   const backgroundLearningTasks = new Set<Promise<void>>();
+  const backgroundMaintenanceTasks = new Set<Promise<void>>();
+  const pendingMemoryNotices = new Map<string, string>();
   const modelInfoCache = new Map<string, CachedModelInfo>();
   const steeringQueue = createSteeringQueue();
   const resolveModelInfo = (modelId: string | undefined): Promise<ModelInfo | undefined> => {
@@ -288,7 +318,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         controller.abort(new DOMException("Agent loop disposed.", "AbortError"));
       }
       for (const sessionId of activeSessions) steeringQueue.finish(sessionId);
-      await Promise.allSettled(backgroundLearningTasks);
+      await Promise.allSettled([...backgroundLearningTasks, ...backgroundMaintenanceTasks]);
     },
   };
 
@@ -309,6 +339,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       tokensPerSecond?: number,
       details?: {
         readonly contextWindow?: number;
+        readonly contextBreakdown?: ContextTokenBreakdown;
+        readonly skillCount?: number;
         readonly messageCount?: number;
         readonly messagePrefixHash?: string;
       },
@@ -337,6 +369,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(details?.contextWindow === undefined
             ? {}
             : { contextWindow: details.contextWindow }),
+          ...(details?.contextBreakdown === undefined
+            ? {}
+            : { contextBreakdown: details.contextBreakdown }),
+          ...(details?.skillCount === undefined
+            ? {}
+            : { skillCount: details.skillCount }),
           ...(details?.messageCount === undefined
             ? {}
             : { messageCount: details.messageCount }),
@@ -370,6 +408,20 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           );
         },
       }).catch(() => undefined);
+    };
+    const scheduleCompactionWarmup = (request: ModelRequest, usage: Usage | undefined): void => {
+      if (!usage || !runtime.compaction?.warmup) return;
+      try {
+        const releaseWarmup = context.acquireOperation();
+        const warmupTask = Promise.resolve()
+          .then(() => startCompactionWarmup(request, usage))
+          .catch(() => undefined)
+          .finally(releaseWarmup);
+        backgroundMaintenanceTasks.add(warmupTask);
+        void warmupTask.finally(() => backgroundMaintenanceTasks.delete(warmupTask));
+      } catch {
+        // Compaction warmup is an optimization and must not delay a completed turn.
+      }
     };
     let activePartial: ActivePartialDraft | undefined;
     const recoverActivePartial = async (): Promise<void> => {
@@ -426,7 +478,20 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     try {
       const initialSession = await runtime.sessions.getOrCreate(input.sessionId);
       const turnStartIndex = initialSession.messages.length;
-      await runtime.sessions.append(input.sessionId, { role: "user", content: input.message });
+      const pendingMemoryNotice = pendingMemoryNotices.get(input.sessionId);
+      if (pendingMemoryNotice !== undefined) pendingMemoryNotices.delete(input.sessionId);
+      let planFreshness = planFreshnessFromMessages(
+        initialSession.messages,
+        NO_PLAN_NUDGE_SESSIONS.has(input.sessionId),
+      );
+      let turnHadWorkspaceMutations = false;
+      let planEndGateUsed = false;
+      let planEndGatePending = false;
+      await runtime.sessions.append(input.sessionId, {
+        role: "user",
+        content: input.message,
+        ...(input.images?.length ? { images: input.images } : {}),
+      });
       if (context.has(LearningServiceToken)) {
         try {
           const learningTurn = await context.get(LearningServiceToken).beginTurn({
@@ -453,7 +518,19 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       };
       let fileMentionContext = await loadFileMentionContext();
       let fileMentionContextNeedsRefresh = false;
-      const maxIterations = input.maxIterations ?? context.config.maxIterations;
+      const workflowService = context.has(WorkflowSessionToken)
+        ? context.get(WorkflowSessionToken)
+        : undefined;
+      const initialWorkflow = workflowService
+        ? await workflowService.get(input.sessionId)
+        : undefined;
+      const maxIterations = input.maxIterations
+        ?? initialWorkflow?.agentLimits.maxIterations
+        ?? context.config.maxIterations;
+      const configuredParallelToolCalls = initialWorkflow?.agentLimits.maxParallelToolCalls;
+      const maxParallelToolCalls = configuredParallelToolCalls === null
+        ? Number.MAX_SAFE_INTEGER
+        : configuredParallelToolCalls ?? DEFAULT_PARALLEL_TOOL_CALL_LIMIT;
       const appendSteer = async (steer: QueuedSteer): Promise<void> => {
         await runtime.sessions.append(input.sessionId, {
           role: "user",
@@ -497,7 +574,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             .catch(() => undefined);
         }
       };
-      for (let iteration = 1; iteration <= maxIterations; iteration++) {
+      for (let iteration = 1; maxIterations === 0 || iteration <= maxIterations; iteration++) {
         if (controller.signal.aborted) {
           throw controller.signal.reason ?? new DOMException("Run cancelled.", "AbortError");
         }
@@ -507,6 +584,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         }
         yield { type: "iteration", index: iteration };
         const session = await runtime.sessions.getOrCreate(input.sessionId);
+        const freshnessNudge = planNudge(planFreshness, input.sessionMode === "plan");
+        if (freshnessNudge?.kind === "create") rememberNoPlanNudge(input.sessionId);
+        const mayNeedPlanEndGate = planFreshness.hasOpenSteps
+          && turnHadWorkspaceMutations
+          && !planEndGateUsed;
+        const planEndGateReminder = planEndGatePending;
+        planEndGatePending = false;
         let selectedModel = fallbackModelForTurn ?? input.model
           ?? (context.has(SessionDirectoryToken)
             ? await readPersistentSessionModel(
@@ -538,9 +622,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
         }
         const learningNote = buildRecallNote([...recalledGuidelines.values()]);
-        const workflowService = context.has(WorkflowSessionToken)
-          ? context.get(WorkflowSessionToken)
-          : undefined;
         const workflowRuntime = workflowService
           ? await workflowService.get(input.sessionId)
           : undefined;
@@ -565,22 +646,67 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ? subagentTools
           : new Set(availableTools
               .map((tool) => tool.definition.name)
-              .filter((name) => name === "task" || name === "admit"
+              .filter((name) => name === "task" || name === "admit" || name === "update_plan"
                 || (rootAgentTools.has(name) && (subagentTools === undefined || subagentTools.has(name)))));
+        const planAllowedToolNames = input.sessionMode === "plan"
+          ? new Set(availableTools.filter((tool) =>
+              isPlanModeToolAllowed(tool, planFreshness.hasPlan)
+            ).map((tool) => tool.definition.name))
+          : undefined;
+        const effectiveToolAllowlist = planAllowedToolNames
+          ? new Set([...planAllowedToolNames].filter((name) =>
+              modelToolAllowlist === undefined || modelToolAllowlist.has(name),
+            ))
+          : modelToolAllowlist;
         const rootAgentPrompt = !isSubagentSession
           ? workflowRuntime?.rootAgentPrompt
           : undefined;
         const instructions = [
           input.instructions ?? rootAgentPrompt ?? context.config.instructions,
+          input.sessionMode === "plan" ? [
+            "PLAN MODE is active for this session. Research the request with read-only tools, then write a complete, actionable Markdown implementation plan under the workspace plans/ directory.",
+            "Only plan-document writes under plans/ and updates to an already-existing checklist are allowed. Do not execute commands, delegate to child agents, or modify any other files. Stop after writing the plan and wait for the user's confirmation; do not implement the requested change.",
+            "The plan document must state the goal, verified current state, ordered implementation steps with concrete file paths, risks, and verification steps.",
+            "If a checklist already exists, keep it current with update_plan. If none exists, do not create one; the plan document is the deliverable.",
+          ].join(" ") : input.sessionMode === "goal" && isSubagentSession ? [
+            "GOAL MODE is active for this child session. Complete the assigned goal autonomously within this role's tool scope. If update_plan is available, keep its ordered steps current. Never claim completion without evidence; finish with completed work, verification, and any real blocker.",
+          ].join(" ") : input.sessionMode === "goal" ? [
+            "GOAL MODE is active for this session. Start by calling admit to declare the task shape, then call update_plan with concise ordered steps and keep it current as work progresses. Track progress through the configured workflow gates and continue autonomously until the goal is complete.",
+            "Use workspace and delegation tools when useful. Never weaken a failing test. Do not claim completion without evidence. If blocked on a decision that needs the user, state what is complete, what remains, and the decision needed.",
+          ].join(" ") : undefined,
           workspaceInstructions,
           learningNote,
           workflowInstructions,
         ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
+        const contextMessages = [
+          ...session.messages.slice(0, turnStartIndex),
+          ...(pendingMemoryNotice === undefined
+            ? []
+            : [{ role: "user" as const, content: pendingMemoryNotice }]),
+          ...session.messages.slice(turnStartIndex),
+          ...(fileMentionContext
+            ? [{ role: "user" as const, content: fileMentionContext }]
+            : []),
+          ...(freshnessNudge
+            ? [{
+                role: "user" as const,
+                content: freshnessNudge.kind === "create"
+                  ? "[plan] This turn changed workspace files and no checklist exists yet. Call update_plan once with the remaining steps (include finished work as completed); skip it only if you are about to finish."
+                  : "[plan] Several workspace files changed since the checklist was updated. Call update_plan now: mark finished steps completed, the active step in_progress, and leave only unfinished steps open.",
+              }]
+            : []),
+          ...(planEndGateReminder
+            ? [{
+                role: "user" as const,
+                content: "[plan] This turn changed files but the checklist still has unfinished steps. Update the checklist now: mark work completed accurately and leave only unfinished steps open.",
+              }]
+            : []),
+        ];
         const prepared = await runtime.context.prepare({
           session,
-          messages: session.messages,
+          messages: contextMessages,
           instructions,
-          tools: toolsForModel(runtime, modelToolAllowlist, webSearchAvailable),
+          tools: toolsForModel(runtime, effectiveToolAllowlist, webSearchAvailable),
           ...(selectedModel === undefined ? {} : { model: selectedModel }),
           signal: controller.signal,
           metadata: { runId, iteration },
@@ -603,14 +729,19 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const sampleToolProgress = createToolProgressSampler();
         let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
         let sawDone = false;
-        const requestMessages = fileMentionContext
-          ? [...prepared.messages, { role: "user" as const, content: fileMentionContext }]
-          : prepared.messages;
+        const requestMessages = prepared.messages;
         const requestModel = prepared.model ?? selectedModel;
         let modelInfo = await resolveModelInfo(requestModel);
         const requestInputTokens = estimateTextTokens(prepared.instructions ?? "")
           + estimateJsonTokens(prepared.tools ?? [])
           + estimateConversationTokens(requestMessages);
+        const contextBreakdownEstimate = estimateRequestBreakdown({
+          systemPrompt: input.instructions ?? rootAgentPrompt ?? context.config.instructions,
+          instructions: prepared.instructions ?? "",
+          workspaceInstructions: workspaceInstructions ?? "",
+          tools: prepared.tools ?? [],
+          messages: requestMessages,
+        });
         const outputBudget = modelInfo?.maxOutputTokens === undefined
           ? undefined
           : resolveOutputTokenBudget({
@@ -635,6 +766,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           instructions: prepared.instructions,
           metadata: {
             ...prepared.metadata,
+            ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
             sessionId: input.sessionId,
             runId,
             iteration,
@@ -658,9 +790,24 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           const loopBlock = loopGuard.blockNotice(call.name, call.arguments);
           if (loopBlock) return { content: loopBlock, isError: true, loopBlocked: true };
 
-          const catalog = catalogForTool(runtime, call.name);
-
           try {
+            if (planAllowedToolNames && !planAllowedToolNames.has(call.name)) {
+              return {
+                content: `Tool '${call.name}' is blocked in plan mode. Only read-only tools and plan-document writes under plans/ are allowed.`,
+                isError: true,
+              };
+            }
+            if (input.sessionMode === "plan" && isPlanDocumentWriter(call.name)) {
+              const paths = planDocumentPaths(call.name, call.arguments);
+              if (!workspaceRoot || !paths
+                || !await validatePlanDocumentPaths(workspaceRoot, paths)) {
+                return {
+                  content: "Plan mode only permits writing plan documents inside the workspace plans/ directory.",
+                  isError: true,
+                };
+              }
+            }
+            const catalog = catalogForTool(runtime, call.name);
             if (call.name === "web_search" && !webSearchAvailable) {
               return {
                 content: "Tool 'web_search' is not available on the task surface for the selected model.",
@@ -708,6 +855,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               sessionId: input.sessionId,
               toolCallId: call.id,
               ...(selectedModel === undefined ? {} : { model: selectedModel }),
+              ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
               signal: controller.signal,
             });
             const invalidArgumentsPrefix = `Invalid arguments for '${call.name}':`;
@@ -800,7 +948,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           call: ModelToolCall,
           precedingCalls: readonly ModelToolCall[],
         ): AgentEventPayload | undefined => {
-          if (earlyToolRuns.size >= MAX_PARALLEL_TOOL_CALLS
+          if (earlyToolRuns.size >= maxParallelToolCalls
             || earlyToolRuns.has(call.id)
             || !partialToolCalls.has(call.id)
             || !canStartEarlyAfter(call.id, precedingCalls)
@@ -834,19 +982,19 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             firstTextAt ??= performance.now();
             text.push(event.text);
             const draft = activePartial;
-            if (draft && draft.content.length < MAX_PARTIAL_RESPONSE_CHARS) {
+            if (!mayNeedPlanEndGate && draft && draft.content.length < MAX_PARTIAL_RESPONSE_CHARS) {
               draft.content = (draft.content + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
               schedulePartialWrite();
             }
-            yield { type: "text_delta", text: event.text };
+            if (!mayNeedPlanEndGate) yield { type: "text_delta", text: event.text };
           } else if (event.type === "reasoning_delta") {
             reasoning.push(event.text);
             const draft = activePartial;
-            if (draft && draft.reasoning.length < MAX_PARTIAL_RESPONSE_CHARS) {
+            if (!mayNeedPlanEndGate && draft && draft.reasoning.length < MAX_PARTIAL_RESPONSE_CHARS) {
               draft.reasoning = (draft.reasoning + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
               schedulePartialWrite();
             }
-            yield { type: "reasoning_delta", text: event.text };
+            if (!mayNeedPlanEndGate) yield { type: "reasoning_delta", text: event.text };
           } else if (event.type === "tool_call") {
             const call = { id: event.id, name: event.name, arguments: event.arguments };
             toolCalls.push(call);
@@ -911,6 +1059,24 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
         }
         if (!sawDone) throw new Error("Model stream ended before its completion event.");
+        if (mayNeedPlanEndGate && toolCalls.length === 0) {
+          planEndGateUsed = true;
+          planEndGatePending = true;
+          await clearActivePartial();
+          if (reportedUsage) {
+            await persistUsage(
+              reportedUsage,
+              "chat",
+              `${runId}:${iteration}`,
+              actualRequestModel ?? runtime.model.id,
+            );
+          }
+          continue;
+        }
+        if (mayNeedPlanEndGate) {
+          for (const part of reasoning) yield { type: "reasoning_delta", text: part };
+          for (const part of text) yield { type: "text_delta", text: part };
+        }
         schedulePartialWrite(true);
         await activePartial?.writeChain;
         const assistantText = text.join("");
@@ -941,6 +1107,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             tokensPerSecond,
             {
               ...createSessionUsageAnchor(anchoredSession.messages),
+              contextBreakdown: scaleContextBreakdown(
+                contextBreakdownEstimate.breakdown,
+                reportedUsage.inputTokens
+                  + (reportedUsage.cacheReadTokens ?? 0)
+                  + (reportedUsage.cacheWriteTokens ?? 0),
+              ),
+              skillCount: contextBreakdownEstimate.skillCount,
               ...(modelInfo?.contextWindow === undefined
                 ? {}
                 : { contextWindow: modelInfo.contextWindow }),
@@ -952,9 +1125,10 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           const steer = steeringQueue.takeNext(input.sessionId);
           if (steer !== undefined) {
             await appendSteer(steer);
+            yield { type: "steer_delivered", ...(steer.id ? { queueId: steer.id } : {}), text: steer.message };
             continue;
           }
-          await startCompactionWarmup(request, reportedUsage);
+          scheduleCompactionWarmup(request, reportedUsage);
           if (context.has(LearningServiceToken)) {
             const latest = await runtime.sessions.getOrCreate(input.sessionId);
             let learningRound = 0;
@@ -991,18 +1165,35 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
           if (context.has(MemoryExtractionServiceToken)) {
             const latest = await runtime.sessions.getOrCreate(input.sessionId);
-            const notice = await context.get(MemoryExtractionServiceToken).afterTurn({
-              sessionId: input.sessionId,
-              messages: latest.messages,
-              ...(context.has(SessionDirectoryToken)
-                ? { storageDirectory: context.get(SessionDirectoryToken) }
-                : {}),
-              provider: runtime.model,
-              ...(input.model === undefined ? {} : { model: input.model }),
-              signal: controller.signal,
-            });
-            if (notice) {
-              await runtime.sessions.append(input.sessionId, { role: "user", content: notice });
+            try {
+              const releaseMemory = context.acquireOperation();
+              const memoryTask = Promise.resolve()
+                .then(() => context.get(MemoryExtractionServiceToken).afterTurn({
+                  sessionId: input.sessionId,
+                  messages: latest.messages,
+                  ...(context.has(SessionDirectoryToken)
+                    ? { storageDirectory: context.get(SessionDirectoryToken) }
+                    : {}),
+                  provider: runtime.model,
+                  ...(input.model === undefined ? {} : { model: input.model }),
+                  signal: AbortSignal.timeout(90_000),
+                }))
+                .then((notice) => {
+                  if (!notice) return;
+                  pendingMemoryNotices.delete(input.sessionId);
+                  pendingMemoryNotices.set(input.sessionId, notice);
+                  while (pendingMemoryNotices.size > 128) {
+                    const oldestSession = pendingMemoryNotices.keys().next().value;
+                    if (oldestSession === undefined) break;
+                    pendingMemoryNotices.delete(oldestSession);
+                  }
+                })
+                .catch(() => undefined)
+                .finally(releaseMemory);
+              backgroundMaintenanceTasks.add(memoryTask);
+              void memoryTask.finally(() => backgroundMaintenanceTasks.delete(memoryTask));
+            } catch {
+              // Optional memory maintenance must never delay or fail a finished user turn.
             }
           }
           completed = true;
@@ -1019,7 +1210,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           call: ModelToolCall,
           result: Awaited<ReturnType<typeof executeToolCall>>,
           trackForLoop = true,
-        ): Promise<AgentEventPayload> => {
+        ): Promise<AgentEventPayload[]> => {
           if (trackForLoop) {
             recordToolCall(learningTrace, {
               name: call.name,
@@ -1042,7 +1233,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             ...(result.images === undefined ? {} : { images: result.images }),
             ...(result.isError === undefined ? {} : { isError: result.isError }),
           });
-          return {
+          const mutationWeight = recordPlanFreshnessToolResult(planFreshness, call, result);
+          if (mutationWeight > 0) turnHadWorkspaceMutations = true;
+          if (call.name === "update_plan" && !result.isError && planFreshness.hasPlan) {
+            NO_PLAN_NUDGE_SESSIONS.delete(input.sessionId);
+          }
+          const events: AgentEventPayload[] = [{
             type: "tool_result",
             tool: call.name,
             callId: call.id,
@@ -1050,7 +1246,50 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             result: content,
             ...(result.images === undefined ? {} : { images: result.images }),
             ...(result.isError === undefined ? {} : { isError: result.isError }),
-          };
+          }];
+          if (input.sessionMode === "plan" && !result.isError) {
+            const documentedPaths = planDocumentPaths(call.name, call.arguments);
+            if (documentedPaths?.[0]) {
+              events.push({
+                type: "plan_documented",
+                sessionId: input.sessionId,
+                path: documentedPaths[0],
+              });
+            }
+          }
+          if (call.name === "update_plan" && !result.isError) {
+            const plan = typeof call.arguments === "object" && call.arguments !== null
+              && !Array.isArray(call.arguments)
+              ? call.arguments as Record<string, unknown>
+              : undefined;
+            const steps: {
+              title: string;
+              status: "pending" | "in_progress" | "completed" | "cancelled";
+            }[] = Array.isArray(plan?.steps)
+              ? plan.steps.flatMap((value) => {
+                  if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+                  const step = value as Record<string, unknown>;
+                  if (typeof step.title !== "string"
+                    || (step.status !== "pending"
+                      && step.status !== "in_progress"
+                      && step.status !== "completed"
+                      && step.status !== "cancelled")) return [];
+                  return [{ title: step.title, status: step.status }];
+                })
+              : [];
+            if (steps.length > 0) {
+              events.push({
+                type: "plan_updated",
+                sessionId: input.sessionId,
+                callId: call.id,
+                steps,
+                ...(typeof plan?.explanation === "string" && plan.explanation.length > 0
+                  ? { explanation: plan.explanation }
+                  : {}),
+              });
+            }
+          }
+          return events;
         };
 
         const fileChangeEvents = (
@@ -1067,7 +1306,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         ): Promise<AgentEventPayload[]> => {
           const events: AgentEventPayload[] = [];
           for (const call of calls) {
-            events.push(await appendToolResult(call, {
+            events.push(...await appendToolResult(call, {
               content: "Tool call skipped because new steering input arrived before execution.",
               isError: true,
             }, false));
@@ -1116,7 +1355,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               const startedInWave: ModelToolCall[] = [];
               while (steeringMessage === undefined
                 && nextIndex < toolCalls.length
-                && active.size < MAX_PARALLEL_TOOL_CALLS
+                && active.size < maxParallelToolCalls
                 && !controller.signal.aborted) {
                 steeringMessage = steeringQueue.takeNext(input.sessionId);
                 if (steeringMessage !== undefined) break;
@@ -1192,7 +1431,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             if (result && !streamedFileChangeCalls.has(call.id)) {
               for (const event of fileChangeEvents(call, result)) yield event;
             }
-            yield await appendToolResult(call, result ?? (controller.signal.aborted
+            yield* await appendToolResult(call, result ?? (controller.signal.aborted
               ? abortedToolResult()
               : {
                   content: "Tool call skipped because new steering input arrived before execution.",
@@ -1218,12 +1457,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
 
           if (steeringMessage !== undefined && !controller.signal.aborted) {
             await appendSteer(steeringMessage);
+            yield { type: "steer_delivered", ...(steeringMessage.id ? { queueId: steeringMessage.id } : {}), text: steeringMessage.message };
             steeredAtToolBoundary = true;
           }
         } else {
           for (const [index, call] of toolCalls.entries()) {
             if (controller.signal.aborted) {
-              yield await appendToolResult(call, abortedToolResult(), false);
+              yield* await appendToolResult(call, abortedToolResult(), false);
               continue;
             }
 
@@ -1234,15 +1474,16 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 if (earlyResult) {
                   const result = await earlyResult;
                   for (const event of fileChangeEvents(pendingCall, result)) yield event;
-                  yield await appendToolResult(pendingCall, result);
+                  yield* await appendToolResult(pendingCall, result);
                 } else {
-                  yield await appendToolResult(pendingCall, {
+                  yield* await appendToolResult(pendingCall, {
                     content: "Tool call skipped because new steering input arrived before execution.",
                     isError: true,
                   }, false);
                 }
               }
               await appendSteer(queuedBeforeStart);
+              yield { type: "steer_delivered", ...(queuedBeforeStart.id ? { queueId: queuedBeforeStart.id } : {}), text: queuedBeforeStart.message };
               steeredAtToolBoundary = true;
               break;
             }
@@ -1259,7 +1500,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             }
             const result = await resultPromise;
             for (const event of fileChangeEvents(call, result)) yield event;
-            yield await appendToolResult(call, result);
+            yield* await appendToolResult(call, result);
             const usage = "usage" in result ? result.usage : undefined;
             const requests = "billing" in result ? result.billing?.requests : undefined;
             if (usage || requests) {
@@ -1284,6 +1525,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             if (queuedAfterTool !== undefined) {
               for (const event of await appendSkippedToolCalls(toolCalls.slice(index + 1))) yield event;
               await appendSteer(queuedAfterTool);
+              yield { type: "steer_delivered", ...(queuedAfterTool.id ? { queueId: queuedAfterTool.id } : {}), text: queuedAfterTool.message };
               steeredAtToolBoundary = true;
               break;
             }
@@ -1293,7 +1535,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         if (steeredAtToolBoundary) continue;
         await startCompactionWarmup(request, reportedUsage);
       }
-      if (!completed) throw new Error(`Agent reached its ${maxIterations}-iteration limit.`);
+      if (!completed && maxIterations > 0) {
+        throw new Error(`Agent reached its ${maxIterations}-iteration limit.`);
+      }
     } catch (error) {
       try {
         await recoverActivePartial();

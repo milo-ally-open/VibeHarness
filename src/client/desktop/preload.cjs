@@ -1,19 +1,39 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 const listeners = new Set();
+const notificationListeners = new Set();
 ipcRenderer.on("vibeharness:window-state", (_event, maximized) => {
   for (const listener of listeners) listener(Boolean(maximized));
+});
+ipcRenderer.on("vibeharness:focus-session", (_event, target) => {
+  for (const listener of notificationListeners) listener(target);
 });
 
 contextBridge.exposeInMainWorld("vibeHarness", {
   controlWindow(action) {
     ipcRenderer.send("vibeharness:window-control", action);
   },
+  notifyAgentRunEnded(payload) {
+    return ipcRenderer.invoke("vibeharness:notify-agent-run-ended", payload);
+  },
+  onNotificationSession(listener) {
+    notificationListeners.add(listener);
+    return () => notificationListeners.delete(listener);
+  },
   getWindowState() {
     return ipcRenderer.invoke("vibeharness:window-state");
   },
   selectWorkspace() {
     return ipcRenderer.invoke("vibeharness:select-workspace");
+  },
+  addWorkspace() {
+    return ipcRenderer.invoke("vibeharness:add-workspace");
+  },
+  removeWorkspace(workspace) {
+    return ipcRenderer.invoke("vibeharness:remove-workspace", workspace);
+  },
+  selectComposerAttachments(kind) {
+    return ipcRenderer.invoke("vibeharness:select-composer-attachments", kind);
   },
   selectExtensionSource(kind) {
     return ipcRenderer.invoke("vibeharness:select-extension-source", kind);
@@ -24,8 +44,38 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   activateWorkspace(workspace) {
     return ipcRenderer.invoke("vibeharness:activate-workspace", workspace);
   },
+  prewarmWorkspace(workspace) {
+    return ipcRenderer.invoke("vibeharness:prewarm-workspace", workspace);
+  },
   listWorkspaces() {
     return ipcRenderer.invoke("vibeharness:list-workspaces");
+  },
+  listWorkspaceSessions(workspace) {
+    return ipcRenderer.invoke("vibeharness:list-workspace-sessions", workspace);
+  },
+  setMcpCredentials(env) {
+    return ipcRenderer.invoke("vibeharness:set-mcp-credentials", env);
+  },
+  getWorkspaceNames() {
+    return ipcRenderer.invoke("vibeharness:get-workspace-names");
+  },
+  setWorkspaceName(workspace, name) {
+    return ipcRenderer.invoke("vibeharness:set-workspace-name", workspace, name);
+  },
+  revealWorkspace(workspace) {
+    return ipcRenderer.invoke("vibeharness:reveal-workspace", workspace);
+  },
+  getStartupWallpaper() {
+    return ipcRenderer.sendSync("vibeharness:startup-wallpaper");
+  },
+  importWallpapers(kind) {
+    return ipcRenderer.invoke("vibeharness:import-wallpapers", kind);
+  },
+  updateWallpaper(patch) {
+    return ipcRenderer.invoke("vibeharness:update-wallpaper", patch);
+  },
+  removeWallpaper(fileName) {
+    return ipcRenderer.invoke("vibeharness:remove-wallpaper", fileName);
   },
   saveSessionExport(filename, content) {
     return ipcRenderer.invoke("vibeharness:save-session-export", { filename, content });

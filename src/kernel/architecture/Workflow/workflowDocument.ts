@@ -29,10 +29,17 @@ export interface WorkflowNodeData {
   readonly role?: string;
   readonly systemPrompt?: string;
   readonly tools?: readonly string[];
-  readonly maxDepth?: number;
-  readonly maxChildrenPerRun?: number;
-  readonly maxTokens?: number;
-  readonly maxToolCalls?: number;
+  /** `null` means unlimited; `0` keeps its existing disable/turn-unlimited semantics. */
+  readonly maxDepth?: number | null;
+  readonly maxChildrenPerRun?: number | null;
+  readonly maxBackgroundSubagents?: number | null;
+  readonly maxWorkflowLanes?: number | null;
+  readonly maxWorkflowRepairs?: number | null;
+  readonly maxParallelToolCalls?: number | null;
+  readonly maxTokens?: number | null;
+  readonly maxToolCalls?: number | null;
+  readonly deadlineMs?: number | null;
+  readonly maxIterations?: number;
 }
 
 export interface WorkflowNode {
@@ -135,17 +142,22 @@ export function validateWorkflowDocument(value: unknown): WorkflowValidationResu
     for (const field of ["description", "instructions", "invariant", "systemPrompt"] as const) {
       addStringFieldError(errors, data, field, id);
     }
-    for (const [field, minimum, maximum] of [
-      ["maxDepth", 0, 5],
-      ["maxChildrenPerRun", 0, 20],
-      ["maxTokens", 1_000, 200_000],
-      ["maxToolCalls", 1, 500],
+    for (const [field, minimum] of [
+      ["maxDepth", 0],
+      ["maxChildrenPerRun", 0],
+      ["maxBackgroundSubagents", 0],
+      ["maxWorkflowLanes", 1],
+      ["maxWorkflowRepairs", 0],
+      ["maxParallelToolCalls", 1],
+      ["maxTokens", 1],
+      ["maxToolCalls", 1],
+      ["maxIterations", 0],
+      ["deadlineMs", 1_000],
     ] as const) {
       const value = data[field];
-      if (value !== undefined
-        && (typeof value !== "number" || !Number.isInteger(value)
-          || value < minimum || value > maximum)) {
-        errors.push(`Node "${id}" '${field}' must be an integer between ${minimum} and ${maximum}.`);
+      if (value !== undefined && value !== null
+        && (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum)) {
+        errors.push(`Node "${id}" '${field}' must be a safe integer >= ${minimum}${field === "maxIterations" ? " or 0 for unlimited" : ""}${field === "maxDepth" || field === "maxChildrenPerRun" || field === "maxBackgroundSubagents" || field === "maxTokens" || field === "maxToolCalls" || field === "deadlineMs" ? " or null for unlimited" : ""}.`);
       }
     }
     if (candidate.type === "role") {
@@ -259,7 +271,14 @@ export function createWorkflowSeed(profile: WorkflowProfile = "standard"): Workf
       ? ["general", "explore"]
       : ["general", "explore", "planner"];
   const nodes: WorkflowNode[] = [
-    node("main", "agent", profile === "minimal" ? "极简 Agent" : profile === "complex" ? "复杂 Agent" : "标准 Agent", undefined, { x: 40, y: profile === "complex" ? 1_000 : 480 }),
+    node(
+      "main",
+      "agent",
+      profile === "minimal" ? "极简 Agent" : profile === "complex" ? "复杂 Agent" : "标准 Agent",
+      undefined,
+      { x: 40, y: profile === "complex" ? 1_000 : 480 },
+      { maxIterations: 0, maxWorkflowLanes: 6, maxWorkflowRepairs: 3, maxParallelToolCalls: 2 },
+    ),
     ...supportRoles.map((role, index) => node(
       role,
       "role",

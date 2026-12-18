@@ -1,0 +1,65 @@
+.mc-appbg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg);
+}
+
+.mc-appbg__layer {
+  position: absolute;
+  inset: 0;
+}
+
+.mc-appbg__layer[data-state="in"] {
+  animation: mc-appbg-fade-in 700ms ease both;
+}
+
+.mc-appbg__layer[data-state="out"] {
+  animation: mc-appbg-fade-out 700ms ease both;
+}
+
+.mc-appbg__media,
+.mc-appbg__dim {
+  position: absolute;
+  inset: 0;
+}
+
+.mc-appbg__still,
+.mc-appbg__clip {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: var(--wallpaper-opacity, 1);
+  filter: var(--wallpaper-filter, none) brightness(var(--wallpaper-brightness, 1));
+  transform: var(--wallpaper-transform, none);
+}
+
+.mc-appbg__media {
+  background: var(--bg);
+}
+
+.mc-appbg__dim {
+  pointer-events: none;
+  background: rgb(0 0 0 / var(--wallpaper-dim, 0));
+}
+
+@keyframes mc-appbg-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes mc-appbg-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-appbg__layer[data-state="in"],
+  .mc-appbg__layer[data-state="out"] {
+    animation: none;
+  }
+}

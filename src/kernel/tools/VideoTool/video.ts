@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { childProcessEnvironment } from "../../platform/childEnvironment.js";
 import { randomUUID } from "node:crypto";
 import { readFile, rm, mkdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -66,7 +67,11 @@ export const defaultVideoProcessRunner: ProcessRunner = (command, args, signal) 
   let settled = false;
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(command, [...args], { windowsHide: true, signal });
+    child = spawn(command, [...args], {
+      env: childProcessEnvironment(),
+      windowsHide: true,
+      signal,
+    });
   } catch (error) {
     resolve({ status: null, stdout, stderr: errorMessage(error) });
     return;

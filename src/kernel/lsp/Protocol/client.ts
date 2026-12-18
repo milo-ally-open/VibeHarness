@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { encodeFrame, FrameParser } from "./framing.js";
 import { LspUnavailableError } from "../Runtime/types.js";
+import { childProcessEnvironment } from "../../platform/childEnvironment.js";
 
 export type RpcProtocol = "jsonrpc" | "tsserver";
 
@@ -43,6 +44,7 @@ function killTree(child: ChildProcess): void {
   if (process.platform === "win32" && child.pid) {
     try {
       spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        env: childProcessEnvironment(),
         windowsHide: true,
         stdio: "ignore",
       }).unref();
@@ -72,7 +74,7 @@ export class RpcConnection {
   private stderrTail = "";
 
   constructor(private readonly options: RpcOptions) {
-    const env = { ...process.env, ...options.env };
+    const env = childProcessEnvironment(process.env, options.env);
     const windowsScript =
       process.platform === "win32" && /\.(cmd|bat)$/i.test(options.command);
     try {

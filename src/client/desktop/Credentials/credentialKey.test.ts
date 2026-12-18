@@ -5,7 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { ensureCredentialsKey } = require("./credentialKey.cjs") as {
+const { createTrustedAgentEnvironment, ensureCredentialsKey } = require("./credentialKey.cjs") as {
+  createTrustedAgentEnvironment(
+    hostEnvironment: Record<string, string | undefined>,
+    serverOverrides: Record<string, string | undefined>,
+  ): Record<string, string | undefined>;
   ensureCredentialsKey(options: {
     safeStorage: {
       isAsyncEncryptionAvailable(): Promise<boolean>;
@@ -95,4 +99,20 @@ test("refuses Electron's unprotected Linux fallback backend", async () => {
     platform: "linux",
     environment: {},
   })).rejects.toThrow("A secure Linux keyring is unavailable.");
+});
+
+test("trusted Agent environment keeps the host credential key after server setup", () => {
+  const hostKey = "a".repeat(64);
+  const environment = createTrustedAgentEnvironment({
+    VIBEHARNESS_CREDENTIALS_KEY: hostKey,
+    HOST: "inherited-host",
+  }, {
+    HOST: "127.0.0.1",
+    VIBEHARNESS_CREDENTIALS_KEY: "wrong-override",
+  });
+
+  expect(environment).toEqual({
+    VIBEHARNESS_CREDENTIALS_KEY: hostKey,
+    HOST: "127.0.0.1",
+  });
 });

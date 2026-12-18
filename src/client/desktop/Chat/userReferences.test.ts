@@ -1,0 +1,56 @@
+import { describe, expect, test } from "bun:test";
+import { parseUserMessage, userMessagePlainText } from "./userReferences.js";
+
+describe("parseUserMessage", () => {
+  test("leaves ordinary user text unchanged", () => {
+    expect(parseUserMessage("帮我解释这个函数")).toEqual({
+      command: null,
+      attachments: [],
+      chips: [],
+      body: "帮我解释这个函数",
+    });
+  });
+
+  test("parses attachment, skill, and plugin headers before the body", () => {
+    expect(parseUserMessage([
+      "【附件】src/ · E:/project/src/",
+      "【技能引用】前端规范 · frontend-rules",
+      "【插件引用】自动提交 · auto-commit",
+      "",
+      "检查这个工作区",
+    ].join("\n"))).toEqual({
+      command: null,
+      attachments: [{ name: "src", path: "E:/project/src/", isDirectory: true }],
+      chips: [
+        { kind: "skill", id: "frontend-rules", name: "前端规范" },
+        { kind: "plugin", id: "auto-commit", name: "自动提交" },
+      ],
+      body: "检查这个工作区",
+    });
+  });
+
+  test("parses plugin command headers and following attachment lines", () => {
+    expect(parseUserMessage([
+      "【插件命令】部署 · deploy-plugin · deploy",
+      "【附件】release/ · E:/project/release/",
+      "",
+      "/deploy production",
+    ].join("\n"))).toEqual({
+      command: {
+        name: "部署",
+        pluginId: "deploy-plugin",
+        command: "deploy",
+      },
+      attachments: [{ name: "release", path: "E:/project/release/", isDirectory: true }],
+      chips: [],
+      body: "/deploy production",
+    });
+  });
+
+  test("copies authored text and preserves a header-only message", () => {
+    expect(userMessagePlainText("【技能引用】前端规范 · frontend-rules\n\n修正布局"))
+      .toBe("修正布局");
+    const headerOnly = "【附件】main.ts · E:/project/main.ts";
+    expect(userMessagePlainText(headerOnly)).toBe(headerOnly);
+  });
+});

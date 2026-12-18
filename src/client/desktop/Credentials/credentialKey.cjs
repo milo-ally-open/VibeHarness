@@ -49,4 +49,14 @@ async function ensureCredentialsKey(options) {
   return key;
 }
 
-module.exports = { ensureCredentialsKey };
+function createTrustedAgentEnvironment(hostEnvironment, serverOverrides) {
+  const environment = { ...hostEnvironment, ...serverOverrides };
+  if (hostEnvironment.VIBEHARNESS_CREDENTIALS_KEY) {
+    environment.VIBEHARNESS_CREDENTIALS_KEY = hostEnvironment.VIBEHARNESS_CREDENTIALS_KEY;
+  } else {
+    delete environment.VIBEHARNESS_CREDENTIALS_KEY;
+  }
+  return environment;
+}
+
+module.exports = { createTrustedAgentEnvironment, ensureCredentialsKey };

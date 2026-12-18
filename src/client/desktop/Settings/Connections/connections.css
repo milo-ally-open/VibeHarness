@@ -1,0 +1,199 @@
+.mc-connection-list {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--bg-panel) 82%, transparent);
+}
+
+.mc-connection-provider + .mc-connection-provider {
+  border-top: 1px solid var(--border);
+}
+
+.mc-connection-provider__trigger {
+  display: grid;
+  width: 100%;
+  min-height: 78px;
+  grid-template-columns: minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease);
+}
+
+.mc-connection-provider__trigger:hover {
+  background: var(--surface-hover);
+}
+
+.mc-connection-provider__heading {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.mc-connection-provider__heading strong {
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+}
+
+.mc-connection-provider__heading > span {
+  overflow: hidden;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-connection-provider__status {
+  color: var(--fg-subtlest);
+  font-size: var(--fs-sm);
+}
+
+.mc-connection-provider__chevron {
+  color: var(--fg-subtle);
+  transition: transform 200ms var(--ease);
+}
+
+.mc-connection-provider[data-open="true"] .mc-connection-provider__chevron {
+  transform: rotate(180deg);
+}
+
+.mc-connection-provider__body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--ease),
+    opacity 160ms var(--ease);
+}
+
+.mc-connection-provider[data-open="true"] .mc-connection-provider__body {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mc-connection-provider__body-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.mc-connection-provider__body .mc-settings__row + .mc-settings__row {
+  border-top: 1px solid var(--border);
+}
+
+.mc-connection-error {
+  margin: 0;
+  padding: 0 18px 12px;
+}
+
+.mc-connection-reasoning select {
+  width: 168px;
+  min-width: 0;
+  max-width: 168px;
+  color-scheme: dark;
+}
+
+.mc-connection-reasoning select option {
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+
+.mc-settings__row > .mc-connection-reasoning {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mc-connection-provider__notice {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 16px 18px;
+  color: var(--fg-subtle);
+  font-size: var(--fs-sm);
+}
+
+.mc-connection-provider__notice svg {
+  flex: none;
+  color: var(--success-strong);
+}
+
+.mc-connection-models {
+  border-top: 1px solid var(--border);
+}
+
+.mc-connection-model {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto minmax(160px, 1.2fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 8px 18px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+
+.mc-connection-model:first-child {
+  border-top: 0;
+}
+
+.mc-connection-model span:nth-child(2),
+.mc-connection-model code {
+  overflow: hidden;
+  color: var(--fg-subtlest);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-connection-model code {
+  font: var(--fs-xs) var(--font-mono);
+}
+
+.mc-connection-custom-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.mc-connection-custom-toolbar > span {
+  color: var(--fg-subtlest);
+  font-size: var(--fs-sm);
+}
+
+@media (max-width: 720px) {
+  .mc-connection-provider__trigger {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .mc-connection-model {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 10px 12px;
+  }
+
+  .mc-connection-custom-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-connection-provider__trigger,
+  .mc-connection-provider__chevron,
+  .mc-connection-provider__body {
+    transition: none;
+  }
+}

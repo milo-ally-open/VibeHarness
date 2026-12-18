@@ -211,6 +211,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .approval-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .approval-risk { display: grid; gap: 4px; margin-top: 10px; color: var(--warning); font-size: var(--fs-xs); }
 .approval-risk span { color: var(--fg-subtle); line-height: 1.5; }
+.approval-error { margin-top: 10px; color: var(--danger); font-size: var(--fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
 .mc-approval-rules { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .mc-approval-rules li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .mc-approval-rules li > div { display: grid; min-width: 0; gap: 4px; }
@@ -234,9 +235,6 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .run-metric { display: grid; min-width: 0; gap: 5px; padding: 9px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .run-metric span { color: var(--fg-subtlest); font-size: 10px; }
 .run-metric strong { overflow: hidden; color: var(--fg); font-size: var(--fs-sm); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.usage-speed {
-  margin-top: 12px;
-}
 .context-usage-meter {
   height: 5px;
   overflow: hidden;
@@ -251,22 +249,6 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   transition: width 180ms ease;
 }
 
-.usage-speed-chart__line {
-  display: block;
-  width: 100%;
-  height: 76px;
-  overflow: visible;
-  color: var(--accent, #8b7cf6);
-}
-
-.usage-speed-chart__line path {
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2.5;
-  vector-effect: non-scaling-stroke;
-}
 .inspector-row { display: flex; justify-content: space-between; gap: 10px; margin: 7px 0; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .inspector-row strong { overflow: hidden; color: var(--fg); font-weight: 450; text-overflow: ellipsis; white-space: nowrap; }
 .inspector-compaction { padding: 7px 0; border-bottom: 1px solid var(--border); }
@@ -324,6 +306,10 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-plugin-card__disabled { color: var(--danger); }
 .mc-plugin-search { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 18px 0 14px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--radius-md); color: var(--fg-subtle); background: var(--surface); }
 .mc-plugin-search input { width: 100%; border: 0; outline: 0; color: var(--fg); background: transparent; font: inherit; }
+.mc-plugin-toolbar { gap: 12px; }
+.mc-plugin-toolbar > input { flex: 1; min-width: 180px; }
+.mc-plugin-toolbar .mc-plugin-view__actions { flex: 0 0 auto; }
+.mc-plugin-toolbar .mc-plugin-view__actions .btn-quiet { display: inline-flex; align-items: center; gap: 7px; }
 .mc-plugin-sources { display: flex; gap: 7px; margin: 0 0 24px; }
 .mc-plugin-sources button { padding: 7px 15px; border: 1px solid var(--border); border-radius: 999px; color: var(--fg-subtle); background: transparent; cursor: pointer; }
 .mc-plugin-sources button.is-active { color: var(--fg); background: var(--surface); }
@@ -342,6 +328,15 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-plugin-empty strong { color: var(--fg); font-size: var(--fs-sm); font-weight: 550; }
 .mc-plugin-empty span { font-size: var(--fs-xs); }
 .mc-plugin-view__spin { animation: mc-plugin-spin 1s linear infinite; }
+.mc-plugin-view__market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.mc-market-plugin-card { display: flex; min-width: 0; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); cursor: pointer; transition: background-color .16s ease, border-color .16s ease; }
+.mc-market-plugin-card:hover { border-color: var(--fg-subtle); background: var(--surface-hover); }
+.mc-market-plugin-card__head { display: flex; align-items: flex-start; gap: 10px; }
+.mc-market-plugin-card__head .mc-plugin-card__body { gap: 4px; }
+.mc-market-plugin-card__head .mc-plugin-card__body strong { font-size: var(--fs-base); white-space: normal; }
+.mc-market-plugin-card > p { display: -webkit-box; flex: 1; margin: 0; overflow: hidden; color: var(--fg-subtle); font-size: var(--fs-sm); line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.mc-market-plugin-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mc-market-plugin-card > .btn-quiet { align-self: flex-end; }
 .mc-market-card { align-items: flex-start; }
 .mc-market-card__actions { display: flex; align-items: center; gap: 6px; }
 .mc-market-card__actions .btn-quiet { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 9px; }
@@ -1119,6 +1114,9 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   color: var(--fg);
 }
 .mc-workflow-inspector label { display: grid; gap: 6px; color: var(--fg-subtle); font-size: var(--fs-xs); }
+.mc-workflow-inspector .mc-workflow-unlimited { display: inline-flex; align-items: center; gap: 7px; width: fit-content; color: var(--fg-subtlest); }
+.mc-workflow-inspector .mc-workflow-unlimited input[type="checkbox"] { width: 14px; height: 14px; min-width: 14px; margin: 0; padding: 0; accent-color: var(--brand); }
+.mc-workflow-inspector input:disabled { opacity: .5; }
 .mc-workflow-inspector textarea { resize: vertical; }
 .mc-workflow-inspector p { margin: 0; color: var(--fg-subtle); font-size: var(--fs-xs); line-height: 1.6; }
 .mc-workflow-role-tools { display: grid; gap: 8px; }
@@ -1202,6 +1200,9 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   .mc-titlebar { padding-left: 14px; }
   .titlebar-status { display: none; }
   .mc-header__cwd { display: none; }
+  .mc-plugin-toolbar { flex-wrap: wrap; }
+  .mc-plugin-toolbar > input { flex-basis: 100%; }
+  .mc-plugin-toolbar .mc-plugin-view__actions { justify-content: flex-end; width: 100%; }
   .mc-composerwrap { padding-right: 10px; padding-left: 10px; }
   .git-view { width: calc(100% - 24px); padding-top: 24px; }
   .git-summary { grid-template-columns: 1fr; }

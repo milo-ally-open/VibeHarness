@@ -4,11 +4,13 @@ import {
   SessionStoreToken,
   type ConversationMessage,
   type Session,
+  type SessionPlan,
+  type SessionPlanStep,
   type SessionStore,
   type ServiceToken,
 } from "@vibeharness/sdk";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -50,72 +52,153 @@ function fileKey(sessionId: string): string {
 
 export function recoverSessionMessages(
   messages: readonly ConversationMessage[],
+  liveToolCallIds: ReadonlySet<string> = new Set(),
 ): readonly ConversationMessage[] {
-  const callIds = new Set<string>();
-  for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const call of message.toolCalls ?? []) callIds.add(call.id);
-  }
-
-  const results = new Map<string, { readonly index: number; readonly message: ConversationMessage }>();
+  type PendingCall = {
+    readonly messageIndex: number;
+    readonly callIndex: number;
+    readonly call: NonNullable<ConversationMessage["toolCalls"]>[number];
+  };
+  const pendingCalls: PendingCall[] = [];
+  const results = new Map<number, Map<number, ConversationMessage>>();
   const orphanResults = new Set<number>();
-  for (const [index, message] of messages.entries()) {
-    if (message.role !== "tool") continue;
-    if (!message.toolCallId || !callIds.has(message.toolCallId) || results.has(message.toolCallId)) {
-      orphanResults.add(index);
-      continue;
-    }
-    results.set(message.toolCallId, { index, message });
-  }
-
-  const consumedResults = new Set<number>();
-  const recovered: ConversationMessage[] = [];
-  for (const [index, message] of messages.entries()) {
-    if (consumedResults.has(index)) continue;
-    if (orphanResults.has(index)) {
-      recovered.push({
-        role: "assistant",
-        content: `[Recovered orphaned tool result from '${message.name ?? "unknown"}']\n${message.content}`,
-        ...(message.createdAt === undefined ? {} : { createdAt: message.createdAt }),
+  const recoverUnfinishedCalls = (): void => {
+    for (const pending of pendingCalls.splice(0)) {
+      if (liveToolCallIds.has(pending.call.id)) continue;
+      const byCall = results.get(pending.messageIndex) ?? new Map<number, ConversationMessage>();
+      byCall.set(pending.callIndex, {
+        role: "tool",
+        name: pending.call.name,
+        toolCallId: pending.call.id,
+        content: "Tool call not executed: the app restarted before it completed.",
+        isError: true,
+        ...(messages[pending.messageIndex]?.createdAt === undefined
+          ? {}
+          : { createdAt: messages[pending.messageIndex]!.createdAt }),
       });
+      results.set(pending.messageIndex, byCall);
+    }
+  };
+
+  // Call IDs are provider-generated and may be reused across turns. Pair results
+  // only with calls still pending in the current assistant tool batch; never
+  // let an old recovered failure consume a later turn's successful result.
+  for (const [messageIndex, message] of messages.entries()) {
+    if (message.role === "assistant") {
+      if (pendingCalls.length > 0) recoverUnfinishedCalls();
+      for (const [callIndex, call] of (message.toolCalls ?? []).entries()) {
+        pendingCalls.push({ messageIndex, callIndex, call });
+      }
       continue;
     }
-
-    recovered.push(message);
-    if (message.role !== "assistant" || !message.toolCalls?.length) continue;
-    for (const call of message.toolCalls) {
-      const result = results.get(call.id);
-      if (result) {
-        consumedResults.add(result.index);
-        recovered.push(result.message);
-      } else {
-        recovered.push({
-          role: "tool",
-          name: call.name,
-          toolCallId: call.id,
-          content: "Tool call not executed: the app restarted before it completed.",
-          isError: true,
-          ...(message.createdAt === undefined ? {} : { createdAt: message.createdAt }),
-        });
+    if (message.role === "user") {
+      continue;
+    }
+    if (
+      message.toolCallId
+      && message.content === "Tool call not executed: the app restarted before it completed."
+    ) {
+      // Older builds could append a real result after this fabricated recovery
+      // row. Ignore the placeholder when the actual result is still present in
+      // the same tool batch, so old transcripts become readable again.
+      let laterRealResult = false;
+      for (let laterIndex = messageIndex + 1; laterIndex < messages.length; laterIndex += 1) {
+        const later = messages[laterIndex]!;
+        if (later.role === "assistant") break;
+        if (
+          later.role === "tool"
+          && later.toolCallId === message.toolCallId
+          && later.content !== "Tool call not executed: the app restarted before it completed."
+        ) {
+          laterRealResult = true;
+          break;
+        }
+      }
+      if (laterRealResult) {
+        orphanResults.add(messageIndex);
+        continue;
       }
     }
+    const pendingIndex = message.toolCallId
+      ? pendingCalls.findIndex((pending) => pending.call.id === message.toolCallId)
+      : -1;
+    if (pendingIndex < 0) {
+      orphanResults.add(messageIndex);
+      continue;
+    }
+    const [pending] = pendingCalls.splice(pendingIndex, 1);
+    if (!pending) continue;
+    const byCall = results.get(pending.messageIndex) ?? new Map<number, ConversationMessage>();
+    byCall.set(pending.callIndex, message);
+    results.set(pending.messageIndex, byCall);
+  }
+  if (pendingCalls.length > 0) recoverUnfinishedCalls();
+
+  const recovered: ConversationMessage[] = [];
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "tool") {
+      if (!orphanResults.has(index)) continue;
+      // Orphan results cannot be replayed as provider messages or user-facing prose.
+      continue;
+    }
+    recovered.push(message);
+    if (message.role !== "assistant" || !message.toolCalls?.length) continue;
+    recovered.push(...[...(results.get(index)?.entries() ?? [])]
+      .sort(([left], [right]) => left - right)
+      .map(([, result]) => result));
   }
   return recovered;
 }
 
-function restoreSession(value: unknown, sessionId: string): Session {
+function restoreSession(
+  value: unknown,
+  sessionId: string,
+  liveToolCallIds: ReadonlySet<string> = new Set(),
+): Session {
   if (typeof value !== "object" || value === null || !Array.isArray((value as { messages?: unknown }).messages)) {
     throw new Error(`Session file for '${sessionId}' is malformed.`);
   }
-  const record = value as { id?: unknown; createdAt?: unknown; updatedAt?: unknown; messages: unknown[] };
+  const record = value as {
+    id?: unknown;
+    createdAt?: unknown;
+    updatedAt?: unknown;
+    messages: unknown[];
+    plan?: unknown;
+  };
   if (record.id !== sessionId || typeof record.createdAt !== "string" || typeof record.updatedAt !== "string") {
     throw new Error(`Session file for '${sessionId}' has invalid metadata.`);
   }
+  const plan = restoreSessionPlan(record.plan);
   return {
     id: sessionId,
     createdAt: new Date(record.createdAt),
     updatedAt: new Date(record.updatedAt),
-    messages: recoverSessionMessages(record.messages as ConversationMessage[]),
+    messages: recoverSessionMessages(record.messages as ConversationMessage[], liveToolCallIds),
+    ...(plan === undefined ? {} : { plan }),
+  };
+}
+
+function restoreSessionPlan(value: unknown): SessionPlan | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as { steps?: unknown; explanation?: unknown };
+  if (!Array.isArray(record.steps) || record.steps.length === 0) return undefined;
+  const steps: SessionPlanStep[] = [];
+  let activeCount = 0;
+  for (const value of record.steps) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const step = value as { title?: unknown; status?: unknown };
+    if (typeof step.title !== "string" || !step.title.trim() || step.title.length > 200
+      || (step.status !== "pending" && step.status !== "in_progress"
+        && step.status !== "completed" && step.status !== "cancelled")) return undefined;
+    if (step.status === "in_progress") activeCount += 1;
+    steps.push({ title: step.title, status: step.status });
+  }
+  if (activeCount > 1) return undefined;
+  return {
+    steps,
+    ...(typeof record.explanation === "string" && record.explanation.length > 0
+      ? { explanation: record.explanation.slice(0, 500) }
+      : {}),
   };
 }
 
@@ -165,6 +248,85 @@ export async function listPersistentSessions(directory: string): Promise<Session
 
   return sessions
     .filter((session): session is Session => session !== undefined)
+    .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
+}
+
+export interface PersistentSessionSummary {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly title?: string;
+  readonly preview: string;
+  readonly mode: "default" | "plan" | "goal";
+}
+
+const SESSION_SUMMARY_HEADER_BYTES = 64 * 1024;
+
+function readJsonStringProperty(source: string, property: string): string | undefined {
+  const match = new RegExp(`"${property}"\\s*:\\s*("(?:\\\\.|[^"\\\\])*")`).exec(source);
+  if (!match) return undefined;
+  try {
+    const value: unknown = JSON.parse(match[1]!);
+    return typeof value === "string" ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readSessionPreview(header: string): string {
+  const match = /"role"\s*:\s*"user"[\s\S]{0,256}?"content"\s*:\s*"((?:\\.|[^"\\])*)"/.exec(header);
+  if (!match) return "";
+  try {
+    const preview: unknown = JSON.parse(`"${match[1]}"`);
+    return typeof preview === "string" ? preview.slice(0, 120) : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Read only session headers and sidecar metadata for fast workspace/session lists. */
+export async function listPersistentSessionSummaries(
+  directory: string,
+): Promise<PersistentSessionSummary[]> {
+  let files: string[];
+  try {
+    files = await readdir(directory);
+  } catch (error) {
+    if (isMissingFile(error)) return [];
+    throw error;
+  }
+
+  const sessionFiles = files.filter((file) => /^[a-f0-9]{64}\.json$/.test(file));
+  const summaries = await mapWithConcurrency(sessionFiles, 8, async (file) => {
+    const filePath = join(directory, file);
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(filePath, "r");
+      const buffer = Buffer.allocUnsafe(SESSION_SUMMARY_HEADER_BYTES);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+      const header = buffer.toString("utf8", 0, bytesRead);
+      const id = readJsonStringProperty(header, "id");
+      const createdAt = readJsonStringProperty(header, "createdAt");
+      const updatedAt = readJsonStringProperty(header, "updatedAt");
+      if (!id || !createdAt || !updatedAt || id.startsWith("subagent-")) return undefined;
+      const metadata = await readSessionMetadataPath(sessionMetadataPath(directory, id));
+      return {
+        id,
+        createdAt: new Date(createdAt),
+        updatedAt: new Date(updatedAt),
+        ...(metadata.title ? { title: metadata.title } : {}),
+        preview: readSessionPreview(header),
+        mode: metadata.mode ?? "default",
+      } satisfies PersistentSessionSummary;
+    } catch {
+      return undefined;
+    } finally {
+      await handle?.close().catch(() => undefined);
+    }
+  });
+
+  return summaries
+    .filter((summary): summary is PersistentSessionSummary => summary !== undefined)
     .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
 }
 
@@ -345,6 +507,7 @@ export interface PersistentSessionMetadata {
   readonly workflowProfile?: string;
   readonly model?: string;
   readonly traceId?: string;
+  readonly mode?: "default" | "plan" | "goal";
 }
 
 export interface PersistentSessionUsage {
@@ -355,6 +518,8 @@ export interface PersistentSessionUsage {
   readonly cacheReadTokens?: number;
   readonly cacheWriteTokens?: number;
   readonly contextWindow?: number;
+  readonly contextBreakdown?: ContextTokenBreakdown;
+  readonly skillCount?: number;
   readonly messageCount?: number;
   readonly messagePrefixHash?: string;
   readonly requests?: number;
@@ -371,6 +536,7 @@ export interface PersistentSessionUsageSummary {
   readonly outputTokens: number;
   readonly cacheReadTokens: number;
   readonly cacheWriteTokens: number;
+  readonly cacheInputTokens: number;
   readonly cacheReported: boolean;
   readonly calls: number;
   readonly bySource: Readonly<Record<PersistentSessionUsage["source"], {
@@ -379,6 +545,7 @@ export interface PersistentSessionUsageSummary {
     readonly outputTokens: number;
     readonly cacheReadTokens: number;
     readonly cacheWriteTokens: number;
+    readonly cacheInputTokens: number;
     readonly cacheReported: boolean;
     readonly requests: number;
     readonly recentSpeed: readonly number[];
@@ -398,6 +565,16 @@ export interface PersistentSessionContextUsage {
   readonly source: "usage" | "estimate";
   readonly contextWindow?: number;
   readonly latestRequestAt?: string;
+  readonly breakdown?: ContextTokenBreakdown;
+  readonly skillCount?: number;
+}
+
+export interface ContextTokenBreakdown {
+  readonly system: number;
+  readonly tools: number;
+  readonly skills: number;
+  readonly messages: number;
+  readonly other: number;
 }
 
 export function createSessionUsageAnchor(
@@ -434,14 +611,22 @@ export function estimatePersistentSessionContextUsage(
       === latestChat.messagePrefixHash;
 
   if (anchorMatches && latestChat && totalPromptTokens !== undefined) {
+    const trailingMessages = estimateConversationTokens(messages.slice(anchorMessageCount));
+    const breakdown = latestChat.contextBreakdown
+      ? {
+          ...latestChat.contextBreakdown,
+          messages: latestChat.contextBreakdown.messages + trailingMessages,
+        }
+      : undefined;
     return {
-      usedTokens: totalPromptTokens
-        + estimateConversationTokens(messages.slice(anchorMessageCount)),
+      usedTokens: totalPromptTokens + trailingMessages,
       source: "usage",
       ...(latestChat.contextWindow === undefined
         ? {}
         : { contextWindow: latestChat.contextWindow }),
       latestRequestAt: latestChat.timestamp,
+      ...(breakdown === undefined ? {} : { breakdown }),
+      ...(latestChat.skillCount === undefined ? {} : { skillCount: latestChat.skillCount }),
     };
   }
 
@@ -524,6 +709,7 @@ export async function summarizePersistentSessionUsage(
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheInputTokens: 0,
       cacheReported: false,
       requests: 0,
       recentSpeed: [] as number[],
@@ -534,6 +720,7 @@ export async function summarizePersistentSessionUsage(
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheInputTokens: 0,
       cacheReported: false,
       requests: 0,
       recentSpeed: [] as number[],
@@ -544,6 +731,7 @@ export async function summarizePersistentSessionUsage(
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheInputTokens: 0,
       cacheReported: false,
       requests: 0,
       recentSpeed: [] as number[],
@@ -554,6 +742,7 @@ export async function summarizePersistentSessionUsage(
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheInputTokens: 0,
       cacheReported: false,
       requests: 0,
       recentSpeed: [] as number[],
@@ -564,6 +753,7 @@ export async function summarizePersistentSessionUsage(
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheInputTokens: 0,
       cacheReported: false,
       requests: 0,
       recentSpeed: [] as number[],
@@ -573,6 +763,7 @@ export async function summarizePersistentSessionUsage(
   let outputTokens = 0;
   let cacheReadTokens = 0;
   let cacheWriteTokens = 0;
+  let cacheInputTokens = 0;
   let cacheReported = false;
 
   for (const entry of entries) {
@@ -592,6 +783,11 @@ export async function summarizePersistentSessionUsage(
       cacheReported = true;
       source.cacheReported = true;
       cacheReadTokens += entry.cacheReadTokens;
+      const reportedInput = entry.inputTokens
+        + entry.cacheReadTokens
+        + (entry.cacheWriteTokens ?? 0);
+      source.cacheInputTokens += reportedInput;
+      cacheInputTokens += reportedInput;
     }
     cacheWriteTokens += entry.cacheWriteTokens ?? 0;
   }
@@ -603,6 +799,7 @@ export async function summarizePersistentSessionUsage(
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
+    cacheInputTokens,
     cacheReported,
     calls: entries.length,
     bySource: {
@@ -658,6 +855,9 @@ function isPersistentSessionUsage(value: unknown): value is PersistentSessionUsa
       || (Number.isSafeInteger(entry.contextWindow)
         && entry.contextWindow > 0
         && entry.contextWindow <= 10_000_000))
+    && (entry.skillCount === undefined
+      || (Number.isSafeInteger(entry.skillCount) && entry.skillCount >= 0))
+    && (entry.contextBreakdown === undefined || isContextTokenBreakdown(entry.contextBreakdown))
     && (entry.messageCount === undefined
       || (Number.isSafeInteger(entry.messageCount) && entry.messageCount >= 0))
     && (entry.messagePrefixHash === undefined
@@ -666,6 +866,13 @@ function isPersistentSessionUsage(value: unknown): value is PersistentSessionUsa
       || (Number.isSafeInteger(entry.requests) && entry.requests >= 0))
     && (entry.tokensPerSecond === undefined
       || (Number.isFinite(entry.tokensPerSecond) && entry.tokensPerSecond > 0));
+}
+
+function isContextTokenBreakdown(value: unknown): value is ContextTokenBreakdown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const breakdown = value as Partial<ContextTokenBreakdown>;
+  return [breakdown.system, breakdown.tools, breakdown.skills, breakdown.messages, breakdown.other]
+    .every((tokens) => Number.isSafeInteger(tokens) && Number(tokens) >= 0);
 }
 
 const metadataWrites = new Map<string, Promise<void>>();
@@ -679,6 +886,7 @@ async function readSessionMetadataPath(path: string): Promise<PersistentSessionM
       workflowProfile?: unknown;
       model?: unknown;
       traceId?: unknown;
+      mode?: unknown;
     };
     return {
       ...(typeof record.title === "string" && record.title.trim()
@@ -692,6 +900,9 @@ async function readSessionMetadataPath(path: string): Promise<PersistentSessionM
         : {}),
       ...(typeof record.traceId === "string" && record.traceId.trim()
         ? { traceId: record.traceId.trim() }
+        : {}),
+      ...(record.mode === "plan" || record.mode === "goal"
+        ? { mode: record.mode }
         : {}),
     };
   } catch (error) {
@@ -893,6 +1104,24 @@ export async function writePersistentSessionModel(
   await updateSessionMetadata(directory, sessionId, { model: normalized });
 }
 
+export async function readPersistentSessionMode(
+  directory: string,
+  sessionId: string,
+): Promise<"default" | "plan" | "goal"> {
+  return (await readSessionMetadataPath(sessionMetadataPath(directory, sessionId))).mode ?? "default";
+}
+
+export async function writePersistentSessionMode(
+  directory: string,
+  sessionId: string,
+  mode: "default" | "plan" | "goal",
+): Promise<void> {
+  if (mode !== "default" && mode !== "plan" && mode !== "goal") {
+    throw new Error("A valid session mode is required.");
+  }
+  await updateSessionMetadata(directory, sessionId, { mode });
+}
+
 export async function readPersistentSessionTraceId(
   directory: string,
   sessionId: string,
@@ -986,6 +1215,10 @@ function sessionUsagePath(directory: string, sessionId: string): string {
 class JsonSessionStore implements SessionStore {
   readonly #directory: string;
   readonly #tails = new Map<string, Promise<void>>();
+  // Call IDs in this set belong to tool calls currently executing in this
+  // process. Recovery must leave them pending; a new process starts with an
+  // empty set and correctly repairs calls interrupted by a restart.
+  readonly #liveToolCalls = new Map<string, Set<string>>();
 
   constructor(directory: string) {
     this.#directory = resolve(directory);
@@ -994,7 +1227,11 @@ class JsonSessionStore implements SessionStore {
   async get(sessionId: string): Promise<Session | undefined> {
     try {
       const json = await readFile(this.#path(sessionId), "utf8");
-      return restoreSession(JSON.parse(json) as unknown, sessionId);
+      return restoreSession(
+        JSON.parse(json) as unknown,
+        sessionId,
+        this.#liveToolCalls.get(sessionId),
+      );
     } catch (error) {
       if (isMissingFile(error)) return undefined;
       throw error;
@@ -1025,6 +1262,44 @@ class JsonSessionStore implements SessionStore {
         createdAt: current?.createdAt ?? now,
         updatedAt: now,
         messages: [...(current?.messages ?? []), storedMessage],
+      };
+      const addedLiveCalls = message.role === "assistant"
+        ? (message.toolCalls ?? []).map((call) => call.id)
+        : [];
+      if (addedLiveCalls.length > 0) {
+        const liveCalls = this.#liveToolCalls.get(sessionId) ?? new Set<string>();
+        for (const callId of addedLiveCalls) liveCalls.add(callId);
+        this.#liveToolCalls.set(sessionId, liveCalls);
+      }
+      try {
+        await this.#write(session);
+      } catch (error) {
+        if (addedLiveCalls.length > 0) {
+          const liveCalls = this.#liveToolCalls.get(sessionId);
+          for (const callId of addedLiveCalls) liveCalls?.delete(callId);
+          if (liveCalls?.size === 0) this.#liveToolCalls.delete(sessionId);
+        }
+        throw error;
+      }
+      if (message.role === "tool" && message.toolCallId) {
+        const liveCalls = this.#liveToolCalls.get(sessionId);
+        liveCalls?.delete(message.toolCallId);
+        if (liveCalls?.size === 0) this.#liveToolCalls.delete(sessionId);
+      }
+      return session;
+    });
+  }
+
+  async setPlan(sessionId: string, plan: SessionPlan | undefined): Promise<Session> {
+    return this.#exclusive(sessionId, async () => {
+      const current = await this.get(sessionId);
+      const now = new Date();
+      const session: Session = {
+        id: sessionId,
+        createdAt: current?.createdAt ?? now,
+        updatedAt: now,
+        messages: current?.messages ?? [],
+        ...(plan === undefined ? {} : { plan }),
       };
       await this.#write(session);
       return session;

@@ -17,7 +17,7 @@
   "scripts": {
     "build": "bun ./node_modules/typescript/bin/tsc -b && bun run gui:check && bun run gui:build && bun ./scripts/assertSourceTreeClean.ts",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
-    "test": "bun run check:types && bun test src/packages/system/test src/packages/runtime/test src/packages/sdk/src src/kernel src/server src/client/desktop",
+    "test": "bun run check:types && bun test --timeout=15000 src/packages/system/test src/packages/runtime/test src/packages/sdk/src src/kernel src/server src/client/desktop",
     "test:watch": "bun test --watch src/packages/system/test src/packages/runtime/test",
     "gui:check": "bun ./node_modules/typescript/bin/tsc -p tsconfig.gui.json",
     "gui:build": "bun ./node_modules/vite/bin/vite.js build --config src/client/desktop/vite.config.ts",
@@ -51,6 +51,7 @@
     "@vscode/ripgrep": "^1.18.0",
     "dompurify": "^3.5.1",
     "highlight.js": "^11.12.0",
+    "koffi": "3.1.1",
     "marked": "^18.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

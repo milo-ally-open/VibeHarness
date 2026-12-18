@@ -7,13 +7,21 @@ export function sendJson(response: ServerResponse, status: number, value: unknow
   response.end(JSON.stringify(value));
 }
 
-export async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readJson(
+  request: IncomingMessage,
+  maxBodyBytes = MAX_BODY_BYTES,
+): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     length += buffer.byteLength;
-    if (length > MAX_BODY_BYTES) throw new RangeError("Request body exceeds the 1 MiB limit.");
+    if (length > maxBodyBytes) {
+      const limit = maxBodyBytes === MAX_BODY_BYTES
+        ? "1 MiB"
+        : `${(maxBodyBytes / (1024 * 1024)).toFixed(1)} MiB`;
+      throw new RangeError(`Request body exceeds the ${limit} limit.`);
+    }
     chunks.push(buffer);
   }
   if (length === 0) return {};

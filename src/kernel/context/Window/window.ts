@@ -1,6 +1,5 @@
 import {
   CompactionPolicyToken,
-  CompactionUnavailableError,
   ContextManagerToken,
   ModelProviderToken,
   definePlugin,
@@ -13,6 +12,7 @@ import {
   type ModelRequest,
   selectRecentConversationMessages,
 } from "@vibeharness/sdk";
+import type { ModelProvider } from "@vibeharness/model";
 import { createHash, randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -67,6 +67,19 @@ const SUMMARY_CONTEXT_MARGIN_TOKENS = 256;
 const COMPACTION_OUTPUT_RESERVE_TOKENS = 8_192;
 const COMPACTION_HEADROOM_RATIO = 0.15;
 const COMPACTION_HEADROOM_MIN_TOKENS = 16_000;
+
+async function compactionReplayIdentity(
+  provider: ModelProvider,
+  model: string | undefined,
+): Promise<string | undefined> {
+  try {
+    return await provider.getCompactionReplayIdentity?.(model);
+  } catch {
+    // Compaction itself can still be applied in memory when a provider cannot
+    // describe a durable replay identity (for example after a connection reset).
+    return undefined;
+  }
+}
 
 function compactionTriggerTokens(contextWindow: number, ratio: number): number {
   const ratioThreshold = Math.floor(contextWindow * ratio);
@@ -416,6 +429,7 @@ async function compact(
     messages,
     ...(input.tools === undefined ? {} : { tools: input.tools }),
   };
+  let providerCompactionError: unknown;
   if (provider.compact) {
     try {
       const options = input.signal === undefined ? {} : { signal: input.signal };
@@ -425,7 +439,9 @@ async function compact(
         return { messages: result.messages, mode: "provider" };
       }
     } catch (error) {
-      if (!(error instanceof CompactionUnavailableError)) throw error;
+      if (input.signal?.aborted) throw input.signal.reason ?? error;
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      providerCompactionError = error;
     }
   }
 
@@ -438,7 +454,17 @@ async function compact(
     toSummaryInput(olderMessages),
     limits.inputTokens,
   );
-  const summary = await summarize(input, summaryInput, limits.outputTokens);
+  let summary: string;
+  try {
+    summary = await summarize(input, summaryInput, limits.outputTokens);
+  } catch (error) {
+    if (input.signal?.aborted) throw input.signal.reason ?? error;
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    summary = [
+      "[Local extractive compression. Model summarization was unavailable, so this is a budget-limited transcript excerpt.]",
+      summaryInput,
+    ].join("\n\n");
+  }
   return {
     messages: [
       { role: "user", content: `Earlier conversation summary:\n${summary}` },
@@ -495,21 +521,27 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
     if (sessionMessages.length === 0) return undefined;
     const provider = input.provider ?? context.get(ModelProviderToken);
     const snapshotDirectory = getSnapshotDirectory();
-    const cached = snapshots.get(input.session.id)
-      ?? (snapshotDirectory
-        ? await readCompactionSnapshot(snapshotDirectory, input.session.id)
-        : undefined);
-    if (!cached) return undefined;
-    const providerReplayIdentity = await provider.getCompactionReplayIdentity?.(input.model);
-    const projection = projectCompactedMessages(
-      cached,
-      sessionMessages,
-      provider.id,
-      input.model,
-      providerReplayIdentity,
-    );
-    if (projection) snapshots.set(input.session.id, cached);
-    return projection;
+    const cached = snapshots.get(input.session.id);
+    const persisted = snapshotDirectory
+      ? await readCompactionSnapshot(snapshotDirectory, input.session.id)
+      : undefined;
+    if (!cached && !persisted) return undefined;
+    const providerReplayIdentity = await compactionReplayIdentity(provider, input.model);
+    for (const snapshot of [cached, persisted]) {
+      if (!snapshot) continue;
+      const projection = projectCompactedMessages(
+        snapshot,
+        sessionMessages,
+        provider.id,
+        input.model,
+        providerReplayIdentity,
+      );
+      if (projection) {
+        snapshots.set(input.session.id, snapshot);
+        return projection;
+      }
+    }
+    return undefined;
   };
 
   const policy: CompactionPolicy = {
@@ -542,7 +574,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
         : input.messages;
       const source = { ...input, messages: sourceMessages };
       const provider = input.provider ?? context.get(ModelProviderToken);
-      const providerReplayIdentity = await provider.getCompactionReplayIdentity?.(input.model);
+      const providerReplayIdentity = await compactionReplayIdentity(provider, input.model);
       const snapshotDirectory = getSnapshotDirectory();
       const compactionId = randomUUID();
       if (snapshotDirectory) {
@@ -666,7 +698,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
             spillCache,
           );
           if (controller.signal.aborted) return;
-          const providerReplayIdentity = await provider.getCompactionReplayIdentity?.(input.model);
+          const providerReplayIdentity = await compactionReplayIdentity(provider, input.model);
           warmup.snapshot = {
             sourceMessageCount: sourceMessages.length,
             sourceDigest,

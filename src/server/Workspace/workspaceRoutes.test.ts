@@ -39,6 +39,12 @@ test("workspace routes browse and read files inside the configured workspace", a
       entries: [{ name: "agent.ts", type: "file" }],
     });
 
+    const quickOpenResponse = await fetch(
+      `${baseUrl}/api/workspace/files?recursive=true`,
+    );
+    expect(quickOpenResponse.status).toBe(200);
+    expect(await quickOpenResponse.json()).toEqual({ files: ["src/agent.ts"] });
+
     const fileResponse = await fetch(`${baseUrl}/api/workspace/file?path=src/agent.ts`);
     expect(fileResponse.status).toBe(200);
     expect(await fileResponse.json()).toMatchObject({

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { childProcessEnvironment } from "../../platform/childEnvironment.js";
 import { randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -57,7 +58,11 @@ export function browserOpenCommand(
 function openInBrowser(url: string): void {
   const { command, args } = browserOpenCommand(process.platform, url);
   try {
-    spawn(command, [...args], { detached: true, stdio: "ignore" }).unref();
+    spawn(command, [...args], {
+      detached: true,
+      env: childProcessEnvironment(),
+      stdio: "ignore",
+    }).unref();
   } catch {
     // The authorization URL remains available through the provider callback for a host UI.
   }

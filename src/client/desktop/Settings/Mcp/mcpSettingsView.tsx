@@ -11,6 +11,7 @@ type ConfiguredServer = {
   readonly command?: string;
   readonly endpoint?: string;
   readonly timeoutMs?: number;
+  readonly envNames: readonly string[];
   readonly envKeys: readonly string[];
   readonly headerKeys: readonly string[];
 };
@@ -40,6 +41,11 @@ type Editor = {
   timeoutMs: string;
   clearArgs: boolean;
 };
+type CredentialEditor = {
+  readonly name: string;
+  readonly scope: McpConfigScope;
+  readonly envNames: readonly string[];
+};
 
 const blankEditor = (): Editor => ({
   name: "",
@@ -59,6 +65,8 @@ export function McpSettingsView() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [credentialEditor, setCredentialEditor] = useState<CredentialEditor | null>(null);
+  const [credentialValues, setCredentialValues] = useState<Record<string, string>>({});
 
   async function load(reload = false) {
     setBusy(true);
@@ -149,6 +157,29 @@ export function McpSettingsView() {
     }
   }
 
+  async function saveCredential(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!credentialEditor) return;
+    const credentials = Object.fromEntries(credentialEditor.envNames.map((name) =>
+      [name, credentialValues[name]?.trim() ?? ""],
+    ));
+    if (Object.values(credentials).some((value) => !value)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await window.vibeHarness?.setMcpCredentials(credentials);
+      if (!result?.ok) throw new Error("桌面凭据保存不可用，请重启 VibeHarness 后重试。");
+      setCredentialEditor(null);
+      setCredentialValues({});
+      await load();
+      if (result.warning) setError(result.warning);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   useEffect(() => { void load(); }, []);
 
   const editingExisting = Boolean(snapshot?.configuredServers.some((item) =>
@@ -188,11 +219,26 @@ export function McpSettingsView() {
                 <span>{status?.error ?? (status?.missingEnv?.length
                   ? `缺少环境变量：${status.missingEnv.join(", ")}`
                   : `${status?.toolCount ?? 0} 个工具 · ${statusLabel(status?.status ?? "not_loaded")}`)}</span>
+                {status?.missingEnv?.length ? <span>
+                  {window.vibeHarness
+                    ? "可在此安全保存缺少的环境变量并即时重连；凭据会加密保存在本机。"
+                    : "请设置缺少的系统环境变量并重启 VibeHarness，再重新加载；HTTP 认证也可以填写在请求头中。"}
+                </span> : null}
+                {server.enabled && status?.status !== "ready" && <span className="git-error">
+                  Agent 尚未收到此服务器的工具。配置缺失、连接失败或等待授权时，不会向模型注册工具。
+                </span>}
                 {(server.envKeys.length > 0 || server.headerKeys.length > 0)
-                  && <span>密钥已保存：{[...server.envKeys, ...server.headerKeys].join(", ")}</span>}
+                  && <span>已配置字段：{[...server.envKeys, ...server.headerKeys].join(", ")}</span>}
               </div>
               <div className="mc-settings__actions">
-                <span className="mc-settings__status">{server.enabled ? "已启用" : "已停用"}</span>
+                <span className="mc-settings__status">
+                  {status?.status === "ready" ? `已连接 · ${status.toolCount} 个工具`
+                    : !server.enabled ? "已停用"
+                      : status?.status === "unconfigured" ? "待配置凭据"
+                        : status?.status === "needs_auth" ? "需要授权"
+                          : status?.status === "failed" ? "连接失败"
+                            : statusLabel(status?.status ?? "not_loaded")}
+                </span>
                 <button className="mc-settings__button" disabled={busy}
                   onClick={() => void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}/enabled`, {
                     method: "PATCH",
@@ -200,6 +246,12 @@ export function McpSettingsView() {
                     body: JSON.stringify({ scope: server.scope, enabled: !server.enabled }),
                   })}>{server.enabled ? "停用" : "启用"}</button>
                 <button className="mc-settings__button" disabled={busy} onClick={() => beginEdit(server)}>编辑</button>
+                {server.envNames.length > 0 && window.vibeHarness &&
+                  <button className="mc-settings__button" disabled={busy} onClick={() => {
+                    setCredentialEditor({ name: server.name, scope: server.scope, envNames: server.envNames });
+                    setCredentialValues(Object.fromEntries(server.envNames.map((name) => [name, ""])));
+                    setError("");
+                  }}>{status?.missingEnv?.length ? "配置凭据" : "更新凭据"}</button>}
                 {server.transport === "http" && status?.status === "needs_auth" && <button
                   className="mc-settings__button" disabled={busy}
                   onClick={() => void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}/authorize`, {
@@ -221,6 +273,26 @@ export function McpSettingsView() {
                     }
                   }}><LuTrash2 size={13} />删除</button>
               </div>
+              {credentialEditor?.name === server.name && credentialEditor.scope === server.scope && <form className="mc-mcp-editor mc-mcp-credential-editor"
+                onSubmit={(event) => void saveCredential(event)}>
+                <h3>配置 MCP 凭据</h3>
+                <p className="muted-note">服务器：{credentialEditor.name} · 范围：{credentialEditor.scope === "user" ? "用户" : "工作区"}</p>
+                {credentialEditor.envNames.map((name) => <label key={name}>环境变量 · {name}
+                  <input type="password" value={credentialValues[name] ?? ""} autoComplete="off" spellCheck={false}
+                    required onChange={(event) => setCredentialValues((current) => ({
+                      ...current,
+                      [name]: event.target.value,
+                    }))} />
+                </label>)}
+                <p className="muted-note">变量名来自服务器配置中的占位符。凭据会加密保存在本机并触发服务器重新握手；只有连接成功并发现工具后，Agent 才会收到这些工具。</p>
+                <div className="mc-settings__actions">
+                  <button type="button" className="mc-settings__button" disabled={busy}
+                    onClick={() => { setCredentialEditor(null); setCredentialValues({}); }}>取消</button>
+                  <button type="submit" className="mc-settings__button mc-settings__button--primary"
+                    disabled={busy || credentialEditor.envNames.some((name) => !credentialValues[name]?.trim())}>
+                    {busy ? "保存并连接中…" : "加密保存并连接"}</button>
+                </div>
+              </form>}
             </div>;
           })}
       {editor && <form className="mc-mcp-editor" onSubmit={(event) => void save(event)}>
@@ -276,7 +348,7 @@ export function McpSettingsView() {
     }
   }
 }`}</pre>
-      <p className="muted-note">修改配置后服务器会重新连接。每次调用 MCP 工具都会经过当前宿主的工具审批。</p>
+      <p className="muted-note">修改配置后服务器会重新连接。{"${VARIABLE}"} 只从桌面进程环境变量读取；缺少变量时服务器不会连接，Agent 也不会收到它的工具。每次调用 MCP 工具都会经过当前宿主的工具审批。</p>
     </div>
   </section>;
 }

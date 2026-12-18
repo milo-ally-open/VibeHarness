@@ -38,7 +38,8 @@ test("session checkpoint routes list and restore write/edit snapshots", async ()
   );
   await mkdir(workspaceRoot);
   process.env.VIBEHARNESS_WORKSPACE_ROOT = workspaceRoot;
-  process.env.VIBEHARNESS_PROJECT_ROOT = join(root, "application");
+  // Keep external package imports resolvable from the real application node_modules.
+  process.env.VIBEHARNESS_PROJECT_ROOT = process.cwd();
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
   process.env.XDG_DATA_HOME = dataRoot;
 

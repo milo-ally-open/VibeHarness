@@ -35,6 +35,28 @@ export interface DeepSeekModelProvider extends ModelProvider {
 
 export type DeepSeekFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+export async function discoverAnthropicMessagesModels(
+  baseUrl: string,
+  apiKey?: string,
+  fetcher: DeepSeekFetch = fetch,
+): Promise<Array<{ id: string; displayName?: string }>> {
+  const base = baseUrl.replace(/\/+$/, "").replace(/\/v1\/messages$/u, "").replace(/\/v1$/u, "");
+  const response = await fetcher(`${base}/v1/models`, {
+    headers: {
+      "anthropic-version": "2023-06-01",
+      ...(apiKey ? { "x-api-key": apiKey } : {}),
+    },
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 500);
+    throw new ProviderError("invalid_request", `Model discovery failed (${response.status}): ${detail}`);
+  }
+  const payload = await response.json() as { data?: Array<{ id?: string; display_name?: string }> };
+  return (payload.data ?? []).flatMap((model) => typeof model.id === "string"
+    ? [{ id: model.id, ...(model.display_name === undefined ? {} : { displayName: model.display_name }) }]
+    : []);
+}
+
 export const DeepSeekModelToken: ServiceToken<DeepSeekModelProvider> = createServiceToken(
   "vibeharness.agent.model.deepseek",
 );
@@ -232,6 +254,9 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
       supportsVision: this.#config.supportsVision ?? isVisionModel(model),
     });
     const system = [request.instructions, ...mapped.system].filter((item): item is string => Boolean(item?.trim()));
+    const reasoningEffort = typeof request.metadata?.reasoningEffort === "string"
+      ? request.metadata.reasoningEffort
+      : undefined;
     const body = {
       model,
       max_tokens: request.maxOutputTokens ?? 8_192,
@@ -244,6 +269,10 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
           description: tool.description,
           input_schema: tool.jsonSchema,
         })),
+      } : {}),
+      ...(reasoningEffort ? {
+        thinking: { type: "enabled" },
+        output_config: { effort: reasoningEffort },
       } : {}),
     };
     const response = await this.#fetch(endpoint, {

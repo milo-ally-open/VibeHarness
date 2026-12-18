@@ -25,6 +25,11 @@
   ],
   "tool": [
     {
+      "name": "@vibeharness/agent.windows-workspace-sandbox",
+      "entry": "./platform/WindowsSandbox/workspaceProcessSandbox.ts",
+      "exportName": "workspaceProcessSandbox"
+    },
+    {
       "name": "@vibeharness/agent.tool-catalog",
       "entry": "./tools/module.ts",
       "exportName": "toolCatalog"
@@ -199,6 +204,11 @@
       "name": "@vibeharness/agent.admit-tool",
       "entry": "./tools/AdmitTool/admitTool.ts",
       "exportName": "admitTool"
+    },
+    {
+      "name": "@vibeharness/agent.update-plan-tool",
+      "entry": "./tools/UpdatePlanTool/updatePlanTool.ts",
+      "exportName": "updatePlanTool"
     },
     {
       "name": "@vibeharness/agent.ask-user",

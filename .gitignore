@@ -3,7 +3,7 @@ node_modules/
 **/dist/
 **/build/
 **/.vibeharness-cache/
-src/agents/vibe-coder-agent/.vibeharness-runtime-*.json
+src/**/.vibeharness-runtime-*.json
 **/*.tsbuildinfo
 .env
 .env.*

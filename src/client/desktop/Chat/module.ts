@@ -1,7 +1,15 @@
 export { Markdown } from "./markdown.js";
 export { ToolEventCard, ToolPreparationCard } from "./toolEventCard.js";
 export { flattenSessionSearchRows } from "./sessionSearchRows.js";
-export { groupToolActivityEvents, mergeToolLifecycleEvents } from "./toolEvents.js";
+export {
+  combinePersistedAndLiveToolEvents,
+  groupToolActivityEvents,
+  mergeToolLifecycleEvents,
+} from "./toolEvents.js";
+export { groupChatTurns, type ChatTimelineItem, type ChatTurn } from "./messageTurns.js";
+export { ChatTimeline } from "./messageTimeline.js";
+export { UserMessage } from "./userMessage.js";
+export { parseUserMessage, userMessagePlainText } from "./userReferences.js";
 export { createStreamDeltaBatch, type StreamDeltaBatch } from "./streamDeltaBatch.js";
 export { parseSseFrame, type SseFrame } from "./sseFrame.js";
 export {

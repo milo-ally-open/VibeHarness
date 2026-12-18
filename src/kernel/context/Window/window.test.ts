@@ -17,6 +17,7 @@ import { WorkspaceInstructionProviderToken } from "../Instructions/module.js";
 import { SessionDirectoryToken } from "../Sessions/sessions.js";
 import { readCompactionHistory } from "../Turns/turnJournal.js";
 import { estimateConversationTokens, estimateTextTokens } from "./tokenBudget.js";
+import { digestMessages, writeCompactionSnapshot } from "./compactionState.js";
 
 function session() {
   const now = new Date();
@@ -366,7 +367,7 @@ test("summarizes old screenshot attachments for vision models before dropping th
   }
 });
 
-test("backs off background warmup after repeated provider failures", async () => {
+test("keeps an extractive background compaction after provider failures", async () => {
   let generationCalls = 0;
   const provider: ModelProvider = {
     id: "warmup-failure-provider",
@@ -397,7 +398,11 @@ test("backs off background warmup after repeated provider failures", async () =>
       },
       {
         plugin: compactionPolicy,
-        config: { warmupCooldownMs: 60_000, warmupFailureLimit: 2 },
+        config: {
+          warmupCooldownMs: 60_000,
+          warmupFailureLimit: 2,
+          keepRecentMessages: 1,
+        },
       },
     ],
   });
@@ -423,7 +428,11 @@ test("backs off background warmup after repeated provider failures", async () =>
     await new Promise((resolve) => setTimeout(resolve, 5));
     await policy.warmup?.(request);
 
-    expect(generationCalls).toBe(2);
+    const compacted = await policy.compact(request);
+    expect(generationCalls).toBe(1);
+    expect(compacted[0]?.content).toContain("[Local extractive compression.");
+    expect(compacted[0]?.content).toContain("Initial findings.");
+    expect(compacted.at(-1)).toEqual(messages.at(-1));
   } finally {
     await runtime.dispose();
   }
@@ -873,6 +882,119 @@ test("falls back to a model summary when native compaction is unavailable", asyn
     expect(result.at(-1)).toEqual({ role: "user", content: "Keep this request." });
   } finally {
     await runtime.dispose();
+  }
+});
+
+test("uses a bounded local extract when native and model compaction both lose the connection", async () => {
+  const provider: ModelProvider = {
+    id: "disconnected-compaction-provider",
+    async listModels() { return []; },
+    async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+    getCompactionReplayIdentity() { throw new Error("ECONNRESET: provider connection closed"); },
+    async compact() { throw new Error("ECONNRESET: socket connection was closed unexpectedly"); },
+    async *generate() {
+      throw new Error("ECONNRESET: socket connection was closed unexpectedly");
+    },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: definePlugin({ name: "window-disconnected-test.model", version: "1", provides: [ModelProviderToken] }, (context) => {
+        context.provide(ModelProviderToken, provider);
+      }) },
+      { plugin: compactionPolicy, config: { keepRecentMessages: 1 } },
+    ],
+  });
+
+  try {
+    const messages = [
+      { role: "user" as const, content: "Original objective." },
+      { role: "assistant" as const, content: "Verified findings before the connection reset." },
+      { role: "user" as const, content: "Keep this latest request." },
+    ];
+    const compacted = await runtime.get(CompactionPolicyToken).compact({
+      session: { ...session(), id: "disconnected-compaction-session", messages },
+      provider,
+      model: "disconnected-compaction-model",
+      messages,
+    });
+
+    expect(compacted[0]?.content).toContain("[Local extractive compression.");
+    expect(compacted[0]?.content).toContain("Verified findings before the connection reset.");
+    expect(compacted.at(-1)).toEqual(messages.at(-1));
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("reloads a durable manual fallback when the in-memory projection no longer matches", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-window-manual-fallback-"));
+  let nativeCompactions = 0;
+  const provider: ModelProvider = {
+    id: "manual-fallback-refresh-provider",
+    async listModels() { return []; },
+    async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: this.id }; },
+    async compact() {
+      nativeCompactions += 1;
+      return { messages: [{ role: "assistant", content: "Initial provider summary." }] };
+    },
+    async *generate() { yield { type: "done" }; },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: definePlugin({ name: "manual-fallback-refresh.provider", version: "1", provides: [ModelProviderToken] }, (context) => {
+        context.provide(ModelProviderToken, provider);
+      }) },
+      { plugin: definePlugin({ name: "manual-fallback-refresh.directory", version: "1", provides: [SessionDirectoryToken] }, (context) => {
+        context.provide(SessionDirectoryToken, directory);
+      }) },
+      { plugin: compactionPolicy, config: { thresholdRatio: 0.95, keepRecentMessages: 1 } },
+    ],
+  });
+  const sourceMessages = [
+    { role: "user" as const, content: "Original objective." },
+    { role: "assistant" as const, content: "Earlier verified result." },
+    { role: "user" as const, content: "Most recent request." },
+  ];
+  const request = {
+    session: { ...session(), id: "manual-fallback-refresh-session", messages: sourceMessages },
+    provider,
+    model: "manual-fallback-model",
+    messages: sourceMessages,
+  };
+
+  try {
+    const policy = runtime.get(CompactionPolicyToken);
+    expect(await policy.compact(request)).toEqual([
+      { role: "assistant", content: "Initial provider summary." },
+    ]);
+
+    const changedMessages = [
+      { ...sourceMessages[0]!, content: "Updated objective." },
+      ...sourceMessages.slice(1),
+    ];
+    const changedRequest = {
+      ...request,
+      session: { ...request.session, messages: changedMessages },
+      messages: changedMessages,
+    };
+
+    await writeCompactionSnapshot(directory, request.session.id, {
+      sourceMessageCount: changedMessages.length,
+      sourceDigest: digestMessages(changedMessages),
+      providerId: provider.id,
+      model: request.model,
+      providerBound: false,
+      messages: [{ role: "user", content: "[Local extractive compression.] Updated objective." }],
+    });
+
+    expect(await policy.shouldCompact(changedRequest)).toBe(true);
+    expect(await policy.compact(changedRequest)).toEqual([
+      { role: "user", content: "[Local extractive compression.] Updated objective." },
+    ]);
+    expect(nativeCompactions).toBe(1);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

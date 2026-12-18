@@ -64,6 +64,8 @@ export interface ToolExecutionContext {
   readonly toolCallId?: string;
   /** Selected opaque model id for provider-aware tools; the kernel does not interpret it. */
   readonly model?: string;
+  /** Parent run's effective reasoning effort, forwarded to delegated child Agents. */
+  readonly reasoningEffort?: string;
   readonly signal?: AbortSignal;
 }
 

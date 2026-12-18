@@ -22,6 +22,18 @@ test("builds live model and tool rows with elapsed tool time", () => {
   expect(rows[1]?.durationMs).toBe(125);
 });
 
+test("does not expose internal ReAct iterations as a phantom trajectory turn", () => {
+  const rows = buildTrajectoryRows([
+    { type: "tool_start", callId: "read-1", tool: "read", input: { path: "write-test.txt" } },
+    { type: "tool_result", callId: "read-1", result: "contents" },
+    { type: "iteration", iteration: 1 },
+    { type: "iteration", iteration: 2 },
+    { type: "done" },
+  ]);
+
+  expect(rows.map((row) => row.label)).toEqual(["read", "本轮完成"]);
+});
+
 test("shows provider retry progress and recovery in the trajectory", () => {
   const rows = buildTrajectoryRows([
     {
@@ -86,7 +98,7 @@ test("filters trajectory rows by tool, arguments, results, and file paths", () =
   expect(matchesTrajectoryQuery(row!, "  ")).toBe(true);
 });
 
-test("keeps unfinished calls running and marks tool and loop errors", () => {
+test("closes unfinished calls when a run errors and marks tool and loop errors", () => {
   const rows = buildTrajectoryRows([
     { type: "tool_start", callId: "write-1", tool: "write", input: {}, receivedAt: 300 },
     { type: "tool_start", callId: "exec-1", tool: "exec", input: {}, receivedAt: 310 },
@@ -95,11 +107,12 @@ test("keeps unfinished calls running and marks tool and loop errors", () => {
   ]);
 
   expect(rows.map((row) => [row.label, row.status])).toEqual([
-    ["write", "running"],
+    ["write", "failed"],
     ["exec", "failed"],
     ["运行错误", "failed"],
   ]);
-  expect(rows[0]?.durationMs).toBeUndefined();
+  expect(rows[0]?.durationMs).toBe(50);
+  expect(rows[0]?.event).toMatchObject({ interrupted: true, isError: true });
   expect(rows[1]?.durationMs).toBe(30);
 });
 
@@ -213,6 +226,31 @@ test("keeps an unfinished journal compaction visibly running", () => {
     turnIndex: 1,
     summary: "压缩记录",
   });
+});
+
+test("reconstructs an interrupted tool call from the saved transcript and turn journal", () => {
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "Read AGENTS.md" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "read-interrupted", name: "read", arguments: { path: "AGENTS.md" } }],
+    },
+  ], [{
+    runId: "run-interrupted",
+    startedAt: "2026-12-14T10:00:00.000Z",
+    endedAt: "2026-12-14T10:00:04.000Z",
+    status: "interrupted",
+    error: "Agent server exited before the read completed.",
+  }]);
+
+  expect(rows.map(({ label, status }) => [label, status])).toEqual([
+    ["用户输入", "info"],
+    ["read", "running"],
+    ["回合中断", "info"],
+  ]);
+  expect(rows[1]?.turnStatus).toBe("interrupted");
+  expect(rows[2]?.summary).toBe("Agent server exited before the read completed.");
 });
 
 test("replays timestamped compactions and checkpoints between their surrounding messages", () => {

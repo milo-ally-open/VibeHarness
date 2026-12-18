@@ -15,6 +15,7 @@ test("spec exposes programmable task-tool state on the meta surface only", async
     expect(taskTools).not.toContain("enhance");
     expect(metaTools).toContain("spec");
     expect(metaTools).toContain("enhance");
+    expect(metaTools).toContain("update_plan");
 
     await catalog.execute("calculate", { expression: "2 + 2" }, context, "task");
     const result = await catalog.execute(
@@ -43,15 +44,14 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       tools: {
         id: string;
         name: string;
+        surface: "task" | "meta";
         programmable: boolean;
         program: { toolId: string; capabilities: string[] };
         state: unknown;
       }[];
     };
-    expect(overview.tools.map((tool) => tool.name)).not.toContain("spec");
-    expect(overview.tools.map((tool) => tool.name)).not.toContain("enhance");
     expect(overview.tools.map((tool) => tool.name).sort()).toEqual(
-      [...taskTools].sort(),
+      [...taskTools, ...metaTools].sort(),
     );
     expect(overview.tools.find((tool) => tool.name === "calculate")).toMatchObject({
       programmable: true,
@@ -87,7 +87,8 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       "ask_user",
     ]));
     expect(programmableTools).toEqual(new Set(taskTools));
-    expect(overview.tools.filter((tool) => !tool.programmable)).toHaveLength(0);
+    expect(overview.tools.filter((tool) => !tool.programmable)).toHaveLength(metaTools.length);
+    expect(overview.tools.filter((tool) => tool.surface === "meta" && tool.programmable)).toHaveLength(0);
     expect(metaTools).toEqual(expect.arrayContaining(["spec", "enhance"]));
     for (const metaTool of metaTools) {
       const registered = catalog.list("meta").find((tool) =>
@@ -116,6 +117,39 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       expect(report.programmable).toBe(report.program.capabilities.length > 0);
       expect(report.state).toBeDefined();
     }
+
+    for (const metaTool of metaTools) {
+      const inspected = await catalog.execute(
+        "spec",
+        { tool: metaTool },
+        context,
+        "meta",
+      );
+      const report = JSON.parse(inspected.content) as {
+        tool: { name: string; inputSchema: unknown };
+        surface: string;
+        programmable: boolean;
+        state: unknown;
+      };
+      expect(report.tool.name).toBe(metaTool);
+      expect(report.tool.inputSchema).toBeDefined();
+      expect(report.surface).toBe("meta");
+      expect(report.programmable).toBe(false);
+      expect(report.state).toBeDefined();
+    }
+
+    const providerWrapper = await catalog.execute(
+      "spec",
+      { tool: "multi_tool_use.parallel" },
+      context,
+      "meta",
+    );
+    expect(providerWrapper.isError).toBeUndefined();
+    expect(JSON.parse(providerWrapper.content)).toMatchObject({
+      available: false,
+      requestedTool: "multi_tool_use.parallel",
+      message: expect.stringContaining("Provider-managed wrappers"),
+    });
 
     const unsupported = await catalog.execute(
       "enhance",

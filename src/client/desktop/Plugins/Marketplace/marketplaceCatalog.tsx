@@ -326,7 +326,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     }
   };
 
-  const title = type === "skill" ? "Skills" : "MCP";
+  const title = type === "skill" ? "技能" : "MCP";
   const icon = type === "skill" ? <LuBookOpen size={16} /> : <LuPlug size={16} />;
 
   return <section className="mc-plugin-view mc-market-catalog">

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   createProviderId,
+  discoverAnthropicMessagesModels,
   deleteProviderSettings,
   discoverOpenAIResponsesModels,
   parseConfiguredProvider,
@@ -29,10 +30,10 @@ export async function handleProviderRoutes(input: {
       sendJson(response, 400, { error: "baseUrl and an optional apiKey are required." });
       return true;
     }
-    const models = await discoverOpenAIResponsesModels(
-      body.baseUrl,
-      typeof body.apiKey === "string" ? body.apiKey : undefined,
-    );
+    const apiKey = typeof body.apiKey === "string" ? body.apiKey : undefined;
+    const models = body.apiFormat === "anthropic-messages"
+      ? await discoverAnthropicMessagesModels(body.baseUrl, apiKey)
+      : await discoverOpenAIResponsesModels(body.baseUrl, apiKey);
     sendJson(response, 200, { models });
     return true;
   }

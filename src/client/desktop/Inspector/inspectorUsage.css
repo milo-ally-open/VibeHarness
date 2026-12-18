@@ -1,0 +1,132 @@
+.inspector-usage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: 6px;
+}
+
+.inspector-usage__card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.inspector-usage__label {
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.02em;
+}
+
+.inspector-usage__hit {
+  align-items: center;
+  text-align: center;
+}
+
+.inspector-usage__hit .inspector-usage__label {
+  align-self: flex-start;
+  text-align: left;
+}
+
+.inspector-usage__ring {
+  width: 62px;
+  height: 62px;
+  overflow: visible;
+}
+
+.inspector-usage__ring text {
+  fill: var(--fg);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.inspector-usage__ring-value {
+  transition: stroke-dasharray 220ms var(--ease);
+}
+
+.inspector-usage__hint {
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+}
+
+.inspector-usage__bar {
+  display: flex;
+  height: 6px;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-panel);
+}
+
+.inspector-usage__segment {
+  min-width: 2px;
+  flex-basis: 0;
+}
+
+.inspector-usage__segment--read,
+.inspector-usage__dot--read {
+  background: var(--accent);
+}
+
+.inspector-usage__segment--write,
+.inspector-usage__dot--write {
+  background: var(--accent-violet, var(--accent));
+}
+
+.inspector-usage__segment--input,
+.inspector-usage__dot--input {
+  background: color-mix(in oklab, var(--accent) 48%, var(--surface));
+}
+
+.inspector-usage__segment--output,
+.inspector-usage__dot--output {
+  background: color-mix(in oklab, var(--fg) 32%, transparent);
+}
+
+.inspector-usage__legend {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspector-usage__legend li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+}
+
+.inspector-usage__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.inspector-usage__name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-usage__value {
+  flex: none;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspector-usage__ring-value {
+    transition: none;
+  }
+}

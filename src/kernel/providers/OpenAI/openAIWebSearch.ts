@@ -5,6 +5,7 @@ import {
   type WebSearchResult,
   type WebSearchSource,
 } from "../webSearch.js";
+import { readSseEvents } from "../Stream/sse.js";
 
 const RESPONSES_ENDPOINT = "https://api.openai.com/v1/responses";
 
@@ -24,6 +25,7 @@ export async function openAIWebSearch(
     headers: {
       authorization: `Bearer ${accessToken}`,
       "content-type": "application/json",
+      accept: "text/event-stream",
     },
     body: JSON.stringify({
       model,
@@ -32,23 +34,41 @@ export async function openAIWebSearch(
       input: formatInput(prompt),
       max_output_tokens: 2_048,
       store: false,
+      stream: true,
     }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
-  const raw = await response.text();
   if (!response.ok) {
+    const raw = await response.text().catch(() => "");
     throw new Error(`OpenAI web search failed (HTTP ${response.status}): ${raw.slice(0, 500)}`);
   }
+  if (!response.body) throw new Error("OpenAI web search returned an empty event stream.");
   let payload: unknown;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    throw new Error("OpenAI web search returned invalid JSON.");
+  let streamError: string | undefined;
+  for await (const event of readSseEvents(response.body, {
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  })) {
+    if (event.type === "response.completed" && isRecord(event.response)) {
+      payload = event.response;
+    } else if (event.type === "response.failed" || event.type === "error") {
+      const detail = isRecord(event.response) && isRecord(event.response.error)
+        ? event.response.error
+        : isRecord(event.error) ? event.error : undefined;
+      streamError = typeof detail?.message === "string"
+        ? detail.message
+        : "OpenAI web search stream failed.";
+    }
   }
+  if (streamError) throw new Error(streamError);
+  if (!payload) throw new Error("OpenAI web search stream ended before completion.");
   const sources = parseOpenAISearch(payload, options.maxResults);
   if (sources.length === 0) throw new Error("OpenAI web search returned no usable sources.");
   const usage = parseOpenAIUsage(payload);
   return { sources, ...(usage === undefined ? {} : { usage }) };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseOpenAIUsage(value: unknown): WebSearchResult["usage"] {

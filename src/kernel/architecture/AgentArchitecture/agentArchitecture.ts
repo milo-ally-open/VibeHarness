@@ -8,13 +8,14 @@ const RoleSchema = z.object({
   id: z.string().trim().min(1).max(40).regex(/^[a-z0-9-]+$/),
   name: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(4_000),
-  maxTokens: z.number().int().min(1_000).max(200_000),
-  maxToolCalls: z.number().int().min(1).max(500),
+  maxTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
+  maxToolCalls: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
+  deadlineMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
 });
 
 export const AgentArchitectureSchema = z.object({
-  maxDepth: z.number().int().min(0).max(5),
-  maxChildrenPerRun: z.number().int().min(0).max(20),
+  maxDepth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+  maxChildrenPerRun: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
   roles: z.array(RoleSchema).min(1).max(20),
 }).superRefine((value, context) => {
   const ids = new Set<string>();

@@ -1,5 +1,9 @@
 import type { ServerResponse } from "node:http";
-import { listWorkspaceFiles, readWorkspaceFile } from "@vibeharness/agent";
+import {
+  listWorkspaceFilePaths,
+  listWorkspaceFiles,
+  readWorkspaceFile,
+} from "@vibeharness/agent";
 import { sendJson } from "../Http/module.js";
 
 export async function handleWorkspaceRoutes(input: {
@@ -24,6 +28,11 @@ export async function handleWorkspaceRoutes(input: {
     return true;
   }
   if (method === "GET" && pathname === "/api/workspace/files") {
+    if (searchParams.get("recursive") === "true") {
+      const files = await listWorkspaceFilePaths(workspaceRoot);
+      sendJson(response, 200, { files });
+      return true;
+    }
     const directory = searchParams.get("path") ?? "";
     const entries = await listWorkspaceFiles(workspaceRoot, directory);
     sendJson(response, 200, { entries });

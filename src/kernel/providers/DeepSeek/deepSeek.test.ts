@@ -1,6 +1,20 @@
 import { expect, test } from "bun:test";
 import { ProviderError } from "@vibeharness/sdk";
-import { DeepSeekProvider } from "./deepSeek.js";
+import { DeepSeekProvider, discoverAnthropicMessagesModels } from "./deepSeek.js";
+
+test("discovers Anthropic Messages model IDs from a configurable endpoint", async () => {
+  let requestedUrl = "";
+  let requestedHeaders: HeadersInit | undefined;
+  const models = await discoverAnthropicMessagesModels("https://api.example.test/anthropic", "secret", async (input, init) => {
+    requestedUrl = String(input);
+    requestedHeaders = init?.headers;
+    return Response.json({ data: [{ id: "model-1", display_name: "Model One" }] });
+  });
+
+  expect(requestedUrl).toBe("https://api.example.test/anthropic/v1/models");
+  expect(new Headers(requestedHeaders).get("x-api-key")).toBe("secret");
+  expect(models).toEqual([{ id: "model-1", displayName: "Model One" }]);
+});
 
 test("sends tool image attachments as Messages image blocks for vision models", async () => {
   let capturedBody: Record<string, unknown> | undefined;

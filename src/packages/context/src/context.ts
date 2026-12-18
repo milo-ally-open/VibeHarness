@@ -2,17 +2,31 @@ import type { ServiceToken } from "@vibeharness/system";
 import { createServiceToken } from "@vibeharness/system";
 import type { ConversationMessage, ModelProvider, ModelToolSpec, Usage } from "@vibeharness/model";
 
+export type SessionPlanStepStatus = "pending" | "in_progress" | "completed" | "cancelled";
+
+export interface SessionPlanStep {
+  readonly title: string;
+  readonly status: SessionPlanStepStatus;
+}
+
+export interface SessionPlan {
+  readonly steps: readonly SessionPlanStep[];
+  readonly explanation?: string;
+}
+
 export interface Session {
   readonly id: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly messages: readonly ConversationMessage[];
+  readonly plan?: SessionPlan;
 }
 
 export interface SessionStore {
   get(sessionId: string): Promise<Session | undefined>;
   getOrCreate(sessionId: string): Promise<Session>;
   append(sessionId: string, message: ConversationMessage): Promise<Session>;
+  setPlan(sessionId: string, plan: SessionPlan | undefined): Promise<Session>;
 }
 
 export interface TokenCounter {

@@ -3,7 +3,65 @@ export type SlashCommandSuggestion = {
   readonly description?: string;
   readonly source: string;
   readonly pluginName?: string;
+  readonly mode?: "plan" | "goal";
 };
+
+export type ComposerMode = "default" | "plan" | "goal";
+
+export const MODE_SLASH_COMMANDS: readonly SlashCommandSuggestion[] = [
+  {
+    name: "plan",
+    description: "只读调研并在 plans/ 中编写计划文档，等待确认",
+    source: "builtin:mode",
+    mode: "plan",
+  },
+  {
+    name: "goal",
+    description: "声明任务、维护步骤清单并持续推进工作流，完成后核验结果",
+    source: "builtin:mode",
+    mode: "goal",
+  },
+];
+
+export function parseModeSlashCommand(text: string): {
+  readonly mode: Exclude<ComposerMode, "default">;
+  readonly task: string;
+} | null {
+  const match = /^\/(plan|goal)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  return {
+    mode: match[1]!.toLowerCase() as "plan" | "goal",
+    task: match[2]?.trim() ?? "",
+  };
+}
+
+/** Keep the composer mode visible while a built-in mode slash command is being typed. */
+export function visibleComposerMode(mode: ComposerMode, draft: string): ComposerMode {
+  // A command being composed is the user's immediate intent. Prefer it over
+  // the mode remembered by the current session so switching `/plan` to
+  // `/goal` updates the chip before the command is submitted or selected.
+  return parseModeSlashCommand(draft)?.mode ?? mode;
+}
+
+export function toggleComposerMode(
+  current: ComposerMode,
+  requested: Exclude<ComposerMode, "default">,
+): ComposerMode {
+  return current === requested ? "default" : requested;
+}
+
+export function resolveComposerModeAfterSessionLoad(input: {
+  readonly loadedMode: ComposerMode;
+  readonly currentMode: ComposerMode;
+  readonly modeRevisionAtLoadStart: number;
+  readonly currentModeRevision: number;
+}): { readonly mode: ComposerMode; readonly persistToLoadedSession: boolean } {
+  const preserveCurrentMode = input.currentModeRevision !== input.modeRevisionAtLoadStart;
+  return {
+    mode: preserveCurrentMode ? input.currentMode : input.loadedMode,
+    persistToLoadedSession: preserveCurrentMode,
+  };
+}
 
 export type SlashSkillSuggestion = {
   readonly id: string;
@@ -30,8 +88,8 @@ export function filterSlashCommands(
       || command.description?.toLowerCase().includes(needle)
       || command.pluginName?.toLowerCase().includes(needle))
     .sort((left, right) => {
-      const leftGroup = isPluginCommand(left) ? 1 : 0;
-      const rightGroup = isPluginCommand(right) ? 1 : 0;
+      const leftGroup = left.mode ? 0 : isPluginCommand(left) ? 2 : 1;
+      const rightGroup = right.mode ? 0 : isPluginCommand(right) ? 2 : 1;
       if (leftGroup !== rightGroup) return leftGroup - rightGroup;
       const leftPrefix = left.name.toLowerCase().startsWith(needle) ? 0 : 1;
       const rightPrefix = right.name.toLowerCase().startsWith(needle) ? 0 : 1;
@@ -42,6 +100,18 @@ export function filterSlashCommands(
 
 export function insertSlashCommand(name: string): string {
   return `/${name} `;
+}
+
+export function moveSlashCommandIndex(
+  current: number,
+  direction: "previous" | "next",
+  count: number,
+): number {
+  if (count <= 0) return 0;
+  const normalized = ((Math.trunc(current) % count) + count) % count;
+  return direction === "next"
+    ? (normalized + 1) % count
+    : (normalized - 1 + count) % count;
 }
 
 export function filterSlashSkills(

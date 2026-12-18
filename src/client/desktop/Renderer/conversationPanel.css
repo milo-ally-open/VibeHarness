@@ -117,14 +117,34 @@
   cursor: pointer;
 }
 
+.mc-convpanel__groupchevron {
+  display: inline-flex;
+  width: 20px;
+  height: 22px;
+  flex: 0 0 20px;
+  align-items: center;
+  justify-content: center;
+  margin: 0 2px 0 -5px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-subtlest);
+  cursor: pointer;
+}
+.mc-convpanel__groupchevron:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.mc-convpanel__groupchevron[data-expanded="false"] .mc-convpanel__chevron {
+  transform: rotate(-90deg);
+}
+
 /* 折叠箭头：收起时转向右 */
 .mc-convpanel__chevron {
   flex-shrink: 0;
   color: var(--fg-subtlest);
   transition: transform var(--dur) var(--ease);
-}
-.mc-convpanel__groupname[data-collapsed="true"] .mc-convpanel__chevron {
-  transform: rotate(-90deg);
 }
 
 /* 折叠时的会话数徽标 */
@@ -200,7 +220,7 @@
   position: absolute;
   top: calc(100% + 6px);
   right: 4px;
-  z-index: 40;
+  z-index: 60;
   width: 196px;
   padding: 4px;
   background: var(--bg-elevated);
@@ -209,6 +229,12 @@
   corner-shape: superellipse(1.5);
   box-shadow: var(--shadow-lg);
   animation: mc-fade-in var(--dur) var(--ease);
+}
+.mc-workspace-rename-path {
+  margin: 8px 0 12px;
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
 }
 .mc-convpanel__menuitem {
   display: flex;

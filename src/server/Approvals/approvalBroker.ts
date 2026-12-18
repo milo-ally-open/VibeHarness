@@ -91,7 +91,13 @@ export class ApprovalBroker {
       this.#pending.set(approvalId, pending);
       this.#events.set(approvalId, event);
       input.context.signal?.addEventListener("abort", onAbort, { once: true });
-      for (const listener of this.#listeners) listener(event);
+      for (const listener of this.#listeners) {
+        try {
+          listener(event);
+        } catch {
+          // A disconnected UI subscriber must not turn a pending approval into a denial.
+        }
+      }
     });
   }
 
@@ -141,6 +147,10 @@ export class ApprovalBroker {
     return this.#pending.has(approvalId) ? this.#events.get(approvalId) : undefined;
   }
 
+  listPending(): readonly ApprovalRequestEvent[] {
+    return [...this.#events.values()];
+  }
+
   subscribe(listener: (event: ApprovalRequestEvent) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -152,7 +162,14 @@ export class ApprovalBroker {
   }
 
   close(): void {
-    for (const approvalId of this.#pending.keys()) {
+    for (const [approvalId, pending] of this.#pending) {
+      if (pending.phase === "settling") {
+        // A user decision may be awaiting an async side effect (for example,
+        // persisting a remembered rule). Closing the host must still prevent
+        // that approval from being committed when the side effect completes.
+        pending.aborted = true;
+        continue;
+      }
       void this.resolve(approvalId, false, undefined, "cancelled");
     }
     this.#listeners.clear();

@@ -7,9 +7,47 @@ import {
   encodePluginCommandPrompt,
   encodeTypedPluginCommand,
   insertSlashCommand,
+  moveSlashCommandIndex,
   parsePluginCommandPrompt,
   parseSkillReferencePrompt,
+  MODE_SLASH_COMMANDS,
+  parseModeSlashCommand,
+  resolveComposerModeAfterSessionLoad,
+  visibleComposerMode,
+  toggleComposerMode,
 } from "./slashCommands.js";
+
+test("built-in plan and goal slash commands match the native mode command behavior", () => {
+  expect(filterSlashCommands(MODE_SLASH_COMMANDS, "").map(({ name }) => name))
+    .toEqual(["goal", "plan"]);
+  expect(parseModeSlashCommand("/plan")).toEqual({ mode: "plan", task: "" });
+  expect(parseModeSlashCommand("/goal   finish the migration\nverify tests ")).toEqual({
+    mode: "goal",
+    task: "finish the migration\nverify tests",
+  });
+  expect(parseModeSlashCommand("/planets are interesting")).toBeNull();
+  expect(parseModeSlashCommand("explain /plan")).toBeNull();
+  expect(toggleComposerMode("default", "plan")).toBe("plan");
+  expect(toggleComposerMode("plan", "plan")).toBe("default");
+  expect(toggleComposerMode("plan", "goal")).toBe("goal");
+  expect(visibleComposerMode("default", "/plan")).toBe("plan");
+  expect(visibleComposerMode("default", "/goal inspect the workflow")).toBe("goal");
+  expect(visibleComposerMode("goal", "/plan")).toBe("plan");
+  expect(visibleComposerMode("plan", "/goal inspect the workflow")).toBe("goal");
+  expect(visibleComposerMode("default", "/planning")).toBe("default");
+  expect(resolveComposerModeAfterSessionLoad({
+    loadedMode: "default",
+    currentMode: "plan",
+    modeRevisionAtLoadStart: 2,
+    currentModeRevision: 3,
+  })).toEqual({ mode: "plan", persistToLoadedSession: true });
+  expect(resolveComposerModeAfterSessionLoad({
+    loadedMode: "goal",
+    currentMode: "default",
+    modeRevisionAtLoadStart: 2,
+    currentModeRevision: 2,
+  })).toEqual({ mode: "goal", persistToLoadedSession: false });
+});
 
 test("slash completion only activates for a command token at the start of the draft", () => {
   expect(findSlashCommandQuery("/sum")).toBe("sum");
@@ -27,6 +65,12 @@ test("slash completion filters registered commands and inserts an argument-ready
     expect.objectContaining({ name: "status", description: "Show status" }),
   ]);
   expect(insertSlashCommand("status")).toBe("/status ");
+});
+
+test("slash command keyboard selection wraps across commands and skills", () => {
+  expect(moveSlashCommandIndex(0, "previous", 4)).toBe(3);
+  expect(moveSlashCommandIndex(3, "next", 4)).toBe(0);
+  expect(moveSlashCommandIndex(8, "next", 0)).toBe(0);
 });
 
 test("plugin commands use a marked prompt and preserve their identity for rendering", () => {

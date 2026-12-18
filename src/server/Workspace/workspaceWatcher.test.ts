@@ -24,7 +24,7 @@ afterEach(async () => {
     rm(directory, { recursive: true, force: true })));
 });
 
-test("broadcasts workspace changes to connected event streams", async () => {
+test("keeps the SSE subscriber after the bodyless GET request completes", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-workspace-events-"));
   temporaryDirectories.push(root);
   const workspace = join(root, "workspace");
@@ -52,6 +52,10 @@ test("broadcasts workspace changes to connected event streams", async () => {
       return buffer;
     })();
 
+    // The /api/events request has no body. Its IncomingMessage closes as soon
+    // as the request is parsed, while the ServerResponse must stay subscribed.
+    // Leave an idle gap so this exercises the old premature-unsubscribe bug.
+    await Bun.sleep(50);
     await writeFile(join(workspace, "outside-edit.txt"), "changed externally");
     const event = await Promise.race([
       reading,

@@ -22,11 +22,18 @@ afterEach(async () => {
   );
 });
 
-test("EnhanceTool can bound T2 lane count without bypassing workflow admission", async () => {
+test("T2 lane controls have no hidden six-lane cap", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-workflow-admit-program-"));
   temporaryDirectories.push(root);
   const workspace = join(root, "workspace");
   await mkdir(workspace);
+  const seed = createWorkflowSeed();
+  await saveWorkflowDocument({
+    ...seed,
+    nodes: seed.nodes.map((node) => node.id === "main"
+      ? { ...node, data: { ...node.data, maxWorkflowLanes: null } }
+      : node),
+  }, workspace, "standard");
   const runtime = await createRuntime({
     plugins: [
       { plugin: createToolCatalog({ name: "workflow-admit-program.catalog", version: "1" }) },
@@ -61,8 +68,24 @@ test("EnhanceTool can bound T2 lane count without bypassing workflow admission",
     });
     expect(rejected.isError).toBe(true);
     expect(rejected.content).toContain("at most 1 lanes");
-    expect((await runtime.get(WorkflowSessionToken).get(context.sessionId)).needsAdmission)
-      .toBe(true);
+    expect((await runtime.get(WorkflowSessionToken).get(context.sessionId)).needsAdmission).toBe(true);
+
+    const raised = await catalog.execute("enhance", {
+      tool: "admit",
+      change: { operation: "set_max_lanes", value: 7 },
+    }, context, "meta");
+    const sevenLanes = await catalog.execute("admit", {
+      tier: "T2",
+      taskShape: "Split into seven independent lanes.",
+      lanes: Array.from({ length: 7 }, (_, index) => ({
+        id: `lane-${index + 1}`,
+        objective: `Complete independent lane ${index + 1}.`,
+      })),
+    }, context);
+    expect(raised.isError).not.toBe(true);
+    expect(sevenLanes.isError).not.toBe(true);
+    expect(sevenLanes.content).toContain("Workflow admitted (T2, 7 lanes)");
+    expect((await runtime.get(WorkflowSessionToken).get(context.sessionId)).needsAdmission).toBe(false);
   } finally {
     await runtime.dispose();
   }

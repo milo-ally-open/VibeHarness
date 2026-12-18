@@ -51,6 +51,8 @@ export type TrajectoryTurn = {
   readonly runId: string;
   readonly startedAt: string;
   readonly endedAt?: string;
+  readonly model?: string;
+  readonly error?: string;
   readonly status?:
     | "completed"
     | "aborted"
@@ -89,6 +91,10 @@ export type TrajectoryMessage = {
   readonly content: string;
   readonly createdAt?: string;
   readonly reasoning?: string;
+  readonly images?: readonly {
+    readonly mimeType: string;
+    readonly data: string;
+  }[];
   readonly name?: string;
   readonly toolCallId?: string;
   readonly toolCalls?: readonly {
@@ -147,6 +153,10 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
       };
     case "error":
       return { lane: "runtime", label: "运行错误", status: "failed" };
+    case "turn_interrupted":
+      return { lane: "runtime", label: "回合中断", status: "info" };
+    case "turn_budget":
+      return { lane: "runtime", label: "预算耗尽", status: "info" };
     case "done":
       return { lane: "runtime", label: "本轮完成", status: "complete" };
     case "model_fallback":
@@ -185,21 +195,26 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
 }
 
 export function buildTrajectoryRows(events: readonly ToolLifecycleEvent[]): TrajectoryRow[] {
-  return mergeToolLifecycleEvents(events).map((event, index) => {
-    const details = describe(event);
-    const startedAt = typeof event.startedAt === "number" ? event.startedAt : undefined;
-    const finishedAt = typeof event.finishedAt === "number" ? event.finishedAt : undefined;
-    return {
-      key: typeof event.callId === "string" ? event.callId : `${event.type}-${index}`,
-      ...details,
-      summary: summarize(event),
-      event,
-      ...(typeof event.turnIndex === "number" ? { turnIndex: event.turnIndex } : {}),
-      ...(startedAt !== undefined && finishedAt !== undefined
-        ? { durationMs: Math.max(0, finishedAt - startedAt) }
-        : {}),
-    };
-  });
+  // ReAct emits iteration markers for its internal reasoning loop. They are
+  // useful to the runtime, but are not user-visible work and must not create
+  // an unassigned/phantom turn in the trajectory ledger.
+  return mergeToolLifecycleEvents(events)
+    .filter((event) => event.type !== "iteration" && event.type !== "plan_updated")
+    .map((event, index) => {
+      const details = describe(event);
+      const startedAt = typeof event.startedAt === "number" ? event.startedAt : undefined;
+      const finishedAt = typeof event.finishedAt === "number" ? event.finishedAt : undefined;
+      return {
+        key: typeof event.callId === "string" ? event.callId : `${event.type}-${index}`,
+        ...details,
+        summary: summarize(event),
+        event,
+        ...(typeof event.turnIndex === "number" ? { turnIndex: event.turnIndex } : {}),
+        ...(startedAt !== undefined && finishedAt !== undefined
+          ? { durationMs: Math.max(0, finishedAt - startedAt) }
+          : {}),
+      };
+    });
 }
 
 export function buildPersistedTrajectoryRows(
@@ -272,6 +287,25 @@ export function buildPersistedTrajectoryRows(
         ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
       });
     }
+  }
+
+  for (const [index, turn] of turns.entries()) {
+    if (!turn.status || turn.status === "completed") continue;
+    const endedAt = turn.endedAt ? Date.parse(turn.endedAt) : Number.NaN;
+    const interrupted = turn.status === "interrupted" || turn.status === "aborted";
+    const message = turn.error
+      ?? (turn.status === "budget_exhausted"
+        ? "回合达到运行预算上限。"
+        : interrupted
+          ? "应用在回合完成前中断。"
+          : "回合执行失败。");
+    events.push({
+      type: interrupted ? "turn_interrupted" : turn.status === "budget_exhausted" ? "turn_budget" : "error",
+      text: message,
+      error: interrupted ? undefined : { message },
+      ...(Number.isFinite(endedAt) ? { receivedAt: endedAt } : {}),
+      turnIndex: index + 1,
+    });
   }
 
   for (const compaction of markers.compactions ?? []) {

@@ -44,10 +44,11 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     { type: "message", role: "assistant", content: [{ type: "output_text", text: "Earlier work was compacted." }] },
   ];
   const bodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let compactResponse: Response | undefined;
   const provider = new ChatGPTPlanProvider("VibeHarness", credentialsPath, async (input, init) => {
     const url = String(input);
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-    bodies.push({ url, body });
+    if (!(url.endsWith("/responses/compact") && compactResponse)) bodies.push({ url, body });
     if (url.endsWith("/models")) {
       return Response.json({
         models: [{ slug: "gpt-test", display_name: "GPT test", visibility: "list" }],
@@ -55,17 +56,24 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     }
     if (Array.isArray(body.tools)
       && body.tools.some((tool) => (tool as { type?: unknown }).type === "web_search")) {
-      return Response.json({
-        output: [{
-          type: "web_search_call",
-          action: {
-            type: "search",
-            sources: [{ url: "https://example.com/search-result" }],
+      return new Response([
+        `data: ${JSON.stringify({
+          type: "response.completed",
+          response: {
+            output: [{
+              type: "web_search_call",
+              action: {
+                type: "search",
+                sources: [{ url: "https://example.com/search-result" }],
+              },
+            }],
           },
-        }],
-      });
+        })}\n\n`,
+        "data: [DONE]\n\n",
+      ].join(""), { headers: { "content-type": "text/event-stream" } });
     }
     if (url.endsWith("/responses/compact")) {
+      if (compactResponse) return compactResponse;
       return Response.json({
         output: nativeItems,
         usage: {
@@ -139,6 +147,17 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
     cacheWriteTokens: 5,
   });
 
+  compactResponse = Response.json({
+    error: {
+      type: "rejected_by_hardened_oauth_boundary",
+      code: "hardened_oauth_rule_missing",
+      message: "This ChatGPT credential is not authorized for the requested operation.",
+    },
+  }, { status: 401 });
+  await expect(provider.compact({
+    model: "gpt-test",
+    messages: [{ role: "user", content: "Long conversation." }],
+  })).rejects.toMatchObject({ name: "CompactionUnavailableError" });
   const searchResult = await provider.searchWeb("gpt-test", "  current   release  ");
   expect(searchResult.sources).toEqual([{ url: "https://example.com/search-result" }]);
 
@@ -209,6 +228,7 @@ test("uses the Responses compact endpoint and replays its opaque items only for 
   ]);
   expect(bodies[2]?.body).toMatchObject({
     tools: [{ type: "web_search" }],
+    stream: true,
     input: [{
       role: "user",
       content: "Perform a web search for the query: current release",

@@ -9,6 +9,7 @@ export * from "./Instructions/module.js";
 export * from "./Memory/module.js";
 export * from "./Rules/module.js";
 export * from "./Window/window.js";
+export { digestMessages, isProviderBound, readCompactionSnapshot, writeCompactionSnapshot } from "./Window/compactionState.js";
 export * from "./Cache/cacheDiagnostics.js";
 export * from "./Turns/turnJournal.js";
 export * from "./Turns/partialResponse.js";

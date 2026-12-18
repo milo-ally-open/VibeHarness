@@ -79,6 +79,7 @@ describe("tool surface separation", () => {
       async get() { return session; },
       async getOrCreate() { return session; },
       async append() { return session; },
+      async setPlan(_sessionId, plan) { return { ...session, ...(plan === undefined ? {} : { plan }) }; },
     };
     const contextManager: ContextManager = { prepare: (context) => context };
     const model: ModelProvider = {
@@ -161,6 +162,7 @@ describe("tool surface separation", () => {
       async get() { return session; },
       async getOrCreate() { return session; },
       async append() { return session; },
+      async setPlan(_sessionId, plan) { return { ...session, ...(plan === undefined ? {} : { plan }) }; },
     };
     const contextManager: ContextManager = { prepare: (context) => context };
     const model: ModelProvider = {

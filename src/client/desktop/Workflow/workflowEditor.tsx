@@ -946,28 +946,208 @@ export function WorkflowEditor({
             <div className="mc-workflow-role-tools">
               <strong>委派边界</strong>
               <label>最大委派深度
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxDepth === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxDepth: event.target.checked ? null : 2,
+                  })}
+                />不限制</span>
                 <input
                   type="number"
                   min={0}
-                  max={5}
+                  disabled={selectedNode.data.maxDepth === null}
                   value={selectedNode.data.maxDepth ?? 2}
                   onChange={(event) => updateNode(selectedNode.id, {
-                    maxDepth: Math.max(0, Math.min(5, Number(event.target.value) || 0)),
+                    maxDepth: Number.isSafeInteger(Number(event.target.value))
+                      ? Math.max(0, Number(event.target.value))
+                      : selectedNode.data.maxDepth,
                   })}
                 />
               </label>
               <label>每个 Agent 最多创建的子任务
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxChildrenPerRun === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxChildrenPerRun: event.target.checked ? null : 5,
+                  })}
+                />不限制</span>
                 <input
                   type="number"
                   min={0}
-                  max={20}
+                  disabled={selectedNode.data.maxChildrenPerRun === null}
                   value={selectedNode.data.maxChildrenPerRun ?? 5}
                   onChange={(event) => updateNode(selectedNode.id, {
-                    maxChildrenPerRun: Math.max(0, Math.min(20, Number(event.target.value) || 0)),
+                    maxChildrenPerRun: Number.isSafeInteger(Number(event.target.value))
+                      ? Math.max(0, Number(event.target.value))
+                      : selectedNode.data.maxChildrenPerRun,
                   })}
                 />
               </label>
-              <small>这些限制会在子 Agent 创建前由运行时校验；0 表示禁用对应能力。</small>
+              <label>并行后台子 Agent 数
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxBackgroundSubagents === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxBackgroundSubagents: event.target.checked ? null : 4,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={0}
+                  disabled={selectedNode.data.maxBackgroundSubagents === null}
+                  value={selectedNode.data.maxBackgroundSubagents ?? 4}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 0) {
+                      updateNode(selectedNode.id, { maxBackgroundSubagents: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>并行工具调用数
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxParallelToolCalls === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxParallelToolCalls: event.target.checked ? null : 2,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={selectedNode.data.maxParallelToolCalls === null}
+                  value={selectedNode.data.maxParallelToolCalls ?? 2}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1) {
+                      updateNode(selectedNode.id, { maxParallelToolCalls: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>单轮最大思考迭代（0 表示不限制）
+                <input
+                  type="number"
+                  min={0}
+                  value={selectedNode.data.maxIterations ?? 0}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 0) {
+                      updateNode(selectedNode.id, { maxIterations: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>T2 最大并行车道数
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxWorkflowLanes === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxWorkflowLanes: event.target.checked ? null : 6,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={selectedNode.data.maxWorkflowLanes === null}
+                  value={selectedNode.data.maxWorkflowLanes ?? 6}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1) {
+                      updateNode(selectedNode.id, { maxWorkflowLanes: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>门禁最大返工次数
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxWorkflowRepairs === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxWorkflowRepairs: event.target.checked ? null : 3,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={0}
+                  disabled={selectedNode.data.maxWorkflowRepairs === null}
+                  value={selectedNode.data.maxWorkflowRepairs ?? 3}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 0) {
+                      updateNode(selectedNode.id, { maxWorkflowRepairs: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>单轮 Token 上限
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxTokens === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxTokens: event.target.checked ? null : 100_000,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={1_000}
+                  step={1_000}
+                  disabled={selectedNode.data.maxTokens === null}
+                  value={selectedNode.data.maxTokens ?? 100_000}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1_000) {
+                      updateNode(selectedNode.id, { maxTokens: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>单轮工具调用上限
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxToolCalls === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxToolCalls: event.target.checked ? null : 100,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={selectedNode.data.maxToolCalls === null}
+                  value={selectedNode.data.maxToolCalls ?? 100}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1) {
+                      updateNode(selectedNode.id, { maxToolCalls: value });
+                    }
+                  }}
+                />
+              </label>
+              <label>单轮最长时长（分钟）
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.deadlineMs === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    deadlineMs: event.target.checked ? null : 30 * 60_000,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={selectedNode.data.deadlineMs === null}
+                  value={Math.round((selectedNode.data.deadlineMs ?? 30 * 60_000) / 60_000)}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1) {
+                      updateNode(selectedNode.id, { deadlineMs: value * 60_000 });
+                    }
+                  }}
+                />
+              </label>
+              <small>思考迭代数设为 0 表示不限制。数值预算可勾选“不限制”；仍可随时停止 Agent。</small>
+              <small>委派深度和每轮子任务数设为 0 会禁用委派；后台并发数设为 0 会禁用后台任务。勾选“不限制”取消数量限制。</small>
             </div>
             <label>系统提示词
               <textarea
@@ -1032,29 +1212,70 @@ export function WorkflowEditor({
             <div className="mc-workflow-role-tools">
               <strong>子 Agent 预算</strong>
               <label>最大 Token
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxTokens === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxTokens: event.target.checked ? null : 20_000,
+                  })}
+                />不限制</span>
                 <input
                   type="number"
                   min={1_000}
-                  max={200_000}
                   step={1_000}
+                  disabled={selectedNode.data.maxTokens === null}
                   value={selectedNode.data.maxTokens ?? 20_000}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    maxTokens: Math.max(1_000, Math.min(200_000, Number(event.target.value) || 1_000)),
-                  })}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1_000) {
+                      updateNode(selectedNode.id, { maxTokens: value });
+                    }
+                  }}
                 />
               </label>
               <label>最大工具调用
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.maxToolCalls === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    maxToolCalls: event.target.checked ? null : 16,
+                  })}
+                />不限制</span>
                 <input
                   type="number"
                   min={1}
-                  max={500}
+                  disabled={selectedNode.data.maxToolCalls === null}
                   value={selectedNode.data.maxToolCalls ?? 16}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    maxToolCalls: Math.max(1, Math.min(500, Number(event.target.value) || 1)),
-                  })}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1) {
+                      updateNode(selectedNode.id, { maxToolCalls: value });
+                    }
+                  }}
                 />
               </label>
-              <small>保存后这些预算会覆盖该角色的 Agent 默认预算。</small>
+              <label>最长运行时间（分钟）
+                <span className="mc-workflow-unlimited"><input
+                  type="checkbox"
+                  checked={selectedNode.data.deadlineMs === null}
+                  onChange={(event) => updateNode(selectedNode.id, {
+                    deadlineMs: event.target.checked ? null : 5 * 60_000,
+                  })}
+                />不限制</span>
+                <input
+                  type="number"
+                  min={1}
+                  disabled={selectedNode.data.deadlineMs === null}
+                  value={Math.round((selectedNode.data.deadlineMs ?? 5 * 60_000) / 60_000)}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 1) {
+                      updateNode(selectedNode.id, { deadlineMs: value * 60_000 });
+                    }
+                  }}
+                />
+              </label>
+              <small>保存后这些预算会覆盖该角色默认预算；勾选“不限制”会取消对应预算。</small>
             </div>
             <div className="mc-workflow-role-tools">
               <div className="mc-workflow-role-tools__heading">

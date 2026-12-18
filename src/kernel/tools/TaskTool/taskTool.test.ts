@@ -55,9 +55,12 @@ test("task tool applies a gate from the child's host-verified result", async () 
       : node),
   }, workspace);
 
-  const childBudgets: Array<{ maxTokens?: number; maxToolCalls?: number }> = [];
+  const childBudgets: Array<{ maxTokens?: number | null; maxToolCalls?: number | null }> = [];
   const parentCallIds: Array<string | undefined> = [];
+  const childModels: Array<string | undefined> = [];
   const waitedFor: string[] = [];
+  const waitedTimeouts: Array<number | undefined> = [];
+  const childTasks: string[] = [];
   let childResult: ChildResult = {
     status: "completed",
     summary: "Implemented the assigned change.",
@@ -77,7 +80,9 @@ test("task tool applies a gate from the child's host-verified result", async () 
     const runner: SubagentRunner = {
       async run(request) {
         childBudgets.push(request.budget ?? {});
+        childTasks.push(request.task);
         parentCallIds.push(request.parentCallId);
+        childModels.push(request.model);
         return {
           summary: "Child implementation report.",
           sessionId: childSessionId,
@@ -87,6 +92,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
       },
       async waitFor(sessionId, options) {
         waitedFor.push(`${sessionId}:${options.parentSessionId}`);
+        waitedTimeouts.push(options.timeoutMs);
         return {
           summary: "Background task completed.",
           sessionId,
@@ -115,6 +121,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
       runId: "parent-run",
       sessionId: "parent-session",
       toolCallId: "delegate-review-1",
+      model: "deepseek/deepseek-chat",
     };
     await catalog.execute("admit", {
       tier: "T1",
@@ -129,17 +136,19 @@ test("task tool applies a gate from the child's host-verified result", async () 
     expect(result.content).toContain("Gate 'G4' passed");
     expect(childBudgets[0]).toMatchObject({ maxTokens: 11_000, maxToolCalls: 7 });
     expect(parentCallIds[0]).toBe("delegate-review-1");
+    expect(childModels[0]).toBe("deepseek/deepseek-chat");
     const workflow = await runtime.get(WorkflowSessionToken).get("parent-session");
     expect(workflow.frontier()).toContain("await G5");
 
     const waited = await catalog.execute("task", {
       mode: "wait",
       agent_id: "subagent-background-1",
-      timeout_ms: 5_000,
+      timeout_ms: 120_000,
     }, context);
     expect(waited.isError).toBeUndefined();
     expect(waited.content).toBe("Background task completed.");
     expect(waitedFor).toEqual(["subagent-background-1:parent-session"]);
+    expect(waitedTimeouts).toEqual([120_000]);
 
     childResult = {
       status: "failed",
@@ -179,6 +188,20 @@ test("task tool applies a gate from the child's host-verified result", async () 
     expect(rejected.isError).toBe(true);
     expect(rejected.content).toContain("5-character limit");
     expect(childBudgets).toHaveLength(2);
+
+    const raisedTaskLimit = await catalog.execute("enhance", {
+      tool: "task",
+      change: { operation: "set_max_task_characters", value: 9_000 },
+    }, context, "meta");
+    const longTask = "x".repeat(8_500);
+    const acceptedLongTask = await catalog.execute("task", {
+      task: longTask,
+      role: "reviewer",
+    }, context);
+    expect(raisedTaskLimit.isError).not.toBe(true);
+    expect(acceptedLongTask.isError).toBe(true);
+    expect(acceptedLongTask.content).not.toContain("character limit");
+    expect(childTasks.at(-1)).toContain(longTask);
   } finally {
     await runtime.dispose();
   }

@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listWorkspaceFiles, readWorkspaceFile } from "./files.js";
+import {
+  listWorkspaceFilePaths,
+  listWorkspaceFiles,
+  readWorkspaceFile,
+} from "./files.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -29,6 +33,15 @@ test("workspace browser lists directories first and omits dependency folders", a
   expect(entries).toEqual([
     { name: "src", path: "src", type: "directory" },
     { name: "README.md", path: "README.md", type: "file" },
+  ]);
+});
+
+test("quick-open file paths are recursive, sorted, and omit ignored directories", async () => {
+  const root = await makeWorkspace();
+
+  expect(await listWorkspaceFilePaths(root)).toEqual([
+    "README.md",
+    "src/main.ts",
   ]);
 });
 

@@ -11,6 +11,8 @@ export type { McpOAuthOptions } from "./OAuth/oauthProvider.js";
 export {
   expandMcpEnvironment,
   missingMcpEnvironment,
+  mcpEnvironmentNames,
+  isSafeMcpCredentialName,
   readMcpConfig,
   readMcpConfigFile,
   writeMcpConfigFile,

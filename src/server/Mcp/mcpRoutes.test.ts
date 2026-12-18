@@ -112,6 +112,7 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
         enabled: boolean;
         active: boolean;
         command?: string;
+        envNames: string[];
         envKeys: string[];
         headerKeys: string[];
       }>;
@@ -123,6 +124,7 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
       enabled: false,
       active: true,
       command: "${VIBEHARNESS_MCP_CRUD_MISSING}",
+      envNames: ["VIBEHARNESS_MCP_CRUD_MISSING"],
       envKeys: ["TOKEN"],
       headerKeys: [],
     });

@@ -15,6 +15,7 @@ import {
   readPersistentWorkflowProfile,
   readPersistentSessionTitle,
   readPersistentSessionModel,
+  readPersistentSessionMode,
   readPersistentSessionTraceId,
   readPersistentSessionUsage,
   searchPersistentSessions,
@@ -22,6 +23,7 @@ import {
   writePersistentSessionTitle,
   writePersistentSessionTitleIfMissing,
   writePersistentSessionModel,
+  writePersistentSessionMode,
   writePersistentSessionTraceId,
   writePersistentWorkflowProfile,
   persistentSessions,
@@ -55,6 +57,60 @@ test("persistent sessions timestamp appended messages and preserve supplied time
     expect((await store.get("timestamp-session"))?.messages).toEqual(second.messages);
   } finally {
     await runtime.dispose();
+  }
+});
+
+test("persists the current session plan across a store restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-plan-"));
+  temporaryDirectories.push(directory);
+  const config = { plugins: [{ plugin: persistentSessions, config: { directory } }] };
+  const firstRuntime = await createRuntime(config);
+  const plan = {
+    steps: [
+      { title: "Inspect the source", status: "completed" as const },
+      { title: "Implement the change", status: "in_progress" as const },
+    ],
+    explanation: "Keep the plan attached to the session.",
+  };
+  try {
+    const store = firstRuntime.get(SessionStoreToken);
+    await store.append("plan-session", { role: "user", content: "Update this feature." });
+    const updated = await store.setPlan("plan-session", plan);
+    expect(updated.plan).toEqual(plan);
+  } finally {
+    await firstRuntime.dispose();
+  }
+
+  const secondRuntime = await createRuntime(config);
+  try {
+    expect((await secondRuntime.get(SessionStoreToken).get("plan-session"))?.plan).toEqual(plan);
+    expect((await secondRuntime.get(SessionStoreToken).get("plan-session"))?.messages).toHaveLength(1);
+  } finally {
+    await secondRuntime.dispose();
+  }
+});
+
+test("restores detailed plans with more than twelve steps after a store restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-large-plan-"));
+  temporaryDirectories.push(directory);
+  const config = { plugins: [{ plugin: persistentSessions, config: { directory } }] };
+  const steps = Array.from({ length: 24 }, (_, index) => ({
+    title: `Step ${index + 1}`,
+    status: index === 0 ? "in_progress" as const : "pending" as const,
+  }));
+  const firstRuntime = await createRuntime(config);
+  try {
+    await firstRuntime.get(SessionStoreToken).setPlan("large-plan-session", { steps });
+  } finally {
+    await firstRuntime.dispose();
+  }
+
+  const secondRuntime = await createRuntime(config);
+  try {
+    expect((await secondRuntime.get(SessionStoreToken).get("large-plan-session"))?.plan?.steps)
+      .toEqual(steps);
+  } finally {
+    await secondRuntime.dispose();
   }
 });
 
@@ -138,7 +194,7 @@ test("persists session usage with provider attribution and removes it with the s
     calls: 4,
     latestChat: expect.objectContaining({ contextWindow: 128_000 }),
     bySource: {
-      chat: { calls: 1, cacheReported: true },
+      chat: { calls: 1, cacheReported: true, cacheInputTokens: 28 },
       web_search: { calls: 1, requests: 1, cacheReported: false },
       compaction: { calls: 1, inputTokens: 40, outputTokens: 12 },
       learning: { calls: 1, inputTokens: 120, outputTokens: 28 },
@@ -215,7 +271,7 @@ afterEach(async () => {
   );
 });
 
-test("session recovery repairs incomplete tool calls and orphan results deterministically", () => {
+test("session recovery repairs incomplete tool calls and drops orphan results", () => {
   const messages = [
     {
       role: "assistant" as const,
@@ -247,7 +303,6 @@ test("session recovery repairs incomplete tool calls and orphan results determin
     "tool",
     "tool",
     "user",
-    "assistant",
   ]);
   expect(recovered[1]).toMatchObject({
     toolCallId: "call-a",
@@ -255,7 +310,47 @@ test("session recovery repairs incomplete tool calls and orphan results determin
     content: "Tool call not executed: the app restarted before it completed.",
   });
   expect(recovered[2]).toMatchObject({ toolCallId: "call-b", content: "exit code 0" });
-  expect(recovered[4]?.content).toContain("Recovered orphaned tool result");
+  expect(recovered.some((message) => message.content.includes("Recovered orphaned"))).toBe(false);
+  expect(recoverSessionMessages(recovered)).toEqual(recovered);
+});
+
+test("session recovery consumes reused tool call IDs in order instead of replaying a stale failure", () => {
+  const messages = [
+    {
+      role: "assistant" as const,
+      content: "",
+      toolCalls: [{ id: "call-reused", name: "calculate", arguments: { expression: "1+1" } }],
+    },
+    {
+      role: "tool" as const,
+      name: "calculate",
+      toolCallId: "call-reused",
+      content: "Tool call not executed: the app restarted before it completed.",
+      isError: true,
+    },
+    { role: "user" as const, content: "Try that calculation again." },
+    {
+      role: "assistant" as const,
+      content: "",
+      toolCalls: [{ id: "call-reused", name: "calculate", arguments: { expression: "1+1" } }],
+    },
+    {
+      role: "tool" as const,
+      name: "calculate",
+      toolCallId: "call-reused",
+      content: "2",
+    },
+    { role: "assistant" as const, content: "The result is 2." },
+  ];
+
+  const recovered = recoverSessionMessages(messages);
+  const toolResults = recovered.filter((message) => message.role === "tool");
+
+  expect(toolResults).toHaveLength(2);
+  expect(toolResults[0]).toMatchObject({ isError: true, content: "Tool call not executed: the app restarted before it completed." });
+  expect(toolResults[1]).toMatchObject({ toolCallId: "call-reused", content: "2" });
+  expect(toolResults[1]).not.toHaveProperty("isError");
+  expect(recovered.at(-1)).toMatchObject({ role: "assistant", content: "The result is 2." });
   expect(recoverSessionMessages(recovered)).toEqual(recovered);
 });
 
@@ -372,6 +467,21 @@ test("persists a validated model choice independently for each session", async (
     .rejects.toThrow(/model id/i);
 });
 
+test("persists a validated session mode independently from model and title metadata", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-mode-"));
+  temporaryDirectories.push(directory);
+
+  expect(await readPersistentSessionMode(directory, "session-a")).toBe("default");
+  await writePersistentSessionMode(directory, "session-a", "plan");
+  await writePersistentSessionMode(directory, "session-b", "goal");
+  await writePersistentSessionTitle(directory, "session-a", "Plan this work");
+
+  expect(await readPersistentSessionMode(directory, "session-a")).toBe("plan");
+  expect(await readPersistentSessionMode(directory, "session-b")).toBe("goal");
+  await writePersistentSessionMode(directory, "session-a", "default");
+  expect(await readPersistentSessionMode(directory, "session-a")).toBe("default");
+});
+
 test("searches saved message history and returns safe excerpts with message positions", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-search-"));
   temporaryDirectories.push(directory);
@@ -396,7 +506,7 @@ test("searches saved message history and returns safe excerpts with message posi
     sessionId: session.id,
     title: "Calculator improvements",
     titleMatch: true,
-    totalMatches: 3,
+    totalMatches: 2,
   });
   expect(hits[0]?.snippets.find((snippet) => snippet.role === "user" && snippet.messageIndex === 0))
     .toMatchObject({

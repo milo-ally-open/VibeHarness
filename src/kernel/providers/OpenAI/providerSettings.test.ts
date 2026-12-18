@@ -44,6 +44,7 @@ test("provider profiles encrypt saved credentials and preserve them when metadat
     contextWindow: 128_000,
     maxOutputTokens: 16_384,
   });
+  expect(saved.apiFormat).toBe("openai-responses");
   const persisted = await readFile(join(configDirectory, "VibeHarness", "providers.json"), "utf8");
   expect(persisted.startsWith("v1.")).toBe(true);
   expect(persisted).not.toContain("first-secret");
@@ -104,4 +105,16 @@ test("provider profiles preserve reasoning effort and summary settings", () => {
   expect(provider.reasoningEffort).toBe("high");
   expect(provider.reasoningSummary).toBe("concise");
   expect(provider.models[0]?.reasoningEffort).toBe("medium");
+});
+
+test("provider profiles retain the selected API format", () => {
+  const provider = parseConfiguredProvider({
+    id: "anthropic-provider",
+    name: "Anthropic-compatible API",
+    apiFormat: "anthropic-messages",
+    baseUrl: "https://api.example.invalid",
+    models: [{ id: "model-a" }],
+  });
+
+  expect(provider.apiFormat).toBe("anthropic-messages");
 });

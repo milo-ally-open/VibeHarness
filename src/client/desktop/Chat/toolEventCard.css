@@ -154,6 +154,35 @@
   min-width: 0;
 }
 
+.tool-card__plan {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tool-card__plan-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 7px;
+  min-width: 0;
+  color: var(--fg, #eee);
+  font-size: 13px;
+}
+
+.tool-card__plan-step > span {
+  overflow-wrap: anywhere;
+}
+
+.tool-card__plan-step > small {
+  color: var(--fg-muted, #999);
+  white-space: nowrap;
+}
+
+.tool-card__plan-step[data-status="completed"] > svg { color: var(--success, #55c98b); }
+.tool-card__plan-step[data-status="in_progress"] > svg { color: var(--accent, #70a7ff); }
+.tool-card__plan-step[data-status="cancelled"] > svg { color: var(--danger, #ff776f); }
+
 .tool-card__spec-tools {
   display: grid;
   gap: 6px;
@@ -766,3 +795,80 @@
 }
 
 @keyframes tool-card-spin { to { transform: rotate(360deg); } }
+
+/* Tool activity uses the same compact, expandable row as MeowCode's chat timeline. */
+.mc-toolrow { align-self: stretch; min-width: 0; }
+.mc-toolrow__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  width: fit-content;
+  max-width: 100%;
+  margin-left: -8px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-sm, 7px);
+  background: none;
+  color: var(--fg, #eee);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur, 140ms) var(--ease, ease);
+}
+.mc-toolrow__head:hover, .mc-toolrow__head:focus-visible {
+  background: var(--surface, rgba(255,255,255,.07));
+  outline: none;
+}
+.mc-toolrow[data-status="failed"] .mc-toolrow__head:hover,
+.mc-toolrow[data-status="failed"] .mc-toolrow__head:focus-visible {
+  background: var(--danger-surface, rgba(255,80,80,.1));
+}
+.mc-toolrow__icon { display: inline-flex; flex: none; align-items: center; color: var(--success-strong, #66c783); }
+.mc-toolrow[data-status="running"] .mc-toolrow__icon { color: var(--fg-subtlest, #999); }
+.mc-toolrow[data-status="failed"] .mc-toolrow__icon { color: var(--danger, #ff776f); }
+.mc-toolrow__spin { animation: mc-toolrow-spin 1s linear infinite; }
+@keyframes mc-toolrow-spin { to { transform: rotate(360deg); } }
+.mc-toolrow__label { flex: none; color: var(--fg, #eee); font-size: var(--fs-caption, 13px); font-weight: var(--fw-medium, 550); white-space: nowrap; }
+.mc-toolrow__chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: min(320px, 40vw);
+  padding: 1px 7px;
+  overflow: hidden;
+  border: 1px solid var(--border, #333);
+  border-radius: var(--radius-xs, 5px);
+  background: var(--surface, #1d1d1d);
+  color: var(--fg-subtle, #bbb);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.5;
+}
+.mc-toolrow__chiptext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-toolrow__meta { display: flex; flex: 1 1 auto; align-items: center; min-width: 0; overflow: hidden; }
+.mc-toolrow__note { color: var(--fg-subtlest, #999); font-size: var(--fs-sm, 12px); white-space: nowrap; }
+.mc-toolrow[data-status="failed"] .mc-toolrow__note { color: var(--danger, #ff776f); }
+.mc-toolrow__chev { flex: none; color: var(--fg-subtlest, #999); opacity: 0; transition: opacity var(--dur, 140ms) ease, transform var(--dur, 140ms) ease; }
+.mc-toolrow__head:hover .mc-toolrow__chev,
+.mc-toolrow__head:focus-visible .mc-toolrow__chev,
+.mc-toolrow__chev[data-open="true"] { opacity: 1; }
+.mc-toolrow__chev[data-open="true"] { transform: rotate(90deg); }
+.mc-toolrow__collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur, 140ms) var(--ease, ease); }
+.mc-toolrow__collapse[data-open="true"] { grid-template-rows: 1fr; }
+.mc-toolrow__collapse-inner { min-height: 0; overflow: hidden; }
+.mc-toolrow__body { display: flex; flex-direction: column; gap: 10px; padding: 2px 8px 10px 24px; }
+.mc-toolrow__body.tool-card__body { margin: 0; }
+.mc-reasoning-card__icon { color: var(--fg-subtle, #aaa); }
+.mc-reasoning-card__body {
+  margin: 0 0 4px;
+  padding: 5px 10px 7px 28px;
+  color: var(--fg-muted, #aaa);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.55;
+}
+.mc-reasoning-card__body > :first-child { margin-top: 0; }
+.mc-reasoning-card__body > :last-child { margin-bottom: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .mc-toolrow__collapse, .mc-toolrow__spin { transition: none; animation: none; }
+}

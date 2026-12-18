@@ -1,18 +1,67 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { SessionStoreToken, type AgentRuntime } from "@vibeharness/sdk";
+import {
+  CompactionPolicyToken,
+  selectRecentConversationMessages,
+  SessionStoreToken,
+  type AgentRuntime,
+  type ConversationMessage,
+} from "@vibeharness/sdk";
+import { ModelProviderToken } from "@vibeharness/model";
 import {
   branchPersistentSession,
   deletePersistentSession,
   readPersistentSessionModel,
+  writePersistentSessionMode,
   readPersistentSessionTitle,
   readPersistentSessionTraceId,
+  digestMessages,
+  isProviderBound,
+  readCompactionSnapshot,
   SessionDirectoryToken,
+  writeCompactionSnapshot,
   writePersistentSessionModel,
   writePersistentSessionTitle,
 } from "@vibeharness/agent";
 import { readJson, sendJson } from "../Http/module.js";
 import type { ActiveRuns } from "../Runtime/module.js";
+
+const MANUAL_COMPACTION_RECENT_MESSAGES = 12;
+const MANUAL_COMPACTION_EXCERPT_CHARS = 8_000;
+
+function localCompactionExcerpt(messages: readonly ConversationMessage[]): readonly ConversationMessage[] {
+  const recentLimit = Math.min(
+    MANUAL_COMPACTION_RECENT_MESSAGES,
+    Math.max(1, Math.ceil(messages.length / 2)),
+  );
+  const recent = selectRecentConversationMessages(messages, recentLimit);
+  const older = messages.slice(0, Math.max(0, messages.length - recent.length));
+  let remaining = MANUAL_COMPACTION_EXCERPT_CHARS;
+  const excerpts: string[] = [];
+  for (const message of [...older].reverse()) {
+    if (remaining <= 0) break;
+    const role = message.role === "tool" ? `tool:${message.name ?? "unknown"}` : message.role;
+    const content = message.content.trim();
+    if (!content) continue;
+    const excerpt = content.slice(0, Math.min(1_200, remaining));
+    excerpts.push(`${role}: ${excerpt}`);
+    remaining -= excerpt.length;
+  }
+  excerpts.reverse();
+  return [
+    {
+      role: "user",
+      content: [
+        "[Local extractive compression. This bounded excerpt preserves earlier conversation context.]",
+        ...excerpts,
+      ].join("\n\n"),
+    },
+    // Local snapshots are replayed as ordinary conversation messages. Strip
+    // provider-native response/item metadata so a provider reset cannot make
+    // an otherwise useful local snapshot non-durable or tied to one endpoint.
+    ...recent.map(({ metadata: _providerMetadata, ...message }) => message),
+  ];
+}
 
 export async function handleSessionMutationRoutes(input: {
   readonly method: string | undefined;
@@ -37,6 +86,105 @@ export async function handleSessionMutationRoutes(input: {
     const sessionId = randomUUID();
     const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
     sendJson(response, 201, { session });
+    return true;
+  }
+
+  const compactMatch = /^\/api\/sessions\/([^/]+)\/compact$/.exec(pathname);
+  if (method === "POST" && compactMatch) {
+    const sessionId = decodeURIComponent(compactMatch[1]!);
+    const forceLocal = new URL(request.url ?? pathname, "http://127.0.0.1")
+      .searchParams.get("local") === "1";
+    if (activeRuns.has(sessionId) || mutatingSessions.has(sessionId)) {
+      sendJson(response, 409, { error: "Stop the active run before compacting this session." });
+      return true;
+    }
+    if (!forceLocal && !runtime.has(CompactionPolicyToken)) {
+      sendJson(response, 501, { error: "Context compaction is not available in this Agent runtime." });
+      return true;
+    }
+    mutatingSessions.add(sessionId);
+    try {
+      const session = await runtime.get(SessionStoreToken).get(sessionId);
+      if (!session) {
+        sendJson(response, 404, { error: "Session not found." });
+        return true;
+      }
+      if (session.messages.length < 2) {
+        sendJson(response, 409, { error: "There is not enough conversation history to compact yet." });
+        return true;
+      }
+      let model: string | undefined;
+      let providerId = "local";
+      let readProviderReplayIdentity: (() => Promise<string | undefined>) | undefined;
+      let messages: readonly ConversationMessage[];
+      let usedLocalFallback = false;
+      try {
+        if (forceLocal) {
+          messages = localCompactionExcerpt(session.messages);
+          usedLocalFallback = true;
+        } else {
+          model = await readPersistentSessionModel(
+            runtime.get(SessionDirectoryToken),
+            sessionId,
+          );
+          const provider = runtime.get(ModelProviderToken);
+          providerId = provider.id;
+          readProviderReplayIdentity = async () =>
+            await provider.getCompactionReplayIdentity?.(model);
+          messages = await runtime.get(CompactionPolicyToken).compact({
+            session,
+            messages: session.messages,
+            ...(model === undefined ? {} : { model }),
+            provider,
+          });
+        }
+      } catch {
+        // Manual compaction must remain usable when a provider's compact API is
+        // unavailable, rejects the request, or drops its connection. Preserve
+        // a bounded local extract and report the degraded path to the UI.
+        messages = localCompactionExcerpt(session.messages);
+        usedLocalFallback = true;
+      }
+      let providerReplayIdentity: string | undefined;
+      if (!usedLocalFallback && readProviderReplayIdentity) {
+        try {
+          providerReplayIdentity = await readProviderReplayIdentity();
+        } catch {
+          // Keep a successful in-memory compression when a provider cannot
+          // identify a replay-safe durable snapshot.
+        }
+      }
+      const providerBound = isProviderBound(messages);
+      const directory = runtime.get(SessionDirectoryToken);
+      const durable = !providerBound || providerReplayIdentity !== undefined;
+      if (durable) {
+        await writeCompactionSnapshot(directory, sessionId, {
+          sourceMessageCount: session.messages.length,
+          sourceDigest: digestMessages(session.messages),
+          providerId,
+          ...(model === undefined ? {} : { model }),
+          providerBound,
+          ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
+          messages,
+        });
+        const saved = await readCompactionSnapshot(directory, sessionId);
+        if (!saved || saved.sourceDigest !== digestMessages(session.messages)) {
+          throw new Error("压缩结果已生成，但没有成功保存上下文快照。");
+        }
+      }
+      sendJson(response, 200, {
+        success: true,
+        compactedMessages: messages.length,
+        durable,
+        ...(usedLocalFallback ? { usedLocalFallback: true } : {}),
+      });
+    } catch (error) {
+      sendJson(response, 500, {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    } finally {
+      mutatingSessions.delete(sessionId);
+    }
     return true;
   }
 
@@ -102,6 +250,33 @@ export async function handleSessionMutationRoutes(input: {
         model,
       );
       sendJson(response, 200, { model });
+    } finally {
+      mutatingSessions.delete(sessionId);
+    }
+    return true;
+  }
+
+  const modeMatch = /^\/api\/sessions\/([^/]+)\/mode$/.exec(pathname);
+  if (method === "PUT" && modeMatch) {
+    const sessionId = decodeURIComponent(modeMatch[1]!);
+    const body = await readJson(request);
+    if (body.mode !== "default" && body.mode !== "plan" && body.mode !== "goal") {
+      sendJson(response, 400, { error: "Mode must be default, plan, or goal." });
+      return true;
+    }
+    if (mutatingSessions.has(sessionId) || activeRuns.has(sessionId)) {
+      sendJson(response, 409, { error: "Stop the active run before changing its mode." });
+      return true;
+    }
+    mutatingSessions.add(sessionId);
+    try {
+      const session = await runtime.get(SessionStoreToken).get(sessionId);
+      if (!session) {
+        sendJson(response, 404, { error: "Session not found." });
+        return true;
+      }
+      await writePersistentSessionMode(runtime.get(SessionDirectoryToken), sessionId, body.mode);
+      sendJson(response, 200, { mode: body.mode });
     } finally {
       mutatingSessions.delete(sessionId);
     }

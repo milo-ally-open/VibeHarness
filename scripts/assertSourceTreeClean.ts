@@ -17,6 +17,9 @@ const generatedFiles = new Set([
   ".js.map",
   ".d.ts.map",
 ]);
+const generatedFilePatterns = [
+  /^\.vibeharness-runtime-\d+-[0-9a-f-]+\.json$/i,
+];
 const violations: string[] = [];
 const cleanStaleOutputs = process.argv.includes("--clean");
 
@@ -41,7 +44,8 @@ async function inspect(directory: string): Promise<void> {
       continue;
     }
 
-    if ([...generatedFiles].some((suffix) => entry.name.endsWith(suffix))) {
+    if ([...generatedFiles].some((suffix) => entry.name.endsWith(suffix))
+      || generatedFilePatterns.some((pattern) => pattern.test(entry.name))) {
       violations.push(path);
     }
   }

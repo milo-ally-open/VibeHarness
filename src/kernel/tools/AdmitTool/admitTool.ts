@@ -11,15 +11,15 @@ import { WorkflowSessionToken } from "../../architecture/module.js";
 const laneSchema = z.object({
   id: z.string().trim().min(1).max(41),
   objective: z.string().trim().min(1).max(2_000),
-  ownedPaths: z.array(z.string().trim().min(1).max(500)).max(12).optional(),
-  verificationCommands: z.array(z.string().trim().min(1).max(1_000)).max(12).optional(),
-  dependsOn: z.array(z.string().trim().min(1).max(41)).max(6).optional(),
+  ownedPaths: z.array(z.string().trim().min(1).max(500)).optional(),
+  verificationCommands: z.array(z.string().trim().min(1).max(1_000)).optional(),
+  dependsOn: z.array(z.string().trim().min(1).max(41)).optional(),
 });
 
 const inputSchema = z.object({
   tier: z.enum(["T0", "T1", "T2"]),
   taskShape: z.string().trim().min(1).max(2_000),
-  lanes: z.array(laneSchema).max(6).optional(),
+  lanes: z.array(laneSchema).optional(),
 });
 
 export const admitTool = definePlugin({
@@ -35,9 +35,9 @@ export const admitTool = definePlugin({
     setting: "maxLanes",
     initialValue: 6,
     minimum: 1,
-    maximum: 6,
+    maximum: Number.MAX_SAFE_INTEGER,
     constraints: [
-      "A T2 admission may declare 1 through 6 lanes; the configured bound may be lower.",
+      "This setting may lower the graph's T2 lane limit; the graph remains authoritative and can be configured as unlimited.",
       "Task tiers, disjoint-path validation, gate evidence, and workflow-owned policy cannot be changed.",
     ],
   });

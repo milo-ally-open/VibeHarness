@@ -57,6 +57,8 @@ export interface WorkflowLaneInput {
 
 export const MAIN_WORKFLOW_LANE_ID = "main";
 export const DEFAULT_WORKFLOW_REPAIR_LIMIT = 3;
+export const DEFAULT_WORKFLOW_LANE_LIMIT = 6;
+export const DEFAULT_PARALLEL_TOOL_CALL_LIMIT = 2;
 
 export const WORKFLOW_ADMISSION_TOOLS: ReadonlySet<string> = new Set([
   "write",
@@ -83,13 +85,30 @@ export interface WorkflowRoleOverride {
   readonly name?: string;
   readonly systemPrompt?: string;
   readonly tools?: readonly string[];
-  readonly maxTokens?: number;
-  readonly maxToolCalls?: number;
+  readonly maxTokens?: number | null;
+  readonly maxToolCalls?: number | null;
+  readonly deadlineMs?: number | null;
+}
+
+/** Resolve an optional workflow limit: null disables the limit, undefined inherits a default. */
+export function resolveWorkflowLimit(
+  configured: number | null | undefined,
+  fallback?: number | null,
+): number | undefined {
+  if (configured === null) return undefined;
+  const resolved = configured ?? fallback;
+  return resolved === null ? undefined : resolved;
 }
 
 export interface WorkflowAgentLimits {
-  readonly maxDepth?: number;
-  readonly maxChildrenPerRun?: number;
+  readonly maxDepth?: number | null;
+  readonly maxChildrenPerRun?: number | null;
+  readonly maxBackgroundSubagents?: number | null;
+  readonly maxParallelToolCalls?: number | null;
+  readonly maxIterations?: number;
+  readonly maxTokens?: number | null;
+  readonly maxToolCalls?: number | null;
+  readonly deadlineMs?: number | null;
 }
 
 function nodeRole(node: WorkflowNode | undefined): string | undefined {
@@ -168,10 +187,16 @@ export class WorkflowRuntime {
 
   constructor(
     document: WorkflowDocument,
-    private readonly maxRepairs = DEFAULT_WORKFLOW_REPAIR_LIMIT,
+    private readonly maxRepairsOverride?: number | null,
+    private readonly maxLanesOverride?: number | null,
   ) {
-    if (!Number.isInteger(maxRepairs) || maxRepairs < 0 || maxRepairs > 20) {
-      throw new RangeError("Workflow repair limit must be an integer between 0 and 20.");
+    if (maxRepairsOverride !== undefined && maxRepairsOverride !== null
+      && (!Number.isSafeInteger(maxRepairsOverride) || maxRepairsOverride < 0)) {
+      throw new RangeError("Workflow repair limit must be a non-negative safe integer or null.");
+    }
+    if (maxLanesOverride !== undefined && maxLanesOverride !== null
+      && (!Number.isSafeInteger(maxLanesOverride) || maxLanesOverride < 1)) {
+      throw new RangeError("Workflow lane limit must be a positive safe integer or null.");
     }
     this.document = parseWorkflowDocument(document);
     this.gateSteps = deriveGateSteps(this.document);
@@ -210,6 +235,7 @@ export class WorkflowRuntime {
       ...(node.data.tools === undefined ? {} : { tools: [...node.data.tools] }),
       ...(node.data.maxTokens === undefined ? {} : { maxTokens: node.data.maxTokens }),
       ...(node.data.maxToolCalls === undefined ? {} : { maxToolCalls: node.data.maxToolCalls }),
+      ...(node.data.deadlineMs === undefined ? {} : { deadlineMs: node.data.deadlineMs }),
     };
   }
 
@@ -220,6 +246,16 @@ export class WorkflowRuntime {
       ...(node?.data.maxChildrenPerRun === undefined
         ? {}
         : { maxChildrenPerRun: node.data.maxChildrenPerRun }),
+      ...(node?.data.maxBackgroundSubagents === undefined
+        ? {}
+        : { maxBackgroundSubagents: node.data.maxBackgroundSubagents }),
+      ...(node?.data.maxParallelToolCalls === undefined
+        ? {}
+        : { maxParallelToolCalls: node.data.maxParallelToolCalls }),
+      ...(node?.data.maxIterations === undefined ? {} : { maxIterations: node.data.maxIterations }),
+      ...(node?.data.maxTokens === undefined ? {} : { maxTokens: node.data.maxTokens }),
+      ...(node?.data.maxToolCalls === undefined ? {} : { maxToolCalls: node.data.maxToolCalls }),
+      ...(node?.data.deadlineMs === undefined ? {} : { deadlineMs: node.data.deadlineMs }),
     };
   }
 
@@ -298,7 +334,10 @@ export class WorkflowRuntime {
     }
 
     if (!input.lanes?.length) return { ok: false, error: "T2 requires one or more lanes." };
-    if (input.lanes.length > 6) return { ok: false, error: "T2 supports at most six lanes." };
+    const maxLanes = this.maxWorkflowLanes();
+    if (maxLanes !== undefined && input.lanes.length > maxLanes) {
+      return { ok: false, error: `T2 supports at most ${maxLanes} lanes under the current workflow limit.` };
+    }
     const ids = new Set<string>();
     const lanes: WorkflowLane[] = [];
     for (const lane of input.lanes) {
@@ -410,7 +449,8 @@ export class WorkflowRuntime {
     const loopTarget = pending.onFail?.startsWith("loop-to:")
       ? pending.onFail.slice("loop-to:".length).trim()
       : lane.gateOrder[0];
-    if (lane.repairCount > this.maxRepairs || pending.onFail === "block") {
+    const maxRepairs = this.maxWorkflowRepairs();
+    if ((maxRepairs !== undefined && lane.repairCount > maxRepairs) || pending.onFail === "block") {
       lane.status = "blocked";
       for (const gateId of lane.gateOrder) {
         lane.gates[gateId] = "pending";
@@ -451,7 +491,8 @@ export class WorkflowRuntime {
           : pending
             ? `await ${pending.id} (${pending.name}; ${pending.closedBy}); dispatch task with role '${pending.closedBy}'${this.run.tier === "T2" ? ` and laneId '${lane.id}'` : ""}`
             : "await dependencies";
-      lines.push(`- ${lane.id} [${lane.status}] ${next} (${lane.repairCount}/${this.maxRepairs} repairs)`);
+      const repairLimit = this.maxWorkflowRepairs();
+      lines.push(`- ${lane.id} [${lane.status}] ${next} (${lane.repairCount}/${repairLimit ?? "unlimited"} repairs)`);
     }
     return lines.join("\n");
   }
@@ -509,6 +550,24 @@ export class WorkflowRuntime {
   private rootAgentNode(): WorkflowNode | undefined {
     return this.document.nodes.find((node) => node.type === "agent" && node.id === "main")
       ?? this.document.nodes.find((node) => node.type === "agent");
+  }
+
+  private maxWorkflowRepairs(): number | undefined {
+    const configured = this.maxRepairsOverride === undefined
+      ? this.rootAgentNode()?.data.maxWorkflowRepairs
+      : this.maxRepairsOverride;
+    return configured === null
+      ? undefined
+      : configured ?? DEFAULT_WORKFLOW_REPAIR_LIMIT;
+  }
+
+  private maxWorkflowLanes(): number | undefined {
+    const configured = this.maxLanesOverride === undefined
+      ? this.rootAgentNode()?.data.maxWorkflowLanes
+      : this.maxLanesOverride;
+    return configured === null
+      ? undefined
+      : configured ?? DEFAULT_WORKFLOW_LANE_LIMIT;
   }
 
   private withTierInstructions(report: string, tier: WorkflowTier): string {

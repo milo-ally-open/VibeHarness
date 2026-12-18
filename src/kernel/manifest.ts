@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { readFile, unlink, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const agentDimensions = ["model", "tool", "context", "loop"] as const;
 
@@ -55,22 +56,23 @@ export async function createRuntimeManifest(
     }
   }
 
-  const runtimePath = resolve(
-    dirname(sourcePath),
-    `.vibeharness-runtime-${process.pid}-${randomUUID()}.json`,
-  );
-  await writeFile(runtimePath, JSON.stringify({
-    name: manifest.name,
-    version: manifest.version,
-    plugins,
-  }, null, 2));
+  const runtimeDirectory = await mkdtemp(join(tmpdir(), "vibeharness-runtime-"));
+  const runtimePath = join(runtimeDirectory, `manifest-${process.pid}-${randomUUID()}.json`);
+  try {
+    await writeFile(runtimePath, JSON.stringify({
+      name: manifest.name,
+      version: manifest.version,
+      plugins,
+    }, null, 2), { mode: 0o600 });
+  } catch (error) {
+    await rm(runtimeDirectory, { recursive: true, force: true });
+    throw error;
+  }
 
   return {
     path: runtimePath,
     async cleanup() {
-      await unlink(runtimePath).catch((error: unknown) => {
-        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
-      });
+      await rm(runtimeDirectory, { recursive: true, force: true });
     },
   };
 }

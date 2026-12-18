@@ -1,15 +1,40 @@
+import type { WallpaperKind, WallpaperSettings } from "./Background/wallpaper.js";
+
 export {};
 
 declare global {
   interface Window {
     vibeHarness?: {
       controlWindow(action: "minimize" | "toggle-maximize" | "close"): void;
+      notifyAgentRunEnded(payload: {
+        sessionId: string;
+        workspacePath: string;
+        status: "completed" | "failed" | "budget_exhausted" | "aborted";
+      }): Promise<boolean>;
+      onNotificationSession(listener: (target: {
+        sessionId: string;
+        workspacePath: string;
+      }) => void): () => void;
       getWindowState(): Promise<{ maximized: boolean }>;
       selectWorkspace(): Promise<{
         cancelled: boolean;
         workspace?: string;
         workspaces?: string[];
         serverUrl?: string;
+      }>;
+      addWorkspace(): Promise<{
+        cancelled: boolean;
+        workspace?: string;
+        workspaces?: string[];
+      }>;
+      removeWorkspace(workspace: string): Promise<{
+        removed: boolean;
+        workspaces: string[];
+        workspaceNames: Record<string, string>;
+      }>;
+      selectComposerAttachments(kind: "files" | "folder"): Promise<{
+        cancelled: boolean;
+        paths: string[];
       }>;
       selectExtensionSource(kind: "file" | "directory"): Promise<{
         cancelled: boolean;
@@ -25,7 +50,33 @@ declare global {
         workspaces?: string[];
         serverUrl?: string;
       }>;
+      prewarmWorkspace(workspace: string): Promise<{ started: boolean }>;
       listWorkspaces(): Promise<string[]>;
+      listWorkspaceSessions(workspace: string): Promise<Array<{
+        id: string;
+        createdAt: string;
+        updatedAt: string;
+        title?: string;
+        preview?: string;
+        model?: string;
+        traceId?: string;
+      }>>;
+      setMcpCredentials(env: Record<string, string | null>): Promise<{
+        ok: boolean;
+        reloaded: boolean;
+        warning?: string;
+      }>;
+      getWorkspaceNames(): Promise<Record<string, string>>;
+      setWorkspaceName(workspace: string, name: string): Promise<Record<string, string>>;
+      revealWorkspace(workspace?: string): Promise<string>;
+      getStartupWallpaper(): WallpaperSettings | null;
+      importWallpapers(kind: WallpaperKind): Promise<{
+        canceled: boolean;
+        imported?: number;
+        wallpaper: WallpaperSettings | null;
+      }>;
+      updateWallpaper(patch: Partial<WallpaperSettings>): Promise<WallpaperSettings | null>;
+      removeWallpaper(fileName: string): Promise<WallpaperSettings | null>;
       saveSessionExport(
         filename: string,
         content: string,

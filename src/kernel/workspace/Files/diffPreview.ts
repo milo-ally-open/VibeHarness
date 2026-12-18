@@ -7,7 +7,7 @@ import { planPatch } from "../Patch/patch.js";
 
 const MAX_DIFF_CHARS = 20_000;
 const MAX_DIFF_CELLS = 4_000_000;
-const MAX_DIFF_LINES = 20_000;
+const DIFF_CONTEXT_LINES = 3;
 type DiffLine = { readonly marker: " " | "+" | "-"; readonly text: string };
 
 export async function previewToolDiff(
@@ -198,14 +198,7 @@ function renderDiff(path: string, before: string, after: string): string {
   if (before === after) return "";
   const oldLines = splitLines(before);
   const newLines = splitLines(after);
-  const cells = oldLines.length * newLines.length;
-  const changed = cells > MAX_DIFF_CELLS
-    || oldLines.length + newLines.length > MAX_DIFF_LINES
-    ? [
-        { marker: "-" as const, text: `… ${oldLines.length} lines removed (large diff)` },
-        { marker: "+" as const, text: `… ${newLines.length} lines added (large diff)` },
-      ]
-    : diffLines(oldLines, newLines);
+  const changed = diffLines(oldLines, newLines);
   const output = [
     `--- a/${path}`,
     `+++ b/${path}`,
@@ -219,33 +212,83 @@ function renderDiff(path: string, before: string, after: string): string {
 }
 
 function diffLines(before: string[], after: string[]): DiffLine[] {
-  const rows = before.length + 1;
-  const columns = after.length + 1;
-  const table = Array.from({ length: rows }, () => new Uint32Array(columns));
-  for (let row = before.length - 1; row >= 0; row -= 1) {
-    for (let column = after.length - 1; column >= 0; column -= 1) {
-      table[row]![column] = before[row] === after[column]
-        ? table[row + 1]![column + 1]! + 1
-        : Math.max(table[row + 1]![column]!, table[row]![column + 1]!);
-    }
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) {
+    start += 1;
   }
+  let endBefore = before.length;
+  let endAfter = after.length;
+  while (endBefore > start && endAfter > start
+    && before[endBefore - 1] === after[endAfter - 1]) {
+    endBefore -= 1;
+    endAfter -= 1;
+  }
+
+  const beforeMiddle = before.slice(start, endBefore);
+  const afterMiddle = after.slice(start, endAfter);
   const result: DiffLine[] = [];
-  let row = 0;
-  let column = 0;
-  while (row < before.length && column < after.length) {
-    if (before[row] === after[column]) {
-      result.push({ marker: " ", text: before[row]! });
-      row += 1;
-      column += 1;
-    } else if (table[row + 1]![column]! >= table[row]![column + 1]!) {
-      result.push({ marker: "-", text: before[row++]! });
-    } else {
-      result.push({ marker: "+", text: after[column++]! });
+  pushLeadingContext(result, before, start);
+
+  if (beforeMiddle.length * afterMiddle.length > MAX_DIFF_CELLS) {
+    result.push({
+      marker: " ",
+      text: `… [diff omitted: ${beforeMiddle.length} lines removed, ${afterMiddle.length} lines added]`,
+    });
+  } else {
+    const rows = beforeMiddle.length + 1;
+    const columns = afterMiddle.length + 1;
+    const table = Array.from({ length: rows }, () => new Uint32Array(columns));
+    for (let row = beforeMiddle.length - 1; row >= 0; row -= 1) {
+      for (let column = afterMiddle.length - 1; column >= 0; column -= 1) {
+        table[row]![column] = beforeMiddle[row] === afterMiddle[column]
+          ? table[row + 1]![column + 1]! + 1
+          : Math.max(table[row + 1]![column]!, table[row]![column + 1]!);
+      }
     }
+    let row = 0;
+    let column = 0;
+    while (row < beforeMiddle.length && column < afterMiddle.length) {
+      if (beforeMiddle[row] === afterMiddle[column]) {
+        result.push({ marker: " ", text: beforeMiddle[row]! });
+        row += 1;
+        column += 1;
+      } else if (table[row + 1]![column]! >= table[row]![column + 1]!) {
+        result.push({ marker: "-", text: beforeMiddle[row++]! });
+      } else {
+        result.push({ marker: "+", text: afterMiddle[column++]! });
+      }
+    }
+    while (row < beforeMiddle.length) result.push({ marker: "-", text: beforeMiddle[row++]! });
+    while (column < afterMiddle.length) result.push({ marker: "+", text: afterMiddle[column++]! });
   }
-  while (row < before.length) result.push({ marker: "-", text: before[row++]! });
-  while (column < after.length) result.push({ marker: "+", text: after[column++]! });
+
+  pushTrailingContext(result, before, endBefore);
   return result;
+}
+
+function pushLeadingContext(result: DiffLine[], lines: string[], upto: number): void {
+  const hidden = upto - DIFF_CONTEXT_LINES;
+  if (hidden > 0) {
+    result.push({ marker: " ", text: `… ${hidden} unchanged lines …` });
+    for (let index = hidden; index < upto; index += 1) {
+      result.push({ marker: " ", text: lines[index]! });
+    }
+    return;
+  }
+  for (let index = 0; index < upto; index += 1) {
+    result.push({ marker: " ", text: lines[index]! });
+  }
+}
+
+function pushTrailingContext(result: DiffLine[], lines: string[], from: number): void {
+  const remaining = lines.length - from;
+  const visible = Math.min(remaining, DIFF_CONTEXT_LINES);
+  for (let index = from; index < from + visible; index += 1) {
+    result.push({ marker: " ", text: lines[index]! });
+  }
+  if (remaining > visible) {
+    result.push({ marker: " ", text: `… ${remaining - visible} unchanged lines …` });
+  }
 }
 
 function splitLines(content: string): string[] {

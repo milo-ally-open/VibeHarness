@@ -46,10 +46,31 @@
 .mc-toolactivity__items {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 0;
   width: 100%;
   min-width: 0;
-  margin: 3px 0 0 9px;
-  padding-left: 13px;
+  margin: 1px 0 0 9px;
+  padding-left: 11px;
   border-left: 1px solid var(--border, #333);
+}
+
+.mc-toolactivity__plan {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0 2px 23px;
+  color: var(--fg-muted, #999);
+  font-size: 12px;
+}
+
+.mc-toolactivity__plan > svg { flex: 0 0 auto; color: var(--accent, #70a7ff); }
+.mc-toolactivity__plan strong { color: var(--fg-muted, #aaa); font-weight: 500; }
+.mc-toolactivity__plan-step {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg, #eee);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

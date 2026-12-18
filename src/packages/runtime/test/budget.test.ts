@@ -2,7 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { cacheHitRate, estimateCost, sumUsage } from "@vibeharness/sdk";
 import type { AgentEvent, AgentLoop } from "@vibeharness/loop";
 import type { ModelProvider } from "@vibeharness/model";
+import { RunBudget, UsageMeter } from "../src/budget.js";
 import { runtimeWithLoop } from "./fakes.js";
+
+it("treats explicit null budget values as unlimited", () => {
+  const budget = new RunBudget({ maxTokens: null, maxToolCalls: null, deadlineMs: null }, new UsageMeter());
+  budget.countToolCall();
+  expect(budget.exhausted()).toBeUndefined();
+});
 
 /** A provider that reports the same usage on every call, then one text delta. */
 function usageProvider(): ModelProvider {

@@ -203,7 +203,9 @@ export class OpenAIResponsesProvider implements ModelProvider {
     const configuredModel = this.#config.models.find(
       (model) => model.id === modelId && model.enabled,
     );
-    const reasoningEffort = configuredModel?.reasoningEffort ?? this.#config.reasoningEffort;
+    const reasoningEffort = typeof request.metadata?.reasoningEffort === "string"
+      ? request.metadata.reasoningEffort
+      : configuredModel?.reasoningEffort ?? this.#config.reasoningEffort;
     const reasoningSummary = configuredModel?.reasoningSummary ?? this.#config.reasoningSummary;
     modelInfo(this.#config, modelId);
     const endpoint = responsesUrl(this.#config.baseUrl);

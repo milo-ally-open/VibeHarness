@@ -1,7 +1,7 @@
 import { definePlugin } from "@vibeharness/system";
 import type { PluginDefinition } from "@vibeharness/system";
 import { SessionStoreToken } from "@vibeharness/context";
-import type { Session, SessionStore } from "@vibeharness/context";
+import type { Session, SessionPlan, SessionStore } from "@vibeharness/context";
 import type { ConversationMessage } from "@vibeharness/model";
 
 /** In-memory, copy-on-write session store. Swap it for a persistent store behind the same token. */
@@ -27,6 +27,25 @@ class InMemorySessionStore implements SessionStore {
       ...session,
       updatedAt: new Date(),
       messages: Object.freeze([...session.messages, Object.freeze({ ...message })]),
+    });
+    this.#sessions.set(sessionId, updated);
+    return updated;
+  }
+
+  async setPlan(sessionId: string, plan: SessionPlan | undefined): Promise<Session> {
+    const session = await this.getOrCreate(sessionId);
+    const { plan: previousPlan, ...withoutPlan } = session;
+    void previousPlan;
+    const updated: Session = Object.freeze(plan === undefined ? {
+      ...withoutPlan,
+      updatedAt: new Date(),
+    } : {
+      ...session,
+      updatedAt: new Date(),
+      plan: Object.freeze({
+        ...plan,
+        steps: Object.freeze(plan.steps.map((step) => Object.freeze({ ...step }))),
+      }),
     });
     this.#sessions.set(sessionId, updated);
     return updated;

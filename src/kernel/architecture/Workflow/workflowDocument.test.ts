@@ -35,6 +35,7 @@ test("built-in workflow seeds are valid and provide editable canvas positions", 
   }
   expect(createWorkflowSeed("minimal").nodes.some((node) => node.type === "gate")).toBe(false);
   const standard = createWorkflowSeed("standard");
+  expect(standard.nodes.find((node) => node.id === "main")?.data.maxIterations).toBe(0);
   expect(standard.nodes.some((node) => node.id === "planner")).toBe(true);
   expect(standard.nodes.filter((node) => node.type === "gate").map((node) => node.id))
     .toEqual(["G4", "G5", "G6"]);
@@ -75,7 +76,7 @@ test("validates workflow-level subagent limits and role budgets", () => {
   const invalid = {
     ...document,
     nodes: document.nodes.map((node) => node.id === "main"
-      ? { ...node, data: { ...node.data, maxDepth: 6 } }
+      ? { ...node, data: { ...node.data, maxDepth: -1 } }
       : node.id === "general"
         ? { ...node, data: { ...node.data, maxTokens: 12.5 } }
         : node),
@@ -85,6 +86,49 @@ test("validates workflow-level subagent limits and role budgets", () => {
   expect(validation.valid).toBe(false);
   expect(validation.errors.some((error) => error.includes("maxDepth"))).toBe(true);
   expect(validation.errors.some((error) => error.includes("maxTokens"))).toBe(true);
+});
+
+test("allows unlimited and high configurable workflow budgets", () => {
+  const document = createWorkflowSeed();
+  const configured = {
+    ...document,
+    nodes: document.nodes.map((node) => node.id === "main"
+      ? { ...node, data: {
+          ...node.data,
+          maxDepth: null,
+          maxChildrenPerRun: null,
+          maxBackgroundSubagents: null,
+          maxWorkflowLanes: null,
+          maxWorkflowRepairs: null,
+          maxParallelToolCalls: null,
+          maxTokens: 5_000_000,
+          maxToolCalls: 50_000,
+          deadlineMs: null,
+        } }
+      : node.id === "general"
+        ? { ...node, data: { ...node.data, maxTokens: null, maxToolCalls: null, deadlineMs: null } }
+        : node),
+  };
+  expect(validateWorkflowDocument(configured)).toEqual({ valid: true, errors: [] });
+});
+
+test("allows an open-ended root Agent iteration count", () => {
+  const document = createWorkflowSeed();
+  const unlimited = {
+    ...document,
+    nodes: document.nodes.map((node) => node.id === "main"
+      ? { ...node, data: { ...node.data, maxIterations: 0 } }
+      : node),
+  };
+  expect(validateWorkflowDocument(unlimited)).toEqual({ valid: true, errors: [] });
+  const invalid = {
+    ...unlimited,
+    nodes: unlimited.nodes.map((node) => node.id === "main"
+      ? { ...node, data: { ...node.data, maxIterations: -1 } }
+      : node),
+  };
+  expect(validateWorkflowDocument(invalid).errors.some((error) => error.includes("maxIterations")))
+    .toBe(true);
 });
 
 test("accepts registered custom role ids while rejecting malformed role ids", () => {

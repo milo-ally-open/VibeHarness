@@ -269,18 +269,20 @@ async function mcpConfigPath(
   return path;
 }
 
-export function expandMcpEnvironment(value: string): string {
+export function expandMcpEnvironment(
+  value: string,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string {
   return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) =>
-    process.env[name] ?? "",
+    environment[name] ?? process.env[name] ?? "",
   );
 }
 
-export function missingMcpEnvironment(config: McpServerConfig): string[] {
-  const missing = new Set<string>();
+export function mcpEnvironmentNames(config: McpServerConfig): string[] {
+  const names = new Set<string>();
   const scan = (value: string): void => {
     for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g)) {
-      const current = process.env[match[1]!];
-      if (current === undefined || current.length === 0) missing.add(match[1]!);
+      names.add(match[1]!);
     }
   };
   if (config.command) scan(config.command);
@@ -288,7 +290,28 @@ export function missingMcpEnvironment(config: McpServerConfig): string[] {
   for (const value of config.args ?? []) scan(value);
   for (const value of Object.values(config.env ?? {})) scan(value);
   for (const value of Object.values(config.headers ?? {})) scan(value);
-  return [...missing];
+  return [...names];
+}
+
+export function missingMcpEnvironment(
+  config: McpServerConfig,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  return mcpEnvironmentNames(config).filter((name) => {
+    const value = environment[name] ?? process.env[name];
+    return value === undefined || value.length === 0;
+  });
+}
+
+export function isSafeMcpCredentialName(name: string): boolean {
+  const reserved = new Set([
+    "PATH", "PATHEXT", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "COMSPEC",
+    "TMP", "TEMP", "APPDATA", "LOCALAPPDATA", "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE",
+    "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV", "ENV",
+  ]);
+  return /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)
+    && !reserved.has(name.toUpperCase())
+    && !name.toUpperCase().startsWith("VIBEHARNESS_");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

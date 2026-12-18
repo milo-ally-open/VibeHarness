@@ -18,6 +18,20 @@ Existing VibeHarness coverage is broad but partial: Messages/Responses adapters,
 
 ## Current work unit
 
+- 2026-12-17 UI/runtime follow-up: `/plan` and `/goal` popup selection and bare typed commands were verified in the running Electron app; both mode chips appeared and the composer was restored to default without sending a prompt or creating a session. Manual compaction falls back to a bounded local extract on provider transport failure and persists a snapshot; no live user-session compact was sent. Workspace activation opens the clicked transcript directly; the active sidebar now uses background summaries while its session list refreshes, instead of reporting a transient empty array as “暂无对话”. Focused slash/chip/compaction suites passed (14 tests / 59 assertions), `bun run gui:check` passed, and `git diff --check` passed. Overall MeowCode parity remains incomplete.
+
+- Latest 2026-12-17 correction: re-aligned the plan/goal badge with MeowCode's composer footer and made truncated compaction JSON responses enter the local-only fallback path. Focused tests passed (17 / 71 assertions), GUI typecheck passed, and `git diff --check` passed. Live provider compaction remains intentionally unverified; no user session was altered.
+
+- Follow-up to user clarification: place the active `PLAN` / `GOAL` chip in a dedicated row below the composer text area so it remains obvious after slash command activation. Manual compaction now requests the local extract directly, avoiding the provider socket-reset path, and retries a dropped Agent connection only twice with short delays. Verification: `bun run gui:check`, `bun run gui:build`, and four focused suites passed (18 tests / 73 assertions). The final visual state still needs an Electron interaction check.
+
+- 2026-12-17 source-conformance correction supersedes the row-placement note above: MeowCode puts the active mode badge in the composer footer. The badge now follows that placement. Selecting or submitting a bare `/plan` or `/goal` toggles the same mode off, while an inline command with task text sends that task under the requested mode. Slash popup behavior is unchanged. Live renderer/Agent reload and a real-session compact remain unverified; do not infer them from source tests.
+
+- 2026-12-17 latest user report: the issue is the missing active mode marker, not slash popup behavior, and manual context compaction reports `ECONNRESET`. Keep the mode badge in the footer and persist the selected mode; the renderer requests `/compact?local=1` so provider resets cannot block manual extraction. Focused UI/BFF regression suites passed (19 tests / 81 assertions), `bun run gui:check` and `git diff --check` passed. Current Electron window is minimized; the exact visual state and real-session compression remain unverified.
+
+- P0 command-sandbox follow-up (2026-12-17): production now provides `WorkspaceProcessSandboxToken` through the Windows restricted-token/ACL runner, and `exec` remains fail-closed on unsupported platforms. Initial lifecycle settings/probe/revoke parity and live Windows isolation evidence are still missing; do not call the sandbox port complete. Cancellation now uses a host-owned marker so the runner can revoke temp ACLs and close its kill-on-close Job before returning. Focused cancellation/cleanup tests and the full type/build/source-tree check passed; OS-level e2e remains unverified.
+
+- Credential-key correction (2026-12-15): Electron provisions the key and passes it to the trusted Agent backend, which needs it for provider credential decryption. Do not delete it from the backend child environment. Filter it, plus host/MCP/browser tokens, from MCP, LSP, and other external subprocesses and the renderer dev server. The regression was visible as repeated “Set VIBEHARNESS_CREDENTIALS_KEY to a 32-byte hex key” run failures; targeted verification is recorded in `LEARNING.md` after this correction.
+
 - Source layout was consolidated per user direction: `src/packages/` contains reusable kernel packages, `src/kernel/` contains the concrete Agent implementation, `src/server/` contains its BFF, and `src/client/desktop/` contains Electron. The old `vibe-coder-agent` wrapper names were removed from package identities and imports. Keep this structure while continuing the capability audit.
 
 - Project rules, workspace instructions, learned preferences, and project/user skill discovery are implemented. The Agent context plugin caches the assembled instruction text per runtime and checks a source fingerprint each loop iteration; edits to direct guidance files, includes, nested rules/skills/memory/learning inputs, and ancestor AGENTS.md invalidate the cached prompt.
@@ -76,9 +90,9 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - [~] `Test` — `compaction.test.ts` — PARTIAL in `context/Window/window.test.ts`, `tokenBudget.test.ts`, `compactionState.test.ts`, `loop/ReAct/react.test.ts`, and `context/Sessions/sessions.test.ts`; native/local compaction, recent-turn retention, spill-aware shrinking, token-estimated summary budgets, older-tool-output digests, durable portable and provider-bound projections, stale-prefix rejection, provider/model/endpoint affinity, aborted lifecycle status, usage-threshold warmup scheduling, exact-prefix warmup adoption, persistent compaction usage attribution, and repeated-failure cooldown are covered; staged overflow recovery and full turn-level recovery parity remain.
 - [~] `Source` — `compaction.ts` — PARTIAL in `context/Window/window.ts` and `compactionState.ts`; provider-native compaction, local summary fallback, spill-aware shrinking, older-tool-output digests through the runtime-metered provider, estimated token budgets, atomic projection persistence, suffix replay, adapter-declared provider/model/endpoint binding, and journaled lifecycle/recovery are implemented. ReAct schedules background summary warmup from real provider usage, and the policy waits for/adopts a valid warmup against its exact source prefix; adaptive deterministic projections and exact tokenizer accounting remain.
 - [~] `Test` — `context.test.ts` — Reviewed against `context/Window/tokenBudget.test.ts`, `window.test.ts`, and the new `defaults/context.test.ts`; token estimation, image accounting, summary fitting, native/local compaction, and recent-window behavior are covered. Added assertions for preserving system messages and keeping assistant tool calls with their results. Full reference utility coverage remains partial.
-- [~] `Source` — `context.ts` — Reviewed and mapped to `context/Window/tokenBudget.ts`, `window.ts`, `compactionState.ts`, SDK defaults, and ReAct request preparation. Token estimation, bounded summary input, native/local compaction, spill-aware shrinking, durable projection, a soft trigger with output/headroom reserve, safe recent-window selection, and per-request output clamping for declared model limits are implemented. Exact usage anchors, context warning/breakdown UI, full tool-pair repair, document/thinking accounting, and provider-specific legacy conversion helpers remain unaudited or intentionally provider-specific.
-- [ ] `Test` — `diff.test.ts` — TODO
-- [ ] `Source` — `diff.ts` — TODO
+- [~] `Source` — `context.ts` — Reviewed and mapped to `context/Window/tokenBudget.ts`, `window.ts`, `compactionState.ts`, SDK defaults, and ReAct request preparation. Token estimation, bounded summary input, native/local compaction, spill-aware shrinking, durable projection, a soft trigger with output/headroom reserve, safe recent-window selection, and per-request output clamping for declared model limits are implemented. ReAct now estimates five request categories from the prepared prompt/tools/messages and scales them to reported provider prompt usage; Session persists this breakdown and the composer renders the matching segmented context popover. Per-category values remain estimates rather than provider-reported exact counts; full tool-pair repair, document/thinking accounting, and provider-specific legacy conversion helpers remain unaudited or intentionally provider-specific.
+- [~] `Test` — `diff.test.ts` — PARTIAL coverage in `workspace/Files/diffPreview.test.ts`; write/edit/patch safety, local edits within long files, and large rewrite bounds are covered; full reference diff parser and helper edge cases remain.
+- [~] `Source` — `diff.ts` — PARTIAL adaptation in `workspace/Files/diffPreview.ts`; write/edit/multi-edit/delete/move/patch approval previews use folded three-line context, bounded LCS work, and a large-rewrite summary. Full reference diff/stat/snippet helpers and exact formatting parity remain.
 - [~] `Test` — `edit-content.test.ts` — Partial coverage in `workspace/Files/textEdit.test.ts` and `workspace/Files/textFile.test.ts`; CRLF/BOM preservation, line-number prefixes, re-indentation, ambiguity, replace-all, Unicode quote/dash/NBSP/ellipsis tolerance, and binary/UTF-8/size failures are covered. Other reference-specific write-shaping cases remain.
 - [~] `Source` — `edit-content.ts` — Partial Agent adaptation in `workspace/Files/textEdit.ts` and `workspace/Files/textFile.ts`; strict matching, LF/CRLF normalization, line-number prefix stripping, trailing whitespace/indentation tolerance, Unicode quote/dash/NBSP/ellipsis matching, ambiguity reporting, explicit replace-all, and strict bounded UTF-8 reads are implemented. Less common reference write-shaping cases remain.
 - [ ] `Test` — `exec/ansi.test.ts` — TODO
@@ -146,8 +160,8 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - [ ] `Source` — `paths.ts` — TODO
 - [~] `Test` — `pdf.test.ts` — PARTIAL in `context/Pdf/pdf.test.ts` and `tools/ReadTool/readTool.test.ts`; real parser fixture, bounded extraction, page ranges/cap, scan detection, cache hits/invalidation, symlink rejection, and read-tool integration covered; cache corruption and parser failures remain.
 - [~] `Source` — `pdf.ts` — PARTIAL in `context/Pdf/pdf.ts`; lazy `pdfjs-dist` text-layer extraction, page ranges, content-addressed bounded disk cache, cache-path symlink protection, output bounds and scanned-PDF detection implemented and exposed by `ReadTool`; native document fallback remains.
-- [ ] `Test` — `plan-freshness.test.ts` — TODO
-- [ ] `Source` — `plan-freshness.ts` — TODO
+- [~] `Test` — `plan-freshness.test.ts` — PARTIAL coverage in `loop/ReAct/planFreshness.test.ts` plus ReAct integration coverage for plan nudges and the final reconciliation gate; session plan persistence is covered across JSON store restart, while event recovery and remaining source edge cases are open.
+- [~] `Source` — `plan-freshness.ts` — Adapted as `loop/ReAct/planFreshness.ts`; reconstructs current plan/open-step state and mutation freshness from durable tool call/result messages. Successful `update_plan` also persists validated `Session.plan` state and emits structured `plan_updated` after the tool result; persistence survives session-store restart.
 - [ ] `Test` — `promoted-jobs.test.ts` — TODO
 - [ ] `Source` — `promoted-jobs.ts` — TODO
 - [ ] `Test` — `prompt-budget.test.ts` — TODO
@@ -188,7 +202,7 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - [x] `Source` — `rules.ts` — PORTED into `context/Rules/rules.ts`; `.vibeharness/rules` path; budgets and symlink guards are covered.
 - [ ] `Test` — `run-command.test.ts` — TODO
 - [ ] `Test` — `runtime.agent-profile.test.ts` — TODO
-- [ ] `Test` — `runtime.approval.test.ts` — TODO
+- [~] `Test` — `runtime.approval.test.ts` — Partial equivalent coverage in `src/kernel/harness.test.ts` and `src/server/Approvals/approvalRoutes.test.ts`; read-only tools are resolved from the live task/meta catalog, Ask-mode suspension and decision delivery are covered, and stale file-preview changes trigger refreshed confirmation. Remembered path-rule parity remains open.
 - [ ] `Test` — `runtime.cache-keepalive.test.ts` — TODO
 - [ ] `Test` — `runtime.checkpoint.test.ts` — TODO
 - [ ] `Test` — `runtime.delete-confirm.test.ts` — TODO
@@ -720,3 +734,305 @@ Status values: `TODO`, `REVIEWED`, `PARTIAL`, `PORTED`, `NOT_APPLICABLE` (must i
 - Added reusable loop/message contracts, provider summary mappings, live desktop reasoning rows, session persistence, and bounded partial-response recovery. OpenAI raw reasoning-text deltas remain non-display progress, matching the reference summary behavior.
 - Verified with full suite: 749 tests passed, 0 failed, 2,971 expectations across 141 files; build includes GUI/type checks and the `src` output guard.
 - This closes one streaming-path gap only. Remaining parity includes provider reasoning configuration, complete workflow/tool registry parity, UI pages/components, and source-by-source server/kernel behavior.
+
+## Iteration — trace view and context controls (2026-12-14)
+
+- Reused the existing but unmounted `Chat/trajectoryView.tsx` after comparing it to MeowCode `TrajectoryView.tsx` and its styles. The desktop now exposes a `对话 / 轨迹` tab with turn statistics, lane overview, event ledger, filtering/collapse, and a selected-event inspector. Interrupted runs are reconstructed from the turn journal so incomplete tool work is visible.
+- The context mini-ring now uses the same category palette as the segmented context bar and represents the composition of categorized tokens; the popover retains the overall used/context-window percentage.
+- Added `POST /api/sessions/:id/compact`. It invokes the registered compaction policy, persists through its snapshot and turn-journal path, refuses active/mutating sessions, and surfaces errors. The composer disables the action while running and reloads the session on completion. The previous click handler only changed status text and did no compaction.
+- Verification: `bun run gui:check` passed; `tsc -p src/server/tsconfig.json --noEmit` passed. `git diff --check` passed with only the repository's normal LF/CRLF notices. Focused trace-row tests passed 10 / 10 (29 expectations) in the preceding trace iteration. No Electron visual run was made, to avoid another app stall.
+- Still open: verify the visual result in the live desktop, add focused route/interaction coverage for manual compaction, confirm behavior against a configured provider, and continue the full feature and pixel-level GUI port. These changes do not complete the overall target.
+
+## Follow-up — context compact feedback and composer completion (2026-12-14)
+
+- Adjusted the compact context meter to a single used/window arc; detailed category colors and counts remain in the popover. This follows MeowCode `ContextMeter.tsx` and the user's latest simplified-thumbnail direction.
+- The manual compact route now performs an explicit atomic snapshot write and read-back verification when the provider projection is portable, and returns a durability flag. The popover keeps a visible success/failure message instead of relying on the transient global status; non-portable provider-bound state is labeled as current-runtime-only.
+- Removed the visible empty/default reasoning level. Effort options and initial selection now follow `.references/MeowCode/src/agent/reasoning-catalog.ts`, including medium fallback for unrecognized models. Replaced invalid percentage multiplication in the CSS range pseudo-element with a positioned thumb element calculated alongside the slider fill.
+- Slash completion now has its own wide grid layout instead of reusing `@` breadcrumb item styles. Plugin and skill rows resolve icon data from the marketplace response, with clear fallback icons and single-line title/description truncation.
+- Static verification: `bun run gui:check`, `tsc -b src/kernel`, `tsc -p src/server/tsconfig.json --noEmit`, and `git diff --check` passed. No desktop app was launched and no tests were run. Live visual verification, provider-configured compaction behavior, and broader source parity remain open.
+
+## Follow-up — OAuth compaction boundary and custom effort control (2026-12-14)
+
+- The reported compaction error is a provider authorization denial: `rejected_by_hardened_oauth_boundary` / `hardened_oauth_rule_missing`. It means the ChatGPT OAuth credential is not authorized for this native compact operation; it is not a malformed context meter or an unhandled button click.
+- The ChatGPT subscription adapter now classifies only that exact 401 payload as `CompactionUnavailableError`. The session window already catches this type and continues with model-generated summary compaction. Other 401 responses remain authentication failures.
+- Added a provider regression case for the exact error payload. Focused provider test passes (4/4); `bun run gui:check` passes. No Electron window was launched.
+- Reworked the composer reasoning control to use VibeHarness colors, a segmented rail, and an outlined rotated-square handle instead of the reference's white circular thumb and blue-violet gradient. Unset effort is labeled `自适应`, and the control parks at the model recommendation rather than falsely showing the lowest level. The range input drives the same index as the drawn handle.
+- Continue parity work from MeowCode source, but derive VibeHarness visual styling for the controls. Live visual verification remains pending; avoid launching the Electron app until its prior stall is understood.
+
+## Follow-up — workspace sidebar lifecycle and child model inheritance (2026-12-14)
+
+- Fixed the sidebar's conflated activation/collapse behavior. A dedicated chevron toggles a persisted collapse set; the workspace title remains the explicit activation action. Inactive expanded groups explain that selecting the workspace loads its conversations.
+- The Add workspace action now uses a separate host IPC operation that validates and registers the selected directory without starting another Agent server or navigating/reloading the renderer. Workspace switching/new-chat actions refuse while a run is active to protect tool calls from being killed with the old backend.
+- Added outside-pointer dismissal for composer permission, Agent, context, project/branch and plus menus, plus workspace action menus.
+- Forwarded parent-selected model IDs from tool execution into child Agent runs and persisted the selection for child continuation.
+- Verification: GUI type check and Electron host/preload syntax checks passed. Focused subagent/task/context tests passed (12 tests / 101 expectations); harness approval, OpenAI compaction and context-window fallback tests passed (22 tests / 134 expectations). No Electron launch or visual run.
+- Remaining: multi-workspace session lists are still loaded from the active workspace's Agent backend; inactive groups show a prompt to activate rather than preloading their conversations. This needs a host-owned, read-only session index designed before claiming reference parity. Runtime crashes unrelated to workspace navigation still require trace-backed diagnosis.
+
+## Correction — workspace navigation contract (2026-12-14)
+
+- User requirement: workspace header click is strictly expand/collapse; only a conversation-row click enters a workspace/session. This supersedes the previous partial sidebar design that used title activation and showed an inactive-group activation prompt.
+- Current implementation makes the group row a local collapse control (capture-phase default/bubble prevention); inactive conversation summaries are read through a bounded read-only host IPC operation, and navigation is only in the concrete conversation-row handler. Server creation is deduplicated/cached by workspace and warmed in the background. Keep verifying that no title/menu click reaches a navigation path.
+- The reported `Unexpected end of script` at `.vibeharness-cache/module-*.js` is addressed by unique process/build-scoped bundle filenames; a concurrent-loader regression test passes. GUI typecheck and Electron main/preload syntax checks pass. No live Electron verification was performed; packaged renderer freshness remains an explicit open item.
+- Follow-up: `bun run gui:build` passes (117 modules; output under `build/gui`, not `src`). The current desktop inventory contains no VibeHarness window/process, so source/build evidence does not yet prove live click behavior in the user's installation.
+
+## Workspace sidebar repaint correction (2026-12-14)
+
+- Replaced the global `collapsedWorkspaces` state with one keyed disclosure component per workspace. Toggling the header no longer updates root `App` state or reconciles unrelated chat/composer panes; persisted entries are added/removed by exact workspace path. This addresses the user's report that a sidebar toggle visually refreshed the whole page and that another workspace's disclosure changed with it.
+- The workspace title button now owns the toggle click. A concrete conversation button is explicitly `type="button"`; its handler alone selects the session and, for a different backend workspace, performs the existing host/server transition.
+- Static evidence: `bun run gui:check` and `bun run gui:build` pass; host/preload syntax and `git diff --check` pass. No desktop process was launched, so runtime confirmation is still pending. Do not claim live UI verification based on build output.
+- Follow-up safety: cross-workspace conversation selection now has the same active-run protection as workspace new-chat; clicking the already-selected conversation is a no-op. GUI type check and production build pass after this guard. The actual Electron interaction is still not runtime-verified.
+- Tool continuity audit: the server's run SSE handler aborts the runtime on client disconnect; cross-workspace session navigation could therefore cut off tool execution. Added a busy guard before that navigation. `createAgentServer` now includes the last 12 KB of child stdout/stderr in startup failures and post-start exit diagnostics instead of reporting only an exit code. `node --check src/client/desktop/main.cjs`, GUI type check, and `git diff --check` pass.
+- Workspace loading performance audit found `listWorkspaceSessions` parsed up to 100 entire transcript files inside the Electron main process. It now performs bounded 64 KiB prefix reads and extracts only list-summary fields, while retaining title sidecars and 120-character previews. `node --check` and GUI typecheck pass; no live Electron timing measurement was performed.
+
+## Approval recovery pass (2026-12-14)
+
+- Added broker pending-request enumeration and `GET /api/approvals/pending` so a renderer reload can reconstruct approvals still waiting in the server. Settled approval events now reach the renderer for user decision, timeout, cancellation, and error cleanup. Approval action failures stay visible on the card and repeated submissions are disabled while in flight.
+- Confirmed the run route aborts its controller on SSE response close; cross-workspace conversation switching is therefore blocked while busy. This preserves running tool calls.
+- Also replaced Electron-main full transcript parsing for workspace summaries with 64 KiB bounded prefix reads and included recent server child logs in startup/exit diagnostics.
+- Verification: GUI TypeScript check, server TypeScript check, Electron main `node --check`, production GUI build (117 modules), and `git diff --check` pass. No desktop runtime was launched. The broad MeowCode parity goal and live UI verification remain open.
+
+## Tool-result recovery defect (2026-12-14)
+
+- Fixed transcript recovery so a prior restart error cannot be reused for a later tool call that has the same provider `callId`. Recovery now pairs each result once within its pending assistant tool batch and drops unmatched results.
+- Regression: restart error plus retry using the same ID returns the old error only for the old call and the real successful output for the retry. Focused recovery tests and kernel type build pass. Full session test suite has an unrelated existing search expectation mismatch; live desktop confirmation is still pending.
+
+## Correction — tool-store recovery timing and workspace navigation (2026-12-14)
+
+- The earlier tool-result recovery fix addressed reused provider call IDs, but not the user's all-tools-fail symptom. `JsonSessionStore.append()` called `get()` after saving an assistant tool-call and before saving the result. That `get()` misclassified the live call as interrupted and wrote a synthetic failure alongside the later real result. Live call IDs are now tracked per session and excluded from recovery until their result is durably appended; after restart, the tracker is empty and recovery still repairs truly interrupted calls. Old synthetic-plus-real pairs are reconciled in favor of the real result.
+- Cross-workspace session selection previously called `window.location.assign()` to the newly active Agent server, which remounted the entire renderer and reset disclosure state. A stable localhost gateway now proxies renderer/API traffic to the current workspace server. Session-row clicks activate the target backend, refresh session/model/provider data, and select the conversation without navigation; workspace header buttons only toggle that workspace's own disclosure.
+- Source review only; focused tests and a rebuilt/live Electron interaction have not been run for this correction. Keep the earlier unique process/build-scoped plugin output naming for the `.vibeharness-cache` collision log, and treat a historical startup error as unresolved until the rebuilt app is exercised.
+
+## Permission, MCP and workspace correction (2026-12-15)
+
+- Keep the distinction between permission modes visible: `read-only` is the default-deny posture, while an attempted mutation can be explicitly approved once through the same approval card. `ask` continues to request approval for every protected operation. The renderer reconciles broker-pending approvals after event-stream reconnect and prevents stale snapshots or duplicate stream events from corrupting approval cards.
+- An MCP server's `enabled` config bit does not imply a live connection or registered tools. The reference screenshot's `LUCKIN_MCP_TOKEN` is absent, so the server correctly reports `unconfigured` and exposes zero tools; make the settings status state this accurately and explain that the desktop process must be restarted after configuring the system variable.
+- Workspace “delete” is implemented as non-destructive removal from the list, matching MeowCode's project removal behavior; preserve directory/session data and block removing the active path. Commit registry and custom-name changes together, rolling back the registry if the second write fails.
+- Do not create a chat while loading an empty workspace. `refreshSessions` now leaves selection empty; only explicit new-chat actions create persisted sessions. Counts shown in the sidebar represent existing on-disk sessions for the selected workspace path, not sessions generated by a list refresh.
+- Static GUI/server checks and Electron source syntax checks passed; no tests or live Electron checks were performed for this correction. Confirm actual approval UI behavior and MCP registration after a safe rebuild/reopen; do not infer the user's stored history count from source alone.
+
+## Follow-up — approval and MCP live-path verification (2026-12-15)
+
+- Correction to the previous MCP note: restart-only system environment variables are no longer the only credential path. The settings UI now derives secure inputs from arbitrary `${NAME}` placeholders and can hot-update an already running server. `McpManager` fingerprints resolved secrets, reconnects unchanged JSON when a value changes, and retries non-ready servers on explicit reload. Keep credentials isolated from global process environment and never add a one-MCP-per-feature UI.
+- At that point the source-matching `read-only` path deliberately denied writes. The explicit product correction below supersedes it: a read-only write can now continue only after a one-time user approval. The GUI keeps one SSE stream per workspace and routes approvals by their original source session, not the broker's parent-session alias.
+- Evidence: approval route test (1/1, 9 assertions), MCP credential-route integration (1/1, 11 assertions), manager tests (8/8, 37 assertions), GUI typecheck, GUI production build, kernel/server TypeScript checks, and `git diff --check` pass. A live remote `tools/list` returned eight Luckin tool names; an isolated VibeHarness Agent server exposed those eight tools in its catalog after a generic secret update. No write/order tools were invoked.
+- Manual Electron verification remains unproven. Computer Use located the live VibeHarness Electron window, but automatic review denied the control action. Do not claim visual approval-card operation; backend/SSE/decision API and renderer build are verified separately.
+
+## Follow-up — read-only tool policy (2026-12-15)
+
+- MeowCode's mode contract permits tools that do not require approval while read-only mode blocks mutation, shell, and MCP operations. VibeHarness previously encoded read-only access as a fixed name list in `harness.ts`, so declared read-only tools such as `read_video`, read-only browser operations, and later extension tools could be denied despite their tool contract.
+- The host approval plugin now looks up `definition.readOnly` in both task and meta tool catalogs on every request; this includes tools registered after startup. `admit` remains an explicit workflow-only exception. MCP tools remain host-gated even when a remote server supplies a read-only hint, matching the reference's MCP restriction.
+- Verification at that point: `bun test src/kernel/harness.test.ts` passed (3 tests / 60 assertions), including `read_video`, a late-registered read-only extension tool, a remote MCP read-only hint that stays host-gated, and mutation policy coverage. Current one-time escalation and Ask-mode approval route coverage is in `src/server/Approvals/approvalRoutes.test.ts`; latest focused run passed both files (8 tests / 40 assertions). `bun run build` passed, including GUI typecheck/build and source-tree artifact guard. Electron click-through remains unverified.
+
+## Workspace switch cold-start and empty path follow-up (2026-12-15)
+
+- The user observed that clicking an inactive workspace session was followed by a delayed additional `VibeHarness server listening` line. Root cause: the host eagerly started every registered workspace server after showing the window; if the click beat that background work, `activateWorkspace` awaited the same cold startup. This produced unnecessary child processes/ports and left the selected click waiting.
+- Removed the all-workspace startup sweep. Inactive workspaces now start their server on sidebar row pointer entry/focus, with the existing in-flight Promise deduplication; newly added workspaces still prewarm immediately. A dead cached child is evicted before the prewarm skip check, so a restart is not mistaken for a ready server. Cold-start may still take normal Bun startup time if a user selects before the row has been warmed; the async prewarm starts as the pointer reaches the workspace/session row.
+- The separate `list-workspace-sessions` empty-string error is now a no-op (`[]`) at IPC and the renderer helper already avoids forwarding blank paths. This guards stale/startup registry races without creating sessions.
+- Verification: `node --check` for Electron main/preload, `bun run gui:check`, and 14 focused workspace/chat timeline tests passed (31 assertions). The actual running Electron process must restart to load IPC/prewarm changes; no desktop click/timing measurement was completed in this pass.
+
+## Steer visibility and recovered tool rows (2026-12-15)
+
+- Re-read MeowCode `completeQueuedPrompt` / `steerQueuedPrompt` and its queue event handling. A recovered prompt now leaves the composer queue only after `/steer` accepts it, appears as a user-style “Steer” timeline row, and is confirmed as delivered only after ReAct has appended it to the session. The server emits a generic `steer_delivered` event with queue id and message; no MCP-specific UI logic is involved.
+- Exact completed assistant stream blocks already present in the trailing persisted turn are deduplicated. Unmatched tool starts are rendered failed/interrupted after terminal run completion or session recovery, while active calls retain their running state.
+- Regression evidence: tool event tests cover persisted/live assistant dedupe, terminal unmatched calls, and idle recovered unmatched calls; ReAct asserts delivery follows durable append. `bun test src/client/desktop/Chat/toolEvents.test.ts src/kernel/loop/ReAct/react.test.ts` passed (48 tests / 160 assertions). `bun run gui:check` and `bun run build` passed. No live Electron click-through was performed; restart the desktop app to load these renderer/kernel changes.
+
+## Tool status parity between chat and trajectory (2026-12-15)
+
+- The reported Alma session's durable transcript contains successful results for all three `.alma-snapshots` reads; the trajectory is rebuilt from that transcript. Chat additionally merged live events, but reconciliation used only `callId`. A stale live row for the same tool request could therefore survive if the provider/runtime supplied a rewritten call ID.
+- Both chat and trajectory now filter live duplicates by exact call ID and, after a turn is saved, by tool name plus stable arguments within the latest persisted turn. The durable result wins for that completed call; distinct calls and failures with different arguments remain visible. Signature reconciliation is disabled while a run is active, so current live state is not hidden by a previous turn.
+- Regression coverage: rewritten call IDs with identical tool/arguments prefer the saved success, unrelated failures remain, and active-run events are not reconciled against an older turn. `bun test src/client/desktop/Chat/toolEvents.test.ts src/client/desktop/Chat/trajectoryRows.test.ts` passed (23 tests / 54 assertions); `bun run gui:check` and `bun run build` passed. No Electron click-through was performed; restart the desktop app to load the renderer change.
+
+## Correction — completed chat rows follow the durable transcript (2026-12-15)
+
+- The user's reproduction showed the trajectory marking reads successful while chat still showed stale failed SSE results. Matching call IDs or name/arguments could not remove every unrepresented live tool row. Once a turn is idle, chat tool cards now use only persisted transcript results; live non-tool events remain available, and active turns keep live tool rows.
+- Focused tool/trajectory tests passed (25 tests / 57 assertions), `bun run gui:check` passed, and `git diff --check` passed. The Electron renderer must restart before this correction appears in the desktop app; no click-through was performed.
+
+## Provider setup, web search, slash navigation, and compact tool activity (2026-12-15)
+
+- The reference provider form lets users choose protocol, endpoint, credential, and models. VibeHarness profiles now persist an API format and route custom profiles through either OpenAI Responses or Anthropic Messages. Anthropic model discovery uses `/v1/models` with protocol-version and API-key headers. Existing profiles default to Responses. Credentials remain encrypted in the provider store.
+- The user-provided HTTP 400 identified the web-search defect. The Responses request used `stream: false` while the endpoint requires streaming. Search now requests SSE, reads `response.completed`, and surfaces `response.failed`. Regression tests assert the streamed request body.
+- Main and child slash pickers share one menu, independent ARIA IDs, keyboard navigation, and active-option scroll-into-view. The child picker also supports skill references. Unit tests cover merged command/skill navigation and active selection. Computer Use was interrupted by physical Escape before live key-scroll verification, so live behavior remains unverified.
+- OpenAI and DeepSeek selector marks use bundled MeowCode logo assets. Tool timeline spacing is tighter and internal iteration markers are omitted so they do not split adjacent tool batches. Expandable cards and latest-turn visibility are preserved.
+- Verification in this iteration: GUI typecheck passed. Focused provider, search, router, slash, and tool tests passed (51 tests / 177 assertions). The production GUI build and source-tree guard passed before the final router metadata validation. Repeat the production build and broader suite after this entry. No live UI verification was completed.
+
+## DuckDuckGo fallback and ordered reasoning cards (2026-12-15)
+
+- If selected-provider web search is missing, errors, or returns no usable sources, run the free DuckDuckGo HTML search path. Sanitize result targets, enforce the existing result cap, label fallback provenance, and omit native-provider billing/usage. Preserve cancellation and surface both native and fallback errors if both fail.
+- Reasoning delta coalescing must preserve the first event timestamp and turn index. Render it through the shared compact expandable tool activity row in chat and child timelines. Remove its live copy when the same reasoning is committed to the persisted assistant message, just as for the answer stream.
+- Verification: actual DuckDuckGo HTML was probed and contained `result__a`/`result__snippet` anchors; deterministic parser/fallback and chronology/deduplication tests passed (30 tests / 65 assertions), `bun run gui:check` passed, and `bun run build` passed. A subsequent broad test TypeScript check exposed unrelated existing test-project/file-list/type errors plus two non-null test-expectation typings, which were corrected locally; rerun focused type checks. Manual Electron click-through remains unverified.
+
+## Chat event chronology and split-group fix (2026-12-15)
+
+- In `ChatTimeline`, omit persisted tool-result messages before applying activity-group flushes. They are data for reconciliation, not visible transcript rows, and flushing on them split thought/tool sequences.
+- Sort a turn with one normalized timeline: infer missing timestamps across neighboring events and then stable-sort. A comparator that sometimes used event order and sometimes timestamps was inconsistent for mixed timestamp availability.
+- Keep pre-tool assistant text deferred and place completed reasoning cards before the relevant tool activity, then the final answer. Keep the same compact expandable activity row for reasoning and tools.
+- Verification: test TypeScript check passed; focused tests passed (53 tests / 144 assertions); production build and source-tree guard passed; `git diff --check` passed. Build reported the existing >500 kB bundle advisory. Broad suite still contains unrelated stale/environment failures, and no live Electron click-through was performed.
+
+## Interleaved activity group across Steer (2026-12-15)
+
+- Match the requested timeline shape: one expandable `执行工具 X 次 · 思考 Y 次` group containing chronological thought/tool rows, even when a Steer message arrives mid-run. Render that steer inline within the activity group so later reasoning does not become a separate thought-only card.
+- Keep the persisted final assistant answer after the group. Regression asserts thought → tool → steer → thought → tool → answer, a single activity group, the correct counts, and one final answer occurrence.
+- Verification: `bun tsc -p tsconfig.tests.json` passed; focused approval, panel sizing, workspace, completion, and chronology tests passed (37 tests / 144 assertions); `bun run build` and `git diff --check` passed. A live Electron click-through was not performed.
+
+## Final reply and first-send timeline follow-up (2026-12-15)
+
+- A completed assistant message stores its reasoning as well as streaming reasoning events. Rendering both made the timeline show a detached thought section after the tool group and reply. Persisted-only reasoning now enters the same expandable activity group, while an existing reasoning event suppresses that duplicate. The latest thought-only group is also opened by default.
+- Sending from the empty welcome composer previously returned early when there was no selected session. The first non-empty send now creates a session and proceeds with the same message. Concurrent session creation for the same workspace shares the pending creation promise.
+- Verification: timeline, turn ordering, and tool-event tests passed (28 tests / 64 assertions); GUI typecheck, production build, source-tree guard, and diff whitespace checks passed. No live Electron interaction was performed.
+- Keep the workspace label visually attached to the composer without a separate gray backing panel or wallpaper blur layer.
+
+## Slash plan/goal commands and run event placement (2026-12-15)
+
+- Reference behavior is in MeowCode `Composer.tsx`: `/plan` and `/goal` appear under composer modes. Selecting or typing a bare command toggles the mode and clears the draft. `/plan <task>` and `/goal <task>` switch modes and submit only `<task>`.
+- VibeHarness adds these built-ins to both composer slash menus. Plan submissions use read-only permission and plan instructions. Goal submissions use the existing goal-oriented instructions. Child mode state is local to the opened child composer and does not alter the parent composer mode.
+- A new session turn cannot be inferred from the live Agent event's `turnIndex`, which is local to each run. Rebase only current-run events to the latest user turn before merging with persisted events, whose turn indices come from the durable transcript. Persisted assistant replies may carry stale timestamps, so defer them until after the turn's chronological activity group. A terminal `done` event immediately clears `busy` so the “Agent 正在处理” indicator cannot linger during transport cleanup.
+- Focused evidence: 19 slash/timeline/run-completion tests passed (72 expectations), GUI typecheck and production build passed, and `git diff --check` passed. Live Electron click-through has not yet been completed.
+
+## Native slash modes and workflow run-budget controls (2026-12-16)
+
+- Supersedes the earlier prompt-prefix/read-only-only description for parent `/plan` and `/goal`. The mode is stored in session metadata, transmitted as structured run input, and no longer changes the persisted user message. Bare slash commands toggle the mode. Commands with task text send only the remainder.
+- Plan mode uses read-only research tools and puts an ordered Markdown plan in the final assistant reply. The user explicitly chose this VibeHarness behavior even though the current MeowCode prompt writes a `plans/` document; deny all writes and commands, and do not show a document confirmation card.
+- Goal mode directs the Agent to declare task shape through `admit`, follow configured workflow gates, and continue until verified completion or a genuine user decision.
+- Root Agent architecture settings now control the live ReAct iteration cap plus per-turn token, tool-call, and duration budgets. Existing delegation depth/child limits remain in the same inspector. Iterations are unlimited by default (`0`); any positive safe integer can be configured as an explicit cap.
+- The extra unassigned timeline group was caused by ReAct `iteration` bookkeeping reaching the trajectory renderer; filter those events before row construction.
+- Verification: production build and source-tree guard passed. Focused approval, session-route, workflow, ReAct, slash, and trajectory suites passed (70 tests / 339 assertions). Existing build advisory: one GUI chunk is above 500 kB. A separate session-search test currently has a stale expected match count (3 expected, 2 returned). No live Electron click-through was performed.
+- The source goal mode also maintains a real ordered checklist through `update_plan`. VibeHarness now registers the same four checklist states as a session meta tool, validates at most twelve steps with one active step, includes it in goal instructions, and preserves it through workflow root tool overrides. Focused tool schema/catalog tests passed, including invalid multiple-active-step rejection.
+- Mode chips update before session persistence returns, and typed `/plan <task>` / `/goal <task>` submissions persist their mode after the busy-run guard. Provider-native compaction socket errors fall back to model summarization, then to a bounded local transcript excerpt if the provider is still unavailable. Cancellation remains terminal.
+- First-send mode persistence targets the session created for that send, so the run mode and saved session mode stay aligned. Inactive workspace session lists load only when a disclosure is open; project-switch hover also prewarms the target server. Verification: `bun run build`, Electron main `node --check`, and `git diff --check` passed. Live Electron and provider-specific compaction checks remain outstanding.
+- Plan mode now presents its plan in the final answer, with no plan-file write or follow-up confirmation card. The source reference currently describes document output; the user's latest product instruction takes precedence for VibeHarness. Production build and syntax/diff checks are pending for this update.
+- Follow-up regression fix: persist and display slash `plan`/`goal` mode together on the active session, reset session-scoped mode on new/empty chats, and retain the chip while the structured mode is sent. Compaction now has a focused ECONNRESET regression covering failure of both native compaction and model summarization, with local extractive fallback and recent-message preservation. Focused tests and production build pass; manual Electron interaction is still needed to confirm the chip in the running desktop app and provider-specific compaction behavior.
+- Workspace activation follow-up: cold workspace clicks no longer wait for Agent server readiness in IPC. The host switches the active path immediately and starts/reuses that server in the background; gateway requests for a registered workspace join startup and return the actual startup error on failure. Default gateway routing follows the active workspace path. Existing concurrent loader test passed, but there is not yet a live cold-start timing/error-pane measurement.
+- Added a cross-process Bun regression for the cached-script truncation report: two independent processes build/import the same plugin source simultaneously and must each get a distinct importable output. Both same-process and cross-process loader collision tests pass. The provided `module-9tkxbqae.js` log file is not present in retained local logs, so the exact historic script parse failure is not reproduced.
+- User clarified that `/plan` and `/goal` autocomplete itself works; the required result is the persistent mode chip under the composer after choosing the built-in command. Keep this distinction when verifying UI behavior.
+- Keep that chip visible if the session metadata save transiently fails; surface the error without reverting the local composer mode, then retry persistence when sending the next message.
+- Manual compaction now passes the selected session's workspace to the API. Provider replay-identity lookup errors degrade to a non-durable in-memory result instead of failing the compaction request; provider network failures continue to the bounded local summary fallback.
+- Verification: `bun test --parallel=1 --max-concurrency=1 src/packages/system/test src/packages/runtime/test src/packages/sdk/src src/kernel src/server src/client/desktop` passed all 904 tests / 3515 assertions. `bun run check:types` passed; its build includes GUI typecheck, production bundle, and the source-tree artifact guard. Default test concurrency exhausted this Windows host's Bun process memory, so use the passing single-worker command for reliable full-suite verification. Electron click-through with the user's provider account remains pending.
+
+## Manual context compaction disconnect recovery (2026-12-16)
+
+The context modal reported Bun `ECONNRESET` from provider compaction. Keep the kernel fallbacks and add a final boundary fallback in the manual compact route: on recognized transport failures only, build a bounded local extract, preserve the newest half of the transcript (maximum 12 messages), and persist/verify the snapshot. Do not swallow unrelated errors. The composer mode-chip behavior is separate from slash autocomplete; live Electron selection confirmed the `计划模式` and `目标模式` chips appear.
+
+Verification: `bun run check:types` passed (TypeScript, GUI production build, source-tree guard); `git diff --check` passed. No provider-account compaction was submitted.
+- Manual compaction API regression now covers transport failure end to end: `sessionMutationRoutes.test.ts` simulates ECONNRESET, verifies a 200 response, reads the durable fallback snapshot, and asserts recent messages survive (1 test / 6 assertions). Serial focused test, `bun run check:types`, source-tree guard, and diff check passed. Live-provider request is still intentionally untested.
+- Live Electron fold/unfold was observed on the running workspace list: the disclosure label and session list changed on click and restored on the second click. This confirms that control path but not cold workspace activation timing.
+- Spec surface expansion: the read-only `spec` tool now introspects every registered task and meta tool, including its own contract, `enhance`, and `update_plan`; only task tools with evolution interfaces remain eligible for Enhance. Unknown/provider-managed wrappers now return structured unavailable metadata rather than an error. Focused coverage verifies all registered schemas and the `multi_tool_use.parallel` classification.
+- Verification together with manual compaction HTTP fallback: 2 focused tests / 170 assertions passed; `bun run check:types` (including GUI build/source guard) and diff check passed.
+- Composer mode hydration now uses an intent revision so a late session list/detail response cannot erase a newer `/plan` or `/goal` selection. If a user changes mode while a session is loading, the new mode is retained and persisted onto that session. The empty-workspace response also respects an in-flight user selection. Focused regression assertions cover both load outcomes.
+- Final-answer streaming now ends the visible busy state without waiting for a separate session list/detail refresh; that reconciliation runs in the background. `bun run check:types` passed. Existing desktop backends are plain Bun processes and must be restarted before backend source changes such as manual-compaction fallback become active.
+
+## Root Agent iteration control — 2026-12-17
+
+- Following the source loop's open-ended iteration behavior, both the runtime and workflow editor now default to `0` for no iteration-count ceiling. Token/tool/deadline budgets and cancellation remain separately enforceable. The previous editor and schema ceiling of 1,000 is removed.
+- Focused verification passed: 75 tests / 288 assertions across slash mode, manual compaction fallback, context window, workflow schema, and ReAct loop. `bun run check:types` passed, including GUI production build and source-tree guard. Live Electron selection confirmed both `/plan` and `/goal` chips are displayed, then restored default without sending a message.
+
+## Manual compact fallback runtime handoff — 2026-12-17
+
+- The live Electron renderer confirmed that choosing `/plan` and `/goal` from slash suggestions displays the matching composer chip in an empty chat. The composer was restored to default without sending a message.
+- The screenshot's repeated `ECONNRESET` came from the old Agent child for `E:\workspace\VibeHarness`, started at 01:25 before the current route-level fallback source was saved at 03:19. Restarted only that idle backend child; the workspace gateway launched a fresh process and `/api/workspace` returned `E:\workspace\VibeHarness`.
+- Focused slash and fallback tests passed (8 tests / 37 assertions); `bun run check:types` and `git diff --check` passed. A live provider compaction request was not sent; retry it in the app to verify the real provider's disconnect now yields local extractive completion.
+
+## Approval broker close race — 2026-12-17
+
+- A host shutdown could call `resolve(false)` on an approval that was already in asynchronous settlement. Since `resolve` rejects duplicate settlements, the in-flight allow was not marked cancelled and could commit after close. `close()` now marks settling approvals aborted; the existing resolver then rolls back any completed side effect and denies the waiting tool.
+- Regression coverage holds remembered-rule persistence open, closes the broker, then releases persistence and confirms rollback, denial, and pending-request cleanup.
+- Verification: `bun test --parallel=1 --max-concurrency=1 src/server/Approvals/approvalBroker.test.ts` passed (7 tests / 30 assertions); `git diff --check` passed for the broker files.
+
+## Slash modes and manual compaction transport failures — 2026-12-17
+
+- The built-in slash popup is already functional. Selecting `/plan` or `/goal` toggles the corresponding composer mode, matching MeowCode; selecting the active mode again exits it. Inline `/plan <task>` and `/goal <task>` activate their mode and submit only the task text. The plus-menu also toggles modes.
+- Manual compaction now recognizes wrapped Bun fetch transport failures across `cause`, nested `error`, and `AggregateError.errors`, then uses the bounded local transcript fallback and durable snapshot path.
+- Verification: `bun test src/client/desktop/Chat/slashCommands.test.ts src/server/Sessions/sessionMutationRoutes.test.ts` passed (8 tests / 37 assertions); `bun run check:types` passed, including GUI production build and source-tree guard. Live provider compaction is not claimed.
+
+## Composer mode visibility and compaction reconnect — 2026-12-17
+
+- The `/plan` and `/goal` indicators now render directly below the main composer text area, so the active mode remains visible independently of footer width. Selecting either command applies the mode before the session metadata request completes; the indicator remains available when that request fails.
+- The context compaction client now recognizes an `ECONNRESET` reported inside an HTTP error body and retries boundedly while the loopback service recovers. Ordinary application errors remain non-retryable. The BFF continues to fall back to a bounded local extract when the provider compact call fails and persists/verifies the resulting snapshot.
+- Verification: focused client/server tests passed (11 tests / 43 assertions); `bun run gui:check` passed. No provider-backed compact request was sent.
+
+## Manual compaction fallback result visibility — 2026-12-17
+
+- The manual compaction route now returns `usedLocalFallback: true` when a provider transport reset triggers local extractive compaction. The composer context popover reports that local compression completed instead of presenting a generic success or repeating the raw socket failure.
+- Verification: focused slash-mode and manual compaction suites passed (8 tests / 37 assertions); `bun run check:types` passed before the response-field assertion update. The active Electron/Bun processes were started before the current backend source edit, so this running window may still need a restart to load the updated server route.
+
+## Plan freshness and final checklist gate — 2026-12-17
+
+- Ported source `plan-freshness.ts` behavior into a reusable ReAct policy module. It reconstructs the latest successful `update_plan` state from paired transcript calls/results, ignores reads and failed writes, counts workspace mutations by observed changed paths, and nudges once to create a plan or after two changes to refresh an open checklist. Plan mode does not get a forced checklist creation reminder.
+- The runtime emits a session-scoped `plan_updated` event after the successful paired `update_plan` tool result. The chat timeline folds that state into the same activity card and hides the raw event row. `Session.plan` is now also persisted in the session JSON and restored after restart. Focused ReAct/activity/timeline checks passed 66 tests / 228 assertions; session-plan restart and UpdatePlanTool persistence tests passed, and `bun run check:types` plus the source-tree artifact guard passed.
+- The reminder enters context preparation before token budgeting/compaction. If a turn with file changes tries to finish while an existing checklist remains open, the first candidate final response is withheld from the stream and partial-response recovery store; the loop asks for one checklist reconciliation and only then emits the final answer. No extra assistant answer is rendered.
+- Focused policy and ReAct integration tests cover reconstruction, nudge thresholds, completed plans, mutation observation, and the withheld-final/reconciliation/final event order. Combined focused slash/compaction/ReAct suites passed 54 tests / 204 assertions; `bun run check:types` passed with the source-tree artifact guard. This increment does not add a persistent plan board in the GUI, and historical `exec` shell edits without structured file-change evidence are not counted as plan mutations.
+
+## Latest user correction — composer mode indicator and compaction reset — 2026-12-17
+
+- The `/plan` and `/goal` suggestion popup was already functional; the user-reported defect concerns the active mode marker in the composer. A compact `PLAN` / `GOAL` chip now renders in the composer controls and can be dismissed. Live Electron interaction verified both labels from an empty chat and restored default mode without sending a prompt.
+- Compaction recovery now retries a transient failure on the local-only fallback request without repeating provider compaction. Normal HTTP application failures are surfaced immediately.
+- Evidence: live Electron selection showed `PLAN` / `GOAL` after mode-menu selection and `PLAN` after slash completion; default mode was restored without sending a prompt. Focused tests passed 14 tests / 59 assertions; `bun run gui:check` and `bun run check:types` passed. No real provider-backed compact request was sent.
+- Follow-up: moved the visible `PLAN` / `GOAL` chip out of the crowded footer into a dedicated row directly beneath the text area. `bun run check:types` passed. Both active workspace Agent servers currently answer `/healthz`; no user conversation was compacted during this check.
+- Compaction follow-up: transport resets embedded in HTTP 502/503/504 now select the BFF local-extract path instead of retrying the same provider request. Generic gateway failures remain bounded retries.
+- Local fallback hardening: `POST /compact?local=1` no longer reads the saved model or resolves/calls provider replay identity. Errors during provider/model setup on the normal path are caught and replaced with the bounded local extract before durable snapshot verification. The active backend child must be restarted to load this server edit.
+
+## Child runtime policy persistence — 2026-12-17
+
+- Workflow role deadlines now flow from editable role nodes through `WorkflowRuntime.roleOverride()` and TaskTool into each child run; root `agentLimits` no longer contains a duplicate deadline projection.
+- Child model, reasoning effort and role budget survive child-context reload and runtime recreation; explicit continuation overrides remain supported.
+- Evidence: workflow/subagent recovery tests assert role deadline delivery and persisted parent model/reasoning restoration. The combined focused run passed 33 tests / 204 assertions; `bun run check:types` and the no-generated-files-under-`src/` guard passed.
+
+## Workspace startup recovery for stale generated bundles — 2026-12-17
+
+- The user-provided crash points to a legacy `.vibeharness-cache/module-*.js` artifact and `Unexpected end of script`. Current bundle output names are already process/build-scoped, but one old/truncated cached module could still take down a workspace's first Agent startup.
+- The Electron host now recognizes that specific cache parse failure and retries server creation once after a short pause. The new server process rebuilds with its own unique output names. Invalid source, configuration, and ordinary startup failures are returned immediately; retries are bounded to one.
+- Regression tests cover the targeted parse failure, recovery on the second attempt, and no retry for unrelated startup failures. Workspace cold-start timing and actual fault injection in the live Electron process remain to be verified.
+
+## Terminal SSE cleanup — 2026-12-17
+
+- The renderer previously cleared the busy indicator on `done` only. Budget exhaustion, Agent errors, and gateway `server_error` could leave a session marked as running after its answer/terminal event, and the stream reducer accepted late activity after completion.
+- All terminal outcomes now clear `busy` and tool progress while preserving the transcript. Late tool/reasoning events are dropped; trailing metrics and turn-journal diagnostics remain processable, with journal errors shown in status instead of appended as a phantom chat row.
+- Verification: focused chat timeline, SSE state, mode/slash, and compaction suites passed 42 tests / 142 assertions; `bun run gui:check` passed. Live fault injection into the active Electron stream remains unverified.
+
+## Approval freshness and typed mode marker — 2026-12-17
+
+- File mutation approvals now hash their target versions before generating the preview. If a file changes while approval is pending, the BFF refreshes the preview and requests approval again; a second change is denied. Regression coverage exercises the write path and refreshed preview content.
+- The user clarified that slash suggestion popup behavior is already correct; the missing item is the persistent PLAN/GOAL indicator beneath the composer. The indicator now also previews when a full `/plan` or `/goal` token is typed, before selection/send; closing it strips the typed mode command so it cannot reactivate on send.
+- Verification: focused approval, slash, mode-chip, and compaction tests passed 24 tests / 110 assertions; `bun run gui:check` passed. Compaction server route coverage already simulates a provider `ECONNRESET` and verifies the local snapshot fallback; the user's live packaged/runtime failure still needs retest after restarting onto the current source.
+- Live follow-up: `/plan` and `/goal` selection displayed their chips under the composer input; default was restored without sending. Confirmed both affected workspaces had no active turns, restarted their stale Agent workers, and verified recreation via the Electron gateway. The current local compaction fallback is now loaded in Alma; no real conversation was compacted, so credentialed provider recovery remains unverified.
+
+## User clarification — active mode chip and persistent compression resets — 2026-12-17
+
+- The slash popup works. The expected behavior is that selecting/typing `/plan` or `/goal` leaves a clear active mode label in the composer; the label now reads `计划模式` / `目标模式` and retains the existing exit action. Natural-language “make a plan” requests do not activate the mode.
+- Manual compression is local-only from the UI (`?local=1`) and the server fallback avoids provider calls. The status text no longer claims a provider connection failed when no provider request was made.
+- `bun run gui:check` and `git diff --check` passed. A no-session probe to the running Alma Agent got the expected local-route 404. No actual conversation was compressed; the Electron window is minimized, so the current renderer state could not be visually confirmed.
+
+## Provider-independent manual compaction snapshots — 2026-12-17
+
+- Local compaction now strips provider-native metadata from the retained recent-message projection. Without this, provider-bound metadata made a local extract non-durable, so a reported success could not be replayed after a restart or provider switch.
+- Regression coverage gives the source transcript provider-specific response metadata and verifies the saved local snapshot is provider-independent, durable, and projectable under a different provider/model.
+- Verification: focused client/server slash and compaction suites passed 18 tests / 76 assertions; `bun run check:types` passed. No real session was compacted.
+
+## Composer mode badge placement follow-up — 2026-12-17
+
+- The missing-mode report was about the visible `/plan` / `/goal` indicator after selection, not the slash popup. Source review of MeowCode `desktop/src/components/Composer.tsx` shows the badge in the composer bottom control row. VibeHarness now places its existing badge next to the permission and Agent controls rather than on a separate row.
+- Slash token preview, immediate selection, persistence and dismiss behavior remain intact. Live Electron visual verification is still pending because the window is minimized.
+
+## Plan mode parity correction — 2026-12-17
+
+- The user's latest instruction supersedes the earlier VibeHarness final-answer-only plan deliverable: plan mode should follow MeowCode by researching read-only, writing a Markdown file under workspace `plans/`, and waiting for confirmation.
+- Runtime and host approval now independently enforce the plan write boundary for `write`, `edit`, and `multi_edit`; all paths must remain in `plans/`, including after symlink/junction resolution. Shell commands, child agents, and all other mutations remain blocked.
+- The active PLAN/GOAL chip now renders in a dedicated composer context row. Slash menu behavior is unchanged.
+- Plan-mode UI parity now has the `plan_documented` event, active-session plan path/version state, read-only plan preview tab, and composer confirmation/adjustment card. Keep this feature partial until end-to-end event ordering, persistence across app restart, and confirmation/adjustment execution are behaviorally verified.
+- Evidence before this follow-up: focused plan path, approval, mode chip/slash, and compaction suites passed 25 tests / 120 assertions; `bun run check:types` passed. No live user session was compacted and no real provider compact request was made.
+
+## Follow-up — explicit slash mode selection and backend recovery — 2026-12-17
+
+- The user clarified that the slash popup opens normally; the missing state is the persistent composer badge after choosing `/plan` or `/goal`. Choosing a slash suggestion now explicitly activates that mode even if stale session metadata already equals it. The bare typed command and plus-menu still toggle modes.
+- Manual compaction remains local-only (`?local=1`) and now retries that route for a bounded recovery window long enough for a workspace Agent backend to restart. It never retries provider work on this path.
+- Current workspace Agent processes responded to read-only `/healthz` probes. The screenshot's live reset could not be reproduced without compacting a real conversation; no user session was modified. Focused visual/runtime verification remains pending.
+
+## Follow-up — plan document confirmation flow — 2026-12-17
+
+- MeowCode emits `plan_documented` only after a successful plan writer result, carrying the workspace-relative document path. VibeHarness now emits the same event after `tool_result` for successful plan-mode writes, without adding a detached transcript row.
+- The active desktop session opens a read-only plan preview tab and replaces the composer with confirmation, adjustment, and exit actions. Confirmation switches to default mode and sends the plan path for execution; adjustment sends feedback while retaining plan mode and the `plans/` write boundary.
+- Verification: `bun run gui:check` and `bun run check:types` passed. No behavioral test or live plan-mode run was performed in this increment; persistence across app restart and event ordering require focused runtime verification.
+
+## ReAct plan event regression — 2026-12-18
+
+- Added a runtime integration test that performs an actual filesystem write under a temporary workspace `plans/` directory in plan mode and asserts the durable document content plus exact event order: `tool_result` immediately followed by `plan_documented` with the relative path.
+- Verification: the new focused case passed, then all 43 `src/kernel/loop/ReAct/react.test.ts` cases passed (166 assertions). This covers kernel event behavior; composer click-through and plan mode after a desktop restart are still not verified.

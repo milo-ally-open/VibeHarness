@@ -1,6 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
-import { LuArrowDown, LuCheck, LuExternalLink, LuFolder, LuLoaderCircle, LuX } from "react-icons/lu";
+import {
+  LuCircle,
+  LuCircleCheck,
+  LuCircleX,
+  LuChevronRight,
+  LuExternalLink,
+  LuFolder,
+  LuLoaderCircle,
+  LuSparkles,
+} from "react-icons/lu";
 import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary } from "./toolProgress.js";
 import { Markdown } from "./markdown.js";
 import {
@@ -38,6 +47,32 @@ type ToolEvent = Record<string, unknown> & {
 
 type ToolImage = { readonly mimeType: string; readonly data: string };
 
+export function ReasoningEventCard({
+  text,
+  streaming = false,
+}: {
+  readonly text: string;
+  readonly streaming?: boolean;
+}) {
+  const preview = text.split(/\s+/u).join(" ").replaceAll("**", "").trim().slice(-120);
+  const [open, setOpen] = useState(streaming);
+  const detailId = useId();
+  return <div className="mc-toolrow mc-toolrow--reasoning" data-status={streaming ? "running" : "ok"}>
+    <button className="mc-toolrow__head" type="button" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}>
+      <span className="mc-toolrow__icon mc-reasoning-card__icon" aria-hidden="true"><LuSparkles size={14} /></span>
+      <span className="mc-toolrow__label">{streaming ? "思考中" : "思考过程"}</span>
+      {preview && <span className="mc-toolrow__chip" title={preview}><span className="mc-toolrow__chiptext">{preview}</span></span>}
+      <span className="mc-toolrow__meta"><span className="mc-toolrow__note">{streaming ? "生成中" : ""}</span></span>
+      <LuChevronRight className="mc-toolrow__chev" size={13} data-open={open} aria-hidden="true" />
+    </button>
+    <div className="mc-toolrow__collapse" id={detailId} data-open={open}>
+      <div className="mc-toolrow__collapse-inner">
+        {open && <div className="mc-toolrow__body mc-reasoning-card__body"><Markdown content={text} /></div>}
+      </div>
+    </div>
+  </div>;
+}
+
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -69,6 +104,9 @@ function label(tool: string, input: Record<string, unknown>): string {
     || stringValue(input.task).slice(0, 100)
     || stringValue(input.name)
     || stringValue(input.tool)
+    || (tool === "update_plan" && Array.isArray(input.steps)
+      ? `${input.steps.length} 个步骤`
+      : "")
     || action;
   const names: Record<string, string> = {
     read: "读取文件",
@@ -97,6 +135,7 @@ function label(tool: string, input: Record<string, unknown>): string {
     memory_write: "保存记忆",
     memory_delete: "删除记忆",
     ask_user: "询问用户",
+    update_plan: "更新任务计划",
     spec: "查看工具规格",
     enhance: "改进工具",
     admit: "声明任务工作流",
@@ -360,6 +399,44 @@ function renderAdmission(input: Record<string, unknown>, result: string, running
   </div>;
 }
 
+function renderPlan(input: Record<string, unknown>, result: string, running: boolean) {
+  const steps = Array.isArray(input.steps)
+    ? input.steps.flatMap((value) => {
+        const step = record(value);
+        const title = stringValue(step.title).trim();
+        const status = stringValue(step.status);
+        return title && ["pending", "in_progress", "completed", "cancelled"].includes(status)
+          ? [{ title, status }]
+          : [];
+      })
+    : [];
+  if (steps.length === 0) {
+    return <p className="tool-card__note">{result || (running ? "正在更新计划…" : "没有可显示的步骤。")}</p>;
+  }
+  const explanation = stringValue(input.explanation).trim();
+  return <div className="tool-card__plan">
+    {steps.map((step, index) => <div
+      className="tool-card__plan-step"
+      data-status={step.status}
+      key={`${index}:${step.title}`}
+    >
+      {step.status === "completed"
+        ? <LuCircleCheck size={14} aria-hidden="true" />
+        : step.status === "in_progress"
+          ? <LuLoaderCircle size={14} className="mc-toolrow__spin" aria-hidden="true" />
+          : step.status === "cancelled"
+            ? <LuCircleX size={14} aria-hidden="true" />
+            : <LuCircle size={14} aria-hidden="true" />}
+      <span>{step.title}</span>
+      <small>{step.status === "in_progress" ? "进行中"
+        : step.status === "completed" ? "已完成"
+          : step.status === "cancelled" ? "已取消"
+            : "待处理"}</small>
+    </div>)}
+    {explanation ? <p className="tool-card__note">{explanation}</p> : null}
+  </div>;
+}
+
 function renderSpec(result: string, running: boolean) {
   const preview = parseSpecOutput(result);
   if (!preview) {
@@ -558,6 +635,8 @@ function renderStructuredBody(
   if (tool === "ask_user") return renderAskUser(input, result, running);
 
   if (tool === "admit") return renderAdmission(input, result, running);
+
+  if (tool === "update_plan") return renderPlan(input, result, running);
 
   if (tool === "spec") return renderSpec(result, running);
 
@@ -774,6 +853,8 @@ export function ToolEventCard({ event, compact = false }: {
     ? parseVideoFrameLabels(result).filter((frame) => !frame.failed)
     : [];
   const [zoomImage, setZoomImage] = useState<ToolImage | null>(null);
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
 
   useEffect(() => {
     if (!zoomImage) return;
@@ -784,40 +865,40 @@ export function ToolEventCard({ event, compact = false }: {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [zoomImage]);
 
-  const summaryClassName = failed
-    ? "tool-card__summary tool-card__summary--failed"
-    : "tool-card__summary";
-  const cardClassName = compact ? "tool-card tool-card--compact" : "tool-card";
+  const operation = label(tool, {});
+  const detail = label(tool, input).replace(`${operation} · `, "");
   const hasFailurePreview = [
     "edit", "edit_file", "multi_edit", "patch", "apply_patch", "ask_user", "delete_file", "move_file",
   ]
     .includes(tool);
 
   return (
-    <details className={cardClassName}>
-      <summary className={summaryClassName}>
-        {running ? (
-          <>
-            <LuLoaderCircle className="tool-card__spinner" size={14} />
-            <span>{label(tool, input)}</span>
-            <small>运行中</small>
-          </>
-        ) : failed ? (
-          <>
-            <LuX size={14} />
-            <span>{label(tool, input)}</span>
-            <small>失败</small>
-          </>
-        ) : (
-          <>
-            <LuCheck size={14} />
-            <span>{label(tool, input)}</span>
-            <small>已完成</small>
-          </>
-        )}
-        {running ? <LuArrowDown size={13} /> : null}
-      </summary>
-      <div className="tool-card__body">
+    <div className="mc-toolrow" data-status={running ? "running" : failed ? "failed" : "ok"}
+      data-compact={compact || undefined}>
+      <button
+        className="mc-toolrow__head"
+        type="button"
+        aria-expanded={open}
+        aria-controls={detailId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="mc-toolrow__icon" aria-hidden="true">
+          {running
+            ? <LuLoaderCircle size={16} className="mc-toolrow__spin" />
+            : failed ? <LuCircleX size={16} /> : <LuCircleCheck size={16} />}
+        </span>
+        <span className="mc-toolrow__label">{operation}</span>
+        {detail && detail !== operation ? <span className="mc-toolrow__chip" title={detail}>
+          <span className="mc-toolrow__chiptext">{detail}</span>
+        </span> : null}
+        <span className="mc-toolrow__meta">
+          <span className="mc-toolrow__note">{running ? "运行中" : failed ? "失败" : "已完成"}</span>
+        </span>
+        <LuChevronRight size={14} className="mc-toolrow__chev" data-open={open} aria-hidden="true" />
+      </button>
+      <div className="mc-toolrow__collapse" id={detailId} data-open={open}>
+        <div className="mc-toolrow__collapse-inner">
+        {open ? <div className="mc-toolrow__body tool-card__body">
         {failed
           ? <>
             {hasFailurePreview ? renderStructuredBody(tool, input, result) : null}
@@ -854,6 +935,8 @@ export function ToolEventCard({ event, compact = false }: {
             </button>;
           })}
         </div> : null}
+        </div> : null}
+        </div>
       </div>
       {zoomImage ? createPortal(
         <div
@@ -870,7 +953,7 @@ export function ToolEventCard({ event, compact = false }: {
         </div>,
         document.body,
       ) : null}
-    </details>
+    </div>
   );
 }
 

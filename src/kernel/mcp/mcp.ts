@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -7,6 +7,7 @@ import type { ToolCatalog, ToolRegistrationOwner } from "@vibeharness/sdk";
 import {
   expandMcpEnvironment,
   missingMcpEnvironment,
+  mcpEnvironmentNames,
   type McpServerConfig,
   type McpServerMap,
 } from "./mcpConfig.js";
@@ -17,6 +18,7 @@ import type {
 } from "./mcpTypes.js";
 import { createMcpTool } from "../tools/MCPTool/mcpTool.js";
 import { McpOAuthProvider } from "./OAuth/oauthProvider.js";
+import { childProcessEnvironment } from "../platform/childEnvironment.js";
 
 const LIST_TOOLS_TIMEOUT_MS = 10_000;
 const DEFAULT_CALL_TIMEOUT_MS = 60_000;
@@ -30,16 +32,21 @@ export class McpAuthRequiredError extends Error {
   }
 }
 
-export const createMcpClient: McpClientFactory = async (config, serverName, homeDirectory = homedir()) => {
+export const createMcpClient: McpClientFactory = async (
+  config,
+  serverName,
+  homeDirectory = homedir(),
+  environment = process.env,
+) => {
   if (config.url) {
     const headers = Object.fromEntries(
       Object.entries(config.headers ?? {}).map(([key, value]) => [
         key,
-        expandMcpEnvironment(value),
+        expandMcpEnvironment(value, environment),
       ]),
     );
     const client = new Client({ name: "VibeHarness", version: "0.1.0" });
-    const url = expandMcpEnvironment(config.url);
+    const url = expandMcpEnvironment(config.url, environment);
     const oauth = new McpOAuthProvider({
       serverName,
       serverUrl: url,
@@ -71,14 +78,15 @@ export const createMcpClient: McpClientFactory = async (config, serverName, home
     return client as unknown as McpClient;
   }
   if (config.command) {
-    const env: Record<string, string> = { ...process.env } as Record<string, string>;
+    const configuredEnvironment: NodeJS.ProcessEnv = {};
     for (const [key, value] of Object.entries(config.env ?? {})) {
-      env[key] = expandMcpEnvironment(value);
+      configuredEnvironment[key] = expandMcpEnvironment(value, environment);
     }
+    const env = childProcessEnvironment(process.env, configuredEnvironment) as Record<string, string>;
     const client = new Client({ name: "VibeHarness", version: "0.1.0" });
     const transport = new StdioClientTransport({
-      command: expandMcpEnvironment(config.command),
-      args: (config.args ?? []).map(expandMcpEnvironment),
+      command: expandMcpEnvironment(config.command, environment),
+      args: (config.args ?? []).map((value) => expandMcpEnvironment(value, environment)),
       env,
     });
     await client.connect(transport);
@@ -91,6 +99,7 @@ type ServerEntry = {
   readonly client: McpClient;
   readonly registrations: Array<{ dispose(): void }>;
   readonly status: McpServerStatus;
+  readonly environmentFingerprint: string;
 };
 
 export class McpManager {
@@ -98,6 +107,7 @@ export class McpManager {
   readonly #catalog: ToolCatalog;
   readonly #factory: McpClientFactory;
   readonly #homeDirectory: string;
+  readonly #environment: Readonly<Record<string, string | undefined>>;
   readonly #authorizations = new Map<string, Promise<void>>();
   #disposed = false;
   #lifecycle: Promise<void> = Promise.resolve();
@@ -106,10 +116,13 @@ export class McpManager {
     catalog: ToolCatalog,
     factory?: McpClientFactory,
     homeDirectory = homedir(),
+    environment: Readonly<Record<string, string | undefined>> = {},
   ) {
     this.#catalog = catalog;
     this.#homeDirectory = homeDirectory;
-    this.#factory = factory ?? ((config, name) => createMcpClient(config, name, homeDirectory));
+    this.#environment = environment;
+    this.#factory = factory ?? ((config, name, _homeDirectory, env) =>
+      createMcpClient(config, name, homeDirectory, env));
   }
 
   statuses(): Readonly<Record<string, McpServerStatus>> {
@@ -131,7 +144,10 @@ export class McpManager {
       this.#disposed = false;
       for (const [name, current] of this.#entries) {
         const next = servers[name];
-        if (!next || next.enabled === false || stableJson(current.config) !== stableJson(next)) {
+        if (!next || next.enabled === false
+          || stableJson(current.config) !== stableJson(next)
+          || current.environmentFingerprint !== environmentFingerprint(next, this.#environment)
+          || (current.status.status !== "ready" && current.status.status !== "connecting")) {
           await this.#teardown(name);
         }
       }
@@ -208,13 +224,15 @@ export class McpManager {
   }
 
   async #connect(name: string, config: McpServerConfig): Promise<void> {
-    const missing = missingMcpEnvironment(config);
+    const fingerprint = environmentFingerprint(config, this.#environment);
+    const missing = missingMcpEnvironment(config, this.#environment);
     if (missing.length) {
       this.#entries.set(name, {
         config,
         client: unavailableClient,
         registrations: [],
         status: { status: "unconfigured", toolCount: 0, missingEnv: missing },
+        environmentFingerprint: fingerprint,
       });
       return;
     }
@@ -226,7 +244,7 @@ export class McpManager {
         .some((key) => key.toLowerCase() === "authorization");
       oauthAuthorized = Boolean(config.url && !hasAuthorizationHeader
         && await this.#oauthProvider(name, config).tokens());
-      client = await this.#factory(config, name, this.#homeDirectory);
+      client = await this.#factory(config, name, this.#homeDirectory, this.#environment);
       if (this.#disposed) {
         await safeClose(client);
         return;
@@ -272,6 +290,7 @@ export class McpManager {
         config,
         client: connectedClient,
         registrations,
+        environmentFingerprint: fingerprint,
         status: {
           status: "ready",
           toolCount: registrations.length,
@@ -288,6 +307,7 @@ export class McpManager {
         config,
         client: unavailableClient,
         registrations: [],
+        environmentFingerprint: fingerprint,
         status: error instanceof McpAuthRequiredError
           ? {
             status: "needs_auth",
@@ -302,7 +322,7 @@ export class McpManager {
   }
 
   #oauthProvider(name: string, config: McpServerConfig): McpOAuthProvider {
-    const url = new URL(expandMcpEnvironment(config.url ?? "")).toString();
+    const url = new URL(expandMcpEnvironment(config.url ?? "", this.#environment)).toString();
     return new McpOAuthProvider({
       serverName: name,
       serverUrl: url,
@@ -372,6 +392,17 @@ function stableJson(value: unknown): string {
     ).join(",")}}`;
   }
   return JSON.stringify(value);
+}
+
+function environmentFingerprint(
+  config: McpServerConfig,
+  environment: Readonly<Record<string, string | undefined>>,
+): string {
+  const resolved = mcpEnvironmentNames(config).sort().map((name) => [
+    name,
+    environment[name] ?? process.env[name] ?? null,
+  ]);
+  return createHash("sha256").update(JSON.stringify(resolved)).digest("hex");
 }
 
 function errorMessage(error: unknown): string {

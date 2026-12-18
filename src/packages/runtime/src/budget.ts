@@ -96,13 +96,13 @@ export class RunBudget implements RunBudgetView {
 
   describe(): BudgetReport | undefined {
     const { maxTokens, maxToolCalls, deadlineMs } = this.limits;
-    if (maxTokens !== undefined && this.usedTokens >= maxTokens) {
+    if (maxTokens != null && this.usedTokens >= maxTokens) {
       return { reason: "tokens", used: this.usedTokens, limit: maxTokens };
     }
-    if (maxToolCalls !== undefined && this.#toolCalls >= maxToolCalls) {
+    if (maxToolCalls != null && this.#toolCalls >= maxToolCalls) {
       return { reason: "tool_calls", used: this.#toolCalls, limit: maxToolCalls };
     }
-    if (deadlineMs !== undefined) {
+    if (deadlineMs != null) {
       const elapsed = Date.now() - this.#startedAt;
       if (elapsed >= deadlineMs) return { reason: "deadline", used: elapsed, limit: deadlineMs };
     }

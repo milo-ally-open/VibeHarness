@@ -383,7 +383,16 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       input,
       store: false,
       stream: true,
-      ...(profile.reasoningEffort
+      ...(typeof request.metadata?.reasoningEffort === "string"
+        ? request.metadata.reasoningEffort
+          ? { reasoning: {
+              effort: request.metadata.reasoningEffort,
+              ...(profile.reasoningSummary && profile.reasoningSummary !== "none"
+                ? { summary: profile.reasoningSummary }
+                : {}),
+            } }
+          : {}
+        : profile.reasoningEffort
         ? {
             reasoning: {
               effort: profile.reasoningEffort,
@@ -595,6 +604,20 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     });
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
+      if (response.status === 401) {
+        try {
+          const payload: unknown = JSON.parse(detail);
+          if (isRecord(payload) && isRecord(payload.error)
+            && payload.error.type === "rejected_by_hardened_oauth_boundary"
+            && payload.error.code === "hardened_oauth_rule_missing") {
+            throw new CompactionUnavailableError(
+              `OpenAI native compaction is unavailable for this credential (401): ${detail.slice(0, 500)}`,
+            );
+          }
+        } catch (error) {
+          if (error instanceof CompactionUnavailableError) throw error;
+        }
+      }
       if ([400, 404, 405, 501].includes(response.status)) {
         throw new CompactionUnavailableError(
           `OpenAI compact endpoint is unavailable (${response.status}): ${detail.slice(0, 500)}`,

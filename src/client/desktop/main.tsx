@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LuAlarmClock,
@@ -9,12 +9,20 @@ import {
   LuChevronDown,
   LuChevronRight,
   LuCircleHelp,
+  LuCornerDownLeft,
   LuDownload,
+  LuEllipsis,
   LuFileText,
   LuFolder,
+  LuFolderOpen,
   LuFolderPlus,
   LuGitBranch,
   LuHouse,
+  LuImagePlus,
+  LuPaperclip,
+  LuListChecks,
+  LuTarget,
+  LuPuzzle,
   LuLoaderCircle,
   LuMinus,
   LuPanelRight,
@@ -51,7 +59,8 @@ import {
 import {
   Markdown,
   flattenSessionSearchRows,
-  groupToolActivityEvents,
+  ChatTimeline,
+  combinePersistedAndLiveToolEvents,
   mergeToolLifecycleEvents,
   createStreamDeltaBatch,
   toolPreparingLabel,
@@ -59,10 +68,25 @@ import {
   type StreamDeltaBatch,
   type ToolProgressSummary,
 } from "./Chat/module.js";
-import { ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
-import { ToolActivityGroup } from "./Chat/toolActivityGroup.js";
+import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
+import { ComposerModeChip } from "./Chat/composerModeChip.js";
+import { anchorRunEventsToLatestTurn } from "./Chat/messageTurns.js";
+import { ReasoningEventCard, ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
+import { runCompletionFromEvent, type RunCompletionStatus } from "./Chat/runCompletion.js";
 import {
+  finishSessionRun,
+  shouldIgnoreRunEventAfterTerminal,
+  updateSessionRunState,
+  type SessionRunState,
+} from "./Chat/sessionRunState.js";
+import {
+  MAX_COMPOSER_IMAGES,
+  prepareComposerImage,
+  type ComposerImage,
+} from "./Chat/composerImages.js";
+import {
+  MODE_SLASH_COMMANDS,
   filterSlashCommands,
   encodePluginCommandPrompt,
   encodeSkillReferencePrompt,
@@ -71,20 +95,38 @@ import {
   findSlashCommandQuery,
   isPluginCommand,
   insertSlashCommand,
+  moveSlashCommandIndex,
+  parseModeSlashCommand,
+  toggleComposerMode,
+  visibleComposerMode,
+  resolveComposerModeAfterSessionLoad,
+  type ComposerMode,
   type SlashCommandSuggestion,
-  parsePluginCommandPrompt,
-  parseSkillReferencePrompt,
   type SlashSkillSuggestion,
 } from "./Chat/slashCommands.js";
+import { SlashCommandMenu } from "./Chat/slashCommandMenu.js";
+import {
+  formatManualCompactionError,
+  requestManualCompaction,
+} from "./Chat/contextCompaction.js";
 import { TrajectoryView } from "./Chat/trajectoryView.js";
-import type {
-  TrajectoryMessage,
-  TrajectoryTurn,
+import { clampPanelWidth, resizedPanelWidth, type PanelResizeSide } from "./Renderer/panelSizing.js";
+import {
+  buildPersistedTrajectoryRows,
+  type TrajectoryMessage,
+  type TrajectoryTurn,
 } from "./Chat/trajectoryRows.js";
-import { WorkspacePanel } from "./Workspace/module.js";
+import { WorkspacePanel, listWorkspaceSessionsForPath } from "./Workspace/module.js";
+import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
+import {
+  InspectorHome,
+  PlanDocumentPanel,
+} from "./Inspector/module.js";
 import { ModelSelector } from "./Models/module.js";
-import { AskUserCard, type AskUserCardRequest } from "./Renderer/AskUserCard";
+import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
+import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
+import { AskUserCard, type AskUserCardRequest } from "./Renderer/module.js";
 import type {
   ApprovalRule,
   CommandRisk,
@@ -101,12 +143,14 @@ type Session = {
   title?: string;
   preview?: string;
   model?: string;
+  mode?: "default" | "plan" | "goal";
   traceId?: string;
   usage?: {
     inputTokens: number;
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    cacheInputTokens: number;
     cacheReported: boolean;
     calls: number;
     bySource: Record<"chat" | "web_search" | "tool" | "compaction" | "learning", {
@@ -115,6 +159,7 @@ type Session = {
       outputTokens: number;
       cacheReadTokens: number;
       cacheWriteTokens: number;
+      cacheInputTokens: number;
       cacheReported: boolean;
       requests: number;
       recentSpeed: number[];
@@ -133,6 +178,14 @@ type Session = {
       source: "usage" | "estimate";
       contextWindow?: number;
       latestRequestAt?: string;
+      breakdown?: {
+        system: number;
+        tools: number;
+        skills: number;
+        messages: number;
+        other: number;
+      };
+      skillCount?: number;
     };
     recent: Array<{
       timestamp: string;
@@ -171,6 +224,13 @@ type Session = {
   }>;
   messages?: TrajectoryMessage[];
 };
+type PermissionMode = "read-only" | "ask" | "auto" | "full";
+type SubagentSettings = {
+  model?: string;
+  reasoningEffort?: string;
+  permissionMode?: PermissionMode;
+};
+type WorkflowOption = { id: WorkflowProfileId; name: string };
 type QueuedPrompt = { id: string; text: string; queuedAt: string };
 type MentionQuery = {
   readonly start: number;
@@ -291,19 +351,27 @@ type ProviderProfile = {
   id: string;
   name: string;
   baseUrl: string;
+  apiFormat: "openai-responses" | "anthropic-messages";
   reasoningEffort?: string;
   reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-  models: Array<{ id: string; displayName?: string }>;
+  models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed" }>;
   hasApiKey: boolean;
 };
 type Approval = {
   approvalId: string;
   tool: string;
   arguments: unknown;
+  sourceSessionId?: string;
+  sessionId?: string;
+  workspacePath?: string;
   preview?: string;
   risk?: CommandRisk;
   remember?: { kind: "command-exact" | "command-prefix"; value: string };
 };
+
+function approvalSourceSessionId(approval: Approval): string | undefined {
+  return approval.sourceSessionId ?? approval.sessionId;
+}
 
 function ApprovalDiff({ content }: { readonly content: string }) {
   const lines = content.split("\n");
@@ -319,8 +387,82 @@ function ApprovalDiff({ content }: { readonly content: string }) {
   ))}</pre>;
 }
 
-type AskUserRequest = AskUserCardRequest & { readonly runId: string };
+type AskUserRequest = AskUserCardRequest & { readonly runId: string; readonly workspacePath?: string };
 type AgentEvent = Record<string, unknown> & { type?: string };
+type ComposerFrameProps = {
+  readonly children: React.ReactNode;
+  readonly className?: string;
+  readonly disabled?: boolean;
+  readonly ask?: boolean;
+  readonly plan?: {
+    readonly path: string;
+    readonly disabled?: boolean;
+    readonly onConfirm: () => void;
+    readonly onAdjust: (instruction: string) => void;
+    readonly onDismiss: () => void;
+  };
+  readonly onDragOver?: React.DragEventHandler<HTMLDivElement>;
+  readonly onDrop?: React.DragEventHandler<HTMLDivElement>;
+};
+
+function ComposerFrame({ children, className, disabled, ask, plan, onDragOver, onDrop }: ComposerFrameProps) {
+  const [adjustment, setAdjustment] = useState("");
+  useEffect(() => setAdjustment(""), [plan?.path]);
+  const submitAdjustment = () => {
+    const instruction = adjustment.trim();
+    if (!plan || !instruction || plan.disabled) return;
+    setAdjustment("");
+    plan.onAdjust(instruction);
+  };
+  return <div className="mc-composer-host">
+    <div
+      className={className ? `mc-composer ${className}` : "mc-composer"}
+      data-disabled={disabled ? "true" : undefined}
+      data-ask={ask ? "true" : undefined}
+      data-plan={plan ? "true" : undefined}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >{plan ? <div className="mc-planconfirm" role="dialog" aria-label="计划已生成">
+      <button className="mc-planconfirm__exit" type="button" aria-label="退出计划模式"
+        title="退出计划模式" disabled={plan.disabled} onClick={plan.onDismiss}><LuX size={13} /></button>
+      <p className="mc-planconfirm__title">计划文档已写入，确认后开始执行？</p>
+      <p className="mc-planconfirm__sub">{plan.path}</p>
+      <button className="mc-planconfirm__option" data-primary="true" type="button"
+        disabled={plan.disabled} onClick={plan.onConfirm}>
+        <span className="mc-planconfirm__num">1</span>
+        <span className="mc-planconfirm__label">确认计划并开始执行</span>
+        <LuArrowUp size={15} className="mc-planconfirm__arrow" />
+      </button>
+      <div className="mc-planconfirm__option" data-field="true">
+        <span className="mc-planconfirm__num">2</span>
+        <input className="mc-planconfirm__input" value={adjustment}
+          placeholder="输入调整意见，按 Enter 重新生成计划"
+          disabled={plan.disabled}
+          onChange={(event) => setAdjustment(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              submitAdjustment();
+            }
+          }} />
+      </div>
+      <div className="mc-planconfirm__footer">
+        <button className="mc-planconfirm__send" type="button" aria-label="发送计划调整意见"
+          title="发送计划调整意见" disabled={!adjustment.trim() || plan.disabled}
+          onClick={submitAdjustment}><LuArrowUp size={16} /></button>
+      </div>
+    </div> : children}</div>
+  </div>;
+}
+
+type SessionRunView = SessionRunState<AgentEvent, ToolProgressSummary, RunMetrics>;
+const EMPTY_SESSION_RUN: SessionRunView = {
+  busy: false,
+  events: [],
+  toolProgress: null,
+  metrics: null,
+  status: "就绪",
+};
 type GitStatus = {
   root: string;
   branch: string;
@@ -347,13 +489,23 @@ type GitCommit = {
 };
 type GitBranch = { name: string; hash: string; upstream: string; current: boolean };
 
-const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+class ApiResponseError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "ApiResponseError";
+  }
+}
+
+const api = async <T,>(path: string, init: RequestInit = {}, workspacePath?: string): Promise<T> => {
+  const headers = new Headers(init.headers);
+  if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  if (workspacePath) headers.set("x-vibeharness-workspace", workspacePath);
   const response = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...init.headers },
+    headers,
   });
   const value = await response.json();
-  if (!response.ok) throw new Error(value.error ?? `HTTP ${response.status}`);
+  if (!response.ok) throw new ApiResponseError(value.error ?? `HTTP ${response.status}`, response.status);
   return value as T;
 };
 
@@ -366,6 +518,63 @@ function sessionTitle(session: Session | null | undefined): string {
     || session?.preview
     || session?.messages?.find((message) => message.role === "user")?.content.slice(0, 60)
     || "新对话";
+}
+
+function storedPanelWidth(key: string, fallback: number, minimum: number, maximum: number): number {
+  const saved = Number(localStorage.getItem(key));
+  return clampPanelWidth(Number.isFinite(saved) && saved > 0 ? saved : fallback, minimum, maximum);
+}
+
+function readCollapsedWorkspacePaths(): Set<string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem("vibeharness.collapsedWorkspaces") ?? "[]");
+    return new Set(Array.isArray(saved)
+      ? saved.filter((item): item is string => typeof item === "string").map(workspaceDisclosureKey)
+      : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function workspaceDisclosureKey(path: string): string {
+  const normalized = path.replace(/[\\/]+$/, "").replaceAll("\\", "/");
+  return /^[a-z]:\//i.test(normalized) || normalized.startsWith("//")
+    ? normalized.toLocaleLowerCase()
+    : normalized;
+}
+
+function sameWorkspacePath(left: string, right: string): boolean {
+  return workspaceDisclosureKey(left) === workspaceDisclosureKey(right);
+}
+
+function WorkspaceDisclosure({
+  path,
+  onExpand,
+  children,
+}: {
+  path: string;
+  onExpand?: () => void;
+  children: (state: { collapsed: boolean; toggle: () => void }) => React.ReactNode;
+}) {
+  const key = workspaceDisclosureKey(path);
+  const [collapsed, setCollapsed] = useState(() => readCollapsedWorkspacePaths().has(key));
+  const onExpandRef = useRef(onExpand);
+  onExpandRef.current = onExpand;
+  useEffect(() => {
+    if (!collapsed) onExpandRef.current?.();
+  }, [collapsed]);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  const toggle = () => {
+    const nextCollapsed = !collapsedRef.current;
+    collapsedRef.current = nextCollapsed;
+    setCollapsed(nextCollapsed);
+    const paths = readCollapsedWorkspacePaths();
+    if (nextCollapsed) paths.add(key);
+    else paths.delete(key);
+    localStorage.setItem("vibeharness.collapsedWorkspaces", JSON.stringify([...paths]));
+  };
+  return <>{children({ collapsed, toggle })}</>;
 }
 
 function App() {
@@ -382,33 +591,112 @@ function App() {
   const [renameDraft, setRenameDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
   const [workspaces, setWorkspaces] = useState<string[]>([]);
+  const [workspaceSessions, setWorkspaceSessions] = useState<Record<string, Session[]>>({});
+  const [loadingWorkspaceSessions, setLoadingWorkspaceSessions] = useState<Set<string>>(() => new Set());
+  const [addingWorkspace, setAddingWorkspace] = useState(false);
+  const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({});
+  const [workspaceMenu, setWorkspaceMenu] = useState<string | null>(null);
+  const [workspaceToRename, setWorkspaceToRename] = useState<string | null>(null);
+  const [workspaceRenameDraft, setWorkspaceRenameDraft] = useState("");
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>(() => {
+    const saved = localStorage.getItem("vibeharness.permissionMode");
+    return saved === "read-only" || saved === "auto" || saved === "full" ? saved : "ask";
+  });
+
+  const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [plusFlyout, setPlusFlyout] = useState<"plugins" | "skills" | null>(null);
+  const [composerMode, setComposerMode] = useState<ComposerMode>(() => {
+    const pending = localStorage.getItem("vibeharness.pendingComposerMode");
+    return pending === "plan" || pending === "goal" ? pending : "default";
+  });
+  const composerModeRef = useRef<ComposerMode>(composerMode);
+  const composerModeRevisionRef = useRef(0);
+  // A mode chosen before the first session exists belongs to the composer.
+  // Keep it through the initial session-list refresh; otherwise that refresh
+  // can replace the user's just-selected mode with the old session's default.
+  const pendingComposerModeRef = useRef(composerMode !== "default");
+  const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
+  const [workflowOptions, setWorkflowOptions] = useState<WorkflowOption[]>([
+    { id: "standard", name: "标准 Agent" },
+    { id: "minimal", name: "极简 Agent" },
+    { id: "complex", name: "复杂 Agent" },
+  ]);
+  const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [contextCompacting, setContextCompacting] = useState(false);
+  const [contextActionMessage, setContextActionMessage] = useState("");
+  const [polishing, setPolishing] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [branchOpen, setBranchOpen] = useState(false);
   const [models, setModels] = useState<Model[]>([]);
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
   const [model, setModel] = useState(localStorage.getItem("vibeharness.model") ?? "");
+  const [reasoningEfforts, setReasoningEfforts] = useState<Record<string, string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("vibeharness.reasoningEfforts") ?? "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, string> : {};
+    } catch { return {}; }
+  });
   const [draft, setDraft] = useState("");
+  const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
   const [draftQueueId, setDraftQueueId] = useState<string | null>(null);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandSuggestion[]>([]);
   const [slashSkills, setSlashSkills] = useState<SlashSkillSuggestion[]>([]);
+  const [slashIcons, setSlashIcons] = useState<Record<string, string>>({});
   const [slashCommandActiveIndex, setSlashCommandActiveIndex] = useState(0);
   const [selectedSlashCommand, setSelectedSlashCommand] =
     useState<SlashCommandSuggestion | null>(null);
   const [selectedSlashSkills, setSelectedSlashSkills] = useState<SlashSkillSuggestion[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [sessionRuns, setSessionRuns] = useState<Record<string, SessionRunView>>({});
+  const currentRun = session ? sessionRuns[session.id] ?? EMPTY_SESSION_RUN : EMPTY_SESSION_RUN;
+  const busy = currentRun.busy;
+  const events = currentRun.events;
+  const toolProgress = currentRun.toolProgress;
+  const runMetrics = currentRun.metrics;
   const [status, setStatus] = useState("正在连接 Agent…");
-  const [events, setEvents] = useState<AgentEvent[]>([]);
-  const [toolProgress, setToolProgress] = useState<ToolProgressSummary | null>(null);
-  const [runMetrics, setRunMetrics] = useState<RunMetrics | null>(null);
   const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [approvalActions, setApprovalActions] = useState<Set<string>>(() => new Set());
+  const [approvalErrors, setApprovalErrors] = useState<Record<string, string>>({});
   const [askRequests, setAskRequests] = useState<AskUserRequest[]>([]);
   const [approvalRules, setApprovalRules] = useState<ApprovalRule[]>([]);
   const [approvalRulesLoading, setApprovalRulesLoading] = useState(false);
   const [approvalRulesError, setApprovalRulesError] = useState("");
   const [subagentRuns, setSubagentRuns] = useState<SubagentActivity[]>([]);
-  const [inspector, setInspector] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents">("session");
+  const subagentRunsRef = useRef(subagentRuns);
+  subagentRunsRef.current = subagentRuns;
+  const [inspector, setInspector] = useState(() =>
+    localStorage.getItem("vibeharness.inspector") !== "false");
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan">("session");
+  const [planDocument, setPlanDocument] = useState<{
+    readonly sessionId: string;
+    readonly workspace: string;
+    readonly path: string;
+    readonly version: number;
+  } | null>(null);
+  const planDocumentVersionRef = useRef(0);
+  const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
+  const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
+  const [subagentDraft, setSubagentDraft] = useState("");
+  const [subagentComposerMode, setSubagentComposerMode] = useState<"default" | "plan" | "goal">("default");
+  const [subagentSettings, setSubagentSettings] = useState<Record<string, SubagentSettings>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("vibeharness.subagentSettings") ?? "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved)
+        ? saved as Record<string, SubagentSettings>
+        : {};
+    } catch { return {}; }
+  });
+  const [subagentSelectedCommand, setSubagentSelectedCommand] = useState<SlashCommandSuggestion | null>(null);
+  const [subagentSelectedSkills, setSubagentSelectedSkills] = useState<SlashSkillSuggestion[]>([]);
+  const [subagentSlashActiveIndex, setSubagentSlashActiveIndex] = useState(0);
+  const [subagentPermissionMenuOpen, setSubagentPermissionMenuOpen] = useState(false);
+  const subagentPermissionMenuRef = useRef<HTMLDivElement>(null);
+  const [subagentComposerError, setSubagentComposerError] = useState("");
+  const subagentTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const [contentTab, setContentTab] = useState<"chat" | "trajectory">("chat");
   const [view, setView] = useState("chat");
   const [pluginCategory, setPluginCategory] = useState<PluginCategory>("plugins");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
@@ -424,7 +712,13 @@ function App() {
     const saved = localStorage.getItem("vibeharness.theme");
     return saved === "light" || saved === "dark" ? saved : "system";
   });
+  const [wallpaper, setWallpaper] = useState<WallpaperSettings | null>(() =>
+    window.vibeHarness?.getStartupWallpaper() ?? null);
+  const wallpaperRef = useRef<WallpaperSettings | null>(wallpaper);
+  const wallpaperSaveTimer = useRef<number | null>(null);
+  wallpaperRef.current = wallpaper;
   const [searchOpen, setSearchOpen] = useState(false);
+  const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchIndex, setSearchIndex] = useState(0);
   const [searchResults, setSearchResults] = useState<SessionSearchHit[]>([]);
@@ -436,12 +730,7 @@ function App() {
   } | null>(null);
   const searchRequestRef = useRef(0);
   const checkpointRequestRef = useRef(0);
-  const textDeltaBatchRef = useRef<StreamDeltaBatch<AgentEvent> | null>(null);
-  if (!textDeltaBatchRef.current) {
-    textDeltaBatchRef.current = createStreamDeltaBatch((pending) => {
-      setEvents((items) => [...items, ...pending]);
-    });
-  }
+  const textDeltaBatchesRef = useRef(new Map<string, StreamDeltaBatch<AgentEvent>>());
   const [maximized, setMaximized] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState("");
@@ -455,36 +744,215 @@ function App() {
   const [commitMessageGenerating, setCommitMessageGenerating] = useState(false);
   const [gitConfirmation, setGitConfirmation] = useState<GitConfirmation | null>(null);
   const streamRef = useRef<HTMLDivElement>(null);
+  const columnsRef = useRef<HTMLDivElement>(null);
+  const panelResizeRef = useRef<{
+    side: PanelResizeSide;
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+  } | null>(null);
+  const [listWidth, setListWidth] = useState(() => storedPanelWidth("vibeharness.listWidth", 300, 220, 900));
+  const [inspectorWidth, setInspectorWidth] = useState(() => storedPanelWidth("vibeharness.inspectorWidth", 360, 260, 900));
+  const listWidthRef = useRef(listWidth);
+  const inspectorWidthRef = useRef(inspectorWidth);
+  listWidthRef.current = listWidth;
+  inspectorWidthRef.current = inspectorWidth;
+  useLayoutEffect(() => {
+    const columns = columnsRef.current;
+    if (!columns || typeof ResizeObserver === "undefined") return;
+    const fitPanels = () => {
+      const total = columns.clientWidth;
+      if (total < 1) return;
+      const showInspector = inspector && view === "chat" && contentTab === "chat" && window.innerWidth > 1120;
+      const preferredList = storedPanelWidth("vibeharness.listWidth", 300, 220, 900);
+      const preferredInspector = storedPanelWidth("vibeharness.inspectorWidth", 360, 260, 900);
+      const maxList = Math.max(220, total - (showInspector ? preferredInspector : 0) - 368);
+      const fittedList = clampPanelWidth(preferredList, 220, maxList);
+      const maxInspector = Math.max(260, total - fittedList - 368);
+      const fittedInspector = clampPanelWidth(preferredInspector, 260, maxInspector);
+      setListWidth((current) => current === fittedList ? current : fittedList);
+      setInspectorWidth((current) => current === fittedInspector ? current : fittedInspector);
+    };
+    const observer = new ResizeObserver(fitPanels);
+    observer.observe(columns);
+    fitPanels();
+    return () => observer.disconnect();
+  }, [contentTab, inspector, view]);
+  const stickToBottomRef = useRef(true);
+  const scrolledSessionIdRef = useRef<string | null>(session?.id ?? null);
   const sessionModelRef = useRef<string | null>(null);
+  const approvalEventsRevisionRef = useRef(new Map<string, number>());
+  const sessionIdRef = useRef<string | null>(session?.id ?? null);
+  const completionNotifiedRef = useRef(new Set<string>());
+  const autoOpenedApprovalRef = useRef(new Set<string>());
+  const notificationSessionHandlerRef = useRef((target: { sessionId: string; workspacePath: string }) => {});
+  const sessionSelectionSequenceRef = useRef(0);
+  const workspaceRef = useRef(workspace);
+  const sessionWorkspaceRef = useRef(new Map<string, string>());
+  const pendingSessionCreationRef = useRef<{
+    readonly workspacePath: string;
+    readonly promise: Promise<Session | undefined>;
+  } | null>(null);
+  const refreshSessionsRef = useRef<(selectId?: string, workspacePath?: string) => Promise<void>>(refreshSessions);
+  sessionIdRef.current = session?.id ?? null;
+  workspaceRef.current = workspace;
+  refreshSessionsRef.current = refreshSessions;
+
+  function updateSessionRun(sessionId: string, update: (current: SessionRunView) => SessionRunView) {
+    setSessionRuns((current) => updateSessionRunState(
+      current,
+      sessionId,
+      EMPTY_SESSION_RUN,
+      update,
+    ));
+  }
+
+  function setSessionRunStatus(sessionId: string, nextStatus: string) {
+    updateSessionRun(sessionId, (current) => ({ ...current, status: nextStatus }));
+    if (sessionIdRef.current === sessionId) setStatus(nextStatus);
+  }
+
+  function notifyAgentRunEnded(
+    sessionId: string,
+    workspacePath: string,
+    status: RunCompletionStatus,
+    dedupeKey: string,
+  ) {
+    if (completionNotifiedRef.current.has(dedupeKey)) return;
+    completionNotifiedRef.current.add(dedupeKey);
+    if (completionNotifiedRef.current.size > 200) {
+      const oldest = completionNotifiedRef.current.values().next().value;
+      if (oldest) completionNotifiedRef.current.delete(oldest);
+    }
+    void window.vibeHarness?.notifyAgentRunEnded({ sessionId, workspacePath, status })
+      .catch(() => undefined);
+  }
+
+  function approvalRevision(workspacePath: string) {
+    const entry = [...approvalEventsRevisionRef.current]
+      .find(([path]) => sameWorkspacePath(path, workspacePath));
+    return entry?.[1] ?? 0;
+  }
+
+  function bumpApprovalRevision(workspacePath: string) {
+    approvalEventsRevisionRef.current.set(workspacePath, approvalRevision(workspacePath) + 1);
+  }
+
+  function textDeltaBatch(sessionId: string) {
+    let batch = textDeltaBatchesRef.current.get(sessionId);
+    if (!batch) {
+      batch = createStreamDeltaBatch((pending) => {
+        updateSessionRun(sessionId, (current) => ({
+          ...current,
+          events: [...current.events, ...pending],
+        }));
+      });
+      textDeltaBatchesRef.current.set(sessionId, batch);
+    }
+    return batch;
+  }
+  const pendingWorkspaceChatRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const reasoningSaveTimerRef = useRef<number | null>(null);
   const slashQuery = findSlashCommandQuery(draft);
   const slashSuggestions = slashQuery === null
     ? []
-    : filterSlashCommands(slashCommands, slashQuery);
+    : filterSlashCommands([...MODE_SLASH_COMMANDS, ...slashCommands], slashQuery);
   const slashSkillSuggestions = slashQuery === null
     ? []
     : filterSlashSkills(slashSkills, slashQuery);
   const slashChoiceCount = slashSuggestions.length + slashSkillSuggestions.length;
+  const subagentSlashQuery = findSlashCommandQuery(subagentDraft);
+  const subagentSlashSuggestions = subagentSlashQuery === null
+    ? []
+    : filterSlashCommands([...MODE_SLASH_COMMANDS, ...slashCommands], subagentSlashQuery);
+  const subagentSlashSkillSuggestions = subagentSlashQuery === null
+    ? []
+    : filterSlashSkills(slashSkills, subagentSlashQuery);
+  const subagentSlashChoiceCount = subagentSlashSuggestions.length + subagentSlashSkillSuggestions.length;
+  const eventWorkspaceKey = [...new Set([
+    workspace,
+    ...Object.entries(sessionRuns)
+      .filter(([, run]) => run.busy)
+      .map(([id]) => sessionWorkspaceRef.current.get(id) ?? ""),
+  ].filter(Boolean))].join("\n");
+  notificationSessionHandlerRef.current = (target) => {
+    void openWorkspaceSession(target.workspacePath, target.sessionId);
+  };
 
   useEffect(() => setSlashCommandActiveIndex(0), [slashQuery]);
+  useEffect(() => setOpenedSubagentSession(null), [session?.id]);
+  useEffect(() => setSubagentComposerMode(openedSubagentSession?.mode ?? "default"), [openedSubagentSession?.id]);
+  useEffect(() => {
+    if (!session?.id || openedSubagentSession || openedSubagentLoading) return;
+    const pendingChild = approvals.find((approval) => !autoOpenedApprovalRef.current.has(approval.approvalId)
+      && approvalSourceSessionId(approval)
+      && subagentRuns.some((run) => run.childSessionId === approvalSourceSessionId(approval)
+        && run.parentSessionId === session.id));
+    const childSessionId = pendingChild ? approvalSourceSessionId(pendingChild) : undefined;
+    if (!pendingChild || !childSessionId) return;
+    autoOpenedApprovalRef.current.add(pendingChild.approvalId);
+    setInspectorTab("subagents");
+    setInspector(true);
+    void openSubagentSession(childSessionId);
+  }, [approvals, openedSubagentLoading, openedSubagentSession, session?.id, subagentRuns]);
+  const openedSubagentRunning = Boolean(openedSubagentSession
+    && subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running"));
+  useEffect(() => {
+    if (!openedSubagentSession || !openedSubagentRunning) return;
+    const childSessionId = openedSubagentSession.id;
+    let active = true;
+    const refreshChildSession = async () => {
+      try {
+        const result = await api<{ session: Session }>(
+          `/api/sessions/${encodeURIComponent(childSessionId)}`,
+          {},
+          workspace,
+        );
+        if (active) setOpenedSubagentSession((current) =>
+          current?.id === childSessionId ? result.session : current);
+      } catch {
+        // Keep the last readable transcript if a background refresh fails.
+      }
+    };
+    const timer = window.setInterval(() => void refreshChildSession(), 1_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [openedSubagentSession?.id, openedSubagentRunning, workspace]);
+  useEffect(() => window.vibeHarness?.onNotificationSession((target) =>
+    notificationSessionHandlerRef.current(target)), []);
   useEffect(() => {
     setSelectedSlashCommand(null);
     setSelectedSlashSkills([]);
   }, [session?.id]);
 
   useEffect(() => {
-    void refreshSessions();
+    const requestedSession = new URL(window.location.href).searchParams.get("vibeharnessSession");
+    if (requestedSession) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("vibeharnessSession");
+      window.history.replaceState(null, "", url);
+    }
+    void refreshSessions(requestedSession ?? undefined);
     const refreshSlashCommands = () => {
       void api<{ commands: SlashCommandSuggestion[] }>("/api/commands")
         .then(({ commands }) => setSlashCommands(commands))
         .catch(() => undefined);
     };
     refreshSlashCommands();
+    void api<{ profiles: WorkflowOption[] }>("/api/workflow/profiles")
+      .then(({ profiles }) => setWorkflowOptions(profiles))
+      .catch(() => undefined);
     window.addEventListener("vibe-harness:extensions-changed", refreshSlashCommands);
     void loadModels();
     void loadProviders();
-    void window.vibeHarness?.listWorkspaces()
-      .then(setWorkspaces)
+    void window.vibeHarness?.listWorkspaces().then(setWorkspaces).catch(() => undefined);
+    void window.vibeHarness?.getWorkspaceNames()
+      .then(setWorkspaceNames)
       .catch(() => undefined);
     void api<{ path: string }>("/api/workspace")
       .then(({ path }) => {
@@ -515,6 +983,63 @@ function App() {
   }, []);
 
   useEffect(() => {
+    localStorage.setItem("vibeharness.permissionMode", permissionMode);
+  }, [permissionMode]);
+
+  useEffect(() => {
+    localStorage.setItem("vibeharness.subagentSettings", JSON.stringify(subagentSettings));
+  }, [subagentSettings]);
+
+  useEffect(() => {
+    if (!subagentPermissionMenuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!subagentPermissionMenuRef.current?.contains(event.target as Node)) {
+        setSubagentPermissionMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSubagentPermissionMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [subagentPermissionMenuOpen]);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (!target.closest(".mc-pluswrap")) {
+        setPlusMenuOpen(false);
+        setPlusFlyout(null);
+      }
+      if (!target.closest(".mc-composer__accesswrap")) setPermissionMenuOpen(false);
+      if (!target.closest(".mc-composer__agentwrap")) setWorkflowMenuOpen(false);
+      if (!target.closest(".mc-composer__ctxwrap")) setContextMenuOpen(false);
+      if (!target.closest(".mc-composer__context")) {
+        setProjectOpen(false);
+        setBranchOpen(false);
+      }
+      if (!target.closest(".mc-convpanel__group")) setWorkspaceMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
+
+  useEffect(() => {
+    if (!workspace || pendingWorkspaceChatRef.current) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("vibeharnessNewChat") !== "1") return;
+    pendingWorkspaceChatRef.current = true;
+    url.searchParams.delete("vibeharnessNewChat");
+    window.history.replaceState(null, "", url);
+    void createSession();
+  }, [workspace]);
+
+  useEffect(() => {
     let cancelled = false;
     void Promise.allSettled([
       api<{ skills: Array<{ name: string; description: string; source: string }> }>("/api/skills"),
@@ -526,7 +1051,7 @@ function App() {
         source: string;
         installed: boolean;
         installable: boolean;
-      }> }>("/api/marketplace"),
+      }>; icons?: Record<string, string> }>("/api/marketplace"),
       api<{ entries: Array<{
         id: string;
         type: string;
@@ -535,7 +1060,7 @@ function App() {
         source: string;
         installed: boolean;
         installable: boolean;
-      }> }>("/api/marketplace?channel=community"),
+      }>; icons?: Record<string, string> }>("/api/marketplace?channel=community"),
     ]).then(([installedResult, officialResult, communityResult]) => {
       if (cancelled) return;
       const choices = new Map<string, SlashSkillSuggestion>();
@@ -558,6 +1083,10 @@ function App() {
           ? communityResult.value.entries.map((entry) => ({ entry, channel: "community" as const }))
           : []),
       ];
+      setSlashIcons({
+        ...(officialResult.status === "fulfilled" ? officialResult.value.icons : {}),
+        ...(communityResult.status === "fulfilled" ? communityResult.value.icons : {}),
+      });
       for (const { entry, channel } of catalogs) {
         if (entry.type !== "skill" || !entry.installable) continue;
         const installed = choices.get(entry.id)?.installed === true || entry.installed;
@@ -573,7 +1102,7 @@ function App() {
       setSlashSkills([...choices.values()]);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [workspace]);
 
   useEffect(() => {
     const openDiagnosticFile = (event: Event) => {
@@ -650,7 +1179,33 @@ function App() {
   }, [mentionQuery?.query, workspace]);
 
   useEffect(() => {
-    const source = new EventSource("/api/events");
+    let current = true;
+    const sources = eventWorkspaceKey.split("\n").filter(Boolean).map((path) => ({
+      path,
+      source: new EventSource(`/api/events?workspace=${encodeURIComponent(path)}`),
+    }));
+    for (const { path, source } of sources) {
+    source.onopen = () => {
+      // SSE can reconnect after the approval event was emitted. Reconcile from
+      // the broker each time so the request stays actionable in the renderer.
+      const revisionAtRequest = approvalRevision(path);
+      void api<{ approvals: Approval[] }>("/api/approvals/pending", {}, path)
+        .then(({ approvals: pending }) => {
+          // An event received while the snapshot request was in flight is newer
+          // than that snapshot (which could otherwise resurrect a resolved card).
+          if (!current || approvalRevision(path) !== revisionAtRequest) return;
+          const scopedPending = pending.map((item) => ({ ...item, workspacePath: path }));
+          setApprovals((items) => [
+            ...items.filter((item) => !sameWorkspacePath(item.workspacePath ?? path, path)),
+            ...scopedPending,
+          ]);
+          if (pending.length > 0 && sameWorkspacePath(path, workspaceRef.current)) {
+            setView("chat");
+            setStatus("已恢复等待批准的工具请求");
+          }
+        })
+        .catch(() => {});
+    };
     source.addEventListener("session-title", (event) => {
       const update = JSON.parse((event as MessageEvent<string>).data) as {
         sessionId: string;
@@ -664,21 +1219,73 @@ function App() {
         : current);
     });
     source.addEventListener("approval", (event) => {
-      const approval = JSON.parse((event as MessageEvent<string>).data) as Approval;
+      const approval = {
+        ...JSON.parse((event as MessageEvent<string>).data) as Approval,
+        workspacePath: path,
+      };
+      bumpApprovalRevision(path);
       setApprovals((items) => items.some((item) => item.approvalId === approval.approvalId)
         ? items
         : [...items, approval]);
-      setView("chat");
-      setStatus(`等待批准：${approval.tool}`);
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        setView("chat");
+        setStatus(`等待批准：${approval.tool}`);
+      }
+    });
+    source.addEventListener("permission_blocked", (event) => {
+      const blocked = JSON.parse((event as MessageEvent<string>).data) as {
+        sessionId: string;
+        runId: string;
+        toolCallId?: string;
+        tool: string;
+        mode: string;
+      };
+      const message = `只读策略没有自动执行 ${blocked.tool}；如需继续，请切换到“每次询问”后重试。`;
+      updateSessionRun(blocked.sessionId, (run) => {
+        if (blocked.toolCallId && run.events.some((item) => item.type === "permission_blocked"
+          && item.toolCallId === blocked.toolCallId)) return run;
+        return {
+          ...run,
+          events: [...run.events, {
+            type: "permission_blocked",
+            runId: blocked.runId,
+            ...(blocked.toolCallId === undefined ? {} : { toolCallId: blocked.toolCallId }),
+            tool: blocked.tool,
+            mode: blocked.mode,
+            receivedAt: Date.now(),
+          }],
+        };
+      });
+      setSessionRunStatus(blocked.sessionId, message);
+    });
+    source.addEventListener("approval_resolved", (event) => {
+      const resolved = JSON.parse((event as MessageEvent<string>).data) as { approvalId: string };
+      bumpApprovalRevision(path);
+      setApprovals((items) => items.filter((item) => item.approvalId !== resolved.approvalId));
+      setApprovalErrors((items) => {
+        const next = { ...items };
+        delete next[resolved.approvalId];
+        return next;
+      });
+      setApprovalActions((items) => {
+        const next = new Set(items);
+        next.delete(resolved.approvalId);
+        return next;
+      });
     });
     source.addEventListener("ask_user", (event) => {
-      const ask = JSON.parse((event as MessageEvent<string>).data) as AskUserRequest;
+      const ask = {
+        ...JSON.parse((event as MessageEvent<string>).data) as AskUserRequest,
+        workspacePath: path,
+      };
       setAskRequests((items) => [
         ...items.filter((item) => item.callId !== ask.callId),
         ask,
       ]);
-      setView("chat");
-      setStatus("Agent 正在等待你的回答");
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        setView("chat");
+        setStatus("Agent 正在等待你的回答");
+      }
     });
     source.addEventListener("ask_user_resolved", (event) => {
       const resolved = JSON.parse((event as MessageEvent<string>).data) as { callId: string };
@@ -686,6 +1293,38 @@ function App() {
     });
     source.addEventListener("subagent", (event) => {
       const progress = JSON.parse((event as MessageEvent<string>).data) as SubagentProgressEvent;
+      if (progress.phase === "started") {
+        updateSessionRun(progress.childSessionId, () => ({
+          ...EMPTY_SESSION_RUN,
+          busy: true,
+          status: "子 Agent 正在处理…",
+        }));
+      } else if (progress.phase === "event") {
+        const childEvent = { ...progress.event, receivedAt: Date.now() } as AgentEvent;
+        const childProgress: ToolProgressSummary = {
+          count: typeof childEvent.count === "number" ? childEvent.count : 0,
+          ...(Array.isArray(childEvent.names)
+            ? { names: childEvent.names.filter((name): name is string => typeof name === "string") }
+            : {}),
+          ...(typeof childEvent.path === "string" ? { path: childEvent.path } : {}),
+        };
+        updateSessionRun(progress.childSessionId, (current) => ({
+          ...current,
+          busy: true,
+          events: [...current.events, childEvent].slice(-5_000),
+          ...(childEvent.type === "tool_call_progress" ? {
+            toolProgress: childProgress,
+            status: toolProgressTarget(childProgress) ?? toolPreparingLabel(childProgress) ?? "正在准备工具调用…",
+          } : {}),
+        }));
+      } else {
+        updateSessionRun(progress.childSessionId, (current) => ({
+          ...current,
+          busy: false,
+          toolProgress: null,
+          status: progress.phase === "completed" ? "就绪" : progress.error.message,
+        }));
+      }
       setSubagentRuns((current) => {
         const existing = current.find((run) => run.childSessionId === progress.childSessionId);
         const base: SubagentActivity = existing ?? {
@@ -768,7 +1407,15 @@ function App() {
       });
     });
     source.addEventListener("automation-session-complete", () => {
-      void refreshSessions();
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        void refreshSessionsRef.current(undefined, path);
+      } else if (window.vibeHarness) {
+        const desktop = window.vibeHarness;
+        void listWorkspaceSessionsForPath(path, (workspacePath) =>
+          desktop.listWorkspaceSessions(workspacePath)).then((items) => {
+          setWorkspaceSessions((current) => ({ ...current, [path]: items }));
+        }).catch(() => undefined);
+      }
     });
     source.addEventListener("workspace-changed", (event) => {
       const change = JSON.parse((event as MessageEvent<string>).data) as {
@@ -777,25 +1424,36 @@ function App() {
         git: boolean;
         degraded: boolean;
       };
-      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: change }));
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: change }));
+      }
     });
-    return () => source.close();
-  }, []);
+    }
+    return () => {
+      current = false;
+      for (const { source } of sources) source.close();
+    };
+  }, [eventWorkspaceKey]);
 
   useEffect(() => {
     if (!session?.id) return;
     let current = true;
     void api<{ asks: AskUserRequest[] }>(
       `/api/ask-user/pending?sessionId=${encodeURIComponent(session.id)}`,
+      {},
+      sessionWorkspaceRef.current.get(session.id) ?? workspace,
     ).then(({ asks }) => {
       if (!current) return;
       setAskRequests((items) => [
         ...items.filter((item) => item.sessionId !== session.id),
-        ...asks,
+        ...asks.map((ask) => ({
+          ...ask,
+          workspacePath: sessionWorkspaceRef.current.get(session.id) ?? workspace,
+        })),
       ]);
     }).catch(() => undefined);
     return () => { current = false; };
-  }, [session?.id]);
+  }, [session?.id, workspace]);
 
   useEffect(() => {
     if (view === "git") void refreshGit();
@@ -821,8 +1479,19 @@ function App() {
   }, [theme]);
 
   useEffect(() => {
-    streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight, behavior: "smooth" });
-  }, [session?.messages?.length, events]);
+    localStorage.setItem("vibeharness.inspector", String(inspector));
+  }, [inspector]);
+
+  useLayoutEffect(() => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    if (scrolledSessionIdRef.current !== (session?.id ?? null)) {
+      scrolledSessionIdRef.current = session?.id ?? null;
+      stickToBottomRef.current = true;
+    }
+    if (!stickToBottomRef.current) return;
+    stream.scrollTop = stream.scrollHeight;
+  }, [session?.id, session?.messages?.length, events, busy, toolProgress]);
 
   useEffect(() => {
     if (!searchTarget || session?.id !== searchTarget.sessionId) return;
@@ -835,6 +1504,10 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        setQuickOpenOpen(true);
+      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSearchQuery("");
@@ -922,14 +1595,49 @@ function App() {
     return () => { current = false; };
   }, [session?.id]);
 
-  async function refreshSessions(selectId?: string) {
+  async function refreshSessions(selectId?: string, workspacePath = workspace) {
+    const modeRevisionAtLoadStart = composerModeRevisionRef.current;
     try {
-      const result = await api<{ sessions: Session[] }>("/api/sessions");
+      const result = await api<{ sessions: Session[] }>("/api/sessions", {}, workspacePath);
+      for (const item of result.sessions) sessionWorkspaceRef.current.set(item.id, workspacePath);
+      if (!sameWorkspacePath(workspacePath, workspaceRef.current)) {
+        if (window.vibeHarness) {
+          const desktop = window.vibeHarness;
+          void listWorkspaceSessionsForPath(workspacePath, (validPath) =>
+            desktop.listWorkspaceSessions(validPath)).then((items) => {
+            setWorkspaceSessions((current) => ({ ...current, [workspacePath]: items }));
+          }).catch(() => undefined);
+        }
+        return;
+      }
       setSessions(result.sessions);
-      const wanted = selectId ?? session?.id ?? localStorage.getItem("vibeharness.session");
+      const currentId = sessionIdRef.current;
+      const currentBelongsHere = currentId
+        && sameWorkspacePath(sessionWorkspaceRef.current.get(currentId) ?? workspacePath, workspacePath);
+      const wanted = selectId ?? (currentBelongsHere ? currentId : undefined)
+        ?? localStorage.getItem("vibeharness.session");
       const selected = result.sessions.find((item) => item.id === wanted) ?? result.sessions[0];
-      if (selected) await selectSession(selected.id);
-      else await createSession();
+      if (selected) await selectSession(
+        selected.id,
+        workspacePath,
+        modeRevisionAtLoadStart,
+        !currentBelongsHere && pendingComposerModeRef.current,
+      );
+      else {
+        // Loading or switching to an empty workspace must not manufacture a
+        // chat session. Session creation belongs to the explicit New Chat action.
+        ++sessionSelectionSequenceRef.current;
+        sessionIdRef.current = null;
+        setSession(null);
+        if (!pendingComposerModeRef.current
+          && composerModeRevisionRef.current === modeRevisionAtLoadStart) {
+          composerModeRef.current = "default";
+          setComposerMode("default");
+        }
+        setDraftQueueId(null);
+        sessionModelRef.current = null;
+        localStorage.removeItem("vibeharness.session");
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -974,26 +1682,442 @@ function App() {
     }
   }
 
-  async function selectSession(id: string) {
-    const result = await api<{ session: Session }>(`/api/sessions/${encodeURIComponent(id)}`);
+  async function selectSession(
+    id: string,
+    workspacePath = workspace,
+    modeRevisionAtLoadStart = composerModeRevisionRef.current,
+    preservePendingComposerMode = false,
+  ) {
+    const selectionSequence = ++sessionSelectionSequenceRef.current;
+    sessionIdRef.current = id;
+    sessionWorkspaceRef.current.set(id, workspacePath);
+    let result: { session: Session };
+    try {
+      result = await api<{ session: Session }>(
+        `/api/sessions/${encodeURIComponent(id)}`,
+        {},
+        workspacePath,
+      );
+    } catch (error) {
+      if (selectionSequence === sessionSelectionSequenceRef.current) {
+        sessionIdRef.current = session?.id ?? null;
+        setStatus(`无法打开对话：${error instanceof Error ? error.message : String(error)}`);
+      }
+      return;
+    }
+    // A slower response from an earlier click must never replace the session
+    // the user selected most recently.
+    if (selectionSequence !== sessionSelectionSequenceRef.current
+      || !sameWorkspacePath(workspacePath, workspaceRef.current)) return;
+    sessionWorkspaceRef.current.set(id, workspacePath);
+    sessionIdRef.current = id;
     setSession(result.session);
+    const modeResolution = preservePendingComposerMode
+      ? { mode: composerModeRef.current, persistToLoadedSession: true }
+      : resolveComposerModeAfterSessionLoad({
+      loadedMode: result.session.mode ?? "default",
+      currentMode: composerModeRef.current,
+      modeRevisionAtLoadStart,
+      currentModeRevision: composerModeRevisionRef.current,
+    });
+    if (!preservePendingComposerMode) pendingComposerModeRef.current = false;
+    composerModeRef.current = modeResolution.mode;
+    setComposerMode(modeResolution.mode);
+    if (modeResolution.persistToLoadedSession) {
+      void persistComposerMode(modeResolution.mode, result.session, true);
+    } else {
+      localStorage.removeItem("vibeharness.pendingComposerMode");
+    }
     setDraftQueueId(null);
     sessionModelRef.current = result.session.model ?? null;
     setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
     setCheckpointRestoreId(null);
     localStorage.setItem("vibeharness.session", id);
-    textDeltaBatchRef.current?.discard();
-    setEvents([]);
+    const run = sessionRuns[id] ?? EMPTY_SESSION_RUN;
+    setStatus(run.status);
+  }
+
+  async function persistComposerMode(
+    next: ComposerMode,
+    targetSession?: Session | null,
+    preserveOnFailure = false,
+  ) {
+    const target = targetSession === undefined ? session : targetSession;
+    const intentRevision = ++composerModeRevisionRef.current;
+    composerModeRef.current = next;
+    setComposerMode(next);
+    if (!target) {
+      pendingComposerModeRef.current = next !== "default";
+      if (next === "default") localStorage.removeItem("vibeharness.pendingComposerMode");
+      else localStorage.setItem("vibeharness.pendingComposerMode", next);
+      return;
+    }
+    pendingComposerModeRef.current = false;
+    localStorage.removeItem("vibeharness.pendingComposerMode");
+    setSession((current) => current?.id === target.id
+      ? { ...current, mode: next }
+      : current);
+    if ((target.mode ?? "default") === next) return;
+    try {
+      await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(target.id)}/mode`, {
+        method: "PUT",
+        body: JSON.stringify({ mode: next }),
+      }, sessionWorkspaceRef.current.get(target.id) ?? workspace);
+      setSession((current) => current?.id === target.id
+        ? { ...current, mode: next }
+        : current);
+      if (composerModeRevisionRef.current === intentRevision) setComposerMode(next);
+    } catch (error) {
+      if (composerModeRevisionRef.current !== intentRevision) return;
+      setStatus(`无法切换会话模式：${error instanceof Error ? error.message : String(error)}`);
+      if (!preserveOnFailure) {
+        const previousMode = target.mode ?? "default";
+        composerModeRef.current = previousMode;
+        setComposerMode(previousMode);
+        setSession((current) => current?.id === target.id
+          ? { ...current, mode: previousMode }
+          : current);
+      }
+    }
+  }
+
+  function toggleSessionComposerMode(requested: "plan" | "goal") {
+    // The plus-menu is a toggle; keep its visible chip even if the session
+    // metadata write is temporarily unavailable. The next send carries this
+    // structured mode and retries persistence against its session.
+    void persistComposerMode(toggleComposerMode(composerModeRef.current, requested), undefined, true);
+  }
+
+  async function compactSessionContext() {
+    if (!session || contextCompacting) return;
+    const sessionId = session.id;
+    setContextCompacting(true);
+    setContextActionMessage("正在压缩上下文…");
+    setStatus("正在压缩上下文…");
+    try {
+      const compactRequest = (local = false) => api<{
+        success: boolean;
+        compactedMessages: number;
+        durable?: boolean;
+        usedLocalFallback?: boolean;
+      }>(`/api/sessions/${encodeURIComponent(sessionId)}/compact${local ? "?local=1" : ""}`, {
+        method: "POST",
+        body: "{}",
+      }, sessionWorkspaceRef.current.get(sessionId) ?? workspaceRef.current);
+      const result = await requestManualCompaction(compactRequest, {
+        // Prefer the configured provider summary. The server falls back to a
+        // durable local extract if the provider resets its connection; if the
+        // loopback gateway itself resets, retry the local-only endpoint.
+        // Keep retries bounded but long enough for a workspace server restart.
+        retries: 24,
+        delay: async (milliseconds) => {
+          setContextActionMessage("本地压缩连接中断，正在快速重试…");
+          await new Promise((resolve) => window.setTimeout(resolve, Math.min(milliseconds, 1_000)));
+        },
+      });
+      if (!result.success) throw new Error("服务端未确认上下文压缩结果。");
+      const successMessage = result.usedLocalFallback
+        ? `已使用本地摘录完成压缩（${result.compactedMessages} 条上下文消息）。`
+        : result.durable === false
+        ? `压缩已完成并应用于当前运行（${result.compactedMessages} 条上下文消息）；此 Provider 的状态不能写入可恢复快照。`
+        : `压缩成功：已更新后续请求使用的上下文（${result.compactedMessages} 条消息）。`;
+      setContextActionMessage(successMessage);
+      setStatus("上下文已压缩");
+      if (localStorage.getItem("vibeharness.session") === sessionId) {
+        try {
+          await selectSession(sessionId);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setContextActionMessage(`压缩成功，但刷新会话信息失败：${message}`);
+          setStatus(`上下文已压缩；会话刷新失败：${message}`);
+        }
+      }
+    } catch (error) {
+      const message = formatManualCompactionError(error);
+      setContextActionMessage(`压缩失败：${message}`);
+      setStatus(`上下文压缩失败：${message}`);
+    } finally {
+      setContextCompacting(false);
+    }
   }
 
   async function openSubagentSession(id: string) {
+    const parentWorkspace = workspaceRef.current;
+    const parentSessionId = sessionIdRef.current;
     try {
-      await selectSession(id);
-      setView("chat");
-      setStatus("已打开子 Agent 会话");
+      setOpenedSubagentLoading(true);
+      const result = await api<{ session: Session }>(
+        `/api/sessions/${encodeURIComponent(id)}`,
+        {},
+        parentWorkspace,
+      );
+      if (!sameWorkspacePath(parentWorkspace, workspaceRef.current)
+        || sessionIdRef.current !== parentSessionId) return;
+      setOpenedSubagentSession(result.session);
+      setSubagentComposerMode(result.session.mode ?? "default");
+      sessionWorkspaceRef.current.set(id, parentWorkspace);
+      setSubagentDraft("");
+      setSubagentSelectedCommand(null);
+      setSubagentSelectedSkills([]);
+      setSubagentSlashActiveIndex(0);
+      setSubagentPermissionMenuOpen(false);
+      setSubagentComposerError("");
+      setInspectorTab("subagents");
+      setInspector(true);
     } catch (error) {
       setStatus(`无法打开子 Agent 会话：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setOpenedSubagentLoading(false);
     }
+  }
+
+  function updateSubagentSettings(sessionId: string, patch: SubagentSettings) {
+    setSubagentSettings((current) => ({
+      ...current,
+      [sessionId]: { ...current[sessionId], ...patch },
+    }));
+  }
+
+  async function persistSubagentComposerMode(
+    next: ComposerMode,
+    targetSession = openedSubagentSession,
+  ) {
+    setSubagentComposerMode(next);
+    if (!targetSession || (targetSession.mode ?? "default") === next) return;
+    const workspacePath = sessionWorkspaceRef.current.get(targetSession.id) ?? workspace;
+    try {
+      await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(targetSession.id)}/mode`, {
+        method: "PUT",
+        body: JSON.stringify({ mode: next }),
+      }, workspacePath);
+      setOpenedSubagentSession((current) => current?.id === targetSession.id
+        ? { ...current, mode: next }
+        : current);
+    } catch (error) {
+      setSubagentComposerError(`无法切换子 Agent 模式：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  function selectSubagentSlashCommand(command: SlashCommandSuggestion) {
+    if (command.mode) {
+      void persistSubagentComposerMode(
+        toggleComposerMode(subagentComposerMode, command.mode),
+      );
+      setSubagentSelectedCommand(null);
+      setSubagentSelectedSkills([]);
+      setSubagentDraft("");
+      requestAnimationFrame(() => subagentTextareaRef.current?.focus());
+      return;
+    }
+    if (isPluginCommand(command)) {
+      setSubagentSelectedCommand(command);
+      setSubagentSelectedSkills([]);
+      setSubagentDraft("");
+      requestAnimationFrame(() => subagentTextareaRef.current?.focus());
+      return;
+    }
+    setSubagentSelectedCommand(null);
+    setSubagentSelectedSkills([]);
+    const next = insertSlashCommand(command.name);
+    setSubagentDraft(next);
+    requestAnimationFrame(() => {
+      subagentTextareaRef.current?.focus();
+      subagentTextareaRef.current?.setSelectionRange(next.length, next.length);
+    });
+  }
+
+  async function selectSubagentSlashSkill(skill: SlashSkillSuggestion) {
+    if (!skill.installed) {
+      try {
+        await api("/api/marketplace/install", {
+          method: "POST",
+          body: JSON.stringify({
+            type: "skill",
+            id: skill.id,
+            ...(skill.channel ? { channel: skill.channel } : {}),
+          }),
+        });
+        setSlashSkills((items) => items.map((item) => item.id === skill.id
+          ? { ...item, installed: true }
+          : item));
+      } catch (error) {
+        setSubagentComposerError(`无法安装 Skill：${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
+    }
+    setSubagentSelectedSkills((items) => items.some((item) => item.id === skill.id)
+      ? items
+      : [...items, { ...skill, installed: true }]);
+    setSubagentSelectedCommand(null);
+    setSubagentDraft("");
+    setSubagentComposerError("");
+    requestAnimationFrame(() => subagentTextareaRef.current?.focus());
+  }
+
+  async function sendSubagentMessage() {
+    const child = openedSubagentSession;
+    const typedModeCommand = !subagentSelectedCommand && subagentSelectedSkills.length === 0
+      ? parseModeSlashCommand(subagentDraft)
+      : null;
+    if (typedModeCommand && child) {
+      const nextMode = typedModeCommand.task
+        ? typedModeCommand.mode
+        : toggleComposerMode(subagentComposerMode, typedModeCommand.mode);
+      if (!typedModeCommand.task) {
+        void persistSubagentComposerMode(nextMode, child);
+        setSubagentDraft("");
+        return;
+      }
+    }
+    const modeForSend = typedModeCommand?.task ? typedModeCommand.mode : subagentComposerMode;
+    const content = typedModeCommand?.task ?? subagentDraft.trim();
+    const sentText = typedModeCommand?.task
+      ? content
+      : subagentSelectedCommand
+      ? encodePluginCommandPrompt(subagentSelectedCommand, subagentDraft.trim())
+      : subagentSelectedSkills.length > 0
+        ? encodeSkillReferencePrompt(subagentSelectedSkills, subagentDraft.trim())
+        : encodeTypedPluginCommand(subagentDraft.trim(), slashCommands);
+    if (!child || !sentText || (subagentSelectedSkills.length > 0 && !subagentDraft.trim())) return;
+    const childWorkspace = sessionWorkspaceRef.current.get(child.id) ?? workspace;
+    const run = sessionRuns[child.id] ?? EMPTY_SESSION_RUN;
+    const childAlreadyRunning = run.busy
+      || subagentRuns.some((activity) => activity.childSessionId === child.id && activity.status === "running");
+    if (childAlreadyRunning) {
+      if (typedModeCommand?.task) {
+        setSubagentComposerError("子 Agent 正在运行，不能在本轮切换模式；请等待或停止本轮后再发送。");
+        return;
+      }
+      if (modeForSend === "plan") {
+        setSubagentComposerError("子 Agent 正在运行，无法在本轮切换为只读计划模式。请停止本轮后再发送。");
+        return;
+      }
+      try {
+        await api(`/api/sessions/${encodeURIComponent(child.id)}/steer`, {
+          method: "POST",
+          body: JSON.stringify({ message: sentText }),
+        }, childWorkspace);
+        setSubagentDraft("");
+        setSubagentSelectedCommand(null);
+        setSubagentSelectedSkills([]);
+        setSubagentComposerError("");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setSubagentComposerError(message);
+      }
+      return;
+    }
+
+    await persistSubagentComposerMode(modeForSend, child);
+
+    setOpenedSubagentSession((current) => current?.id !== child.id ? current : {
+      ...current,
+      messages: [...(current.messages ?? []), {
+        role: "user",
+        content: sentText,
+        createdAt: new Date().toISOString(),
+      }],
+    });
+    setSubagentDraft("");
+    setSubagentSelectedCommand(null);
+    setSubagentSelectedSkills([]);
+    setSubagentComposerError("");
+    updateSessionRun(child.id, () => ({ ...EMPTY_SESSION_RUN, busy: true, status: "Agent 正在处理…" }));
+    try {
+      const result = await api<{ status?: string; summary?: string }>(`/api/sessions/${encodeURIComponent(child.id)}/subagent-continue`, {
+        method: "POST",
+        body: JSON.stringify({
+          message: sentText,
+          ...(subagentEffectiveModel ? { model: subagentEffectiveModel } : {}),
+          ...(subagentEffectiveReasoning ? { reasoningEffort: subagentEffectiveReasoning } : {}),
+          permissionMode: modeForSend === "plan" ? "read-only" : subagentEffectivePermission,
+          sessionMode: modeForSend,
+        }),
+      }, childWorkspace);
+      if (result.status === "failed" || result.status === "aborted") {
+        setSubagentComposerError(result.summary || (result.status === "aborted" ? "子 Agent 已停止" : "子 Agent 执行失败"));
+      }
+      await refreshSubagentSession(child.id, childWorkspace);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setSubagentComposerError(message);
+      setSessionRunStatus(child.id, message);
+      await refreshSubagentSession(child.id, childWorkspace).catch(() => undefined);
+    } finally {
+      textDeltaBatch(child.id).flush();
+      updateSessionRun(child.id, (current) => ({ ...current, busy: false, toolProgress: null }));
+    }
+  }
+  async function refreshSubagentSession(id: string, workspacePath = workspace) {
+    const result = await api<{ session: Session }>(
+      `/api/sessions/${encodeURIComponent(id)}`,
+      {},
+      workspacePath,
+    );
+    setOpenedSubagentSession((current) => current?.id === id ? result.session : current);
+  }
+
+  function panelResizeBounds(side: PanelResizeSide) {
+    const total = columnsRef.current?.clientWidth ?? window.innerWidth;
+    const otherWidth = side === "list" ? inspectorWidthRef.current : listWidthRef.current;
+    const minimum = side === "list" ? 220 : 260;
+    const maximum = Math.max(minimum, total - otherWidth - 360 - 16);
+    return { minimum, maximum };
+  }
+
+  function startPanelResize(side: PanelResizeSide, event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startWidth = side === "list" ? listWidthRef.current : inspectorWidthRef.current;
+    panelResizeRef.current = {
+      side,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth,
+      latestWidth: startWidth,
+    };
+    event.currentTarget.dataset.dragging = "true";
+  }
+
+  function movePanelResize(event: React.PointerEvent<HTMLDivElement>) {
+    event.currentTarget.style.setProperty("--cursor-y", `${event.clientY - event.currentTarget.getBoundingClientRect().top}px`);
+    const drag = panelResizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const { minimum, maximum } = panelResizeBounds(drag.side);
+    const width = resizedPanelWidth({
+      side: drag.side,
+      startWidth: drag.startWidth,
+      deltaX: event.clientX - drag.startX,
+      minimum,
+      maximum,
+    });
+    drag.latestWidth = width;
+    columnsRef.current?.style.setProperty(
+      drag.side === "list" ? "--list-w" : "--inspector-w",
+      `${width}px`,
+    );
+  }
+
+  function endPanelResize(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = panelResizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    panelResizeRef.current = null;
+    delete event.currentTarget.dataset.dragging;
+    const key = drag.side === "list" ? "vibeharness.listWidth" : "vibeharness.inspectorWidth";
+    localStorage.setItem(key, String(drag.latestWidth));
+    if (drag.side === "list") setListWidth(drag.latestWidth);
+    else setInspectorWidth(drag.latestWidth);
+  }
+
+  function nudgePanelResize(side: PanelResizeSide, direction: number) {
+    const current = side === "list" ? listWidthRef.current : inspectorWidthRef.current;
+    const { minimum, maximum } = panelResizeBounds(side);
+    const width = clampPanelWidth(current + (side === "list" ? direction : -direction) * 24, minimum, maximum);
+    columnsRef.current?.style.setProperty(side === "list" ? "--list-w" : "--inspector-w", `${width}px`);
+    localStorage.setItem(side === "list" ? "vibeharness.listWidth" : "vibeharness.inspectorWidth", String(width));
+    if (side === "list") setListWidth(width);
+    else setInspectorWidth(width);
   }
 
   async function stopSubagent(id: string) {
@@ -1017,29 +2141,58 @@ function App() {
   }
 
   async function continueSubagent(id: string, message: string) {
+    const settings = subagentSettings[id] ?? {};
+    const effectiveModel = settings.model ?? model;
+    const effectiveReasoning = settings.reasoningEffort
+      ?? (settings.model ? "" : selectedReasoningEffort);
     await api(`/api/sessions/${encodeURIComponent(id)}/subagent-continue`, {
       method: "POST",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        ...(effectiveReasoning ? { reasoningEffort: effectiveReasoning } : {}),
+        permissionMode: settings.permissionMode ?? permissionMode,
+      }),
     });
     setStatus("子 Agent 已继续运行");
   }
 
-  async function createSession() {
+  async function createSession(workspacePath = workspace): Promise<Session | undefined> {
+    const pending = pendingSessionCreationRef.current;
+    if (pending && sameWorkspacePath(pending.workspacePath, workspacePath)) return pending.promise;
+
+    const promise = (async () => {
+      try {
+        const result = await api<{ session: Session }>(
+          "/api/sessions",
+          { method: "POST", body: "{}" },
+          workspacePath,
+        );
+        sessionWorkspaceRef.current.set(result.session.id, workspacePath);
+        sessionIdRef.current = result.session.id;
+        setSession(result.session);
+        setComposerMode(composerModeRef.current);
+        setDraftQueueId(null);
+        sessionModelRef.current = null;
+        setModel(localStorage.getItem("vibeharness.model") ?? "");
+        localStorage.setItem("vibeharness.session", result.session.id);
+        setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
+        updateSessionRun(result.session.id, () => EMPTY_SESSION_RUN);
+        setStatus("新会话已就绪");
+        textareaRef.current?.focus();
+        return result.session;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        setStatus(`无法新建对话：${message}`);
+        return undefined;
+      }
+    })();
+    const entry = { workspacePath, promise };
+    pendingSessionCreationRef.current = entry;
     try {
-      const result = await api<{ session: Session }>("/api/sessions", { method: "POST", body: "{}" });
-      setSession(result.session);
-      setDraftQueueId(null);
-      sessionModelRef.current = null;
-      setModel(localStorage.getItem("vibeharness.model") ?? "");
-      localStorage.setItem("vibeharness.session", result.session.id);
-      setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
-      textDeltaBatchRef.current?.discard();
-      setEvents([]);
-      setStatus("新会话已就绪");
-      textareaRef.current?.focus();
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      setStatus(`无法新建对话：${message}`);
+      return await promise;
+    } finally {
+      if (pendingSessionCreationRef.current === entry) pendingSessionCreationRef.current = null;
     }
   }
 
@@ -1065,17 +2218,21 @@ function App() {
       const result = await api<{ session: Session }>(
         `/api/sessions/${encodeURIComponent(source.id)}/branch`,
         { method: "POST", body: "{}" },
+        sessionWorkspaceRef.current.get(source.id) ?? workspace,
       );
+      sessionWorkspaceRef.current.set(result.session.id, sessionWorkspaceRef.current.get(source.id) ?? workspace);
+      sessionIdRef.current = result.session.id;
       setSessions((items) => [
         result.session,
         ...items.filter((item) => item.id !== result.session.id),
       ]);
       setSession(result.session);
+      composerModeRef.current = result.session.mode ?? "default";
+      setComposerMode(composerModeRef.current);
       sessionModelRef.current = result.session.model ?? null;
       setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
       localStorage.setItem("vibeharness.session", result.session.id);
-      textDeltaBatchRef.current?.discard();
-      setEvents([]);
+      updateSessionRun(result.session.id, () => EMPTY_SESSION_RUN);
       setStatus("已从当前对话创建分支");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -1181,10 +2338,11 @@ function App() {
     id?: string;
     name: string;
     baseUrl: string;
+    apiFormat: "openai-responses" | "anthropic-messages";
     apiKey?: string;
     reasoningEffort?: string;
     reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-    models: Array<{ id: string; displayName?: string }>;
+    models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed" }>;
   }) {
     await api("/api/providers", {
       method: "POST",
@@ -1198,10 +2356,10 @@ function App() {
     await Promise.all([loadProviders(), loadModels()]);
   }
 
-  async function discoverProviderModels(baseUrl: string, apiKey: string) {
+  async function discoverProviderModels(baseUrl: string, apiKey: string, apiFormat: "openai-responses" | "anthropic-messages") {
     return api<{ models: Array<{ id: string; displayName?: string }> }>(
       "/api/providers/discover",
-      { method: "POST", body: JSON.stringify({ baseUrl, apiKey }) },
+      { method: "POST", body: JSON.stringify({ baseUrl, apiKey, apiFormat }) },
     );
   }
 
@@ -1222,6 +2380,61 @@ function App() {
   function selectTheme(value: ThemePreference) {
     setTheme(value);
     localStorage.setItem("vibeharness.theme", value);
+  }
+
+  function cancelWallpaperSave() {
+    if (wallpaperSaveTimer.current === null) return;
+    window.clearTimeout(wallpaperSaveTimer.current);
+    wallpaperSaveTimer.current = null;
+  }
+
+  function updateWallpaper(patch: Partial<WallpaperSettings>) {
+    const current = wallpaperRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      ...patch,
+      carousel: patch.carousel
+        ? { ...current.carousel, ...patch.carousel }
+        : current.carousel,
+    };
+    wallpaperRef.current = next;
+    setWallpaper(next);
+    cancelWallpaperSave();
+    wallpaperSaveTimer.current = window.setTimeout(() => {
+      wallpaperSaveTimer.current = null;
+      void window.vibeHarness?.updateWallpaper(next)
+        .then((saved) => {
+          wallpaperRef.current = saved;
+          setWallpaper(saved);
+        })
+        .catch((error) => {
+          setStatus(error instanceof Error ? error.message : String(error));
+        });
+    }, 200);
+  }
+
+  async function importWallpaper(kind: WallpaperKind) {
+    cancelWallpaperSave();
+    try {
+      const result = await window.vibeHarness?.importWallpapers(kind);
+      if (!result || result.canceled) return;
+      wallpaperRef.current = result.wallpaper;
+      setWallpaper(result.wallpaper);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function removeWallpaper(fileName: string) {
+    cancelWallpaperSave();
+    try {
+      const next = await window.vibeHarness?.removeWallpaper(fileName);
+      wallpaperRef.current = next ?? null;
+      setWallpaper(next ?? null);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
   }
 
   function insertMention(entry: WorkspaceEntry) {
@@ -1252,8 +2465,22 @@ function App() {
   }
 
   function insertSlashSuggestion(command: SlashCommandSuggestion) {
+    if (command.mode) {
+      // Choosing a slash suggestion is an explicit mode selection. Keep it
+      // active even when stale session metadata already says this mode; the
+      // bare typed `/plan` or `/goal` command remains a toggle.
+      void persistComposerMode(command.mode, undefined, true);
+      setSelectedSlashCommand(null);
+      setSelectedSlashSkills([]);
+      setDraft("");
+      setDraftQueueId(null);
+      setMentionQuery(null);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+      return;
+    }
     if (isPluginCommand(command)) {
       setSelectedSlashCommand(command);
+      setSelectedSlashSkills([]);
       setDraft("");
       setDraftQueueId(null);
       setMentionQuery(null);
@@ -1261,6 +2488,7 @@ function App() {
       return;
     }
     setSelectedSlashCommand(null);
+    setSelectedSlashSkills([]);
     setDraft(insertSlashCommand(command.name));
     setDraftQueueId(null);
     requestAnimationFrame(() => {
@@ -1301,18 +2529,83 @@ function App() {
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
-  async function send() {
-    const text = selectedSlashCommand
+  async function addComposerImages(files: readonly File[]) {
+    const remaining = Math.max(0, MAX_COMPOSER_IMAGES - composerImages.length);
+    if (remaining === 0) {
+      setStatus(`最多添加 ${MAX_COMPOSER_IMAGES} 张图片。`);
+      return;
+    }
+    if (files.length > remaining) {
+      setStatus(`一条消息最多添加 ${MAX_COMPOSER_IMAGES} 张图片。`);
+    }
+    const results = await Promise.all(files.slice(0, remaining).map(async (file) => {
+      try {
+        return await prepareComposerImage(file);
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error));
+        return null;
+      }
+    }));
+    const prepared = results.filter((image): image is ComposerImage => image !== null);
+    if (prepared.length) {
+      setComposerImages((current) => [
+        ...current,
+        ...prepared,
+      ].slice(0, MAX_COMPOSER_IMAGES));
+    }
+  }
+
+  async function send(override?: { readonly content: string; readonly mode: ComposerMode }) {
+    if (override) {
+      composerModeRef.current = override.mode;
+      setComposerMode(override.mode);
+    }
+    const typedModeCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0
+      ? parseModeSlashCommand(draft)
+      : null;
+    if (typedModeCommand && !typedModeCommand.task) {
+      // A bare `/plan` or `/goal` toggles the mode like MeowCode; slash-menu
+      // selection and the composer mode menu use the same transition.
+      toggleSessionComposerMode(typedModeCommand.mode);
+      setDraft("");
+      setDraftQueueId(null);
+      setMentionQuery(null);
+      return;
+    }
+    const modeForSend = override?.mode
+      ?? (typedModeCommand?.task ? typedModeCommand.mode : composerMode);
+    if (typedModeCommand?.task) {
+      // Reflect an inline `/plan task` or `/goal task` command immediately,
+      // including while the first backing session is being created.
+      composerModeRef.current = typedModeCommand.mode;
+      setComposerMode(typedModeCommand.mode);
+    }
+    const content = override?.content ?? typedModeCommand?.task ?? (selectedSlashCommand
       ? encodePluginCommandPrompt(selectedSlashCommand, draft.trim())
       : selectedSlashSkills.length > 0
         ? encodeSkillReferencePrompt(selectedSlashSkills, draft.trim())
-        : encodeTypedPluginCommand(draft.trim(), slashCommands);
+        : encodeTypedPluginCommand(draft.trim(), slashCommands));
+    const text = content;
     const queuedPromptId = draftQueueId;
-    if (!session || !text || (selectedSlashSkills.length > 0 && !draft.trim())) return;
+    if ((!text && composerImages.length === 0)
+      || (selectedSlashSkills.length > 0 && !draft.trim())) return;
+    // The centered welcome composer is a usable new-chat entry point. Create
+    // its backing session on first send, and reuse it for a simultaneous
+    // explicit New Chat action instead of silently dropping the message.
+    const targetSession = session ?? await createSession(workspace);
+    if (!targetSession) return;
     if (busy) {
+      if (modeForSend === "plan") {
+        setStatus("当前回合已经开始，无法中途切换为只读计划模式。请等待或停止本轮后再发送。");
+        return;
+      }
+      if (composerImages.length) {
+        setStatus("当前 Agent 正在运行；图片会在下一条消息中发送。");
+        return;
+      }
       try {
         const result = await api<{ queued: boolean; queueId: string }>(
-          `/api/sessions/${encodeURIComponent(session.id)}/steer`,
+          `/api/sessions/${encodeURIComponent(targetSession.id)}/steer`,
           {
             method: "POST",
             body: JSON.stringify({
@@ -1320,51 +2613,87 @@ function App() {
               ...(queuedPromptId ? { queueId: queuedPromptId } : {}),
             }),
           },
+          sessionWorkspaceRef.current.get(targetSession.id) ?? workspace,
         );
         setDraft("");
         setSelectedSlashCommand(null);
         setSelectedSlashSkills([]);
         setDraftQueueId(null);
         setMentionQuery(null);
-        setSession((current) => current?.id !== session.id ? current : {
+        setSession((current) => current?.id !== targetSession.id ? current : {
           ...current,
-          queuedPrompts: [
-            ...(current.queuedPrompts ?? []).filter((item) => item.id !== result.queueId),
-            { id: result.queueId, text, queuedAt: new Date().toISOString() },
-          ],
+          queuedPrompts: (current.queuedPrompts ?? []).filter((item) => item.id !== result.queueId),
         });
+        updateSessionRun(targetSession.id, (current) => ({
+          ...current,
+          events: [...current.events.filter((event) => event.type !== "steer_message"
+            || event.queueId !== result.queueId), {
+            type: "steer_message",
+            queueId: result.queueId,
+            text,
+            status: "queued",
+            receivedAt: Date.now(),
+          } as AgentEvent],
+        }));
         setStatus("已加入当前回合，Agent 将在合适的步骤处理");
       } catch (error) {
         setStatus(error instanceof Error ? error.message : String(error));
       }
       return;
     }
-    const sentSessionId = session.id;
+    await persistComposerMode(modeForSend, targetSession, true);
+    const sentSessionId = targetSession.id;
+    const sentWorkspace = sessionWorkspaceRef.current.get(sentSessionId) ?? workspace;
+    const sentImages = composerImages;
+    sessionWorkspaceRef.current.set(sentSessionId, sentWorkspace);
+    stickToBottomRef.current = true;
     setSession((current) => current?.id !== sentSessionId ? current : {
       ...current,
       messages: [
         ...(current.messages ?? []),
-        { role: "user", content: text, createdAt: new Date().toISOString() },
+        {
+          role: "user",
+          content: text,
+          createdAt: new Date().toISOString(),
+          ...(sentImages.length
+            ? { images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })) }
+            : {}),
+        },
       ],
     });
     setDraft("");
+    setComposerImages([]);
     setSelectedSlashCommand(null);
     setSelectedSlashSkills([]);
     setDraftQueueId(null);
     setMentionQuery(null);
-    setBusy(true);
+    updateSessionRun(sentSessionId, () => ({
+      busy: true,
+      events: [],
+      toolProgress: null,
+      metrics: null,
+      status: "Agent 正在思考…",
+    }));
     setStatus("Agent 正在思考…");
-    textDeltaBatchRef.current?.discard();
-    setEvents([]);
-    setToolProgress(null);
-    setRunMetrics(null);
+    textDeltaBatch(sentSessionId).discard();
+    const completionTracker = { notified: false, terminal: false };
+    const runAttemptId = `${sentSessionId}:${Date.now()}:${Math.random()}`;
     try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/run`, {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(targetSession.id)}/run`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-vibeharness-workspace": sentWorkspace,
+        },
         body: JSON.stringify({
           message: text,
+          ...(sentImages.length
+            ? { images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })) }
+            : {}),
           model: model || undefined,
+          reasoningEffort: selectedReasoningEffort,
+          permissionMode,
+          sessionMode: modeForSend,
           ...(queuedPromptId ? { queuedPromptId } : {}),
         }),
       });
@@ -1377,24 +2706,47 @@ function App() {
         buffer += decoder.decode(value, { stream: !done });
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() ?? "";
-        for (const frame of frames) processFrame(frame);
+        for (const frame of frames) processFrame(frame, sentSessionId, sentWorkspace, completionTracker);
         if (done) break;
       }
-      await refreshSessions(session.id);
+      // A finished answer must not stay in the running state while a separate
+      // session-list/detail refresh is waiting on the backend. The streamed
+      // transcript is already visible; reconcile durable session state in the
+      // background after the turn has ended.
+      if (sameWorkspacePath(workspaceRef.current, sentWorkspace)) {
+        void refreshSessions(sessionIdRef.current ?? undefined, sentWorkspace);
+      } else if (window.vibeHarness) {
+        const desktop = window.vibeHarness;
+        void listWorkspaceSessionsForPath(sentWorkspace, (workspacePath) =>
+          desktop.listWorkspaceSessions(workspacePath)).then((summaries) => {
+          setWorkspaceSessions((current) => ({ ...current, [sentWorkspace]: summaries }));
+        }).catch(() => undefined);
+      }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setSessionRunStatus(sentSessionId, message);
+      if (!completionTracker.notified) {
+        completionTracker.notified = true;
+        notifyAgentRunEnded(sentSessionId, sentWorkspace, "failed", `${runAttemptId}:transport-error`);
+      }
       try {
         const result = await api<{ session: Session }>(
           `/api/sessions/${encodeURIComponent(sentSessionId)}`,
+          {},
+          sentWorkspace,
         );
         setSession((current) => current?.id === sentSessionId ? result.session : current);
       } catch {
         // Keep the submitted message visible if the session cannot be reloaded.
       }
     } finally {
-      textDeltaBatchRef.current?.flush();
-      setBusy(false);
-      textareaRef.current?.focus();
+      textDeltaBatch(sentSessionId).flush();
+      updateSessionRun(sentSessionId, (current) => ({
+        ...current,
+        busy: false,
+        events: current.events.filter((event) => event.type !== "steer_message"),
+      }));
+      if (sessionIdRef.current === sentSessionId) textareaRef.current?.focus();
     }
   }
 
@@ -1405,8 +2757,23 @@ function App() {
         await api(`/api/sessions/${encodeURIComponent(session.id)}/steer`, {
           method: "POST",
           body: JSON.stringify({ message: prompt.text, queueId: prompt.id }),
+        }, sessionWorkspaceRef.current.get(session.id) ?? workspace);
+        setSession((current) => current?.id !== session.id ? current : {
+          ...current,
+          queuedPrompts: (current.queuedPrompts ?? []).filter((item) => item.id !== prompt.id),
         });
-        setStatus("已恢复到当前回合的待处理队列");
+        updateSessionRun(session.id, (current) => ({
+          ...current,
+          events: [...current.events.filter((event) => event.type !== "steer_message"
+            || event.queueId !== prompt.id), {
+            type: "steer_message",
+            queueId: prompt.id,
+            text: prompt.text,
+            status: "queued",
+            receivedAt: Date.now(),
+          } as AgentEvent],
+        }));
+        setStatus("已插入当前对话，等待 Agent 在安全步骤接收");
       } catch (error) {
         setStatus(error instanceof Error ? error.message : String(error));
       }
@@ -1444,7 +2811,7 @@ function App() {
       await api(`/api/sessions/${encodeURIComponent(session.id)}/abort`, {
         method: "POST",
         body: "{}",
-      });
+      }, sessionWorkspaceRef.current.get(session.id) ?? workspace);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -1452,10 +2819,11 @@ function App() {
 
   async function answerAsk(callId: string, answers: readonly string[]) {
     try {
+      const ask = askRequests.find((item) => item.callId === callId);
       const result = await api<{ answered: boolean }>("/api/ask-user/answer", {
         method: "POST",
         body: JSON.stringify({ callId, answers }),
-      });
+      }, ask?.workspacePath ?? workspace);
       if (!result.answered) throw new Error("这个问题已不再等待回答。");
       setAskRequests((items) => items.filter((item) => item.callId !== callId));
       setStatus("回答已提交，Agent 将继续处理");
@@ -1464,29 +2832,95 @@ function App() {
     }
   }
 
-  function processFrame(frame: string) {
+  function processFrame(
+    frame: string,
+    runSessionId: string,
+    runWorkspace: string,
+    completionTracker: { notified: boolean; terminal: boolean },
+  ) {
     const parsed = parseSseFrame(frame);
     if (!parsed) return;
+    const batch = textDeltaBatch(runSessionId);
     const data = {
       ...JSON.parse(parsed.data),
       receivedAt: Date.now(),
     } as AgentEvent;
+    if (shouldIgnoreRunEventAfterTerminal(completionTracker.terminal, data.type)) return;
+    const completion = runCompletionFromEvent(data);
+    if (completion && !completionTracker.notified) {
+      completionTracker.notified = true;
+      notifyAgentRunEnded(
+        runSessionId,
+        runWorkspace,
+        completion.status,
+        `${runSessionId}:${data.runId ?? data.receivedAt}`,
+      );
+    }
+    if (completion) {
+      completionTracker.terminal = true;
+      const error = data.error && typeof data.error === "object"
+        ? data.error as { message?: unknown; name?: unknown }
+        : undefined;
+      const terminalStatus = completion.status === "completed"
+        ? "就绪"
+        : completion.status === "budget_exhausted"
+          ? `已达到预算上限：${String(data.reason ?? "Agent budget exhausted")}`
+          : completion.status === "aborted"
+            ? "本轮已停止"
+            : String(error?.message ?? "Agent 错误");
+      updateSessionRun(runSessionId, (current) => finishSessionRun(current, terminalStatus));
+      if (sessionIdRef.current === runSessionId) setStatus(terminalStatus);
+    }
     if (data.type === "text_delta" || data.type === "reasoning_delta") {
-      textDeltaBatchRef.current?.push(data);
+      batch.push(data);
       return;
     }
-    textDeltaBatchRef.current?.flush();
+    batch.flush();
     if (parsed.event === "approval") {
-      setApprovals((items) => [...items, data as unknown as Approval]);
-      setStatus(`等待批准：${String(data.tool)}`);
+      const approval = { ...data, workspacePath: runWorkspace } as unknown as Approval;
+      bumpApprovalRevision(runWorkspace);
+      setApprovals((items) => items.some((item) => item.approvalId === approval.approvalId)
+        ? items
+        : [...items, approval]);
+      if (sessionIdRef.current === runSessionId) {
+        setView("chat");
+        setSessionRunStatus(runSessionId, `等待批准：${String(data.tool)}`);
+      }
+      return;
+    }
+    if (data.type === "plan_documented") {
+      const path = typeof data.path === "string" ? data.path : "";
+      if (path && sessionIdRef.current === runSessionId) {
+        const version = ++planDocumentVersionRef.current;
+        setPlanDocument({ sessionId: runSessionId, workspace: runWorkspace, path, version });
+        setInspectorTab("plan");
+        setInspector(true);
+      }
+      // This event updates the plan preview/confirmation state; tool_result
+      // already owns the chronological transcript row.
       return;
     }
     if (parsed.event === "server_error") {
-      setStatus(String(data.error ?? "服务端错误"));
+      completionTracker.terminal = true;
+      if (!completionTracker.notified) {
+        completionTracker.notified = true;
+        notifyAgentRunEnded(runSessionId, runWorkspace, "failed", `${runSessionId}:${data.receivedAt}`);
+      }
+      const message = String(data.error ?? "服务端错误");
+      updateSessionRun(runSessionId, (current) => finishSessionRun(current, message));
+      if (sessionIdRef.current === runSessionId) setStatus(message);
+      return;
+    }
+    if (data.type === "turn_journal_error") {
+      const message = typeof data.message === "string" ? data.message : "运行记录保存失败";
+      setSessionRunStatus(runSessionId, message);
       return;
     }
     if (data.type === "run_metrics") {
-      setRunMetrics(data as unknown as RunMetrics);
+      updateSessionRun(runSessionId, (current) => ({
+        ...current,
+        metrics: data as unknown as RunMetrics,
+      }));
       return;
     }
     if (data.type === "tool_call_progress") {
@@ -1497,46 +2931,90 @@ function App() {
           : {}),
         ...(typeof data.path === "string" ? { path: data.path } : {}),
       };
-      setToolProgress(progress);
-      setStatus(toolProgressTarget(progress) ?? toolPreparingLabel(progress) ?? "正在准备工具调用…");
+      const message = toolProgressTarget(progress) ?? toolPreparingLabel(progress) ?? "正在准备工具调用…";
+      updateSessionRun(runSessionId, (current) => ({ ...current, toolProgress: progress, status: message }));
+      if (sessionIdRef.current === runSessionId) setStatus(message);
       return;
     }
     if (data.type === "tool_result" && data.tool === "ask_user") {
       setAskRequests((items) => items.filter((item) => item.callId !== data.callId));
     }
+    if (data.type === "steer_delivered") {
+      const queueId = typeof data.queueId === "string" ? data.queueId : undefined;
+      const text = typeof data.text === "string" ? data.text : "";
+      updateSessionRun(runSessionId, (current) => {
+        const existing = current.events.some((item) => item.type === "steer_message"
+          && (queueId === undefined || item.queueId === queueId));
+        const events = current.events.map((item) => item.type === "steer_message"
+          && (queueId === undefined || item.queueId === queueId)
+          ? { ...item, status: "delivered", receivedAt: data.ts ?? data.receivedAt }
+          : item);
+        return {
+          ...current,
+          events: existing ? events : [...events, {
+            type: "steer_message",
+            ...(queueId ? { queueId } : {}),
+            text,
+            status: "delivered",
+            receivedAt: data.ts ?? data.receivedAt,
+          } as AgentEvent],
+        };
+      });
+      if (sessionIdRef.current === runSessionId) {
+        setSession((current) => current?.id !== runSessionId ? current : {
+          ...current,
+          queuedPrompts: (current.queuedPrompts ?? []).filter((item) => item.id !== queueId),
+        });
+      }
+      return;
+    }
     if (data.type === "file_changed") {
-      if (session?.id) void loadCheckpoints(session.id);
-      if (view === "git") void refreshGit();
+      if (sessionIdRef.current === runSessionId) void loadCheckpoints(runSessionId);
+      if (sessionIdRef.current === runSessionId && view === "git") void refreshGit();
     }
-    setEvents((items) => [...items, data]);
+    updateSessionRun(runSessionId, (current) => {
+      if (data.type === "permission_blocked" && typeof data.toolCallId === "string"
+        && current.events.some((item) => item.type === "permission_blocked"
+          && item.toolCallId === data.toolCallId)) return current;
+      return { ...current, events: [...current.events, data] };
+    });
     if (data.type === "tool_start") {
-      setToolProgress(null);
-      setStatus(`正在运行 ${String(data.tool)}…`);
-    }
-    if (data.type === "done") {
-      setToolProgress(null);
-      setStatus("就绪");
-    }
-    if (data.type === "budget_exhausted") setStatus(`已达到预算上限：${String(data.reason)}`);
-    if (data.type === "error") {
-      setToolProgress(null);
-      const error = data.error as { message?: string; name?: string } | undefined;
-      setStatus(error?.name === "AbortError"
-        ? "本轮已停止"
-        : String(error?.message ?? "Agent 错误"));
+      const message = `正在运行 ${String(data.tool)}…`;
+      updateSessionRun(runSessionId, (current) => ({ ...current, toolProgress: null, status: message }));
+      if (sessionIdRef.current === runSessionId) setStatus(message);
     }
   }
 
   async function decide(item: Approval, approved: boolean, remember = false) {
-    await api(`/api/approvals/${encodeURIComponent(item.approvalId)}`, {
-      method: "POST",
-      body: JSON.stringify({ approved, ...(remember ? { remember: true } : {}) }),
+    if (approvalActions.has(item.approvalId)) return;
+    setApprovalActions((items) => new Set(items).add(item.approvalId));
+    setApprovalErrors((items) => {
+      const next = { ...items };
+      delete next[item.approvalId];
+      return next;
     });
-    setApprovals((items) => items.filter((candidate) => candidate.approvalId !== item.approvalId));
-    setStatus(approved
-      ? remember ? `已记住并批准 ${item.tool}` : `已批准 ${item.tool}`
-      : `已拒绝 ${item.tool}`);
-    if (remember) await refreshApprovalRules();
+    try {
+      await api(`/api/approvals/${encodeURIComponent(item.approvalId)}`, {
+        method: "POST",
+        body: JSON.stringify({ approved, ...(remember ? { remember: true } : {}) }),
+      }, item.workspacePath ?? workspace);
+      bumpApprovalRevision(item.workspacePath ?? workspace);
+      setApprovals((items) => items.filter((candidate) => candidate.approvalId !== item.approvalId));
+      setStatus(approved
+        ? remember ? `已记住并批准 ${item.tool}` : `已批准 ${item.tool}`
+        : `已拒绝 ${item.tool}`);
+      if (remember) await refreshApprovalRules();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setApprovalErrors((items) => ({ ...items, [item.approvalId]: message }));
+      setStatus(`审批未生效：${message}`);
+    } finally {
+      setApprovalActions((items) => {
+        const next = new Set(items);
+        next.delete(item.approvalId);
+        return next;
+      });
+    }
   }
 
   async function refreshApprovalRules() {
@@ -1607,6 +3085,92 @@ function App() {
     setOpenAIReasoningSummary(result.profile.reasoningSummary);
   }
 
+  function changeSelectedReasoning(effort: string) {
+    setReasoningEfforts((current) => {
+      const next = { ...current };
+      if (effort) next[model] = effort;
+      else delete next[model];
+      localStorage.setItem("vibeharness.reasoningEfforts", JSON.stringify(next));
+      return next;
+    });
+    if (model.startsWith("openai/")) {
+      setOpenAIReasoningEffort(effort);
+      if (reasoningSaveTimerRef.current !== null) window.clearTimeout(reasoningSaveTimerRef.current);
+      reasoningSaveTimerRef.current = window.setTimeout(() => {
+        void saveOpenAIReasoning({ reasoningEffort: effort, reasoningSummary: openAIReasoningSummary })
+          .catch((error) => setStatus(error instanceof Error ? error.message : String(error)));
+      }, 280);
+      return;
+    }
+
+    const match = /^custom\/([^/]+)\/(.+)$/.exec(model);
+    const profile = match ? providers.find((item) => item.id === match[1]) : undefined;
+    if (!profile || !match) return;
+    const modelId = match[2]!;
+    const nextModels = profile.models.map((item) => item.id !== modelId
+      ? item
+      : { ...item, ...(effort ? { reasoningEffort: effort } : { reasoningEffort: undefined }) });
+    setProviders((current) => current.map((item) => item.id === profile.id
+      ? { ...item, models: nextModels }
+      : item));
+    if (reasoningSaveTimerRef.current !== null) window.clearTimeout(reasoningSaveTimerRef.current);
+    reasoningSaveTimerRef.current = window.setTimeout(() => {
+      void api("/api/providers", {
+        method: "POST",
+        body: JSON.stringify({
+          id: profile.id,
+          name: profile.name,
+          baseUrl: profile.baseUrl,
+          ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+          models: nextModels,
+        }),
+      }).then(() => loadProviders())
+        .catch((error) => setStatus(error instanceof Error ? error.message : String(error)));
+    }, 280);
+  }
+
+  async function chooseComposerAttachments(kind: "files" | "folder") {
+    const result = await window.vibeHarness?.selectComposerAttachments(kind);
+    if (!result || result.cancelled || result.paths.length === 0) return;
+    const root = workspace.replace(/[\\/]+$/, "").replaceAll("\\", "/");
+    const references: string[] = [];
+    const rejected: string[] = [];
+    for (const absolute of result.paths) {
+      const normalized = absolute.replaceAll("\\", "/");
+      const prefix = `${root}/`;
+      if (!normalized.toLowerCase().startsWith(prefix.toLowerCase())) {
+        rejected.push(absolute);
+        continue;
+      }
+      const relative = normalized.slice(prefix.length);
+      references.push(/\s/.test(relative) ? `@"${relative}"` : `@${relative}`);
+    }
+    if (references.length) {
+      setDraft((current) => `${current}${current && !/\s$/.test(current) ? " " : ""}${references.join(" ")} `);
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+    if (rejected.length) setStatus(`${rejected.length} 个路径位于当前工作区外，未添加。请使用 @ 路径引用仅限当前工作区的文件。`);
+  }
+
+  async function polishDraft() {
+    const source = draft.trim();
+    if (!source || polishing || busy) return;
+    setPolishing(true);
+    try {
+      const result = await api<{ text: string }>("/api/prompts/polish", {
+        method: "POST",
+        body: JSON.stringify({ text: source, model: model || undefined }),
+      });
+      setDraft(result.text);
+      setStatus("提示词已优化，可继续编辑后发送。");
+      textareaRef.current?.focus();
+    } catch (error) {
+      setStatus(`提示词优化失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setPolishing(false);
+    }
+  }
+
   async function refreshGit() {
     setGitLoading(true);
     setGitError("");
@@ -1635,6 +3199,24 @@ function App() {
       setGitLoading(false);
     }
   }
+
+  async function refreshComposerGit() {
+    try {
+      const [status, branches] = await Promise.all([
+        api<GitStatus>("/api/git/status"),
+        api<{ branches: GitBranch[] }>("/api/git/branches"),
+      ]);
+      setGitStatus(status);
+      setGitBranches(branches.branches);
+    } catch {
+      setGitStatus(null);
+      setGitBranches([]);
+    }
+  }
+
+  useEffect(() => {
+    if (workspace) void refreshComposerGit();
+  }, [workspace]);
 
   async function loadGitDiff(filePath: string, staged = false) {
     setGitFile(filePath);
@@ -1756,14 +3338,156 @@ function App() {
       setStatus("工作区选择需要桌面宿主提供目录选择器。");
       return;
     }
+    if (addingWorkspace) return;
+    setAddingWorkspace(true);
     try {
-      const result = await window.vibeHarness.selectWorkspace();
+      const result = await window.vibeHarness.addWorkspace();
       if (result.cancelled || !result.workspace) return;
-      setWorkspace(result.workspace);
       if (result.workspaces) setWorkspaces(result.workspaces);
-      if (result.serverUrl) window.location.assign(result.serverUrl);
+      setStatus(`已添加工作区：${workspaceNames[result.workspace] ?? workspaceName(result.workspace)}`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAddingWorkspace(false);
+    }
+  }
+
+  async function removeWorkspaceFromList(path: string) {
+    if (sameWorkspacePath(path, workspace)) {
+      setStatus("请先切换到其他工作区，再从列表移除当前工作区。");
+      return;
+    }
+    if (!window.vibeHarness) {
+      setStatus("移除工作区需要桌面宿主提供工作区管理。 ");
+      return;
+    }
+    const name = workspaceNames[path] ?? workspaceName(path);
+    if (!window.confirm(`从工作区列表移除“${name}”？会话和磁盘文件都会保留。`)) return;
+    try {
+      const result = await window.vibeHarness.removeWorkspace(path);
+      setWorkspaces(result.workspaces);
+      setWorkspaceNames(result.workspaceNames);
+      setWorkspaceSessions((current) => Object.fromEntries(
+        Object.entries(current).filter(([key]) => !sameWorkspacePath(key, path)),
+      ));
+      setWorkspaceMenu(null);
+      setStatus(`已从列表移除工作区：${name}`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function loadWorkspaceSessions(path: string) {
+    if (typeof path !== "string" || !path.trim()) return;
+    if (!window.vibeHarness || Object.hasOwn(workspaceSessions, path)
+      || loadingWorkspaceSessions.has(path)) return;
+    const desktop = window.vibeHarness;
+    setLoadingWorkspaceSessions((current) => new Set(current).add(path));
+    try {
+      const items = await listWorkspaceSessionsForPath(path, (workspacePath) =>
+        desktop.listWorkspaceSessions(workspacePath));
+      setWorkspaceSessions((current) => ({ ...current, [path]: items }));
+    } catch (error) {
+      setWorkspaceSessions((current) => ({ ...current, [path]: [] }));
+      setStatus(`无法读取工作区对话：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLoadingWorkspaceSessions((current) => {
+        const next = new Set(current);
+        next.delete(path);
+        return next;
+      });
+    }
+  }
+
+  function enterWorkspaceView(nextWorkspace: string) {
+    const changed = !sameWorkspacePath(workspaceRef.current, nextWorkspace);
+    workspaceRef.current = nextWorkspace;
+    setWorkspace(nextWorkspace);
+    if (!changed) return;
+    const keepPendingComposerMode = pendingComposerModeRef.current;
+
+    // A workspace switch changes the meaning of every session-bound field.
+    // Clear the old transcript and active sidebar list in the same render as
+    // the new path so a cold server start can never show one workspace's chat
+    // under another workspace's heading.
+    ++sessionSelectionSequenceRef.current;
+    sessionIdRef.current = null;
+    localStorage.removeItem("vibeharness.session");
+    setSession(null);
+    setSessions([]);
+    setDraftQueueId(null);
+    sessionModelRef.current = null;
+    setModel(localStorage.getItem("vibeharness.model") ?? "");
+    if (!keepPendingComposerMode) {
+      composerModeRevisionRef.current += 1;
+      composerModeRef.current = "default";
+      pendingComposerModeRef.current = false;
+      localStorage.removeItem("vibeharness.pendingComposerMode");
+      setComposerMode("default");
+    }
+    setCheckpoints([]);
+    setCheckpointLoading(false);
+    setCheckpointError("");
+    setCheckpointRestoreId(null);
+    setContextActionMessage("");
+    setContextMenuOpen(false);
+    setWorkflowNodeId(null);
+    setOpenedSubagentSession(null);
+    setStatus("正在打开工作区…");
+  }
+
+  async function openWorkspaceSession(path: string, sessionId: string) {
+    if (sameWorkspacePath(path, workspace) && sessionId === session?.id) return;
+    if (sameWorkspacePath(path, workspace)) {
+      await selectSession(sessionId, path);
+      return;
+    }
+    if (!window.vibeHarness) {
+      setStatus("打开工作区对话需要桌面宿主提供工作区服务。");
+      return;
+    }
+    ++sessionSelectionSequenceRef.current;
+    try {
+      const result = await window.vibeHarness.activateWorkspace(path);
+      if (result.cancelled) return;
+      if (result.workspaces) setWorkspaces(result.workspaces);
+      const nextWorkspace = result.workspace ?? path;
+      enterWorkspaceView(nextWorkspace);
+      void loadModels();
+      void loadProviders();
+      // The clicked row already identifies the target session. Fetch that
+      // transcript directly instead of serializing a full list request before
+      // the detail request; refresh the lightweight sidebar summaries in the
+      // background while the selected chat opens.
+      setLoadingWorkspaceSessions((current) => new Set(current).add(nextWorkspace));
+      void listWorkspaceSessionsForPath(nextWorkspace, (validPath) =>
+        window.vibeHarness!.listWorkspaceSessions(validPath)).then((items) => {
+        setWorkspaceSessions((current) => ({ ...current, [nextWorkspace]: items }));
+      }).catch(() => undefined).finally(() => {
+        setLoadingWorkspaceSessions((current) => {
+          const next = new Set(current);
+          next.delete(nextWorkspace);
+          return next;
+        });
+      });
+      await selectSession(sessionId, nextWorkspace);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function selectWorkflowProfile(profile: WorkflowProfileId) {
+    if (!session) return;
+    try {
+      await api("/api/workflow/selection", {
+        method: "POST",
+        body: JSON.stringify({ sessionId: session.id, profile }),
+      });
+      setWorkflowProfile(profile);
+      setWorkflowNodeId(null);
+      setWorkflowMenuOpen(false);
+    } catch (error) {
+      setStatus(`无法切换 Agent 类型：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -1772,13 +3496,57 @@ function App() {
       setStatus("切换工作区需要桌面宿主提供工作区服务。");
       return;
     }
+    ++sessionSelectionSequenceRef.current;
     try {
       const result = await window.vibeHarness.activateWorkspace(path);
-      if (result.workspace) setWorkspace(result.workspace);
+      if (result.cancelled) return;
+      const nextWorkspace = result.workspace ?? path;
+      enterWorkspaceView(nextWorkspace);
       if (result.workspaces) setWorkspaces(result.workspaces);
-      if (result.serverUrl) window.location.assign(result.serverUrl);
+      await refreshSessions(undefined, nextWorkspace);
+      void loadModels();
+      void loadProviders();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function newChatInWorkspace(path: string) {
+    if (sameWorkspacePath(path, workspace)) {
+      await createSession(path);
+      return;
+    }
+    if (!window.vibeHarness) {
+      setStatus("切换工作区需要桌面宿主提供工作区服务。");
+      return;
+    }
+    ++sessionSelectionSequenceRef.current;
+    try {
+      const result = await window.vibeHarness.activateWorkspace(path);
+      if (result.cancelled) {
+        return;
+      }
+      const nextWorkspace = result.workspace ?? path;
+      enterWorkspaceView(nextWorkspace);
+      if (result.workspaces) setWorkspaces(result.workspaces);
+      void loadModels();
+      void loadProviders();
+      await createSession(nextWorkspace);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function saveWorkspaceName(path: string) {
+    const name = workspaceRenameDraft.trim();
+    if (!name) return;
+    try {
+      if (!window.vibeHarness) throw new Error("工作区名称需要桌面宿主保存。");
+      const names = await window.vibeHarness.setWorkspaceName(path, name);
+      setWorkspaceNames(names);
+      setWorkspaceToRename(null);
+    } catch (error) {
+      setStatus(`无法保存工作区名称：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -1786,6 +3554,65 @@ function App() {
     && events.length === 0
     && !busy
     && !toolProgress;
+  const persistedToolEvents = useMemo(
+    () => buildPersistedTrajectoryRows(session?.messages ?? [], session?.turns ?? [])
+      .map((row) => row.event)
+      .filter((event) => event.type === "tool_start" || event.type === "tool_result"),
+    [session?.messages, session?.turns],
+  );
+  const chatEvents = useMemo(
+    () => removePersistedAssistantDuplicates(
+      session?.messages ?? [],
+      mergeToolLifecycleEvents(
+        combinePersistedAndLiveToolEvents(persistedToolEvents, anchorRunEventsToLatestTurn(
+          events,
+          session?.messages ?? [],
+        ), {
+          preferPersistedOutcomes: !busy,
+          discardUnmatchedLiveTools: !busy,
+        }),
+        { closeUnfinished: !busy },
+      ),
+    ),
+    [busy, events, persistedToolEvents, session?.messages],
+  );
+  const openedSubagentEvents = useMemo(
+    () => openedSubagentSession
+      ? buildPersistedTrajectoryRows(openedSubagentSession.messages ?? [], openedSubagentSession.turns ?? [])
+        .map((row) => row.event)
+        .filter((event) => event.type === "tool_start" || event.type === "tool_result")
+      : [],
+    [openedSubagentSession?.messages, openedSubagentSession?.turns],
+  );
+  const subagentRunning = openedSubagentSession
+    ? (sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN).busy
+      || subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running")
+    : false;
+  const subagentApprovals = openedSubagentSession
+    ? approvals.filter((approval) => approvalSourceSessionId(approval) === openedSubagentSession.id)
+    : [];
+  const openedSubagentRun = openedSubagentSession
+    ? sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN
+    : EMPTY_SESSION_RUN;
+  const subagentChatEvents = useMemo(
+    () => removePersistedAssistantDuplicates(
+      openedSubagentSession?.messages ?? [],
+      mergeToolLifecycleEvents(
+        combinePersistedAndLiveToolEvents(openedSubagentEvents, anchorRunEventsToLatestTurn(
+          openedSubagentRun.events,
+          openedSubagentSession?.messages ?? [],
+        ), {
+          preferPersistedOutcomes: !openedSubagentRun.busy,
+          discardUnmatchedLiveTools: !openedSubagentRun.busy,
+        }),
+        { closeUnfinished: !openedSubagentRun.busy },
+      ),
+    ),
+    [openedSubagentEvents, openedSubagentRun.busy, openedSubagentRun.events, openedSubagentSession?.messages],
+  );
+  const currentSessionApprovals = session
+    ? approvals.filter((approval) => approvalSourceSessionId(approval) === session.id)
+    : [];
   const activeSubagentCount = subagentRuns.filter(
     (run) => run.parentSessionId === session?.id && run.status === "running",
   ).length;
@@ -1794,6 +3621,45 @@ function App() {
     setSearchIndex(0);
     setSearchOpen(true);
   };
+  const openWorkspaceFile = (path: string) => {
+    setInspector(true);
+    setInspectorTab("workspace");
+    window.setTimeout(() => {
+      window.dispatchEvent(new CustomEvent("vibe-open-workspace-file", { detail: { path } }));
+    }, 0);
+  };
+  const revealWorkspace = async (path = workspace) => {
+    try {
+      const error = await window.vibeHarness?.revealWorkspace(path);
+      if (error) setStatus(`无法打开工作区目录：${error}`);
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+  const visualUsage = runMetrics?.usage ?? session?.usage?.latestChat ?? null;
+  const selectedModel = models.find((item) => item.id === model);
+  const customModelSelection = /^custom\/([^/]+)\/(.+)$/.exec(model);
+  const customModelProfile = customModelSelection
+    ? providers.find((item) => item.id === customModelSelection[1])
+    : undefined;
+  const configuredReasoningEffort = model.startsWith("openai/")
+    ? reasoningEfforts[model] ?? openAIReasoningEffort
+    : customModelProfile && customModelSelection
+      ? reasoningEfforts[model] ?? customModelProfile.models.find((item) => item.id === customModelSelection[2])?.reasoningEffort
+        ?? customModelProfile.reasoningEffort
+        ?? ""
+      : reasoningEfforts[model] ?? "";
+  const selectedReasoningEffort = reasoningLevelsFor(model).some((level) => level.value === configuredReasoningEffort)
+    ? configuredReasoningEffort
+    : recommendedReasoningEffortFor(model);
+  const openedSubagentSettings = openedSubagentSession
+    ? subagentSettings[openedSubagentSession.id] ?? {}
+    : {};
+  const subagentEffectiveModel = openedSubagentSettings.model ?? model;
+  const subagentEffectiveReasoning = openedSubagentSettings.reasoningEffort
+    ?? (openedSubagentSettings.model ? "" : selectedReasoningEffort);
+  const subagentEffectivePermission = openedSubagentSettings.permissionMode ?? permissionMode;
+  const hasAskRequest = askRequests.some((ask) => ask.sessionId === session?.id);
 
   const searchRows = useMemo(() => flattenSessionSearchRows(searchResults), [searchResults]);
   const chooseSearchResult = (row: ReturnType<typeof flattenSessionSearchRows>[number]) => {
@@ -1810,6 +3676,7 @@ function App() {
   ] as const;
 
   return <div className="mc-root">
+    <AppBackground wallpaper={wallpaper} />
     <header className={`mc-titlebar${window.vibeHarness ? " is-electron" : ""}`}>
       <div className="mc-titlebar__brand"><span className="mc-titlebar__wordmark wordmark">VibeHarness</span></div>
       <div className="titlebar-status"><span className="status-dot" /> Agent Runtime</div>
@@ -1827,8 +3694,12 @@ function App() {
         {navItems.map(([id, Icon, label]) => <button key={id} className="mc-rail__btn" data-active={view === id} title={label} aria-label={label} onClick={() => setView(id)}><Icon size={18} /></button>)}
         <div className="mc-rail__foot"><button className="mc-rail__btn" title="帮助" aria-label="帮助"><LuCircleHelp size={18} /></button></div>
       </nav>
-      <div className="mc-columns">
-        <aside className="mc-listcol">
+      <div
+        className="mc-columns"
+        ref={columnsRef}
+        style={{ "--list-w": `${listWidth}px`, "--inspector-w": `${inspectorWidth}px` } as React.CSSProperties}
+      >
+        <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
           {view === "architecture" ? <ArchitectureNavigation
             sessionId={session?.id}
             profile={workflowProfile}
@@ -1859,44 +3730,172 @@ function App() {
                   type="button"
                   title="添加工作区"
                   aria-label="添加工作区"
+                  disabled={addingWorkspace}
                   onClick={() => void chooseWorkspace()}
                 >
                   <LuFolderPlus size={15} />
-                  <span>添加</span>
+                  <span>{addingWorkspace ? "选择中…" : "添加"}</span>
                 </button>
               </div>
-              {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : []).map((path) => {
-                const active = path === workspace;
-                return (
-                  <div className="mc-convpanel__group" key={path}>
-                    <div className="mc-convpanel__grouprow" data-active={active}>
+              {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : [])
+                .filter((path) => typeof path === "string" && path.trim().length > 0)
+                .map((path) => (
+                <WorkspaceDisclosure
+                  key={workspaceDisclosureKey(path)}
+                  path={path}
+                  onExpand={() => {
+                    if (!sameWorkspacePath(path, workspace)) void loadWorkspaceSessions(path);
+                  }}
+                >
+                  {({ collapsed, toggle }) => {
+                    const active = sameWorkspacePath(path, workspace);
+                    // A cross-workspace conversation click opens its transcript
+                    // directly and loads the sidebar summaries in the background.
+                    // Until that list arrives, the active workspace's cleared
+                    // `sessions` array is not evidence that the workspace is empty.
+                    const groupedSessions = active && sessions.length > 0
+                      ? sessions
+                      : workspaceSessions[path] ?? [];
+                    return <div className="mc-convpanel__group">
+                    <div
+                      className="mc-convpanel__grouprow"
+                      data-active={active}
+                      data-menu={workspaceMenu === path}
+                      onPointerEnter={() => {
+                        if (!active) void window.vibeHarness?.prewarmWorkspace(path);
+                      }}
+                    >
                       <button
                         className="mc-convpanel__groupname"
-                        data-collapsed={!active}
+                        type="button"
                         title={path}
-                        onClick={() => void activateWorkspace(path)}
+                        aria-label={`${collapsed ? "展开" : "折叠"}工作区 ${workspaceNames[path] ?? workspaceName(path)}`}
+                        aria-expanded={!collapsed}
+                        onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        toggle();
+                      }}
                       >
-                        <LuChevronDown className="mc-convpanel__chevron" size={13} />
+                        <span
+                          className="mc-convpanel__groupchevron"
+                          data-expanded={!collapsed}
+                          aria-hidden="true"
+                        >
+                          <LuChevronDown className="mc-convpanel__chevron" size={13} />
+                        </span>
                         <LuFolder className="mc-convpanel__folder" size={14} />
-                        <span className="mc-truncate">{workspaceName(path)}</span>
-                        {active ? <span className="mc-convpanel__groupcount">{sessions.length}</span> : null}
+                        <span className="mc-truncate">
+                          {workspaceNames[path] ?? workspaceName(path)}
+                        </span>
+                        {(active || Object.hasOwn(workspaceSessions, path))
+                          ? <span className="mc-convpanel__groupcount">{groupedSessions.length}</span>
+                          : null}
                       </button>
+                      <span className="mc-convpanel__groupactions">
+                        <button
+                          className="mc-convpanel__groupbtn"
+                          type="button"
+                          title={`在 ${workspaceNames[path] ?? workspaceName(path)} 新建对话`}
+                          aria-label={`在 ${workspaceNames[path] ?? workspaceName(path)} 新建对话`}
+                          onClick={() => void newChatInWorkspace(path)}
+                        >
+                          <LuSquarePen size={13} />
+                        </button>
+                        <button
+                          className="mc-convpanel__groupbtn"
+                          type="button"
+                          title="工作区操作"
+                          aria-label={`工作区操作：${workspaceNames[path] ?? workspaceName(path)}`}
+                          aria-expanded={workspaceMenu === path}
+                          onClick={() => setWorkspaceMenu((current) =>
+                            current === path ? null : path,
+                          )}
+                        >
+                          <LuEllipsis size={15} />
+                        </button>
+                      </span>
+                      {workspaceMenu === path && (
+                        <div
+                          className="mc-convpanel__menu"
+                          role="menu"
+                          aria-label="工作区操作"
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") setWorkspaceMenu(null);
+                          }}
+                        >
+                          <button
+                            className="mc-convpanel__menuitem"
+                            role="menuitem"
+                            type="button"
+                            onClick={() => {
+                              setWorkspaceToRename(path);
+                              setWorkspaceRenameDraft(
+                                workspaceNames[path] ?? workspaceName(path),
+                              );
+                              setWorkspaceMenu(null);
+                            }}
+                          >
+                            <LuPencil size={14} />
+                            编辑显示名称
+                          </button>
+                          <div className="mc-convpanel__menusep" />
+                          <button
+                            className="mc-convpanel__menuitem"
+                            role="menuitem"
+                            type="button"
+                            onClick={() => {
+                              setWorkspaceMenu(null);
+                              void revealWorkspace(path);
+                            }}
+                          >
+                            <LuFolderOpen size={14} />
+                            在资源管理器中打开
+                          </button>
+                          {!active && <>
+                            <div className="mc-convpanel__menusep" />
+                            <button
+                              className="mc-convpanel__menuitem mc-convpanel__menuitem--danger"
+                              role="menuitem"
+                              type="button"
+                              onClick={() => void removeWorkspaceFromList(path)}
+                            >
+                              <LuTrash2 size={14} />
+                              从工作区列表移除
+                            </button>
+                          </>}
+                        </div>
+                      )}
                     </div>
-                    {active ? <div className="mc-convpanel__collapse" data-open="true">
+                    {!collapsed ? <div className="mc-convpanel__collapse" data-open={!collapsed}>
                       <div className="mc-convpanel__collapse-inner">
                         <ul className="mc-convpanel__items">
-                          {sessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
+                          {groupedSessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
                             <button
                               className="mc-convpanel__item"
-                              data-active={item.id === session?.id}
-                              onClick={() => void selectSession(item.id)}
+                              type="button"
+                              data-active={active && item.id === session?.id}
+                              onPointerEnter={() => {
+                                if (!active) void window.vibeHarness?.prewarmWorkspace(path);
+                              }}
+                              onFocus={() => {
+                                if (!active) void window.vibeHarness?.prewarmWorkspace(path);
+                              }}
+                              onClick={() => void openWorkspaceSession(path, item.id)}
                             >
+                              {sessionRuns[item.id]?.busy && <span
+                                className="mc-convpanel__statusdot"
+                                data-state="running"
+                                role="status"
+                                aria-label="此会话正在运行"
+                                title="此会话正在运行"
+                              />}
                               <span className="mc-convpanel__itemtitle">{sessionTitle(item)}</span>
                               <span className="mc-convpanel__itemtime">
                                 {new Date(item.updatedAt).toLocaleDateString()}
                               </span>
                             </button>
-                            <button
+                            {active && <button
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
                               type="button"
                               title="重命名会话"
@@ -1907,8 +3906,8 @@ function App() {
                               }}
                             >
                               <LuPencil size={13} />
-                            </button>
-                            <button
+                            </button>}
+                            {active && <button
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
                               type="button"
                               title="从此对话创建分支"
@@ -1916,8 +3915,8 @@ function App() {
                               onClick={() => void branchSession(item)}
                             >
                               <LuGitBranch size={13} />
-                            </button>
-                            <button
+                            </button>}
+                            {active && <button
                               className="mc-convpanel__rowbtn"
                               type="button"
                               title="删除会话"
@@ -1925,33 +3924,79 @@ function App() {
                               onClick={() => setSessionToDelete(item)}
                             >
                               <LuTrash2 size={13} />
-                            </button>
+                            </button>}
                           </li>)}
                         </ul>
                       </div>
                     </div> : null}
-                  </div>
-                );
-              })}
+                    {!collapsed && !active && loadingWorkspaceSessions.has(path)
+                      ? <div className="mc-convpanel__nochats">正在读取对话…</div>
+                      : null}
+                    {!collapsed && !active && !loadingWorkspaceSessions.has(path)
+                      && Object.hasOwn(workspaceSessions, path)
+                      && workspaceSessions[path]?.length === 0
+                      ? <div className="mc-convpanel__nochats">暂无对话</div>
+                      : null}
+                    {!collapsed && active && groupedSessions.length === 0
+                      && loadingWorkspaceSessions.has(path)
+                      ? <div className="mc-convpanel__nochats">正在读取对话…</div>
+                      : null}
+                    {!collapsed && active && groupedSessions.length === 0
+                      && !loadingWorkspaceSessions.has(path)
+                      && Object.hasOwn(workspaceSessions, path)
+                      ? <div className="mc-convpanel__nochats">暂无对话</div>
+                      : null}
+                    </div>;
+                  }}
+                </WorkspaceDisclosure>
+              ))}
             </div>
             <div className="session-footer"><span className="avatar">V</span><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
           </section>}
+          <div
+            className="mc-listresize"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整会话栏宽度"
+            aria-valuemin={panelResizeBounds("list").minimum}
+            aria-valuemax={panelResizeBounds("list").maximum}
+            aria-valuenow={listWidth}
+            tabIndex={0}
+            onPointerDown={(event) => startPanelResize("list", event)}
+            onPointerMove={movePanelResize}
+            onPointerLeave={(event) => event.currentTarget.style.setProperty("--cursor-y", "50%")}
+            onPointerUp={endPanelResize}
+            onPointerCancel={endPanelResize}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                nudgePanelResize("list", event.key === "ArrowRight" ? 1 : -1);
+              }
+            }}
+          />
         </aside>
         <main className="mc-panel mc-panel--content">
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
               <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{sessionTitle(session)}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
+              <div className="mc-viewtabs" role="tablist" aria-label="主视图">
+                <button
+                  type="button"
+                  className="mc-viewtabs__tab"
+                  role="tab"
+                  aria-selected={contentTab === "chat"}
+                  onClick={() => setContentTab("chat")}
+                >对话</button>
+                <button
+                  type="button"
+                  className="mc-viewtabs__tab"
+                  role="tab"
+                  aria-selected={contentTab === "trajectory"}
+                  onClick={() => setContentTab("trajectory")}
+                >轨迹</button>
+              </div>
               <div className="mc-header__right">
                 <div className="mc-header__actions">
-                  <ModelSelector
-                    models={models}
-                    selectedId={model}
-                    onSelect={selectModel}
-                    onManage={() => {
-                      setSettingsSection("models");
-                      setView("settings");
-                    }}
-                  />
                   <button
                     className="icon-btn"
                     title="导出对话为 Markdown"
@@ -1978,83 +4023,45 @@ function App() {
                 </div>
               </div>
             </div></header>
-            <div className="mc-chatflow" data-empty={empty}>
+            {contentTab === "trajectory" ? <TrajectoryView
+              events={events as unknown as import("./Chat/toolEvents.js").ToolLifecycleEvent[]}
+              messages={session?.messages ?? []}
+              turns={session?.turns ?? []}
+              compactions={session?.compactions ?? []}
+              checkpoints={checkpoints}
+              running={busy}
+            /> : <div className="mc-chatflow" data-empty={empty}>
               <div className="mc-streamwrap">
-                <div className="mc-stream" ref={streamRef}>
+                <div
+                  className="mc-stream"
+                  ref={streamRef}
+                  onScroll={(event) => {
+                    const stream = event.currentTarget;
+                    stickToBottomRef.current =
+                      stream.scrollHeight - stream.scrollTop - stream.clientHeight < 64;
+                  }}
+                >
+                  <div className="mc-stream__bg">
+                    {wallpaper?.enabled && wallpaper.items.find((item) =>
+                      item.fileName === wallpaper.active && item.kind === "video") && (
+                      <video
+                        className="mc-stream__bgvideo"
+                        src={wallpaperUrl(wallpaper.active)}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                      />
+                    )}
+                  </div>
                   <div className="mc-stream__inner">
                     {empty ? <div className="mc-empty"><img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} /><p className="mc-empty__text">今天想构建什么？</p><span className="empty-description">描述任务，Agent 会使用当前工作区中的工具协助你。</span></div> : <div className="mc-stream__list">
-                      {session?.messages?.map((message, index) => {
-                        const pluginCommand = message.role === "user"
-                          ? parsePluginCommandPrompt(message.content)
-                          : null;
-                        const skillReferences = message.role === "user"
-                          ? parseSkillReferencePrompt(message.content)
-                          : null;
-                        return <div
-                        className="mc-turn"
-                        data-message-index={index}
-                        key={`${index}-${message.role}`}
-                      >
-                        <div className="mc-turn__body">
-                          {message.reasoning ? <details className="message-reasoning">
-                            <summary>
-                              思考过程 · {message.reasoning
-                                .replace(/\s+/g, " ")
-                                .trim()
-                                .slice(-160)}
-                            </summary>
-                            <div>{message.reasoning}</div>
-                          </details> : null}
-                          <article className={`message message--${message.role}`}>
-                            <div className="message-author">{message.role === "user" ? "你" : message.role === "assistant" ? "VibeHarness" : `工具 · ${message.name ?? "result"}`}</div>
-                            <div className="message-content">
-                              {message.role === "assistant"
-                                ? <Markdown content={message.content} />
-                                : pluginCommand
-                                  ? <>
-                                    <span className="mc-message-command">
-                                      <LuBlocks size={14} />
-                                      <strong>{pluginCommand.label}</strong>
-                                      <code>/{pluginCommand.command}</code>
-                                    </span>
-                                    <div>{pluginCommand.body}</div>
-                                  </>
-                                  : skillReferences
-                                    ? <>
-                                      <span className="mc-message-skills">
-                                        {skillReferences.skills.map((skill) => <span
-                                          className="mc-message-command"
-                                          key={skill.id}
-                                        >
-                                          <LuSparkles size={14} />
-                                          <strong>{skill.name}</strong>
-                                        </span>)}
-                                      </span>
-                                      {skillReferences.body
-                                        ? <div>{skillReferences.body}</div>
-                                        : null}
-                                    </>
-                                  : message.content}
-                            </div>
-                          </article>
-                        </div>
-                      </div>;
-                      })}
-                      {groupToolActivityEvents(mergeToolLifecycleEvents(events)).map((item) =>
-                        item.kind === "activity"
-                          ? <ToolActivityGroup
-                            key={item.key}
-                            events={item.events}
-                            running={busy}
-                            renderEvent={(event) => <EventCard
-                              event={event as AgentEvent}
-                            />}
-                          />
-                          : <EventCard
-                            key={item.key}
-                            event={item.event as AgentEvent}
-                          />,
-                      )}
+                      <ChatTimeline
+                        messages={session?.messages ?? []}
+                        events={chatEvents}
+                        running={busy}
+                        renderEvent={(event) => <EventCard event={event as AgentEvent} />}
+                      />
                       {busy && toolProgress && (
                         <ToolPreparationCard progress={toolProgress} />
                       )}
@@ -2063,8 +4070,8 @@ function App() {
                   </div>
                 </div>
               </div>
-              {approvals.length > 0 && <div className="approval-stack">
-                {approvals.map((approval) => <section className="approval-card" key={approval.approvalId}>
+              {currentSessionApprovals.length > 0 && <div className="approval-stack">
+                {currentSessionApprovals.map((approval) => <section className="approval-card" key={approval.approvalId}>
                   <div className="approval-title">
                     <LuShieldAlert size={17} />
                     <strong>需要批准：{approval.tool}</strong>
@@ -2076,21 +4083,93 @@ function App() {
                   {approval.preview
                     ? <ApprovalDiff content={approval.preview} />
                     : <pre>{JSON.stringify(approval.arguments, null, 2)}</pre>}
+                  {approvalErrors[approval.approvalId] && <div className="approval-error" role="alert">
+                    审批未生效：{approvalErrors[approval.approvalId]}
+                  </div>}
                   <div className="approval-actions">
-                    <button className="btn-quiet" onClick={() => void decide(approval, false)}>
+                    <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, false)}>
                       拒绝
                     </button>
                     {approval.remember && <button
                       className="btn-quiet"
+                      disabled={approvalActions.has(approval.approvalId)}
                       onClick={() => void decide(approval, true, true)}
                     >记住此命令</button>}
-                    <button className="btn-primary" onClick={() => void decide(approval, true)}>
+                    <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}>
                       <LuCheck size={14} />允许一次
                     </button>
                   </div>
                 </section>)}
               </div>}
-              <div className="mc-composerwrap"><div className="mc-composerstack"><div className="mc-composer-host"><div className="mc-composer">
+              <div className="mc-composerwrap"><div className="mc-composerstack"><ComposerFrame
+                ask={hasAskRequest}
+                plan={planDocument && planDocument.sessionId === session?.id ? {
+                  path: planDocument.path,
+                  disabled: busy,
+                  onConfirm: () => {
+                    const path = planDocument.path;
+                    setPlanDocument(null);
+                    void send({
+                      mode: "default",
+                      content: `我已确认计划文档 ${path}。请按计划开始执行，先读取计划和相关文件，再逐项完成并验证。`,
+                    });
+                  },
+                  onAdjust: (instruction) => {
+                    const path = planDocument.path;
+                    setPlanDocument(null);
+                    void send({
+                      mode: "plan",
+                      content: `请根据以下调整意见更新计划文档 ${path}，保持计划模式的只读调研和 plans/ 写入边界。调整意见：\n${instruction}`,
+                    });
+                  },
+                  onDismiss: () => {
+                    setPlanDocument(null);
+                    void persistComposerMode("default");
+                    setInspectorTab("session");
+                  },
+                } : undefined}
+                onDragOver={(event) => {
+                  if ([...event.dataTransfer.items].some((item) => item.type.startsWith("image/"))) {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "copy";
+                  }
+                }}
+                onDrop={(event) => {
+                  const files = [...event.dataTransfer.files]
+                    .filter((file) => file.type.startsWith("image/"));
+                  if (!files.length) return;
+                  event.preventDefault();
+                  void addComposerImages(files);
+                }}
+              >
+                <input
+                  ref={imageInputRef}
+                  className="mc-image-input"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  onChange={(event) => {
+                    if (event.target.files?.length) {
+                      void addComposerImages([...event.target.files]);
+                    }
+                    event.target.value = "";
+                  }}
+                />
+                {composerImages.length > 0 ? <div className="mc-image-attachments">
+                  {composerImages.map((image) => <div
+                    className="mc-image-attachment"
+                    key={image.id}
+                    title={image.name}
+                  >
+                    <img src={image.dataUrl} alt={image.name} />
+                    <button
+                      type="button"
+                      aria-label={`移除图片：${image.name}`}
+                      onClick={() => setComposerImages((current) =>
+                        current.filter((item) => item.id !== image.id))}
+                    ><LuX size={13} /></button>
+                  </div>)}
+                </div> : null}
                 {askRequests
                   .filter((ask) => ask.sessionId === session?.id)
                   .map((ask) => <AskUserCard
@@ -2107,7 +4186,7 @@ function App() {
                         className="mc-queued__action mc-queued__action--steer"
                         type="button"
                         onClick={() => void useQueuedPrompt(prompt)}
-                      >{busy ? "加入本轮" : "放入输入框"}</button>
+                      >{busy ? <><LuCornerDownLeft size={13} /> Steer · 插入本轮</> : "放入输入框"}</button>
                       <button
                         className="mc-queued__action mc-queued__action--danger"
                         type="button"
@@ -2145,79 +4224,17 @@ function App() {
                     })}
                   </ul> : <p className="mc-mention__empty">未找到匹配的工作区文件</p>}
                 </div>}
-                {slashQuery !== null && <div
-                  className="mc-mention mc-slash-commands"
-                  role="listbox"
-                  aria-label="斜杠命令与技能"
-                >
-                  <div className="mc-mention__head">
-                    <LuWorkflow size={14} />命令与技能
-                    <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
-                  </div>
-                  {slashChoiceCount > 0 ? <ul className="mc-mention__list">
-                    {slashSuggestions.map((command, index) => {
-                      const pluginCommand = isPluginCommand(command);
-                      const previous = slashSuggestions[index - 1];
-                      const startsPluginGroup = pluginCommand
-                        && (!previous || !isPluginCommand(previous));
-                      return <React.Fragment key={command.name}>
-                        {startsPluginGroup && <li
-                          className="mc-mention__group"
-                          role="presentation"
-                        >插件命令</li>}
-                        {!pluginCommand && index === 0 && <li
-                          className="mc-mention__group"
-                          role="presentation"
-                        >Markdown 命令</li>}
-                        <li>
-                          <button
-                            id={`slash-command-${index}`}
-                            className="mc-mention__item"
-                            type="button"
-                            role="option"
-                            aria-selected={slashCommandActiveIndex === index}
-                            data-active={slashCommandActiveIndex === index}
-                            onMouseEnter={() => setSlashCommandActiveIndex(index)}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => insertSlashSuggestion(command)}
-                          >
-                            <span className="mc-mention__name">/{command.name}</span>
-                            <span className="mc-mention__crumb">
-                              {command.description
-                                ?? (pluginCommand ? command.pluginName : command.source)}
-                            </span>
-                          </button>
-                        </li>
-                      </React.Fragment>;
-                    })}
-                    {slashSkillSuggestions.length > 0 && <li
-                      className="mc-mention__group"
-                      role="presentation"
-                    >技能</li>}
-                    {slashSkillSuggestions.map((skill, index) => {
-                      const activeIndex = slashSuggestions.length + index;
-                      return <li key={`skill:${skill.id}`}>
-                        <button
-                          id={`slash-skill-${index}`}
-                          className="mc-mention__item"
-                          type="button"
-                          role="option"
-                          aria-selected={slashCommandActiveIndex === activeIndex}
-                          data-active={slashCommandActiveIndex === activeIndex}
-                          onMouseEnter={() => setSlashCommandActiveIndex(activeIndex)}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => void selectSlashSkill(skill)}
-                        >
-                          <LuSparkles className="mc-mention__icon" size={14} />
-                          <span className="mc-mention__name">{skill.name}</span>
-                          <span className="mc-mention__crumb">
-                            {skill.description || (skill.installed ? "已安装" : "选择后安装")}
-                          </span>
-                        </button>
-                      </li>;
-                    })}
-                  </ul> : <p className="mc-mention__empty">没有匹配的命令或技能</p>}
-                </div>}
+                  {slashQuery !== null && <SlashCommandMenu
+                  commands={slashSuggestions}
+                  skills={slashSkillSuggestions}
+                  icons={slashIcons}
+                  activeIndex={slashCommandActiveIndex}
+                  onActiveIndexChange={setSlashCommandActiveIndex}
+                  onSelectCommand={insertSlashSuggestion}
+                  onSelectSkill={(skill) => void selectSlashSkill(skill)}
+                  ariaLabel="斜杠命令与技能"
+                    idPrefix="main"
+                />}
                 {selectedSlashCommand && <div className="mc-composer__skillrow">
                   <span className="mc-skillchip">
                     <LuBlocks className="mc-skillchip__icon" size={14} />
@@ -2249,6 +4266,142 @@ function App() {
                     ><LuX size={12} /></button>
                   </span>)}
                 </div>}
+                {workspace ? (
+                  <div
+                    className="mc-composer__context"
+                    data-open={projectOpen || branchOpen}
+                  >
+                    <button
+                      className="mc-composer__projpill"
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={projectOpen}
+                      title={workspace}
+                      onClick={() => {
+                        setBranchOpen(false);
+                        setProjectOpen((open) => !open);
+                      }}
+                    >
+                      <span className="mc-composer__projicon" aria-hidden="true">
+                        <LuFolder size={15} />
+                      </span>
+                      <span className="mc-composer__projname mc-truncate">
+                        {workspaceName(workspace)}
+                      </span>
+                    </button>
+                    {gitStatus?.branch && (
+                      <div className="mc-composer__branchwrap">
+                        <button
+                          className="mc-composer__branch"
+                          type="button"
+                          aria-haspopup="listbox"
+                          aria-expanded={branchOpen}
+                          title={`当前分支：${gitStatus.branch}`}
+                          onClick={() => {
+                            setProjectOpen(false);
+                            setBranchOpen((open) => !open);
+                            void refreshComposerGit();
+                          }}
+                        >
+                          <LuGitBranch size={15} aria-hidden="true" />
+                          <span className="mc-composer__branchname">
+                            {gitStatus.branch}
+                          </span>
+                          <LuChevronDown size={12} aria-hidden="true" />
+                        </button>
+                        {branchOpen && (
+                          <div className="mc-projmenu" role="listbox" aria-label="Git 分支">
+                            <div className="mc-projmenu__list">
+                              {gitBranches.map((branch) => (
+                                <button
+                                  className="mc-projmenu__item"
+                                  key={branch.name}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={branch.current}
+                                  onClick={() => {
+                                    setBranchOpen(false);
+                                    if (!branch.current) {
+                                      void changeGitBranch("switch", branch.name);
+                                    }
+                                  }}
+                                >
+                                  <LuGitBranch size={14} />
+                                  <span className="mc-truncate">{branch.name}</span>
+                                  {branch.current && <LuCheck className="mc-projmenu__check" size={14} />}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="mc-projmenu__sep" />
+                            <button
+                              className="mc-projmenu__item"
+                              type="button"
+                              onClick={() => {
+                                setBranchOpen(false);
+                                setView("git");
+                              }}
+                            >
+                              <LuGitBranch size={14} />
+                              管理分支…
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {projectOpen && (
+                      <div className="mc-projmenu" role="menu" aria-label="切换工作区">
+                        <div className="mc-projmenu__list">
+                          {(workspaces.length ? workspaces : [workspace]).map((path) => (
+                            <button
+                              className="mc-projmenu__item"
+                              key={path}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={sameWorkspacePath(path, workspace)}
+                              onPointerEnter={() => {
+                                if (!sameWorkspacePath(path, workspace)) {
+                                  void window.vibeHarness?.prewarmWorkspace(path);
+                                }
+                              }}
+                              onClick={() => {
+                                setProjectOpen(false);
+                                if (!sameWorkspacePath(path, workspace)) void activateWorkspace(path);
+                              }}
+                            >
+                              <LuFolder size={14} />
+                              <span className="mc-truncate">{workspaceName(path)}</span>
+                              {sameWorkspacePath(path, workspace) && <LuCheck className="mc-projmenu__check" size={14} />}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="mc-projmenu__sep" />
+                        <button
+                          className="mc-projmenu__item"
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setProjectOpen(false);
+                            void chooseWorkspace();
+                          }}
+                        >
+                          <LuFolderPlus size={14} />
+                          添加工作区…
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mc-composer__context">
+                    <button
+                      className="mc-composer__pickws"
+                      type="button"
+                      onClick={() => void chooseWorkspace()}
+                    >
+                      <LuFolder size={14} />
+                      选择工作区
+                    </button>
+                  </div>
+                )}
                 <textarea
                   className="mc-composer__input"
                   ref={textareaRef}
@@ -2257,9 +4410,9 @@ function App() {
                   aria-activedescendant={mentionQuery
                     ? `mention-entry-${mentionActiveIndex}`
                     : slashCommandActiveIndex < slashSuggestions.length
-                      ? `slash-command-${slashCommandActiveIndex}`
+                      ? `slash-command-main-${slashCommandActiveIndex}`
                       : slashCommandActiveIndex < slashChoiceCount
-                        ? `slash-skill-${slashCommandActiveIndex - slashSuggestions.length}`
+                        ? `slash-skill-main-${slashCommandActiveIndex - slashSuggestions.length}`
                       : undefined}
                   onChange={(event) => {
                     setDraft(event.target.value);
@@ -2270,13 +4423,22 @@ function App() {
                       event.target.selectionStart,
                     ));
                   }}
+                  onPaste={(event) => {
+                    const files = [...event.clipboardData.items]
+                      .filter((item) => item.type.startsWith("image/"))
+                      .map((item) => item.getAsFile())
+                      .filter((file): file is File => file !== null);
+                    if (!files.length) return;
+                    event.preventDefault();
+                    void addComposerImages(files);
+                  }}
                   onBlur={() => setMentionQuery(null)}
                   onKeyDown={(event) => {
                     if (!mentionQuery && slashChoiceCount > 0
                       && event.key === "ArrowDown") {
                       event.preventDefault();
                       setSlashCommandActiveIndex((index) =>
-                        (index + 1) % slashChoiceCount,
+                        moveSlashCommandIndex(index, "next", slashChoiceCount),
                       );
                       return;
                     }
@@ -2284,7 +4446,7 @@ function App() {
                       && event.key === "ArrowUp") {
                       event.preventDefault();
                       setSlashCommandActiveIndex((index) =>
-                        (index - 1 + slashChoiceCount) % slashChoiceCount,
+                        moveSlashCommandIndex(index, "previous", slashChoiceCount),
                       );
                       return;
                     }
@@ -2332,14 +4494,224 @@ function App() {
                   }}
                   placeholder="描述你想完成的任务…"
                   rows={3}
+                  readOnly={polishing}
                 />
+                {visibleComposerMode(composerMode, draft) !== "default" && <div className="mc-composer__mode-row">
+                  <ComposerModeChip
+                    mode={visibleComposerMode(composerMode, draft)}
+                    onExit={() => {
+                      const typedMode = parseModeSlashCommand(draft);
+                      if (typedMode) setDraft(typedMode.task);
+                      void persistComposerMode("default");
+                    }}
+                  />
+                </div>}
+                {polishing && <div className="mc-composer__polishlayer" role="status" aria-live="polite">
+                  <LuLoaderCircle size={15} className="mc-composer__polishspin" />
+                  <span className="mc-composer__polishlabel">正在优化提示词…</span>
+                </div>}
                 <div className="mc-composer__bar">
                   <div className="mc-composer__left">
-                    <span className="composer-helper">
-                      <LuFileText size={14} /> 工具调用需要审批
-                    </span>
+                    <div className="mc-pluswrap">
+                      <button className="mc-composer__icon" type="button" title="添加附件 / 切换模式"
+                        aria-label="添加附件或切换模式" aria-haspopup="menu" aria-expanded={plusMenuOpen}
+                        onClick={() => { setPlusFlyout(null); setPlusMenuOpen((current) => !current); }}>
+                        <LuPlus size={18} />
+                      </button>
+                      {plusMenuOpen && <div className="mc-plusmenu" role="menu" aria-label="添加附件与模式">
+                        <button className="mc-plusmenu__item" type="button" role="menuitem"
+                          disabled={busy || composerImages.length >= MAX_COMPOSER_IMAGES}
+                          onClick={() => { setPlusMenuOpen(false); imageInputRef.current?.click(); }}>
+                          <LuImagePlus size={15} /><span>添加图片</span>
+                        </button>
+                        <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy}
+                          onClick={() => { setPlusMenuOpen(false); void chooseComposerAttachments("files"); }}>
+                          <LuPaperclip size={15} /><span>上传附件</span>
+                        </button>
+                        <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy}
+                          onClick={() => { setPlusMenuOpen(false); void chooseComposerAttachments("folder"); }}>
+                          <LuFolder size={15} /><span>添加文件夹</span>
+                        </button>
+                        <div className="mc-plusmenu__divider" />
+                        {(["plan", "goal"] as const).map((mode) => <button key={mode}
+                          className="mc-plusmenu__item" type="button" role="menuitemradio"
+                          aria-checked={composerMode === mode} data-active={composerMode === mode}
+                          onClick={() => { toggleSessionComposerMode(mode); setPlusMenuOpen(false); }}>
+                          {mode === "plan" ? <LuListChecks size={15} /> : <LuTarget size={15} />}
+                          <span>{mode === "plan" ? "计划模式" : "目标模式"}</span>
+                          {composerMode === mode && <LuCheck size={14} />}
+                        </button>)}
+                        <div className="mc-plusmenu__divider" />
+                        <div className="mc-plusmenu__row" onMouseEnter={() => setPlusFlyout("plugins")}>
+                          <button className="mc-plusmenu__item" type="button" aria-haspopup="menu"
+                            aria-expanded={plusFlyout === "plugins"} data-active={plusFlyout === "plugins"}
+                            onClick={() => setPlusFlyout(plusFlyout === "plugins" ? null : "plugins")}>
+                            <LuPuzzle size={15} /><span>插件</span><LuChevronRight size={14} />
+                          </button>
+                          {plusFlyout === "plugins" && <div className="mc-plusmenu__flyout" role="menu" aria-label="选择插件命令">
+                            <div className="mc-plusmenu__group">可用插件命令 · {slashCommands.filter(isPluginCommand).length}</div>
+                            {slashCommands.filter(isPluginCommand).slice(0, 12).map((command) => <button
+                              className="mc-plusmenu__item" type="button" role="menuitem" key={`${command.source}:${command.name}`}
+                              onClick={() => { insertSlashSuggestion(command); setPlusMenuOpen(false); setPlusFlyout(null); }}>
+                              <LuPuzzle size={14} /><span>{command.pluginName ?? command.source.slice(7)} · /{command.name}</span>
+                            </button>)}
+                            {slashCommands.filter(isPluginCommand).length === 0 && <button className="mc-plusmenu__item" type="button"
+                              onClick={() => { setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); }}>浏览插件市场</button>}
+                          </div>}
+                        </div>
+                        <div className="mc-plusmenu__row" onMouseEnter={() => setPlusFlyout("skills")}>
+                          <button className="mc-plusmenu__item" type="button" aria-haspopup="menu"
+                            aria-expanded={plusFlyout === "skills"} data-active={plusFlyout === "skills"}
+                            onClick={() => setPlusFlyout(plusFlyout === "skills" ? null : "skills")}>
+                            <LuSparkles size={15} /><span>技能</span><LuChevronRight size={14} />
+                          </button>
+                          {plusFlyout === "skills" && <div className="mc-plusmenu__flyout" role="menu" aria-label="选择技能">
+                            <div className="mc-plusmenu__group">可用技能 · {slashSkills.length}</div>
+                            {slashSkills.slice(0, 12).map((skill) => <button className="mc-plusmenu__item" type="button"
+                              role="menuitem" key={skill.id} onClick={() => {
+                                setPlusMenuOpen(false); setPlusFlyout(null); void selectSlashSkill(skill);
+                              }}><LuSparkles size={14} /><span>{skill.name}{skill.installed ? "" : " · 安装并使用"}</span>
+                            </button>)}
+                            {slashSkills.length === 0 && <button className="mc-plusmenu__item" type="button"
+                              onClick={() => { setPluginCategory("skills"); setView("plugins"); setPlusMenuOpen(false); }}>浏览技能市场</button>}
+                          </div>}
+                        </div>
+                      </div>}
+                    </div>
+                    <div className="mc-composer__accesswrap">
+                      <button
+                        className="mc-composer__access"
+                        type="button"
+                        data-mode={permissionMode}
+                        aria-haspopup="menu"
+                        aria-expanded={permissionMenuOpen}
+                        onClick={() => {
+                          setWorkflowMenuOpen(false);
+                          setPermissionMenuOpen((open) => !open);
+                        }}
+                      >
+                        <LuShieldAlert size={14} />
+                        <span className="mc-composer__pilllabel">{{
+                          "read-only": "只读",
+                          ask: "每次询问",
+                          auto: "工作区内自动",
+                          full: "完全访问",
+                        }[permissionMode]}</span>
+                      </button>
+                      {permissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label="权限模式">
+                        {([
+                          ["read-only", "只读", "默认只读；写入或命令需要你逐项批准后才会执行。"],
+                          ["ask", "每次询问", "执行写入或终端操作前请求批准。"],
+                          ["auto", "工作区内自动", "自动执行工作区文件修改和低风险命令。"],
+                          ["full", "完全访问", "自动批准工具操作，包括终端命令。"],
+                        ] as const).map(([value, label, description]) => (
+                          <button
+                            key={value}
+                            className="mc-permmenu__item"
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={permissionMode === value}
+                            data-active={permissionMode === value}
+                            data-mode={value}
+                            onClick={() => {
+                              setPermissionMode(value);
+                              setPermissionMenuOpen(false);
+                            }}
+                          >
+                            <span className="mc-permmenu__label">{label}</span>
+                            <span className="mc-permmenu__desc">{description}</span>
+                            {permissionMode === value && <LuCheck className="mc-permmenu__check" size={14} />}
+                          </button>
+                        ))}
+                      </div>}
+                    </div>
+                    <div className="mc-composer__agentwrap">
+                      <button
+                        className="mc-composer__access mc-composer__agent"
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={workflowMenuOpen}
+                        onClick={() => {
+                          setPermissionMenuOpen(false);
+                          setWorkflowMenuOpen((open) => !open);
+                        }}
+                      >
+                        <LuSparkles size={15} />
+                        <span className="mc-composer__pilllabel">
+                          {workflowOptions.find((item) => item.id === workflowProfile)?.name
+                            ?? "标准 Agent"}
+                        </span>
+                      </button>
+                      {workflowMenuOpen && <div className="mc-permmenu mc-agentmenu" role="menu" aria-label="Agent 类型">
+                        {workflowOptions.map((option) => (
+                          <button
+                            key={option.id}
+                            className="mc-permmenu__item"
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={workflowProfile === option.id}
+                            data-active={workflowProfile === option.id}
+                            onClick={() => void selectWorkflowProfile(option.id)}
+                          >
+                            <span className="mc-permmenu__label">{option.name}</span>
+                            <span className="mc-permmenu__desc">切换当前会话使用的工作流架构</span>
+                            {workflowProfile === option.id && <LuCheck className="mc-permmenu__check" size={14} />}
+                          </button>
+                        ))}
+                        <div className="mc-convpanel__menusep" />
+                        <button
+                          className="mc-permmenu__item mc-agentmenu__manage"
+                          type="button"
+                          onClick={() => {
+                            setWorkflowMenuOpen(false);
+                            setView("architecture");
+                          }}
+                        >管理 Agent 架构…</button>
+                      </div>}
+                    </div>
                   </div>
                   <div className="mc-composer__right">
+                    <div className="mc-composer__ctxwrap">
+                      <button
+                        className="mc-contextmeter"
+                        type="button"
+                        aria-label="查看上下文用量"
+                        aria-expanded={contextMenuOpen}
+                        title="上下文用量"
+                        onClick={() => setContextMenuOpen((open) => !open)}
+                      >
+                        <ContextMeterRing usage={session?.usage?.contextUsage ?? null} />
+                      </button>
+                      {contextMenuOpen && <ContextPopover
+                        usage={session?.usage?.contextUsage ?? null}
+                        onClose={() => setContextMenuOpen(false)}
+                        compacting={contextCompacting}
+                        actionMessage={contextActionMessage}
+                        onCompact={() => void compactSessionContext()}
+                      />}
+                    </div>
+                    <ModelSelector
+                      models={models}
+                      selectedId={model}
+                      reasoningEffort={selectedReasoningEffort}
+                      onSelect={selectModel}
+                      onReasoningEffortChange={changeSelectedReasoning}
+                      onManage={() => {
+                        setSettingsSection("models");
+                        setView("settings");
+                      }}
+                    />
+<button
+                      className="mc-composer__icon mc-composer__polish"
+                      type="button"
+                      title="优化提示词"
+                      aria-label="优化提示词"
+                      aria-busy={polishing}
+                      disabled={!draft.trim() || polishing || busy}
+                      onClick={() => void polishDraft()}
+                    >{polishing
+                      ? <LuLoaderCircle size={15} className="mc-composer__polishspin" />
+                      : <LuSparkles size={15} />}</button>
                     {busy && <button
                       className="mc-sendbtn"
                       aria-label="停止本轮"
@@ -2350,7 +4722,7 @@ function App() {
                     </button>}
                     <button
                       className="mc-sendbtn"
-                      disabled={!draft.trim()}
+                      disabled={!draft.trim() && composerImages.length === 0}
                       onClick={() => void send()}
                       title={busy ? "加入当前回合" : "发送"}
                       aria-label={busy ? "加入当前回合" : "发送"}
@@ -2359,8 +4731,8 @@ function App() {
                     </button>
                   </div>
                 </div>
-              </div></div><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>
-            </div>
+              </ComposerFrame><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>
+            </div>}
           </> : view === "git" ? <section className="git-view">
             <header className="git-view__header">
               <div>
@@ -2493,6 +4865,10 @@ function App() {
             modelError={openAIModelError}
             theme={theme}
             onTheme={selectTheme}
+            wallpaper={wallpaper}
+            onWallpaperChange={updateWallpaper}
+            onImportWallpaper={importWallpaper}
+            onRemoveWallpaper={removeWallpaper}
             onModel={selectModel}
             onConnect={() => void login()}
             onRefreshModels={() => void refreshOpenAIModels()}
@@ -2513,7 +4889,29 @@ function App() {
             onSelectNode={setWorkflowNodeId}
           /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
         </main>
-        {inspector && view === "chat" && <aside className="mc-panel mc-panel--inspector">
+        {inspector && view === "chat" && contentTab === "chat" && <>
+          <div
+            className="mc-inspresize"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整右侧栏宽度"
+            aria-valuemin={panelResizeBounds("inspector").minimum}
+            aria-valuemax={panelResizeBounds("inspector").maximum}
+            aria-valuenow={inspectorWidth}
+            tabIndex={0}
+            onPointerDown={(event) => startPanelResize("inspector", event)}
+            onPointerMove={movePanelResize}
+            onPointerLeave={(event) => event.currentTarget.style.setProperty("--cursor-y", "50%")}
+            onPointerUp={endPanelResize}
+            onPointerCancel={endPanelResize}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                nudgePanelResize("inspector", event.key === "ArrowRight" ? 1 : -1);
+              }
+            }}
+          />
+          <aside className="mc-panel mc-panel--inspector" style={{ width: "var(--inspector-w)" }}>
           <div className="inspector-head">
             <div className="inspector-tabs" role="tablist" aria-label="右侧面板">
               <button
@@ -2545,12 +4943,200 @@ function App() {
                   </span>
                 )}
               </button>
+              {planDocument?.sessionId === session?.id && <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "plan"}
+                onClick={() => setInspectorTab("plan")}
+              >计划</button>}
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          {inspectorTab === "plan" && planDocument && planDocument.sessionId === session?.id ? <PlanDocumentPanel
+            workspace={planDocument.workspace}
+            path={planDocument.path}
+            version={planDocument.version}
+          /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+            openedSubagentSession ? <section className="subagent-session-view">
+              <header className="subagent-session-view__head">
+                <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>
+                  <LuChevronRight size={14} /> 子 Agent
+                </button>
+                <span className="subagent-session-view__title" title={sessionTitle(openedSubagentSession)}>
+                  {sessionTitle(openedSubagentSession)}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title="关闭子会话"
+                  aria-label="关闭子会话"
+                  onClick={() => setOpenedSubagentSession(null)}
+                ><LuX size={15} /></button>
+              </header>
+              <div className="subagent-session-view__body">
+                {subagentApprovals.map((approval) => <section className="approval-card subagent-approval-card" key={approval.approvalId}>
+                  <div className="approval-title"><LuShieldAlert size={17} /><strong>需要批准：{approval.tool}</strong></div>
+                  {approval.risk && <div className="approval-risk">
+                    <strong>{approval.risk.level === "high" ? "高风险命令" : "敏感命令"}</strong>
+                    <span>{approval.risk.reasons.join("；")}</span>
+                  </div>}
+                  {approval.preview ? <ApprovalDiff content={approval.preview} />
+                    : <pre>{JSON.stringify(approval.arguments, null, 2)}</pre>}
+                  {approvalErrors[approval.approvalId] && <div className="approval-error" role="alert">审批未生效：{approvalErrors[approval.approvalId]}</div>}
+                  <div className="approval-actions">
+                    <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, false)}>拒绝</button>
+                    {approval.remember && <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true, true)}>记住此命令</button>}
+                    <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}><LuCheck size={14} />允许一次</button>
+                  </div>
+                </section>)}
+                {askRequests.filter((ask) => ask.sessionId === openedSubagentSession.id).map((ask) => <AskUserCard
+                  key={ask.callId}
+                  request={ask}
+                  onAnswer={answerAsk}
+                />)}
+                <ChatTimeline
+                  messages={openedSubagentSession.messages ?? []}
+                  events={subagentChatEvents}
+                  running={subagentRunning}
+                  renderEvent={(event) => <EventCard event={event as AgentEvent} />}
+                />
+                {openedSubagentLoading && <div className="subagent-session-view__loading">正在载入子会话…</div>}
+              </div>
+              {subagentComposerError && <div className="approval-error subagent-composer__error" role="alert">{subagentComposerError}</div>}
+              <div className="mc-composerwrap subagent-composerwrap">
+                <ComposerFrame className="subagent-composer">
+                  <div className="mc-composer__context" aria-label="子 Agent 工作区">
+                    <span className="mc-composer__projpill">
+                      <span className="mc-composer__projicon" aria-hidden="true"><LuFolder size={15} /></span>
+                      <span className="mc-composer__projname mc-truncate">{workspaceNames[sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace] ?? workspaceName(sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace)}</span>
+                    </span>
+                  </div>
+                  {subagentComposerMode !== "default" && <button className="mc-mode-chip" type="button"
+                    title="退出当前子 Agent 模式"
+                    onClick={() => void persistSubagentComposerMode("default")}>
+                    {subagentComposerMode === "plan" ? <LuListChecks size={13} /> : <LuTarget size={13} />}
+                    {subagentComposerMode === "plan" ? "计划模式 · 只读" : "目标模式"}<LuX size={12} />
+                  </button>}
+                  {subagentSelectedCommand && <div className="mc-composer__skillrow">
+                    <span className="mc-skillchip"><LuPuzzle size={13} />{subagentSelectedCommand.pluginName ?? subagentSelectedCommand.name}
+                      <button type="button" aria-label="移除命令" onClick={() => setSubagentSelectedCommand(null)}><LuX size={12} /></button>
+                    </span>
+                  </div>}
+                  {subagentSelectedSkills.length > 0 && <div className="mc-composer__skillrow">
+                    {subagentSelectedSkills.map((skill) => <span className="mc-skillchip" key={skill.id}>
+                      {slashIcons[`skill:${skill.id}`]
+                        ? <img className="mc-skillchip__icon" src={slashIcons[`skill:${skill.id}`]} alt="" />
+                        : <LuSparkles className="mc-skillchip__icon" size={14} />}
+                      <span className="mc-skillchip__name">{skill.name}</span>
+                      <button type="button" aria-label={`移除技能 ${skill.name}`} onClick={() => setSubagentSelectedSkills((items) => items.filter((item) => item.id !== skill.id))}><LuX size={12} /></button>
+                    </span>)}
+                  </div>}
+                  {subagentSlashQuery !== null && <SlashCommandMenu
+                    commands={subagentSlashSuggestions}
+                    skills={subagentSlashSkillSuggestions}
+                    icons={slashIcons}
+                    activeIndex={subagentSlashActiveIndex}
+                    onActiveIndexChange={setSubagentSlashActiveIndex}
+                    onSelectCommand={selectSubagentSlashCommand}
+                    onSelectSkill={(skill) => void selectSubagentSlashSkill(skill)}
+                    ariaLabel="子 Agent 命令与技能"
+                    idPrefix="subagent"
+                  />}
+                  <textarea
+                    ref={subagentTextareaRef}
+                    className="mc-composer__input"
+                    value={subagentDraft}
+                    aria-expanded={subagentSlashQuery !== null && subagentSlashChoiceCount > 0}
+                    aria-activedescendant={subagentSlashActiveIndex < subagentSlashSuggestions.length
+                      ? `slash-command-subagent-${subagentSlashActiveIndex}`
+                      : subagentSlashActiveIndex < subagentSlashChoiceCount
+                        ? `slash-skill-subagent-${subagentSlashActiveIndex - subagentSlashSuggestions.length}`
+                        : undefined}
+                    placeholder="继续这个子 Agent 的任务…"
+                    rows={2}
+                    onChange={(event) => {
+                      setSubagentDraft(event.target.value);
+                      setSubagentSlashActiveIndex(0);
+                      setSubagentComposerError("");
+                    }}
+                    onKeyDown={(event) => {
+                      if (subagentSlashChoiceCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                        event.preventDefault();
+                        setSubagentSlashActiveIndex((index) => event.key === "ArrowDown"
+                          ? moveSlashCommandIndex(index, "next", subagentSlashChoiceCount)
+                          : moveSlashCommandIndex(index, "previous", subagentSlashChoiceCount));
+                        return;
+                      }
+                      if (subagentSlashChoiceCount > 0 && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
+                        event.preventDefault();
+                        if (subagentSlashActiveIndex < subagentSlashSuggestions.length) {
+                          const command = subagentSlashSuggestions[subagentSlashActiveIndex];
+                          if (command) selectSubagentSlashCommand(command);
+                        } else {
+                          const skill = subagentSlashSkillSuggestions[subagentSlashActiveIndex - subagentSlashSuggestions.length];
+                          if (skill) void selectSubagentSlashSkill(skill);
+                        }
+                        return;
+                      }
+                      if (event.key === "Enter" && !event.shiftKey) {
+                        event.preventDefault();
+                        void sendSubagentMessage();
+                      }
+                    }}
+                  />
+                  <div className="mc-composer__bar">
+                    <div className="mc-composer__left">
+                      <div className="mc-composer__accesswrap" ref={subagentPermissionMenuRef}>
+                        <button className="mc-composer__access" type="button" data-mode={subagentEffectivePermission}
+                          aria-haspopup="menu" aria-expanded={subagentPermissionMenuOpen} title="权限默认继承父 Agent"
+                          onClick={() => setSubagentPermissionMenuOpen((open) => !open)}>
+                          <LuShieldAlert size={14} />
+                          <span className="mc-composer__pilllabel">{{"read-only":"只读",ask:"每次询问",auto:"工作区内自动",full:"完全访问"}[subagentEffectivePermission]}</span>
+                          <LuChevronDown size={12} />
+                        </button>
+                        {subagentPermissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label="子 Agent 权限模式">
+                          <button className="mc-permmenu__item" type="button" role="menuitemradio"
+                            aria-checked={!openedSubagentSettings.permissionMode}
+                            onClick={() => { updateSubagentSettings(openedSubagentSession.id, { permissionMode: undefined }); setSubagentPermissionMenuOpen(false); }}>
+                            <span className="mc-permmenu__label">继承父 Agent</span>
+                            <span className="mc-permmenu__desc">当前：{{"read-only":"只读",ask:"每次询问",auto:"工作区内自动",full:"完全访问"}[permissionMode]}</span>
+                            {!openedSubagentSettings.permissionMode && <LuCheck className="mc-permmenu__check" size={14} />}
+                          </button>
+                          {([ ["read-only", "只读"], ["ask", "每次询问"], ["auto", "工作区内自动"], ["full", "完全访问"] ] as const).map(([value, label]) =>
+                            <button key={value} className="mc-permmenu__item" type="button" role="menuitemradio"
+                              aria-checked={subagentEffectivePermission === value}
+                              onClick={() => { updateSubagentSettings(openedSubagentSession.id, { permissionMode: value }); setSubagentPermissionMenuOpen(false); }}>
+                              <span className="mc-permmenu__label">{label}</span>
+                              {openedSubagentSettings.permissionMode === value && <LuCheck className="mc-permmenu__check" size={14} />}
+                            </button>)}
+                        </div>}
+                      </div>
+                      <span className="subagent-composer__inherit">{openedSubagentSettings.permissionMode ? "自定义权限" : "继承父权限"}</span>
+                    </div>
+                    <div className="mc-composer__right">
+                      {!openedSubagentSettings.model && !openedSubagentSettings.reasoningEffort && <span className="subagent-composer__inherit">继承父 Agent 模型与推理</span>}
+                      {openedSubagentSettings.model && <button type="button" className="subagent-composer__reset"
+                        title="恢复继承父 Agent 模型" onClick={() => updateSubagentSettings(openedSubagentSession.id, { model: undefined, reasoningEffort: undefined })}>继承模型</button>}
+                      {openedSubagentSettings.reasoningEffort && <button type="button" className="subagent-composer__reset"
+                        title="恢复继承父 Agent 推理档位" onClick={() => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: undefined })}>继承推理</button>}
+                      <ModelSelector
+                        models={models}
+                        selectedId={subagentEffectiveModel}
+                        reasoningEffort={subagentEffectiveReasoning}
+                        onSelect={(nextModel) => updateSubagentSettings(openedSubagentSession.id, { model: nextModel, reasoningEffort: undefined })}
+                        onReasoningEffortChange={(effort) => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: effort })}
+                        onManage={() => { setSettingsSection("models"); setView("settings"); }}
+                      />
+                      {subagentRunning && <button type="button" className="mc-sendbtn" title="停止子 Agent" aria-label="停止子 Agent" onClick={() => void stopSubagent(openedSubagentSession.id)}><LuSquare size={13} /></button>}
+                      <button type="button" className="mc-sendbtn" title={subagentRunning ? "Steer 子 Agent" : "发送给子 Agent"} aria-label={subagentRunning ? "Steer 子 Agent" : "发送给子 Agent"} disabled={!subagentDraft.trim() && !subagentSelectedCommand && subagentSelectedSkills.length === 0} onClick={() => void sendSubagentMessage()}><LuArrowUp size={17} /></button>
+                    </div>
+                  </div>
+                </ComposerFrame>
+              </div>
+            </section> : <>
+              {openedSubagentLoading && <div className="subagent-session-view__loading">正在载入子会话…</div>}
             <SubagentsPanel
               runs={subagentRuns.filter((run) => run.parentSessionId === session?.id)}
               onOpen={(id) => void openSubagentSession(id)}
@@ -2558,301 +5144,40 @@ function App() {
               onSteer={steerSubagent}
               onContinue={continueSubagent}
             />
-          ) : <div className="inspector-session-content">
-            <section className="inspector-section">
-              <h3>模型</h3>
-              <div className="inspector-row">
-                <span>Provider</span>
-                <strong>{model.split("/")[0] || "未选择"}</strong>
-              </div>
-              <div className="inspector-row">
-                <span>Model</span>
-                <strong>
-                  {models.find((item) => item.id === model)?.displayName ?? model ?? "—"}
-                </strong>
-              </div>
-              <div className="inspector-row">
-                <span>上下文窗口</span>
-                <strong>
-                  {models.find((item) => item.id === model)?.contextWindow?.toLocaleString()
-                    ?? "未报告"}
-                </strong>
-              </div>
-              <div className="inspector-row">
-                <span>Trace ID</span>
-                <strong title={session?.traceId}>{session?.traceId ?? "—"}</strong>
-              </div>
-            </section>
-            <section className="inspector-section">
-              <h3>上下文占用</h3>
-              <ContextUsage usage={session?.usage} />
-            </section>
-            <section className="inspector-section">
-              <h3>最近运行</h3>
-              {session?.turns?.length ? (() => {
-                const turn = session.turns.at(-1)!;
-                const labels = {
-                  completed: "已完成",
-                  aborted: "已停止",
-                  error: "出错",
-                  interrupted: "应用关闭时中断",
-                  budget_exhausted: "预算耗尽",
-                } as const;
-                return <>
-                  <div className="inspector-row">
-                    <span>状态</span>
-                    <strong>{turn.status ? labels[turn.status] : "进行中"}</strong>
-                  </div>
-                  <div className="inspector-row">
-                    <span>开始时间</span>
-                    <strong>{new Date(turn.startedAt).toLocaleString()}</strong>
-                  </div>
-                  {turn.model && <div className="inspector-row">
-                    <span>运行模型</span>
-                    <strong>{models.find((item) => item.id === turn.model)?.displayName ?? turn.model}</strong>
-                  </div>}
-                  {turn.error && <p className="checkpoint-error">{turn.error}</p>}
-                  {turn.recovered && <p className="muted-note">该中断状态由会话恢复记录。</p>}
-                  {turn.approvals?.map((approval) => (
-                    <div className="inspector-row" key={approval.approvalId}>
-                      <span>{approval.tool}</span>
-                      <strong>{approval.approved === true
-                        ? "已批准"
-                        : approval.approved === undefined
-                          ? "等待中"
-                          : approval.reason === "timeout"
-                            ? "超时拒绝"
-                            : approval.reason === "interrupted"
-                              ? "恢复时拒绝"
-                              : approval.reason === "cancelled"
-                                ? "已取消"
-                                : approval.reason === "error"
-                                  ? "处理失败"
-                                  : "已拒绝"}</strong>
-                    </div>
-                  ))}
-                </>;
-              })() : (
-                <p className="muted-note">会话运行记录将在本轮结束后显示。</p>
-              )}
-            </section>
-            <section className="inspector-section">
-              <h3>上下文压缩</h3>
-              {session?.compactions?.length ? session.compactions.slice(-5).reverse().map((compaction) => (
-                <div className="inspector-compaction" key={compaction.id}>
-                  <div className="inspector-row">
-                    <span>{compaction.status === "completed"
-                      ? "已完成"
-                      : compaction.status === "failed"
-                        ? "失败"
-                        : compaction.status === "interrupted"
-                          ? "中断"
-                          : "进行中"}</span>
-                    <strong>{compaction.mode === "provider"
-                      ? "Provider 原生"
-                      : compaction.mode === "summary"
-                        ? "摘要回退"
-                        : "—"}</strong>
-                  </div>
-                  <div className="inspector-row">
-                    <span>模型</span>
-                    <strong>{compaction.model
-                      ? models.find((item) => item.id === compaction.model)?.displayName ?? compaction.model
-                      : compaction.providerId}</strong>
-                  </div>
-                  <div className="inspector-row">
-                    <span>开始时间</span>
-                    <strong>{new Date(compaction.startedAt).toLocaleString()}</strong>
-                  </div>
-                  {compaction.error && <p className="checkpoint-error">{compaction.error}</p>}
-                </div>
-              )) : (
-                <p className="muted-note">触发上下文压缩后，这里会显示处理结果。</p>
-              )}
-            </section>
-            <section className="inspector-section">
-              <h3>运行概览</h3>
-              {runMetrics ? (
-                <>
-                  <div className="run-metrics-grid">
-                    <Metric label="输入 Token" value={runMetrics.usage.inputTokens} />
-                    <Metric label="输出 Token" value={runMetrics.usage.outputTokens} />
-                    <Metric label="运行时长" value={`${(runMetrics.durationMs / 1000).toFixed(1)} 秒`} />
-                    <Metric
-                      label="首 Token"
-                      value={runMetrics.timeToFirstTokenMs === null
-                        ? "未产生文本"
-                        : `${(runMetrics.timeToFirstTokenMs / 1000).toFixed(1)} 秒`}
-                    />
-                    <Metric
-                      label="缓存读取"
-                      value={runMetrics.usage.cacheReadTokens?.toLocaleString() ?? "未报告"}
-                    />
-                    <Metric
-                      label="缓存命中率"
-                      value={runMetrics.cache?.hitRate === null || runMetrics.cache?.hitRate === undefined
-                        ? "未报告"
-                        : `${(runMetrics.cache.hitRate * 100).toFixed(1)}%`}
-                    />
-                    <Metric
-                      label="缓存状态"
-                      value={runMetrics.cache?.latest.state === "warm"
-                        ? "已命中"
-                        : runMetrics.cache?.latest.state === "cold"
-                          ? "冷前缀"
-                          : runMetrics.cache?.latest.state === "no_hit"
-                            ? "本次未命中"
-                            : "无法归因"}
-                    />
-                  </div>
-                  {runMetrics.cache ? (
-                    <p className="muted-note">{cacheDiagnosticText(runMetrics.cache)}</p>
-                  ) : null}
-                </>
-              ) : (
-                <p className="muted-note">
-                  {busy ? "正在收集本轮模型用量与响应时间…" : "完成一轮对话后显示真实模型用量。"}
-                </p>
-              )}
-            </section>
-            <section className="inspector-section">
-              <h3>会话累计用量</h3>
-              {session?.usage?.calls ? (
-                <>
-                  <div className="run-metrics-grid">
-                    <Metric
-                      label="主对话输入"
-                      value={session.usage.bySource.chat.inputTokens}
-                    />
-                    <Metric
-                      label="主对话输出"
-                      value={session.usage.bySource.chat.outputTokens}
-                    />
-                    <Metric
-                      label="缓存读取"
-                      value={session.usage.bySource.chat.cacheReported
-                        ? session.usage.bySource.chat.cacheReadTokens
-                        : "未报告"}
-                    />
-                    <Metric
-                      label="缓存写入"
-                      value={session.usage.bySource.chat.cacheWriteTokens}
-                    />
-                    <Metric
-                      label="联网搜索"
-                      value={`${session.usage.bySource.web_search.requests} 请求 · ${(
-                        session.usage.bySource.web_search.inputTokens
-                        + session.usage.bySource.web_search.outputTokens
-                      ).toLocaleString()} Token`}
-                    />
-                    <Metric
-                      label="上下文压缩"
-                      value={`${session.usage.bySource.compaction.calls} 次 · ${(
-                        session.usage.bySource.compaction.inputTokens
-                        + session.usage.bySource.compaction.outputTokens
-                      ).toLocaleString()} Token`}
-                    />
-                    <Metric
-                      label="经验学习"
-                      value={`${session.usage.bySource.learning.calls} 次 · ${(
-                        session.usage.bySource.learning.inputTokens
-                        + session.usage.bySource.learning.outputTokens
-                      ).toLocaleString()} Token`}
-                    />
-                  </div>
-                  <p className="muted-note">
-                    共 {session.usage.calls} 条记录；工具旁路调用不会计入主对话缓存统计。
-                  </p>
-                  <div className="usage-speed">
-                    <div className="inspector-row">
-                      <span>生成速度 · Token/s</span>
-                      <strong>{session.usage.bySource.chat.recentSpeed.at(-1)?.toFixed(1) ?? "—"}</strong>
-                    </div>
-                    <UsageSpeedChart samples={session.usage.bySource.chat.recentSpeed} />
-                  </div>
-                </>
-              ) : (
-                <p className="muted-note">本会话还没有可恢复的模型用量。</p>
-              )}
-            </section>
-            <section className="inspector-section">
-              <h3>文件检查点</h3>
-              {checkpointLoading ? (
-                <p className="muted-note">正在读取本会话的文件检查点…</p>
-              ) : checkpointError ? (
-                <p className="checkpoint-error">{checkpointError}</p>
-              ) : checkpoints.length ? (
-                <div className="checkpoint-list">
-                  {checkpoints.map((checkpoint) => {
-                    const canRestore = checkpoint.status === "complete"
-                      && checkpoint.files.length > 0
-                      && checkpoint.files.every((file) => file.restorable);
-                    const confirming = checkpointRestoreId === checkpoint.id;
-                    return (
-                      <article className="checkpoint-card" key={checkpoint.id}>
-                        <div className="checkpoint-card__meta">
-                          <strong>{new Date(checkpoint.createdAt).toLocaleString()}</strong>
-                          <span>{checkpoint.files.length} 个文件 · {checkpoint.status === "restored" ? "已恢复" : checkpoint.status === "pending" ? "未完成" : "可恢复"}</span>
-                        </div>
-                        <ul>
-                          {checkpoint.files.slice(0, 4).map((file) => (
-                            <li key={file.path}>{file.path}</li>
-                          ))}
-                          {checkpoint.files.length > 4 && (
-                            <li>另有 {checkpoint.files.length - 4} 个文件</li>
-                          )}
-                        </ul>
-                        {canRestore && (
-                          <div className="checkpoint-card__actions">
-                            <button
-                              type="button"
-                              className={confirming ? "btn-primary" : "btn-quiet"}
-                              disabled={busy}
-                              onClick={() => void restoreCheckpoint(checkpoint)}
-                            >
-                              {confirming ? "再次点击确认恢复" : "恢复本轮之前"}
-                            </button>
-                            {confirming && (
-                              <button
-                                type="button"
-                                className="btn-quiet"
-                                onClick={() => setCheckpointRestoreId(null)}
-                              >
-                                取消
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="muted-note">
-                  {busy ? "本轮文件变更完成后会生成检查点。" : "write/edit 工具产生的文件变更会记录在这里。"}
-                </p>
-              )}
-            </section>
-            <section className="inspector-section">
-              <h3>执行轨迹</h3>
-              <TrajectoryView
-                events={events}
-                messages={session?.messages ?? []}
-                turns={session?.turns ?? []}
-                compactions={session?.compactions ?? []}
-                checkpoints={checkpoints}
-                running={busy}
-              />
-            </section>
-            <section className="inspector-section">
-              <h3>安全策略</h3>
-              <div className="policy-row">
-                <LuShieldAlert size={15} />
-                <span>写入与执行操作需要宿主批准</span>
-              </div>
-            </section>
-          </div>}
-        </aside>}
+            </>
+          ) : <InspectorHome
+            workspace={workspace}
+            sessionId={session?.id ?? null}
+            provider={selectedModel?.provider ?? model.split("/")[0] ?? ""}
+            model={selectedModel?.displayName ?? model}
+            contextWindow={selectedModel?.contextWindow ?? null}
+            toolCalls={events.filter((event) => event.type === "tool_start").length}
+            speed={session?.usage?.bySource.chat.recentSpeed.at(-1) ?? null}
+            responseMs={runMetrics?.durationMs ?? null}
+            firstTokenMs={runMetrics?.timeToFirstTokenMs ?? null}
+            hitRate={session?.usage?.bySource.chat.cacheReported
+              && session.usage.bySource.chat.cacheInputTokens > 0
+              ? session.usage.bySource.chat.cacheReadTokens
+                / session.usage.bySource.chat.cacheInputTokens
+              : null}
+            inputTokens={session?.usage?.bySource.chat.inputTokens ?? null}
+            outputTokens={session?.usage?.bySource.chat.outputTokens ?? null}
+            cacheReadTokens={session?.usage?.bySource.chat.cacheReported
+              ? session.usage.bySource.chat.cacheReadTokens
+              : null}
+            cacheWriteTokens={session?.usage?.bySource.chat.cacheReported
+              ? session.usage.bySource.chat.cacheWriteTokens
+              : null}
+            speedSamples={session?.usage?.bySource.chat.recentSpeed ?? []}
+            onOpenWorkspace={() => setInspectorTab("workspace")}
+            onOpenQuickOpen={() => setQuickOpenOpen(true)}
+            onRevealWorkspace={() => void revealWorkspace()}
+            onOpenSearch={openSearch}
+            onOpenReview={() => setView("git")}
+            onOpenSubagents={() => setInspectorTab("subagents")}
+          />}
+          </aside>
+        </>}
       </div>
     </div>
     {searchOpen && (
@@ -2957,6 +5282,11 @@ function App() {
         </section>
       </div>
     )}
+    <QuickOpenDialog
+      open={quickOpenOpen}
+      onClose={() => setQuickOpenOpen(false)}
+      onPick={openWorkspaceFile}
+    />
     {sessionToDelete && (
       <div
         className="mc-sesssearch-backdrop"
@@ -3024,6 +5354,50 @@ function App() {
               className="btn-primary"
               disabled={!renameDraft.trim() || renameDraft.trim() === sessionTitle(sessionToRename)}
               onClick={() => void renameSession(sessionToRename)}
+            >
+              保存
+            </button>
+          </div>
+        </section>
+      </div>
+    )}
+    {workspaceToRename && (
+      <div
+        className="mc-sesssearch-backdrop"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setWorkspaceToRename(null);
+        }}
+      >
+        <section
+          className="mc-dialog mc-session-delete-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mc-workspace-rename-title"
+        >
+          <span className="mc-dialog__title" id="mc-workspace-rename-title">
+            编辑工作区名称
+          </span>
+          <p className="mc-workspace-rename-path">{workspaceToRename}</p>
+          <input
+            className="mc-session-rename-input"
+            autoFocus
+            maxLength={100}
+            value={workspaceRenameDraft}
+            onChange={(event) => setWorkspaceRenameDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") saveWorkspaceName(workspaceToRename);
+              if (event.key === "Escape") setWorkspaceToRename(null);
+            }}
+            aria-label="工作区显示名称"
+          />
+          <div className="mc-session-delete-dialog__actions">
+            <button className="btn-quiet" onClick={() => setWorkspaceToRename(null)}>
+              取消
+            </button>
+            <button
+              className="btn-primary"
+              disabled={!workspaceRenameDraft.trim()}
+              onClick={() => saveWorkspaceName(workspaceToRename)}
             >
               保存
             </button>
@@ -3108,42 +5482,140 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
   );
 }
 
-function UsageSpeedChart({ samples }: { samples: readonly number[] }) {
-  if (samples.length < 2) {
-    return <p className="muted-note">完成更多模型调用后显示速度曲线。</p>;
-  }
+function ContextPopover({
+  usage,
+  onClose,
+  onCompact,
+  compacting,
+  actionMessage,
+}: {
+  usage: NonNullable<Session["usage"]>["contextUsage"] | null;
+  onClose: () => void;
+  onCompact: () => void;
+  compacting: boolean;
+  actionMessage: string;
+}) {
+  const categories = [
+    { key: "system", label: "系统提示词" },
+    { key: "tools", label: "系统工具" },
+    { key: "skills", label: `Skill（${usage?.skillCount ?? 0}个）` },
+    { key: "messages", label: "消息" },
+    { key: "other", label: "其他" },
+  ] as const;
+  const breakdown = usage?.breakdown;
+  const values = breakdown ? categories.map((category) => ({
+    ...category,
+    tokens: breakdown[category.key],
+  })).filter((category) => category.key !== "skills" || (usage?.skillCount ?? 0) > 0)
+    .filter((category) => category.key !== "other" || category.tokens > 0) : [];
+  const used = usage?.usedTokens ?? 0;
+  const hasBreakdown = breakdown !== undefined;
+  const window = usage?.contextWindow;
+  const ratio = window ? Math.min(1, Math.max(0, used / window)) : 0;
+  const barBase = Math.max(window ?? 0, used);
 
-  const width = 320;
-  const height = 76;
-  const inset = 6;
-  const max = Math.max(...samples);
-  const path = samples.map((sample, index) => {
-    const x = inset + (index / (samples.length - 1)) * (width - inset * 2);
-    const y = height - inset - (sample / max) * (height - inset * 2);
-    return `${index === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(" ");
+  const formatPercent = (tokens: number) => {
+    if (!window) return formatContextTokens(tokens);
+    const percentage = tokens / window * 100;
+    if (percentage > 0 && percentage < 1) return "<1%";
+    const rounded = Math.round(percentage * 10) / 10;
+    return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
+  };
 
-  return (
-    <svg
-      className="usage-speed-chart__line"
-      viewBox={`0 0 ${width} ${height}`}
-      role="img"
-      aria-label="最近模型调用的生成速度曲线"
-    >
-      <path d={path} />
-    </svg>
-  );
+  return <div className="mc-ctxpop mc-contextpop" role="dialog" aria-label="上下文用量">
+    <div className="mc-ctxpop__head">
+      <span className="mc-ctxpop__title">上下文用量</span>
+      <button className="mc-ctxpop__close" type="button" onClick={onClose} aria-label="关闭">
+        <LuX size={13} />
+      </button>
+    </div>
+    <div className="mc-ctxpop__summary">
+      <span className="mc-ctxpop__pct">
+        {window ? `${Number((ratio * 100).toFixed(1))}%` : "—"}
+      </span>
+      <span className="mc-ctxpop__nums">
+        已使用 {window
+          ? `${formatContextTokens(used)} / ${formatContextTokens(window)}`
+          : `${used.toLocaleString()} tokens`}
+      </span>
+    </div>
+    {hasBreakdown && <>
+      <div className="mc-ctxpop__bar" role="presentation">
+        {values.map((category) => barBase > 0 && category.tokens > 0
+          ? <span
+            key={category.key}
+            className="mc-ctxpop__seg"
+            data-key={category.key}
+            style={{ width: `${category.tokens / barBase * 100}%` }}
+          />
+          : null)}
+      </div>
+      <ul className="mc-ctxpop__legend">
+        {values.map((category) => <li className="mc-ctxpop__row" key={category.key}>
+          <i className="mc-ctxpop__dot" data-key={category.key} aria-hidden="true" />
+          <span className="mc-ctxpop__label">{category.label}</span>
+          <span className="mc-ctxpop__val">{formatPercent(category.tokens)}</span>
+        </li>)}
+      </ul>
+    </>}
+    <p className="mc-ctxpop__hint">
+      {!hasBreakdown && usage?.source === "usage"
+        ? "根据模型最近一次请求用量统计。"
+        : usage?.source === "usage"
+          ? "压缩会把早期对话折叠成摘要，界面上的历史和会话文件都完整保留。"
+          : "根据当前会话消息估算；完成一次模型请求后会显示提示词、工具与消息分类。"}
+    </p>
+    {actionMessage && <p className="mc-contextpop__action" role="status" aria-live="polite">{actionMessage}</p>}
+    {hasBreakdown && <button className="mc-ctxpop__compact" type="button" onClick={onCompact} disabled={compacting}>
+      {compacting ? <LuLoaderCircle className="mc-contextmeter__spin" size={14} /> : <LuMinus size={14} />}
+      {compacting ? "正在压缩…" : "立即压缩上下文"}
+    </button>}
+  </div>;
+}
+
+function ContextMeterRing({
+  usage,
+}: {
+  usage: NonNullable<Session["usage"]>["contextUsage"] | null;
+}) {
+  const circumference = 2 * Math.PI * 7;
+  const ratio = usage?.contextWindow
+    ? Math.min(1, Math.max(0, usage.usedTokens / usage.contextWindow))
+    : 0;
+  const level = ratio > 0.9 ? "danger" : ratio > 0.7 ? "warn" : "idle";
+  const remaining = usage?.contextWindow ? Math.max(0, usage.contextWindow - usage.usedTokens) : null;
+  const title = remaining === null
+    ? "上下文剩余量：等待模型窗口信息"
+    : `上下文剩余 ${formatContextTokens(remaining)} / ${formatContextTokens(usage!.contextWindow!)}（已用 ${(ratio * 100).toFixed(1)}%）`;
+  return <svg className="mc-contextmeter__ring" data-level={level} viewBox="0 0 18 18" role="img" aria-label={title}>
+    <circle className="mc-contextmeter__track" cx="9" cy="9" r="7" />
+    <circle
+      className="mc-contextmeter__usage"
+      cx="9"
+      cy="9"
+      r="7"
+      strokeDasharray={circumference}
+      strokeDashoffset={circumference * (1 - ratio)}
+      transform="rotate(-90 9 9)"
+    />
+  </svg>;
+}
+
+function formatContextTokens(tokens: number): string {
+  if (tokens < 1_000) return `${Math.round(tokens)}`;
+  if (tokens < 1_000_000) return `${(tokens / 1_000).toFixed(tokens >= 10_000 ? 0 : 1)}k`;
+  return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 0 : 1)}m`;
 }
 
 function EventCard({ event, compact = false }: { event: AgentEvent; compact?: boolean }) {
   const type = String(event.type ?? "event");
+  if (type === "permission_blocked") {
+    return <div className="event-note event-note--permission">
+      只读模式已拒绝 {String(event.tool ?? "此操作")}。只读模式不会弹出审批；如需执行，请切换到“每次询问”后重试。
+    </div>;
+  }
   if (type === "assistant_reasoning_stream") {
-    const text = String(event.text ?? "");
-    const preview = text.replace(/\s+/g, " ").trim().slice(-160);
-    return <details className="message-reasoning">
-      <summary>{event.streaming ? "思考中" : "思考过程"}{preview ? ` · ${preview}` : ""}</summary>
-      <div>{text}</div>
-    </details>;
+    return <ReasoningEventCard text={String(event.text ?? "")} streaming={event.streaming === true} />;
   }
   if (type === "text_delta" || type === "assistant_stream") {
     return <div className="message message--assistant">
@@ -3159,7 +5631,7 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   if (type === "tool_result" || type === "tool_start") {
     return <ToolEventCard event={event} compact={compact} />;
   }
-  if (type === "file_changed") return null;
+  if (type === "file_changed" || type === "plan_updated") return null;
   if (type === "error") {
     const error = event.error as { message?: string; name?: string } | undefined;
     if (error?.name === "AbortError") return <div className="event-note">本轮已停止</div>;

@@ -5,6 +5,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .mc-stream {
   flex: 1;
@@ -271,6 +272,15 @@
   display: flex;
   flex-direction: column;
 }
+.message-turn-item {
+  min-width: 0;
+}
+.message-turn-item > .message {
+  margin: 0;
+}
+.message--assistant {
+  padding-right: 0;
+}
 /* 工具行成组平铺：文本与工具、工具与工具之间收紧间距 */
 .mc-turn__body > * + * {
   margin-top: 18px;
@@ -294,6 +304,10 @@
 /* 思考/工具分组与其它块的间距：沿用工具行节奏 */
 .mc-turn__body > * + .mc-toolgroup {
   margin-top: 10px;
+}
+.mc-turn__body > * + .mc-toolactivity,
+.mc-turn__body > .mc-toolactivity + .mc-toolactivity {
+  margin-top: 2px;
 }
 .mc-turn__body > .mc-toolgroup + * {
   margin-top: 14px;

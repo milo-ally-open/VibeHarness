@@ -1,0 +1,64 @@
+.inspector-speed {
+  min-width: 0;
+}
+
+.inspector-speed__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+}
+
+.inspector-speed__live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.inspector-speed__live i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: inspector-speed-pulse 1.8s var(--ease) infinite;
+}
+
+.inspector-speed__chart {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.inspector-speed__chart text {
+  fill: var(--fg-subtlest);
+  font-size: 9px;
+}
+
+.inspector-speed__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.inspector-speed__empty {
+  margin: 0;
+  padding: 22px 0 24px;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+
+@keyframes inspector-speed-pulse {
+  50% { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspector-speed__live i {
+    animation: none;
+  }
+}

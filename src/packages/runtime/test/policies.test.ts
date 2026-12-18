@@ -729,6 +729,9 @@ describe("provider overflow policy", () => {
       async append(_sessionId, message) {
         return { id: "s9", createdAt: new Date(0), updatedAt: new Date(0), messages: [message] };
       },
+      async setPlan(sessionId, plan) {
+        return { id: sessionId, createdAt: new Date(0), updatedAt: new Date(0), messages: [], ...(plan === undefined ? {} : { plan }) };
+      },
     };
     const runtime = await runtimeWithLoop(modelCallLoop(conversation, callSignal), {
       model: overflowingProvider(seen, 1),

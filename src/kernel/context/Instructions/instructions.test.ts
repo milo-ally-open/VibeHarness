@@ -187,9 +187,11 @@ test("includes nearby ancestor AGENTS.md files but stops at the supplied home di
 
 test("caps injected project instructions to the configured token budget", async () => {
   const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
   await writeFile(join(workspace, "AGENTS.md"), "规则".repeat(5_000));
 
-  const instructions = await loadWorkspaceInstructions(workspace);
+  const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
   expect(instructions).toContain("workspace instructions truncated");
   expect(instructions!.length).toBeLessThan(5_000);
 });

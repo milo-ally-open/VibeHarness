@@ -23,17 +23,48 @@ test("child role context survives reload and is removed with its session", async
       roleId: "reviewer",
       roleName: "Reviewer",
       instructions: "Review only.",
+      model: "openai/gpt-6-luna",
+      reasoningEffort: "high",
       maxTokens: 3_000,
       maxToolCalls: 4,
+      deadlineMs: 12 * 60_000,
       depth: 1,
       tools: ["read"],
     });
 
     expect(await readChildContext(directory, context.sessionId)).toEqual(context);
+    expect(context).toMatchObject({
+      model: "openai/gpt-6-luna",
+      reasoningEffort: "high",
+      deadlineMs: 12 * 60_000,
+    });
     expect(await readChildContexts(directory)).toEqual([context]);
     await deleteChildContext(directory, context.sessionId);
     expect(await readChildContext(directory, context.sessionId)).toBeUndefined();
     expect(await readdir(directory)).toEqual([]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("child role context persists explicit unlimited budgets", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-child-unlimited-"));
+  try {
+    const context = await writeChildContext(directory, {
+      sessionId: "subagent-unlimited",
+      parentSessionId: "parent-session",
+      task: "Continue until complete.",
+      roleId: "general",
+      roleName: "General",
+      instructions: "Complete the task.",
+      maxTokens: null,
+      maxToolCalls: null,
+      deadlineMs: null,
+      depth: 101,
+    });
+    expect(context).toMatchObject({ maxTokens: null, maxToolCalls: null, deadlineMs: null });
+    expect(context.depth).toBe(101);
+    expect(await readChildContext(directory, context.sessionId)).toEqual(context);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
