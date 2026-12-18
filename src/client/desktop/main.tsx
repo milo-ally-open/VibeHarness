@@ -95,6 +95,7 @@ import {
   findSlashCommandQuery,
   isPluginCommand,
   insertSlashCommand,
+  modeChangesActiveRun,
   moveSlashCommandIndex,
   parseModeSlashCommand,
   toggleComposerMode,
@@ -1754,9 +1755,6 @@ function App() {
     }
     pendingComposerModeRef.current = false;
     localStorage.removeItem("vibeharness.pendingComposerMode");
-    setSession((current) => current?.id === target.id
-      ? { ...current, mode: next }
-      : current);
     if ((target.mode ?? "default") === next) return;
     try {
       await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(target.id)}/mode`, {
@@ -1984,12 +1982,12 @@ function App() {
     const childAlreadyRunning = run.busy
       || subagentRuns.some((activity) => activity.childSessionId === child.id && activity.status === "running");
     if (childAlreadyRunning) {
-      if (typedModeCommand?.task) {
-        setSubagentComposerError("子 Agent 正在运行，不能在本轮切换模式；请等待或停止本轮后再发送。");
-        return;
-      }
       if (modeForSend === "plan") {
         setSubagentComposerError("子 Agent 正在运行，无法在本轮切换为只读计划模式。请停止本轮后再发送。");
+        return;
+      }
+      if (modeChangesActiveRun(modeForSend, child.mode ?? "default")) {
+        setSubagentComposerError("子 Agent 当前回合保持原有模式；这条消息没有发送。请等待本轮结束后再发送，或停止本轮以切换模式。");
         return;
       }
       try {
@@ -2597,6 +2595,10 @@ function App() {
     if (busy) {
       if (modeForSend === "plan") {
         setStatus("当前回合已经开始，无法中途切换为只读计划模式。请等待或停止本轮后再发送。");
+        return;
+      }
+      if (modeChangesActiveRun(modeForSend, targetSession.mode ?? "default")) {
+        setStatus("当前回合保持原有模式；这条消息没有发送。请等待本轮结束后再发送，或停止本轮以切换模式。");
         return;
       }
       if (composerImages.length) {

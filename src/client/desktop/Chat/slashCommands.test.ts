@@ -7,6 +7,7 @@ import {
   encodePluginCommandPrompt,
   encodeTypedPluginCommand,
   insertSlashCommand,
+  modeChangesActiveRun,
   moveSlashCommandIndex,
   parsePluginCommandPrompt,
   parseSkillReferencePrompt,
@@ -30,6 +31,9 @@ test("built-in plan and goal slash commands match the native mode command behavi
   expect(toggleComposerMode("default", "plan")).toBe("plan");
   expect(toggleComposerMode("plan", "plan")).toBe("default");
   expect(toggleComposerMode("plan", "goal")).toBe("goal");
+  expect(modeChangesActiveRun("goal", "default")).toBe(true);
+  expect(modeChangesActiveRun("goal", "goal")).toBe(false);
+  expect(modeChangesActiveRun("default", "plan")).toBe(true);
   expect(visibleComposerMode("default", "/plan")).toBe("plan");
   expect(visibleComposerMode("default", "/goal inspect the workflow")).toBe("goal");
   expect(visibleComposerMode("goal", "/plan")).toBe("plan");

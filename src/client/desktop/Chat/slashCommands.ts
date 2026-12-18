@@ -50,6 +50,14 @@ export function toggleComposerMode(
   return current === requested ? "default" : requested;
 }
 
+/** A running turn keeps its session mode; mode changes apply to the next turn. */
+export function modeChangesActiveRun(
+  requested: ComposerMode,
+  activeSessionMode: ComposerMode,
+): boolean {
+  return requested !== activeSessionMode;
+}
+
 export function resolveComposerModeAfterSessionLoad(input: {
   readonly loadedMode: ComposerMode;
   readonly currentMode: ComposerMode;
