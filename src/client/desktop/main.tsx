@@ -638,7 +638,12 @@ function App() {
       return saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, string> : {};
     } catch { return {}; }
   });
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState("");
+  const composerDraftRevisionRef = useRef(0);
+  function setDraft(next: string | ((current: string) => string)) {
+    composerDraftRevisionRef.current += 1;
+    setDraftState(next);
+  }
   const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
   const [draftQueueId, setDraftQueueId] = useState<string | null>(null);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
@@ -2589,6 +2594,7 @@ function App() {
         : encodeTypedPluginCommand(draft.trim(), slashCommands));
     const text = content;
     const submittedDraft = draft;
+    const submittedDraftRevision = composerDraftRevisionRef.current;
     const submittedImages = composerImages;
     const submittedSlashCommand = selectedSlashCommand;
     const submittedSlashSkills = selectedSlashSkills;
@@ -2658,7 +2664,9 @@ function App() {
     const sentImages = submittedImages;
     const initialMessageCount = targetSession.messages?.length ?? 0;
     const clearSubmittedInput = () => {
-      setDraft((current) => current === submittedDraft ? "" : current);
+      if (composerDraftRevisionRef.current === submittedDraftRevision) {
+        setDraft((current) => current === submittedDraft ? "" : current);
+      }
       setComposerImages((current) => current === submittedImages ? [] : current);
       setSelectedSlashCommand((current) => current === submittedSlashCommand ? null : current);
       setSelectedSlashSkills((current) => current === submittedSlashSkills ? [] : current);
