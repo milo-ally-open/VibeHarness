@@ -1471,6 +1471,46 @@ it("blocks workspace writes in plan mode so the plan is delivered in the final r
   }
 });
 
+it("keeps read-only plan research in tool events and emits one final chat response", async () => {
+  const call = {
+    id: "plan-read-source",
+    name: "read",
+    arguments: { path: "docs/requirements.md" },
+  };
+  const runtime = await createLoopRuntime(
+    [call],
+    async () => "Verified requirement: preserve the existing session mode.",
+  );
+
+  try {
+    const events = await runTurn(runtime, undefined, undefined, "plan");
+    const toolStartIndex = events.findIndex((event) =>
+      event.type === "tool_start" && event.callId === call.id);
+    const toolResultIndex = events.findIndex((event) =>
+      event.type === "tool_result" && event.callId === call.id);
+    const finalText = events
+      .filter((event) => event.type === "text_delta")
+      .map((event) => event.text)
+      .join("");
+    const session = await runtime.get(SessionStoreToken).get("react-loop-test-session");
+
+    expect(events[toolStartIndex]?.type).toBe("tool_start");
+    expect(events[toolResultIndex]).toMatchObject({
+      type: "tool_result",
+      tool: "read",
+      callId: call.id,
+      result: "Verified requirement: preserve the existing session mode.",
+    });
+    expect(toolResultIndex).toBeGreaterThan(toolStartIndex);
+    expect(finalText).toBe("Finished.");
+    expect(events.filter((event) => event.type === "plan_documented")).toHaveLength(0);
+    expect(session?.messages.at(-1)).toMatchObject({ role: "assistant", content: "Finished." });
+    expect(events.filter((event) => event.type === "done")).toHaveLength(1);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it("uses the root workflow iteration limit in the live ReAct loop", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "vibeharness-workflow-iterations-"));
   const seed = createWorkflowSeed();
