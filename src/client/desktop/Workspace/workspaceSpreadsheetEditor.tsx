@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SpreadsheetEditor, type EditorHandle } from "@christophervr/xlsx-react-viewer";
 import { csvToTsv, tsvToCsv } from "./workspaceSpreadsheetFormat.js";
+import { convertXlsbToXlsx } from "./workspaceXlsbConversion.js";
 
 export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
   readonly bytes: Uint8Array;
@@ -11,8 +12,23 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
   const timerRef = useRef<number | null>(null);
   const extension = path.split(".").at(-1)?.toLowerCase();
   const isTsv = extension === "tsv";
-  const outputFormat = extension === "csv" || isTsv ? "csv" : extension === "ods" || extension === "fods" ? "ods" : "xlsx";
-  const editorBytes = useMemo(() => isTsv ? tsvToCsv(bytes) : bytes, [bytes, isTsv]);
+  const isXlsb = extension === "xlsb";
+  const outputFormat = extension === "csv" || isTsv ? "csv" : "xlsx";
+  const [prepared, setPrepared] = useState<{ readonly source: Uint8Array; readonly bytes: Uint8Array } | null>(null);
+  const [conversionError, setConversionError] = useState<string | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    setPrepared(null);
+    setConversionError(null);
+    const prepare = isXlsb ? convertXlsbToXlsx(bytes) : Promise.resolve(isTsv ? tsvToCsv(bytes) : bytes);
+    void prepare.then((converted) => {
+      if (!disposed) setPrepared({ source: bytes, bytes: converted });
+    }).catch((cause: unknown) => {
+      if (!disposed) setConversionError(cause instanceof Error ? cause.message : String(cause));
+    });
+    return () => { disposed = true; };
+  }, [bytes, isTsv, isXlsb]);
+  const editorBytes = prepared?.source === bytes ? prepared.bytes : null;
   const storage = useMemo(() => ({ save: async (next: Uint8Array) => { await onSave(isTsv ? csvToTsv(next) : next); } }), [onSave, isTsv]);
   const persist = useCallback(async () => {
     if (!viewerRef.current) return;
@@ -28,12 +44,14 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
     }, 900);
   }, [persist]);
   useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
+  if (conversionError) return <div className="workspace-editor__format-notice" role="alert"><strong>无法打开 XLSB 工作簿</strong><p>{conversionError}</p></div>;
+  if (!editorBytes) return <div className="workspace-editor__loading">正在将 XLSB 转换为可编辑工作簿…</div>;
   return <div className="workspace-spreadsheet-editor">
-    {(extension === "xls" || extension === "fods") && <div className="workspace-editor__conversion-note">此格式编辑后会另存为同目录下的 {extension === "fods" ? "ODS" : "XLSX"} 文件，原文件保留。</div>}
+    {(extension === "xls" || extension === "fods" || isXlsb) && <div className="workspace-editor__conversion-note">此格式编辑后会另存为同目录下的 XLSX 文件，原文件保留。</div>}
     <SpreadsheetEditor
       ref={viewerRef}
       bytes={editorBytes}
-      fileName={isTsv ? path.replace(/\.tsv$/i, ".csv").split(/[\\/]/).at(-1) : path.split(/[\\/]/).at(-1)}
+      fileName={isTsv ? path.replace(/\.tsv$/i, ".csv").split(/[\\/]/).at(-1) : isXlsb ? path.replace(/\.xlsb$/i, ".xlsx").split(/[\\/]/).at(-1) : path.split(/[\\/]/).at(-1)}
       locale="zh-CN"
       theme="dark"
       storage={storage}

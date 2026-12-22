@@ -43,6 +43,7 @@
     "@docx-editor.dev/fonts": "^2.46.0",
     "@docx-editor.dev/i18n": "^2.46.0",
     "@docx-editor.dev/react": "^2.46.0",
+    "@e965/xlsx": "^0.20.3",
     "@joplin/turndown-plugin-gfm": "^1.0.71",
     "@milkdown/crepe": "^7.26.1",
     "@modelcontextprotocol/sdk": "^1.32.1",

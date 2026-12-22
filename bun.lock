@@ -10,6 +10,7 @@
         "@docx-editor.dev/fonts": "^2.46.0",
         "@docx-editor.dev/i18n": "^2.46.0",
         "@docx-editor.dev/react": "^2.46.0",
+        "@e965/xlsx": "^0.20.3",
         "@joplin/turndown-plugin-gfm": "^1.0.71",
         "@milkdown/crepe": "^7.26.1",
         "@modelcontextprotocol/sdk": "^1.32.1",
@@ -231,6 +232,8 @@
     "@docx-editor.dev/i18n": ["@docx-editor.dev/i18n@2.46.0", "", {}, "sha512-BYTZ+3a8Md8bopqH/vV/jSVzc7riOu6dgXXwwsAYASgsuXBbJVgP6bQsfbyDU/KobYh4rCGGspIGsz0EWLAMxw=="],
 
     "@docx-editor.dev/react": ["@docx-editor.dev/react@2.46.0", "", { "dependencies": { "@docx-editor.dev/i18n": "^2.46.0", "@radix-ui/react-select": "^2.4.3", "class-variance-authority": "^0.7.1", "clsx": "^2.1.1" }, "peerDependencies": { "@docx-editor.dev/core": "~2.46.0", "react": "^18.0.0 || ^19.0.0", "react-dom": "^18.0.0 || ^19.0.0" }, "optionalPeers": ["react", "react-dom"] }, "sha512-fBsDhoa4Ymh82OFUQp4yMqi3pPde8BBhdltSov3Np8fz3/14amXg9VN7lDw2MuyNqslPmCoYzlPdhrePnO9JsQ=="],
+
+    "@e965/xlsx": ["@e965/xlsx@0.20.3", "", { "bin": { "xlsx": "bin/xlsx.njs" } }, "sha512-703RN/3OdsRD5mtse2HBX7Um7xwaP9tlswEG6svOtjqokXoX7rJdQj7DyabD2I+xk22RgaIIU+R6BHgkpZGB/w=="],
 
     "@electron-internal/extract-zip": ["@electron-internal/extract-zip@1.0.11", "", {}, "sha512-CJnEAEpghOV29cBCQCLUptZOwW4ttzFuSvGsRHwSbbSb03C/mo5crmt8Q3dpS1AC2L/KtYS3I1R+DSAHaUzZjA=="],
 

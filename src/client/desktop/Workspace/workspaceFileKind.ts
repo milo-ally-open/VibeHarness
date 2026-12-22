@@ -1,6 +1,6 @@
 // Keep this list aligned with the formats the embedded editor can actually open.
 // Unsupported binary Office variants must never fall through to the text editor.
-const SPREADSHEET_EXTENSIONS = new Set(["csv", "tsv", "xlsx", "xls", "xlsm", "xltx", "fods"]);
+const SPREADSHEET_EXTENSIONS = new Set(["csv", "tsv", "xlsx", "xls", "xlsm", "xltx", "fods", "xlsb"]);
 const MARKDOWN_EXTENSIONS = new Set(["md", "markdown", "mdown", "mkd"]);
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg", "avif"]);
 const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "mov", "m4v", "ogv"]);
@@ -15,7 +15,7 @@ export function workspaceFileKind(path: string): WorkspaceFileKind {
   if (extension === "doc") return "legacy-word";
   if (extension === "pptx") return "slides";
   if (["ppt", "pptm", "ppsx", "potx"].includes(extension)) return "legacy-slides";
-  if (["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "ods", "pps", "ppsm", "pot", "potm", "odp", "otp", "xlsb", "xltm", "xla", "xlam"].includes(extension)) return "legacy-office";
+  if (["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "ods", "pps", "ppsm", "pot", "potm", "odp", "otp", "xltm", "xla", "xlam"].includes(extension)) return "legacy-office";
   if (MARKDOWN_EXTENSIONS.has(extension)) return "markdown";
   if (IMAGE_EXTENSIONS.has(extension)) return "image";
   if (VIDEO_EXTENSIONS.has(extension)) return "video";
@@ -30,6 +30,6 @@ export function isBinaryWorkspaceKind(kind: WorkspaceFileKind): boolean {
 
 export function convertedWorkspaceBinaryPath(path: string): string | null {
   const extension = path.split(".").at(-1)?.toLowerCase();
-  const targetExtension = extension === "xls" ? "xlsx" : extension === "doc" ? "docx" : extension === "fods" ? "ods" : ["ppt", "pptm", "ppsx", "potx"].includes(extension ?? "") ? "pptx" : null;
+  const targetExtension = ["xls", "xlsb", "fods"].includes(extension ?? "") ? "xlsx" : extension === "doc" ? "docx" : ["ppt", "pptm", "ppsx", "potx"].includes(extension ?? "") ? "pptx" : null;
   return targetExtension ? `${path.slice(0, path.lastIndexOf("."))}.${targetExtension}` : null;
 }
