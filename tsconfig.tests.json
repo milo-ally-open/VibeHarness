@@ -16,6 +16,7 @@
     "src/client/desktop/Chat/sessionRunState.ts",
     "src/client/desktop/Renderer/panelSizing.ts",
     "src/client/desktop/Workspace/workspaceSessions.ts",
+    "src/client/desktop/Workspace/workspaceFileTypes.ts",
     "src/client/desktop/Workspace/workspaceTree.ts",
     "src/client/desktop/Chat/sessionSearchRows.ts",
     "src/client/desktop/Chat/toolProgress.ts",
