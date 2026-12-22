@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LuChevronDown,
   LuChevronRight,
@@ -15,6 +15,53 @@ const WorkspaceMonacoEditor = lazy(async () => {
   const module = await import("./workspaceMonacoEditor.js");
   return { default: module.WorkspaceMonacoEditor };
 });
+
+type WorkspaceEditorBoundaryProps = {
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly onSave: () => void;
+};
+
+type WorkspaceEditorBoundaryState = { readonly error: Error | null };
+
+class WorkspaceEditorBoundary extends Component<WorkspaceEditorBoundaryProps, WorkspaceEditorBoundaryState> {
+  state: WorkspaceEditorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): WorkspaceEditorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    console.error("Workspace code editor failed to render", error);
+  }
+
+  render() {
+    if (this.state.error) {
+      return <div className="workspace-editor__crash-fallback">
+        <div className="workspace-editor__crash-message" role="alert">
+          <strong>代码编辑器加载失败</strong>
+          <span>{this.state.error.message || "未知错误"}</span>
+          <button type="button" onClick={this.props.onRetry}>重试代码编辑器</button>
+        </div>
+        <textarea
+          aria-label="文件内容（代码编辑器备用模式）"
+          spellCheck={false}
+          value={this.props.value}
+          onChange={(event) => this.props.onChange(event.target.value)}
+          onKeyDown={(event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+              event.preventDefault();
+              this.props.onSave();
+            }
+          }}
+        />
+      </div>;
+    }
+    return this.props.children;
+  }
+}
 
 function WorkspaceFileIcon({ path }: { readonly path: string }) {
   const name = path.split("/").at(-1)?.toLowerCase() ?? "";
@@ -67,6 +114,7 @@ export function WorkspacePanel() {
   const [tabs, setTabs] = useState<readonly WorkspaceEditorTab[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [editorError, setEditorError] = useState("");
+  const [editorRetry, setEditorRetry] = useState(0);
   const [treeFilter, setTreeFilter] = useState("");
   const [treeWidth, setTreeWidth] = useState(190);
   const treeResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -403,15 +451,22 @@ export function WorkspacePanel() {
           <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>
         </div>}
         <div className="workspace-editor__surface">
-          <Suspense fallback={<div className="workspace-editor__loading">正在加载代码编辑器…</div>}>
-            <WorkspaceMonacoEditor
-              key={activeTab.path}
-              path={activeTab.path}
-              value={activeTab.content}
-              onChange={(value) => editFile(activeTab.path, value)}
-              onSave={() => void saveFile(activeTab.path)}
-            />
-          </Suspense>
+          <WorkspaceEditorBoundary
+            key={`${activeTab.path}:${editorRetry}`}
+            value={activeTab.content}
+            onChange={(value) => editFile(activeTab.path, value)}
+            onSave={() => void saveFile(activeTab.path)}
+            onRetry={() => setEditorRetry((current) => current + 1)}
+          >
+            <Suspense fallback={<div className="workspace-editor__loading">正在加载代码编辑器…</div>}>
+              <WorkspaceMonacoEditor
+                path={activeTab.path}
+                value={activeTab.content}
+                onChange={(value) => editFile(activeTab.path, value)}
+                onSave={() => void saveFile(activeTab.path)}
+              />
+            </Suspense>
+          </WorkspaceEditorBoundary>
         </div>
       </> : <div className="workspace-editor__welcome">
         {editorError ? <><p role="alert">无法打开文件：{editorError}</p><button type="button" onClick={() => setEditorError("")}>关闭</button></> : <p>从资源管理器选择文件以开始编辑</p>}

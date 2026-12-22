@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { createRoot } from "react-dom/client";
 import {
   LuAlarmClock,
@@ -137,6 +137,27 @@ import type {
 } from "@vibeharness/agent";
 import "./styles.css";
 import "./Renderer/renderer.css";
+
+class AppErrorBoundary extends Component<React.PropsWithChildren, { readonly error: Error | null }> {
+  state = { error: null as Error | null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    console.error("VibeHarness renderer crashed", error);
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <main style={{ minHeight: "100vh", display: "grid", placeContent: "center", gap: 12, padding: 24, background: "#101216", color: "#e6e8ed", fontFamily: "system-ui, sans-serif" }}>
+      <strong>界面遇到渲染错误</strong>
+      <span role="alert" style={{ maxWidth: 640, color: "#d99494", overflowWrap: "anywhere" }}>{this.state.error.message || "未知错误"}</span>
+      <button type="button" onClick={() => window.location.reload()} style={{ justifySelf: "start", padding: "7px 12px", border: "1px solid #555", borderRadius: 6, background: "#222", color: "inherit", cursor: "pointer" }}>重新加载界面</button>
+    </main>;
+  }
+}
 
 type Session = {
   id: string;
@@ -677,13 +698,34 @@ function App() {
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
   const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan">("session");
-  const [planDocument, setPlanDocument] = useState<{
+  const [planDocuments, setPlanDocuments] = useState<Record<string, {
     readonly sessionId: string;
     readonly workspace: string;
     readonly path: string;
     readonly version: number;
-  } | null>(null);
+  }>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("vibeharness.planDocuments") ?? "{}");
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+      return saved as Record<string, { sessionId: string; workspace: string; path: string; version: number }>;
+    } catch { return {}; }
+  });
+  const planDocument = session ? planDocuments[session.id] ?? null : null;
   const planDocumentVersionRef = useRef(0);
+  useEffect(() => {
+    try { localStorage.setItem("vibeharness.planDocuments", JSON.stringify(planDocuments)); } catch { /* The current session still has its in-memory plan. */ }
+  }, [planDocuments]);
+  const rememberPlanDocument = (document: { sessionId: string; workspace: string; path: string; version: number }) => {
+    setPlanDocuments((current) => ({ ...current, [document.sessionId]: document }));
+  };
+  const forgetPlanDocument = (sessionId: string) => {
+    setPlanDocuments((current) => {
+      if (!(sessionId in current)) return current;
+      const next = { ...current };
+      delete next[sessionId];
+      return next;
+    });
+  };
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
   const [subagentDraft, setSubagentDraft] = useState("");
@@ -2920,7 +2962,7 @@ function App() {
       const path = typeof data.path === "string" ? data.path : "";
       if (path && sessionIdRef.current === runSessionId) {
         const version = ++planDocumentVersionRef.current;
-        setPlanDocument({ sessionId: runSessionId, workspace: runWorkspace, path, version });
+        rememberPlanDocument({ sessionId: runSessionId, workspace: runWorkspace, path, version });
         setInspectorTab("plan");
         setInspector(true);
       }
@@ -4135,7 +4177,7 @@ function App() {
                   disabled: busy,
                   onConfirm: () => {
                     const path = planDocument.path;
-                    setPlanDocument(null);
+                    forgetPlanDocument(session?.id ?? "");
                     void send({
                       mode: "default",
                       content: `我已确认计划文档 ${path}。请按计划开始执行，先读取计划和相关文件，再逐项完成并验证。`,
@@ -4143,14 +4185,14 @@ function App() {
                   },
                   onAdjust: (instruction) => {
                     const path = planDocument.path;
-                    setPlanDocument(null);
+                    forgetPlanDocument(session?.id ?? "");
                     void send({
                       mode: "plan",
                       content: `请根据以下调整意见更新计划文档 ${path}，保持计划模式的只读调研和 plans/ 写入边界。调整意见：\n${instruction}`,
                     });
                   },
                   onDismiss: () => {
-                    setPlanDocument(null);
+                    forgetPlanDocument(session?.id ?? "");
                     void persistComposerMode("default");
                     setInspectorTab("session");
                   },
@@ -4970,22 +5012,26 @@ function App() {
                   </span>
                 )}
               </button>
-              {planDocument?.sessionId === session?.id && <button
+              <button
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === "plan"}
                 onClick={() => setInspectorTab("plan")}
-              >计划</button>}
+              >计划</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "plan" && planDocument && planDocument.sessionId === session?.id ? <PlanDocumentPanel
+          {inspectorTab === "plan" && planDocument ? <PlanDocumentPanel
             workspace={planDocument.workspace}
             path={planDocument.path}
             version={planDocument.version}
-          /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          /> : inspectorTab === "plan" ? <section className="plan-document-empty" aria-label="计划">
+            <LuListChecks size={22} />
+            <strong>此会话还没有计划文档</strong>
+            <span>在聊天框输入 <code>/plan</code> 开始只读调研并生成计划。</span>
+          </section> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>
@@ -5682,4 +5728,4 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   return <div className="event-note">{type === "done" ? "本轮完成" : type === "budget_exhausted" ? "已达到预算限制" : type}</div>;
 }
 
-createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);
+createRoot(document.getElementById("root")!).render(<React.StrictMode><AppErrorBoundary><App /></AppErrorBoundary></React.StrictMode>);

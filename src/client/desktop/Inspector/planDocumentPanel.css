@@ -50,3 +50,19 @@
 .plan-document-panel__error { margin: 14px; color: var(--fg-subtle); font-size: var(--fs-sm); }
 .plan-document-panel__error { color: var(--danger, #e98787); }
 .plan-document-panel__spin { animation: mc-spin .9s linear infinite; }
+.plan-document-empty {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  color: var(--fg-subtle);
+  text-align: center;
+}
+.plan-document-empty > svg { color: var(--accent); }
+.plan-document-empty strong { color: var(--fg); font-size: var(--fs-sm); }
+.plan-document-empty span { max-width: 280px; font-size: var(--fs-xs); line-height: 1.6; }
+.plan-document-empty code { padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }

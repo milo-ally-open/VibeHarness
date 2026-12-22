@@ -267,6 +267,46 @@
 }
 .workspace-editor__surface > div { min-width: 0; min-height: 0; flex: 1; }
 .workspace-editor__loading { padding: 14px; color: var(--fg-subtlest); font-size: var(--fs-xs); }
+.workspace-editor__crash-fallback {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+.workspace-editor__crash-message {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--danger, #e98787);
+  font-size: var(--fs-xs);
+}
+.workspace-editor__crash-message span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.workspace-editor__crash-message button {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+}
+.workspace-editor__crash-fallback textarea {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  resize: none;
+  padding: 10px 12px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 12px/20px var(--font-mono), Consolas, monospace;
+  tab-size: 2;
+  white-space: pre;
+}
 .workspace-editor__surface .monaco-editor,
 .workspace-editor__surface .monaco-editor .margin,
 .workspace-editor__surface .monaco-editor-background { background: transparent !important; }
