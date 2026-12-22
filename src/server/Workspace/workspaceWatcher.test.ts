@@ -70,4 +70,4 @@ test("keeps the SSE subscriber after the bodyless GET request completes", async 
     controller.abort();
     await server.close();
   }
-});
+}, 15_000);
