@@ -124,6 +124,7 @@ export function WorkspacePanel() {
   const saveTimersRef = useRef(new Map<string, number>());
   const savesInFlightRef = useRef(new Map<string, Promise<boolean>>());
   const openingPathsRef = useRef(new Set<string>());
+  const directoryRequestIdsRef = useRef(new Map<string, number>());
 
   useEffect(() => { tabsRef.current = tabs; }, [tabs]);
   useEffect(() => { activePathRef.current = activePath; }, [activePath]);
@@ -137,6 +138,8 @@ export function WorkspacePanel() {
   }
 
   async function loadDirectory(path: string) {
+    const requestId = (directoryRequestIdsRef.current.get(path) ?? 0) + 1;
+    directoryRequestIdsRef.current.set(path, requestId);
     setLoadingDirectories((current) => new Set(current).add(path));
     setDirectoryErrors((current) => {
       const next = { ...current };
@@ -147,18 +150,24 @@ export function WorkspacePanel() {
       const result = await request<{ entries: WorkspaceEntry[] }>(
         `/api/workspace/files?path=${encodeURIComponent(path)}`,
       );
-      setEntriesByDirectory((current) => ({ ...current, [path]: result.entries }));
+      if (directoryRequestIdsRef.current.get(path) === requestId) {
+        setEntriesByDirectory((current) => ({ ...current, [path]: result.entries }));
+      }
     } catch (cause) {
-      setDirectoryErrors((current) => ({
-        ...current,
-        [path]: cause instanceof Error ? cause.message : String(cause),
-      }));
+      if (directoryRequestIdsRef.current.get(path) === requestId) {
+        setDirectoryErrors((current) => ({
+          ...current,
+          [path]: cause instanceof Error ? cause.message : String(cause),
+        }));
+      }
     } finally {
-      setLoadingDirectories((current) => {
-        const next = new Set(current);
-        next.delete(path);
-        return next;
-      });
+      if (directoryRequestIdsRef.current.get(path) === requestId) {
+        setLoadingDirectories((current) => {
+          const next = new Set(current);
+          next.delete(path);
+          return next;
+        });
+      }
     }
   }
 
@@ -310,6 +319,18 @@ export function WorkspacePanel() {
       for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
     };
   }, []);
+
+  useEffect(() => {
+    const refreshVisibleTree = () => {
+      if (document.visibilityState === "visible") refreshWorkspaceTree();
+    };
+    window.addEventListener("focus", refreshVisibleTree);
+    document.addEventListener("visibilitychange", refreshVisibleTree);
+    return () => {
+      window.removeEventListener("focus", refreshVisibleTree);
+      document.removeEventListener("visibilitychange", refreshVisibleTree);
+    };
+  }, [expandedDirectories]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
