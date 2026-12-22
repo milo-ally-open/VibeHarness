@@ -117,8 +117,6 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-titlebar.is-electron { padding-right: 0; -webkit-app-region: drag; app-region: drag; }
 .mc-titlebar__brand { display: flex; align-items: center; min-width: 0; }
 .wordmark { font-size: 15px; font-weight: 600; letter-spacing: -.035em; }
-.titlebar-status { display: flex; align-items: center; gap: 7px; margin-left: 5px; color: var(--fg-subtlest); font-size: var(--fs-xs); }
-.status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); box-shadow: 0 0 10px color-mix(in srgb, var(--success), transparent 35%); }
 .mc-titlebar__plugins { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .mc-pill { border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface); padding: 5px 11px; color: var(--fg-subtle); font-size: var(--fs-xs); transition: .16s ease; }
 .mc-pill:hover { color: var(--fg); background: var(--surface-hover); }
@@ -1198,7 +1196,6 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   .mc-rail { display: none; }
   .mc-listcol { display: none; }
   .mc-titlebar { padding-left: 14px; }
-  .titlebar-status { display: none; }
   .mc-header__cwd { display: none; }
   .mc-plugin-toolbar { flex-wrap: wrap; }
   .mc-plugin-toolbar > input { flex-basis: 100%; }

@@ -3706,9 +3706,8 @@ function App() {
     <AppBackground wallpaper={wallpaper} />
     <header className={`mc-titlebar${window.vibeHarness ? " is-electron" : ""}`}>
       <div className="mc-titlebar__brand"><span className="mc-titlebar__wordmark wordmark">VibeHarness</span></div>
-      <div className="titlebar-status"><span className="status-dot" /> Agent Runtime</div>
       <div className="mc-titlebar__plugins">
-        <button className="mc-pill" onClick={login}>{openAI ? "OpenAI 已连接" : "连接 OpenAI"}</button>
+        {!openAI && <button className="mc-pill" onClick={login}>连接 OpenAI</button>}
       </div>
       {window.vibeHarness && <div className="mc-titlebar__controls">
         <button className="mc-winbtn" title="最小化" aria-label="最小化" onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
