@@ -80,7 +80,6 @@ export function ArchitectureNavigation({
         });
       }
       onSelectProfile(nextProfile);
-      onSelectNode?.(null);
       setError("");
       return true;
     } catch (cause) {

@@ -183,9 +183,10 @@ export function WorkflowEditor({
     try {
       const result = await request<{ document: WorkflowDocument }>(`/api/workflow?profile=${nextProfile}`);
       setDocument(result.document);
-      setSelected([]);
+      const rootAgent = result.document.nodes.find((node) => node.type === "agent");
+      setSelected(rootAgent ? [rootAgent.id] : []);
       setConnectFrom(null);
-      onSelectNode?.(null);
+      onSelectNode?.(rootAgent?.id ?? null);
       setDirty(false);
       requestAnimationFrame(() => fitToNodes(result.document.nodes));
       setError("");
