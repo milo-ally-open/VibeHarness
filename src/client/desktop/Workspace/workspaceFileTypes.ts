@@ -289,6 +289,10 @@ const EXTENSION_TYPES: Record<string, FileTypeKey> = {
   otp: "presentation",
   fodp: "presentation",
   key: "presentation",
+  eml: "document",
+  emlx: "document",
+  msg: "document",
+  oft: "document",
   // 压缩包 / 二进制
   zip: "archive",
   rar: "archive",

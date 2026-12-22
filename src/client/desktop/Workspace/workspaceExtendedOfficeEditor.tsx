@@ -13,7 +13,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
   const [error, setError] = useState<string | null>(null);
   const name = path.split(/[\\/]/).at(-1) ?? path;
   const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
-  const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm"].includes(extension);
+  const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm", "eml", "emlx", "msg", "oft"].includes(extension);
   const convertedExtension = ["ods", "fods"].includes(extension) ? "xlsx"
     : ["dot", "rtf", "odt", "ott", "fodt"].includes(extension) ? "docx"
       : ["ppt", "pps", "pot", "odp", "otp", "fodp"].includes(extension) ? "pptx"

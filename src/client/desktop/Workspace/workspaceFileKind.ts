@@ -14,7 +14,7 @@ export function workspaceFileKind(path: string): WorkspaceFileKind {
   if (extension === "docx") return "word";
   if (extension === "doc") return "legacy-word";
   if (extension === "pptx") return "slides";
-  if (["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt", "ods", "fods", "ppt", "pptm", "ppsx", "ppsm", "potx", "pps", "pot", "potm", "odp", "otp", "fodp", "xltm", "xla", "xlam", "pages", "key", "numbers", "vsdx", "vsdm"].includes(extension)) return "legacy-office";
+  if (["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt", "ods", "fods", "ppt", "pptm", "ppsx", "ppsm", "potx", "pps", "pot", "potm", "odp", "otp", "fodp", "xltm", "xla", "xlam", "pages", "key", "numbers", "vsdx", "vsdm", "eml", "emlx", "msg", "oft"].includes(extension)) return "legacy-office";
   if (MARKDOWN_EXTENSIONS.has(extension)) return "markdown";
   if (IMAGE_EXTENSIONS.has(extension)) return "image";
   if (VIDEO_EXTENSIONS.has(extension)) return "video";

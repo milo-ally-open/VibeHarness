@@ -27,6 +27,8 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
   expect(workspaceFileKind("docs/archive.odp")).toBe("legacy-office");
   expect(workspaceFileKind("docs/slides.fodp")).toBe("legacy-office");
   expect(workspaceFileKind("design/mockup.vsdx")).toBe("legacy-office");
+  expect(workspaceFileKind("mail/message.eml")).toBe("legacy-office");
+  expect(workspaceFileKind("mail/message.msg")).toBe("legacy-office");
   expect(isBinaryWorkspaceKind(workspaceFileKind("docs/deck.pptx"))).toBe(true);
   expect(workspaceFileKind("src/module.ts")).toBe("text");
 });
