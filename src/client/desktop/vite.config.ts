@@ -16,6 +16,13 @@ export default defineConfig({
       },
     ],
   },
+  // Monaco language workers must pass through Vite's `?worker` transform.
+  // Dependency optimization bundles these entries as ordinary modules in dev
+  // and drops the worker constructor's default export, so keep Monaco out of
+  // the prebundle cache.
+  optimizeDeps: {
+    exclude: ["monaco-editor"],
+  },
   server: process.env.VIBEHARNESS_BACKEND_URL
     ? {
         proxy: {
