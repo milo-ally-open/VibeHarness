@@ -16,7 +16,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
   const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm"].includes(extension);
   const convertedExtension = ["ods", "fods"].includes(extension) ? "xlsx"
     : ["dot", "rtf", "odt", "ott", "fodt"].includes(extension) ? "docx"
-      : ["pps", "pot", "odp", "otp", "fodp"].includes(extension) ? "pptx"
+      : ["ppt", "pps", "pot", "odp", "otp", "fodp"].includes(extension) ? "pptx"
         : null;
   const preservesVariant = ["docm", "dotm", "dotx", "pptm", "ppsx", "ppsm", "potx", "potm", "xltm", "xla", "xlam"].includes(extension);
 

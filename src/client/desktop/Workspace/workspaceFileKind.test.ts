@@ -15,8 +15,10 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
   expect(workspaceFileKind("docs/archive.pptm")).toBe("legacy-office");
   expect(workspaceFileKind("docs/template.potx")).toBe("legacy-office");
   expect(workspaceFileKind("docs/slideshow.ppsx")).toBe("legacy-office");
-  expect(workspaceFileKind("docs/archive.ppsx")).toBe("legacy-office");
   expect(workspaceFileKind("docs/archive.docm")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/template.dotx")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/template.xltm")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/addin.xlam")).toBe("legacy-office");
   expect(workspaceFileKind("docs/notes.odt")).toBe("legacy-office");
   expect(workspaceFileKind("docs/notes.fodt")).toBe("legacy-office");
   expect(workspaceFileKind("docs/sheet.ods")).toBe("legacy-office");
