@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { extname, join, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ModelFallbackPolicyToken,
@@ -67,6 +67,7 @@ import {
   handleProviderRoutes,
 } from "./Providers/module.js";
 import { readJson, sendJson } from "./Http/module.js";
+import { guiAssetMimeType } from "./Http/guiAssetMime.js";
 import { handleMcpRoutes } from "./Mcp/module.js";
 import { handleExtensionRoutes } from "./Extensions/module.js";
 import { createCommandCatalog, handleCommandRoutes } from "./Commands/module.js";
@@ -498,13 +499,7 @@ export async function startServer(options: {
           return;
         }
         const body = await readFile(assetPath);
-        const contentType = ({
-          ".js": "text/javascript; charset=utf-8",
-          ".css": "text/css; charset=utf-8",
-          ".svg": "image/svg+xml",
-          ".woff2": "font/woff2",
-        } as Record<string, string>)[extname(assetPath)] ?? "application/octet-stream";
-        response.writeHead(200, { "content-type": contentType, "cache-control": "public, max-age=31536000, immutable" });
+        response.writeHead(200, { "content-type": guiAssetMimeType(assetPath), "cache-control": "public, max-age=31536000, immutable" });
         response.end(body);
         return;
       }

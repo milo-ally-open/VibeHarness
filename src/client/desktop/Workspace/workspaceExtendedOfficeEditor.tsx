@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createViewerController, DocViewer } from "@p10node/office-engine";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+
+async function loadPdfJs() {
+  const pdfjs = await import("pdfjs-dist");
+  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  return pdfjs;
+}
 
 export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
   readonly bytes: Uint8Array;
@@ -57,7 +64,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
       controller={controller}
       theme="dark"
       locale="zh-CN"
-      pdfjs={() => import("pdfjs-dist")}
+      pdfjs={loadPdfJs}
       editable={!readOnly}
       fileMenu={false}
       allowOpen={false}
