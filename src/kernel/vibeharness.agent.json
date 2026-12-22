@@ -243,7 +243,7 @@
   "context": [
     {
       "name": "@vibeharness/agent.sessions",
-      "entry": "./context/module.ts",
+      "entry": "./context/Sessions/sessions.ts",
       "exportName": "persistentSessions",
       "config": {}
     },
@@ -273,19 +273,19 @@
     },
     {
       "name": "@vibeharness/agent.context-window",
-      "entry": "./context/module.ts",
+      "entry": "./context/Window/window.ts",
       "exportName": "contextWindow",
       "config": { "maxMessages": 10000 }
     },
     {
       "name": "@vibeharness/agent.compaction-policy",
-      "entry": "./context/module.ts",
+      "entry": "./context/Window/window.ts",
       "exportName": "compactionPolicy",
       "config": {}
     },
     {
       "name": "@vibeharness/agent.cache-diagnostics",
-      "entry": "./context/module.ts",
+      "entry": "./context/Cache/cacheDiagnostics.ts",
       "exportName": "cacheDiagnostics"
     }
   ],

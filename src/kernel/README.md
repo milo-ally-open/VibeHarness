@@ -6,7 +6,7 @@
 
 - `harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
 - `loop/module.ts` 暴露 ReAct loop，实现放在 `loop/ReAct/`；`loop/PlanExecute/` 留作后续实现。Steering 队列由 `ReAct/react.ts` 持有并随 ReAct 一起提供，不单独注册 loop 插件。
-- `context/module.ts` 汇总 `Checkpoints/`、`FileMentions/`、`Instructions/`、`Pdf/`、`ReadState/`、`Rules/`、`Sessions/`、`ToolOutput/` 与 `Window/`。
+- `context/` 按职责拆分上下文能力；`vibeharness.agent.json` 直接指向各插件的实现文件，公开 API 由 `index.ts` 汇总。
   Instructions 会将工作区 `AGENTS.md`、`CLAUDE.md`、`.vibeharness/AGENTS.md`、项目规则
   和受限的 `@path` 引用放入每次模型请求；Rules 将项目规则保存在
   `.vibeharness/rules/*.md`，支持优先级、启用开关和 Token 预算。
