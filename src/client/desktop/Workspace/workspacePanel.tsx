@@ -700,7 +700,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           <button type="button" onClick={() => void reloadFile(activeTab.path)}>重新载入文件</button>
           <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>
         </div>}
-        <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-slides" || activeKind === "legacy-office" ? " is-office" : ""}`}>
+        <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-office" ? " is-office" : ""}`}>
           <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
           {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载电子表格编辑器…</div>}>
             <SpreadsheetEditor
@@ -715,7 +715,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
             />
-          </Suspense> : (activeKind === "slides" || activeKind === "legacy-slides") && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载演示文稿编辑器…</div>}>
+          </Suspense> : activeKind === "slides" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载演示文稿编辑器…</div>}>
             <SlidesEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               path={activeTab.path}
@@ -766,7 +766,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         {editorError ? <><p role="alert">无法打开文件：{editorError}</p><button type="button" onClick={() => setEditorError("")}>关闭</button></> : <p>从资源管理器选择文件以开始编辑</p>}
       </div>}
       <footer className="workspace-editor__statusbar">
-        <span>{!activeTab ? "工作区" : activeKind === "spreadsheet" ? "电子表格" : activeKind === "word" || activeKind === "legacy-word" ? "Word 文档" : activeKind === "slides" || activeKind === "legacy-slides" ? "演示文稿" : activeKind === "markdown" ? `${activeLines.length} 行 · Markdown` : activeKind && isBinaryWorkspaceKind(activeKind) ? "文件预览" : `${activeLines.length} 行`}</span>
+        <span>{!activeTab ? "工作区" : activeKind === "spreadsheet" ? "电子表格" : activeKind === "word" || activeKind === "legacy-word" ? "Word 文档" : activeKind === "slides" ? "演示文稿" : activeKind === "markdown" ? `${activeLines.length} 行 · Markdown` : activeKind && isBinaryWorkspaceKind(activeKind) ? "文件预览" : `${activeLines.length} 行`}</span>
         <span>{activeTab ? `${activeTab.size.toLocaleString()} B` : "点击文件夹展开目录"}</span>
       </footer>
     </main>
