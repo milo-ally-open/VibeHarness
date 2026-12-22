@@ -14,6 +14,9 @@ test("workspace file icons distinguish source, config, and documentation types",
   expect(fileTypeOf("package.json").key).toBe("json");
   expect(fileTypeOf("README.md").key).toBe("markdown");
   expect(fileTypeOf("books/budget.xlsb").key).toBe("spreadsheet");
+  expect(fileTypeOf("books/template.xlt").key).toBe("spreadsheet");
+  expect(fileTypeOf("books/template.xltm").key).toBe("spreadsheet");
+  expect(fileTypeOf("books/addin.xlam").key).toBe("spreadsheet");
   expect(fileTypeOf("books/budget.ods").key).toBe("spreadsheet");
   expect(fileTypeOf("docs/notes.fodt").key).toBe("document");
   expect(fileTypeOf("slides/brief.fodp").key).toBe("presentation");
