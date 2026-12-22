@@ -121,7 +121,7 @@ import {
 import { WorkspacePanel, listWorkspaceSessionsForPath } from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
-import { InspectorHome } from "./Inspector/module.js";
+import { InspectorHome, latestPlanProgress, PlanProgressPanel } from "./Inspector/module.js";
 import { ModelSelector } from "./Models/module.js";
 import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
@@ -649,7 +649,7 @@ function App() {
   subagentRunsRef.current = subagentRuns;
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents">("session");
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan">("session");
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
   const [subagentDraft, setSubagentDraft] = useState("");
@@ -3562,6 +3562,7 @@ function App() {
     ),
     [busy, events, persistedToolEvents, session?.messages],
   );
+  const planProgress = useMemo(() => latestPlanProgress(chatEvents), [chatEvents]);
   const openedSubagentEvents = useMemo(
     () => openedSubagentSession
       ? buildPersistedTrajectoryRows(openedSubagentSession.messages ?? [], openedSubagentSession.turns ?? [])
@@ -4901,12 +4902,18 @@ function App() {
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "plan"}
+                onClick={() => setInspectorTab("plan")}
+              >计划</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          {inspectorTab === "plan" ? <PlanProgressPanel progress={planProgress} /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>

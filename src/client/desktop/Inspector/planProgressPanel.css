@@ -1,0 +1,16 @@
+.plan-progress { min-height: 0; height: 100%; overflow: auto; padding: 18px 16px; color: var(--fg); }
+.plan-progress__empty { min-height: 220px; display: grid; align-content: center; justify-items: center; gap: 10px; color: var(--fg-subtle); text-align: center; }
+.plan-progress__empty strong { color: var(--fg); font-size: var(--fs-sm); }
+.plan-progress__empty span { max-width: 260px; font-size: var(--fs-xs); line-height: 1.6; }
+.plan-progress__summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.plan-progress__summary > div { display: flex; align-items: center; gap: 8px; }
+.plan-progress__summary > span { color: var(--fg-subtle); font-size: var(--fs-xs); }
+.plan-progress__steps { display: grid; gap: 2px; margin: 10px 0 0; padding: 0; list-style: none; }
+.plan-progress__steps li { display: grid; grid-template-columns: 17px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 36px; padding: 6px 4px; border-radius: 7px; }
+.plan-progress__steps li[data-status="completed"] > svg { color: var(--success, #50bd86); }
+.plan-progress__steps li[data-status="in_progress"] > svg { color: var(--accent, #6fa8ff); animation: plan-progress-spin 1.2s linear infinite; }
+.plan-progress__steps li[data-status="cancelled"] > svg { color: var(--danger, #e17474); }
+.plan-progress__steps li > span { min-width: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.plan-progress__steps li > small { color: var(--fg-subtle); font-size: var(--fs-xs); white-space: nowrap; }
+.plan-progress__note { margin: 12px 0 0; color: var(--fg-subtle); font-size: var(--fs-xs); line-height: 1.6; }
+@keyframes plan-progress-spin { to { transform: rotate(360deg); } }
