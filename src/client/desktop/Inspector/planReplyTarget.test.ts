@@ -33,3 +33,30 @@ test("does not target an old reply while a plan-mode turn has not answered", () 
     { mode: "plan" },
   ])).toBe(-1);
 });
+
+test("keeps an in-run steer message inside the plan turn when locating its final reply", () => {
+  expect(latestPlanReplyMessageIndex([
+    { role: "user", content: "Earlier task", createdAt: "2026-12-15T10:00:00.100Z" },
+    { role: "assistant", content: "Earlier answer", createdAt: "2026-12-15T10:00:01.000Z" },
+    { role: "user", content: "Make a plan", createdAt: "2026-12-15T10:00:02.100Z" },
+    { role: "user", content: "Please include rollback steps", createdAt: "2026-12-15T10:00:03.000Z" },
+    { role: "assistant", content: "Plan details with rollback steps", createdAt: "2026-12-15T10:00:04.000Z" },
+    { role: "user", content: "Later task", createdAt: "2026-12-15T10:00:05.100Z" },
+    { role: "assistant", content: "Later answer", createdAt: "2026-12-15T10:00:06.000Z" },
+  ], [
+    { mode: "default", startedAt: "2026-12-15T10:00:00.000Z" },
+    { mode: "plan", startedAt: "2026-12-15T10:00:02.000Z" },
+    { mode: "default", startedAt: "2026-12-15T10:00:05.000Z" },
+  ])).toBe(4);
+});
+
+test("does not use a later run's answer when a plan turn ended without a reply", () => {
+  expect(latestPlanReplyMessageIndex([
+    { role: "user", content: "Make a plan", createdAt: "2026-12-15T10:00:00.100Z" },
+    { role: "user", content: "Later task", createdAt: "2026-12-15T10:00:02.100Z" },
+    { role: "assistant", content: "Later answer", createdAt: "2026-12-15T10:00:03.000Z" },
+  ], [
+    { mode: "plan", startedAt: "2026-12-15T10:00:00.000Z" },
+    { mode: "default", startedAt: "2026-12-15T10:00:02.000Z" },
+  ])).toBe(-1);
+});
