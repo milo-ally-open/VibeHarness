@@ -14,10 +14,11 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
   const name = path.split(/[\\/]/).at(-1) ?? path;
   const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
   const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm"].includes(extension);
-  const convertedExtension = ["xls", "ods", "xltm", "xla", "xlam"].includes(extension) ? "xlsx"
-    : ["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt"].includes(extension) ? "docx"
-      : ["ppt", "pptm", "ppsx", "ppsm", "pot", "potm", "potx", "odp", "otp", "fodp"].includes(extension) ? "pptx"
+  const convertedExtension = ["ods"].includes(extension) ? "xlsx"
+    : ["dot", "rtf", "odt", "ott", "fodt"].includes(extension) ? "docx"
+      : ["pps", "pot", "odp", "otp", "fodp"].includes(extension) ? "pptx"
         : null;
+  const preservesVariant = ["docm", "dotm", "dotx", "pptm", "ppsx", "ppsm", "potx", "potm", "xltm", "xla", "xlam"].includes(extension);
 
   const persist = useCallback(async () => {
     if (savingRef.current) return;
@@ -46,7 +47,8 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
 
   return <div className="workspace-extended-office-editor">
     {readOnly ? <div className="workspace-editor__conversion-note">此格式在内置引擎中为只读预览。</div>
-      : convertedExtension ? <div className="workspace-editor__conversion-note">编辑后将另存为同目录下的 {convertedExtension.toUpperCase()} 文件，原文件保留。</div> : null}
+      : convertedExtension ? <div className="workspace-editor__conversion-note">编辑后将另存为同目录下的 {convertedExtension.toUpperCase()} 文件，原文件保留。</div>
+        : preservesVariant ? <div className="workspace-editor__conversion-note">编辑后保存回原格式；宏内容会保留，但不会执行。</div> : null}
     {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
     <DocViewer
       src={bytes}

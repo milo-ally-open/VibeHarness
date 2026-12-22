@@ -12,8 +12,10 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
   expect(workspaceFileKind("docs/archive.doc")).toBe("legacy-word");
   expect(workspaceFileKind("docs/deck.pptx")).toBe("slides");
   expect(workspaceFileKind("docs/archive.ppt")).toBe("legacy-slides");
-  expect(workspaceFileKind("docs/archive.pptm")).toBe("legacy-slides");
-  expect(workspaceFileKind("docs/archive.ppsx")).toBe("legacy-slides");
+  expect(workspaceFileKind("docs/archive.pptm")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/template.potx")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/slideshow.ppsx")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/archive.ppsx")).toBe("legacy-office");
   expect(workspaceFileKind("docs/archive.docm")).toBe("legacy-office");
   expect(workspaceFileKind("docs/notes.odt")).toBe("legacy-office");
   expect(workspaceFileKind("docs/notes.fodt")).toBe("legacy-office");
@@ -27,20 +29,22 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
   expect(workspaceFileKind("src/module.ts")).toBe("text");
 });
 
-test("legacy Office edits save beside the original as OOXML", () => {
+test("converted Office formats save beside the original as OOXML while package variants retain their format", () => {
   expect(convertedWorkspaceBinaryPath("docs/report.doc")).toBe("docs/report.docx");
   expect(convertedWorkspaceBinaryPath("data/sales.xls")).toBe("data/sales.xlsx");
   expect(convertedWorkspaceBinaryPath("data/macros.xlsm")).toBe("data/macros.xlsx");
   expect(convertedWorkspaceBinaryPath("data/template.xltx")).toBe("data/template.xlsx");
   expect(convertedWorkspaceBinaryPath("docs/deck.ppt")).toBe("docs/deck.pptx");
-  expect(convertedWorkspaceBinaryPath("docs/deck.pptm")).toBe("docs/deck.pptx");
-  expect(convertedWorkspaceBinaryPath("docs/deck.ppsx")).toBe("docs/deck.pptx");
   expect(convertedWorkspaceBinaryPath("data/sheet.fods")).toBe("data/sheet.xlsx");
   expect(convertedWorkspaceBinaryPath("data/archive.xlsb")).toBe("data/archive.xlsx");
   expect(convertedWorkspaceBinaryPath("docs/notes.odt")).toBe("docs/notes.docx");
   expect(convertedWorkspaceBinaryPath("docs/notes.fodt")).toBe("docs/notes.docx");
   expect(convertedWorkspaceBinaryPath("data/sheet.ods")).toBe("data/sheet.xlsx");
   expect(convertedWorkspaceBinaryPath("docs/slides.odp")).toBe("docs/slides.pptx");
-  expect(convertedWorkspaceBinaryPath("docs/template.potx")).toBe("docs/template.pptx");
+  expect(convertedWorkspaceBinaryPath("docs/template.potx")).toBeNull();
+  expect(convertedWorkspaceBinaryPath("docs/macro.docm")).toBeNull();
+  expect(convertedWorkspaceBinaryPath("data/macro.xltm")).toBeNull();
+  expect(convertedWorkspaceBinaryPath("docs/deck.pptm")).toBeNull();
+  expect(convertedWorkspaceBinaryPath("docs/slideshow.ppsx")).toBeNull();
   expect(convertedWorkspaceBinaryPath("docs/report.docx")).toBeNull();
 });

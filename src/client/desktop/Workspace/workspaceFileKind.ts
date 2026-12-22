@@ -14,8 +14,8 @@ export function workspaceFileKind(path: string): WorkspaceFileKind {
   if (extension === "docx") return "word";
   if (extension === "doc") return "legacy-word";
   if (extension === "pptx") return "slides";
-  if (["ppt", "pptm", "ppsx", "potx"].includes(extension)) return "legacy-slides";
-  if (["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt", "ods", "pps", "ppsm", "pot", "potm", "odp", "otp", "fodp", "xltm", "xla", "xlam", "pages", "key", "numbers", "vsdx", "vsdm"].includes(extension)) return "legacy-office";
+  if (extension === "ppt") return "legacy-slides";
+  if (["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt", "ods", "pptm", "ppsx", "ppsm", "potx", "pps", "pot", "potm", "odp", "otp", "fodp", "xltm", "xla", "xlam", "pages", "key", "numbers", "vsdx", "vsdm"].includes(extension)) return "legacy-office";
   if (MARKDOWN_EXTENSIONS.has(extension)) return "markdown";
   if (IMAGE_EXTENSIONS.has(extension)) return "image";
   if (VIDEO_EXTENSIONS.has(extension)) return "video";
@@ -30,9 +30,9 @@ export function isBinaryWorkspaceKind(kind: WorkspaceFileKind): boolean {
 
 export function convertedWorkspaceBinaryPath(path: string): string | null {
   const extension = path.split(".").at(-1)?.toLowerCase();
-  const targetExtension = ["xls", "xlsb", "xlsm", "xltx", "fods", "ods", "xltm", "xla", "xlam"].includes(extension ?? "") ? "xlsx"
-    : ["doc", "docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt"].includes(extension ?? "") ? "docx"
-    : ["ppt", "pptm", "ppsx", "ppsm", "pot", "potm", "potx", "odp", "otp", "fodp"].includes(extension ?? "") ? "pptx"
+  const targetExtension = ["xls", "xlsb", "xlsm", "xltx", "fods", "ods"].includes(extension ?? "") ? "xlsx"
+    : ["doc", "dot", "rtf", "odt", "ott", "fodt"].includes(extension ?? "") ? "docx"
+    : ["ppt", "pps", "pot", "odp", "otp", "fodp"].includes(extension ?? "") ? "pptx"
         : null;
   return targetExtension ? `${path.slice(0, path.lastIndexOf("."))}.${targetExtension}` : null;
 }
