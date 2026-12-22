@@ -1,7 +1,12 @@
 import { expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { mergeToolLifecycleEvents } from "./toolEvents.js";
+import {
+  combinePersistedAndLiveToolEvents,
+  mergeToolLifecycleEvents,
+  removePersistedAssistantDuplicates,
+} from "./toolEvents.js";
+import { buildPersistedTrajectoryRows } from "./trajectoryRows.js";
 
 mock.module("./markdown.js", () => ({
   Markdown: ({ content }: { readonly content: string }) => createElement("span", null, content),
@@ -36,6 +41,49 @@ test("renders persisted thinking and tool activity before the final answer", () 
   expect(toolIndex).toBeGreaterThan(thoughtIndex);
   expect(responseIndex).toBeGreaterThan(toolIndex);
   expect(markup.indexOf("Searching the official source now.")).toBeGreaterThan(toolIndex);
+});
+
+test("renders one final answer when the finished live stream is reconciled with saved history", () => {
+  const messages = [
+    { role: "user", content: "Inspect the mode implementation." },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "I will inspect the implementation first.",
+      toolCalls: [{ id: "read-mode", name: "read", arguments: { path: "src/mode.ts" } }],
+    },
+    { role: "tool", name: "read", toolCallId: "read-mode", content: "The mode is persisted per session." },
+    { role: "assistant", content: "The mode is persisted per session." },
+  ];
+  const persistedTools = buildPersistedTrajectoryRows(messages)
+    .map((row) => row.event)
+    .filter((event) => event.type === "tool_start" || event.type === "tool_result");
+  const live = [
+    { type: "assistant_reasoning_stream", text: "I will inspect the implementation first.", streaming: false },
+    { type: "tool_start", callId: "read-mode", tool: "read", input: { path: "src/mode.ts" } },
+    { type: "tool_result", callId: "read-mode", tool: "read", result: "The mode is persisted per session." },
+    { type: "assistant_stream", text: "The mode is persisted per session.", streaming: false },
+    { type: "done" },
+  ];
+  const events = removePersistedAssistantDuplicates(messages, mergeToolLifecycleEvents(
+    combinePersistedAndLiveToolEvents(persistedTools, live, {
+      preferPersistedOutcomes: true,
+      discardUnmatchedLiveTools: true,
+    }),
+    { closeUnfinished: true },
+  ));
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages,
+    events,
+    running: false,
+    renderEvent: (event) => createElement("span", null, String(event.text ?? event.tool ?? event.type)),
+  }));
+
+  expect(markup.match(/The mode is persisted per session\./g)).toHaveLength(1);
+  expect(markup.match(/I will inspect the implementation first\./g)).toHaveLength(1);
+  expect(markup.match(/class="mc-toolactivity"/g)).toHaveLength(1);
+  expect(events.filter((event) => event.type === "tool_result")).toHaveLength(1);
+  expect(events.filter((event) => event.type === "tool_start")).toHaveLength(0);
 });
 
 test("keeps plan state in the same ordered activity group before the final reply", () => {
