@@ -11,11 +11,32 @@ import {
 import type { WorkspaceEntry } from "@vibeharness/agent";
 import { workspaceDirectoriesToRefresh, workspaceEntriesForRender } from "./workspaceTree.js";
 import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
+import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
 import "./workspacePanel.css";
 
 const WorkspaceMonacoEditor = lazy(async () => {
   const module = await import("./workspaceMonacoEditor.js");
   return { default: module.WorkspaceMonacoEditor };
+});
+const SpreadsheetEditor = lazy(async () => {
+  const module = await import("./workspaceSpreadsheetEditor.js");
+  return { default: module.WorkspaceSpreadsheetEditor };
+});
+const WordEditor = lazy(async () => {
+  const module = await import("./workspaceWordEditor.js");
+  return { default: module.WorkspaceWordEditor };
+});
+const SlidesEditor = lazy(async () => {
+  const module = await import("./workspaceSlidesEditor.js");
+  return { default: module.WorkspaceSlidesEditor };
+});
+  const LegacyWordEditor = lazy(async () => {
+    const module = await import("./workspaceLegacyWordEditor.js");
+    return { default: module.WorkspaceLegacyWordEditor };
+  });
+const WorkspaceMarkdown = lazy(async () => {
+  const module = await import("./workspaceMarkdownEditor.js");
+  return { default: module.WorkspaceMarkdownEditor };
 });
 
 type WorkspaceEditorBoundaryProps = {
@@ -65,6 +86,30 @@ class WorkspaceEditorBoundary extends Component<WorkspaceEditorBoundaryProps, Wo
   }
 }
 
+class WorkspaceFileEditorBoundary extends Component<{
+  readonly children: ReactNode;
+  readonly onRetry: () => void;
+}, WorkspaceEditorBoundaryState> {
+  state: WorkspaceEditorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): WorkspaceEditorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("Workspace document editor failed to render", error);
+  }
+
+  render() {
+    if (this.state.error) return <div className="workspace-editor__document-error" role="alert">
+      <strong>文件编辑器无法打开此文件</strong>
+      <span>{this.state.error.message || "请确认文件格式有效，或重新载入文件。"}</span>
+      <button type="button" onClick={this.props.onRetry}>重试</button>
+    </div>;
+    return this.props.children;
+  }
+}
+
 type WorkspaceFile = {
   readonly path: string;
   readonly content: string;
@@ -72,11 +117,57 @@ type WorkspaceFile = {
 };
 
 type WorkspaceEditorTab = WorkspaceFile & {
+  readonly binaryContent?: Uint8Array;
+  readonly binaryRevision?: string;
+  readonly mime?: string;
   readonly savedContent: string;
   readonly status: "saved" | "dirty" | "saving" | "error";
   readonly revision: number;
   readonly error?: string;
 };
+
+type WorkspaceRawFile = {
+  readonly path: string;
+  readonly contentBase64: string;
+  readonly mime: string;
+  readonly revision: string;
+  readonly size: number;
+};
+
+function fromBase64(value: string): Uint8Array {
+  const decoded = atob(value);
+  const bytes = new Uint8Array(decoded.length);
+  for (let index = 0; index < decoded.length; index += 1) bytes[index] = decoded.charCodeAt(index);
+  return bytes;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+function bytesToBlobUrl(bytes: Uint8Array, mime: string): string {
+  return URL.createObjectURL(new Blob([new Uint8Array(bytes).buffer as ArrayBuffer], { type: mime }));
+}
+
+function WorkspaceBinaryPreview({ bytes, path, mime }: { readonly bytes: Uint8Array; readonly path: string; readonly mime: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const next = bytesToBlobUrl(bytes, mime);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [bytes, mime]);
+  if (!url) return null;
+  const kind = workspaceFileKind(path);
+  if (kind === "image") return <div className="workspace-media"><img src={url} alt={path} /></div>;
+  if (kind === "video") return <div className="workspace-media"><video src={url} controls /></div>;
+  if (kind === "audio") return <div className="workspace-media"><audio src={url} controls /></div>;
+  return <iframe className="workspace-media__pdf" src={url} title={path} />;
+}
 
 type WorkspaceChange = {
   readonly paths: readonly string[];
@@ -105,6 +196,9 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   const treeResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const tabsRef = useRef<readonly WorkspaceEditorTab[]>(tabs);
   const activePathRef = useRef<string | null>(activePath);
+  const workspacePathRef = useRef(workspacePath);
+  workspacePathRef.current = workspacePath;
+  const locallySavedPathsRef = useRef(new Set<string>());
   const saveTimersRef = useRef(new Map<string, number>());
   const savesInFlightRef = useRef(new Map<string, Promise<boolean>>());
   const openingPathsRef = useRef(new Set<string>());
@@ -163,6 +257,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   }
 
   async function saveFile(path: string): Promise<boolean> {
+    const savingWorkspace = workspacePath;
     const existing = savesInFlightRef.current.get(path);
     if (existing && !await existing) return false;
     const tab = tabsRef.current.find((item) => item.path === path);
@@ -173,7 +268,37 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     updateTab(path, (current) => current.revision === snapshot.revision
       ? { ...current, status: "saving", error: undefined }
       : current);
-    const save = request<WorkspaceFile>(`/api/workspace/file`, workspacePath, {
+    const binaryKind = isBinaryWorkspaceKind(workspaceFileKind(path));
+    const convertedPath = convertedWorkspaceBinaryPath(path);
+    const convertedBinary = convertedPath !== null;
+    const binarySavePath = convertedPath ?? path;
+    const save = (binaryKind ? request<{ path: string; revision: string; size: number }>(`/api/workspace/raw`, workspacePath, {
+      method: convertedBinary ? "POST" : "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        path: binarySavePath,
+        contentBase64: toBase64(snapshot.binaryContent ?? new Uint8Array()),
+        ...(convertedBinary ? {} : { expectedRevision: snapshot.binaryRevision }),
+      }),
+    }).then((saved) => {
+      if (workspacePathRef.current !== savingWorkspace) return true;
+      updateTab(path, (current) => ({
+        ...current,
+        path: saved.path,
+        savedContent: current.content,
+        binaryRevision: saved.revision,
+        size: saved.size,
+        status: current.revision === snapshot.revision ? "saved" : "dirty",
+        error: undefined,
+      }));
+      if (convertedBinary) {
+        activePathRef.current = saved.path;
+        setActivePath(saved.path);
+      }
+      locallySavedPathsRef.current.add(saved.path);
+      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [saved.path] } }));
+      return true;
+    }) : request<WorkspaceFile>(`/api/workspace/file`, workspacePath, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -182,6 +307,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         expectedContent: snapshot.savedContent,
       }),
     }).then((saved) => {
+      if (workspacePathRef.current !== savingWorkspace) return true;
       updateTab(path, (current) => ({
         ...current,
         savedContent: saved.content,
@@ -189,8 +315,11 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         status: current.revision === snapshot.revision ? "saved" : "dirty",
         error: undefined,
       }));
+      locallySavedPathsRef.current.add(path);
+      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [path] } }));
       return true;
-    }).catch((cause: unknown) => {
+    })).catch((cause: unknown) => {
+      if (workspacePathRef.current !== savingWorkspace) return true;
       const message = cause instanceof Error ? cause.message : String(cause);
       updateTab(path, (current) => ({ ...current, status: "error", error: message }));
       return false;
@@ -209,12 +338,38 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     }
     if (openingPathsRef.current.has(path)) return;
     openingPathsRef.current.add(path);
+    const openingWorkspace = workspacePath;
     setEditorError("");
     try {
+      const kind = workspaceFileKind(path);
+      if (isBinaryWorkspaceKind(kind)) {
+        const raw = await request<WorkspaceRawFile>(`/api/workspace/raw?path=${encodeURIComponent(path)}`, workspacePath);
+        if (workspacePathRef.current !== openingWorkspace) return;
+        const bytes = fromBase64(raw.contentBase64);
+        const tab: WorkspaceEditorTab = {
+          path: raw.path,
+          content: "",
+          size: raw.size,
+          binaryContent: bytes,
+          binaryRevision: raw.revision,
+          mime: raw.mime,
+          savedContent: "",
+          status: "saved",
+          revision: 0,
+        };
+        setTabs((current) => {
+          const next = current.some((item) => item.path === path) ? current : [...current, tab];
+          tabsRef.current = next;
+          return next;
+        });
+        setActivePath(path);
+        return;
+      }
       const file = await request<WorkspaceFile>(
         `/api/workspace/file?path=${encodeURIComponent(path)}`,
         workspacePath,
       );
+      if (workspacePathRef.current !== openingWorkspace) return;
       const tab: WorkspaceEditorTab = {
         ...file,
         savedContent: file.content,
@@ -236,10 +391,33 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
 
   async function reloadFile(path: string) {
     try {
+      if (isBinaryWorkspaceKind(workspaceFileKind(path))) {
+        const raw = await request<WorkspaceRawFile>(`/api/workspace/raw?path=${encodeURIComponent(path)}`, workspacePath);
+        if (workspacePathRef.current !== workspacePath) return;
+        const current = tabsRef.current.find((tab) => tab.path === path);
+        if (current?.binaryRevision === raw.revision && current.status === "saved") return;
+        updateTab(path, (current) => ({
+          ...current,
+          content: "",
+          binaryContent: fromBase64(raw.contentBase64),
+          binaryRevision: raw.revision,
+          mime: raw.mime,
+          size: raw.size,
+          savedContent: "",
+          status: "saved",
+          revision: current.revision + 1,
+          error: undefined,
+        }));
+        setEditorError("");
+        return;
+      }
       const file = await request<WorkspaceFile>(
         `/api/workspace/file?path=${encodeURIComponent(path)}`,
         workspacePath,
       );
+      if (workspacePathRef.current !== workspacePath) return;
+      const current = tabsRef.current.find((tab) => tab.path === path);
+      if (current?.savedContent === file.content && current.status === "saved") return;
       updateTab(path, () => ({
         ...file,
         savedContent: file.content,
@@ -253,21 +431,30 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   }
 
   async function closeTab(path: string) {
+    let targetPath = path;
+    const followConvertedPath = () => {
+      if (tabsRef.current.some((item) => item.path === targetPath)) return;
+      targetPath = convertedWorkspaceBinaryPath(path) ?? targetPath;
+    };
     let tab = tabsRef.current.find((item) => item.path === path);
-    if (tab?.status === "dirty" && !await saveFile(path)) return;
-    if (tab?.status === "saving") {
-      const pendingSave = savesInFlightRef.current.get(path);
-      if (pendingSave && !await pendingSave) return;
+    if (tab?.status === "dirty") {
+      if (!await saveFile(targetPath)) return;
+      followConvertedPath();
     }
-    tab = tabsRef.current.find((item) => item.path === path);
-    if (tab?.status === "dirty" && !await saveFile(path)) return;
-    if (tab?.status === "error" && !window.confirm(`无法保存 ${path}。仍要关闭并丢弃未保存的修改吗？`)) return;
+    if (tab?.status === "saving") {
+      const pendingSave = savesInFlightRef.current.get(targetPath);
+      if (pendingSave && !await pendingSave) return;
+      followConvertedPath();
+    }
+    tab = tabsRef.current.find((item) => item.path === targetPath);
+    if (tab?.status === "dirty" && !await saveFile(targetPath)) return;
+    if (tab?.status === "error" && !window.confirm(`无法保存 ${targetPath}。仍要关闭并丢弃未保存的修改吗？`)) return;
     const current = tabsRef.current;
-    const index = current.findIndex((item) => item.path === path);
-    const next = current.filter((item) => item.path !== path);
+    const index = current.findIndex((item) => item.path === targetPath);
+    const next = current.filter((item) => item.path !== targetPath);
     tabsRef.current = next;
     setTabs(next);
-    if (activePathRef.current === path) {
+    if (activePathRef.current === targetPath) {
       setActivePath(next[Math.min(Math.max(index - 1, 0), next.length - 1)]?.path ?? null);
     }
   }
@@ -280,6 +467,17 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       revision: current.revision + 1,
       error: undefined,
     }));
+  }
+
+  async function editBinaryFile(path: string, bytes: Uint8Array): Promise<void> {
+    updateTab(path, (current) => ({
+      ...current,
+      binaryContent: bytes,
+      status: "dirty",
+      revision: current.revision + 1,
+      error: undefined,
+    }));
+    await saveFile(path);
   }
 
   useEffect(() => {
@@ -307,6 +505,8 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     for (const [path, requestId] of directoryRequestIdsRef.current) {
       directoryRequestIdsRef.current.set(path, requestId + 1);
     }
+    for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
+    saveTimersRef.current.clear();
     setEntriesByDirectory({});
     setExpandedDirectories(new Set());
     setLoadingDirectories(new Set());
@@ -346,6 +546,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       }
       for (const directory of affectedDirectories) void loadDirectory(directory);
       for (const tab of tabsRef.current) {
+        if (change.paths.includes(tab.path) && locallySavedPathsRef.current.delete(tab.path)) continue;
         if (change.paths.includes(tab.path) && tab.status === "saved") void reloadFile(tab.path);
       }
     };
@@ -431,6 +632,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
 
   const activeTab = tabs.find((tab) => tab.path === activePath) ?? null;
   const activeLines = activeTab?.content.split("\n") ?? [];
+  const activeKind = activeTab ? workspaceFileKind(activeTab.path) : null;
   const startTreeResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     treeResizeRef.current = { startX: event.clientX, startWidth: treeWidth };
@@ -494,8 +696,47 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           <button type="button" onClick={() => void reloadFile(activeTab.path)}>重新载入文件</button>
           <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>
         </div>}
-        <div className="workspace-editor__surface">
-          <WorkspaceEditorBoundary
+        <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-slides" ? " is-office" : ""}`}>
+          <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
+          {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载电子表格编辑器…</div>}>
+            <SpreadsheetEditor
+              key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
+              path={activeTab.path}
+              bytes={activeTab.binaryContent}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+            />
+          </Suspense> : activeKind === "word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Word 编辑器…</div>}>
+            <WordEditor
+              key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
+              bytes={activeTab.binaryContent}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+            />
+          </Suspense> : (activeKind === "slides" || activeKind === "legacy-slides") && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载演示文稿编辑器…</div>}>
+            <SlidesEditor
+              key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
+              path={activeTab.path}
+              bytes={activeTab.binaryContent}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+            />
+          </Suspense> : activeKind === "legacy-word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 DOC 转换器…</div>}>
+            <LegacyWordEditor
+              key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
+              bytes={activeTab.binaryContent}
+              path={activeTab.path}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+            />
+          </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <div className="workspace-editor__format-notice">
+            <strong>此 Office 格式暂不受内置编辑器支持</strong>
+            <p>{activeTab.path.split(".").at(-1)?.toUpperCase()} 文件仍可在工作区中安全保留。请先用 LibreOffice 或桌面 Office 转存为受支持格式：表格转为 XLSX，文档转为 DOCX，演示文稿转为 PPTX。</p>
+          </div> : activeKind === "image" || activeKind === "video" || activeKind === "audio" || activeKind === "pdf" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
+            <WorkspaceMarkdown
+              path={activeTab.path}
+              workspacePath={workspacePath}
+              content={activeTab.content}
+              onChange={(value) => editFile(activeTab.path, value)}
+              onSave={() => void saveFile(activeTab.path)}
+            />
+          </Suspense> : <WorkspaceEditorBoundary
             key={`${activeTab.path}:${editorRetry}`}
             value={activeTab.content}
             onChange={(value) => editFile(activeTab.path, value)}
@@ -510,13 +751,14 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
                 onSave={() => void saveFile(activeTab.path)}
               />
             </Suspense>
-          </WorkspaceEditorBoundary>
+          </WorkspaceEditorBoundary>}
+          </WorkspaceFileEditorBoundary>
         </div>
       </> : <div className="workspace-editor__welcome">
         {editorError ? <><p role="alert">无法打开文件：{editorError}</p><button type="button" onClick={() => setEditorError("")}>关闭</button></> : <p>从资源管理器选择文件以开始编辑</p>}
       </div>}
       <footer className="workspace-editor__statusbar">
-        <span>{activeTab ? `${activeLines.length} 行` : "工作区"}</span>
+        <span>{!activeTab ? "工作区" : activeKind === "spreadsheet" ? "电子表格" : activeKind === "word" || activeKind === "legacy-word" ? "Word 文档" : activeKind === "slides" || activeKind === "legacy-slides" ? "演示文稿" : activeKind === "markdown" ? `${activeLines.length} 行 · Markdown` : activeKind && isBinaryWorkspaceKind(activeKind) ? "文件预览" : `${activeLines.length} 行`}</span>
         <span>{activeTab ? `${activeTab.size.toLocaleString()} B` : "点击文件夹展开目录"}</span>
       </footer>
     </main>

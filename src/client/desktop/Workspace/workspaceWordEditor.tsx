@@ -1,0 +1,37 @@
+import { useCallback, useEffect, useRef } from "react";
+import { DocxEditor, LocaleProvider, type DocxEditorRef, useFonts } from "@docx-editor.dev/react";
+import { packagedFonts } from "@docx-editor.dev/fonts";
+import zhCN from "@docx-editor.dev/i18n/zh-CN";
+import "@docx-editor.dev/react/styles.css";
+
+export function WorkspaceWordEditor({ bytes, onSave }: {
+  readonly bytes: Uint8Array;
+  readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
+}) {
+  const editorRef = useRef<DocxEditorRef>(null);
+  const timerRef = useRef<number | null>(null);
+  const fonts = useFonts(packagedFonts());
+  const persist = useCallback(async () => {
+    const result = await editorRef.current?.save();
+    if (result) await onSave(new Uint8Array(result));
+  }, [onSave]);
+  const schedule = useCallback(() => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      void persist();
+    }, 1000);
+  }, [persist]);
+  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
+  return <LocaleProvider i18n={zhCN}>
+    <DocxEditor
+      ref={editorRef}
+      document={bytes}
+      fonts={fonts}
+      locale="zh-CN"
+      mode="edit"
+      onChange={schedule}
+      onSave={() => { void persist(); }}
+    />
+  </LocaleProvider>;
+}

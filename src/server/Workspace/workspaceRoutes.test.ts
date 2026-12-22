@@ -23,6 +23,7 @@ test("workspace routes browse and read files inside the configured workspace", a
   const workspace = join(root, "workspace");
   await mkdir(join(workspace, "src"), { recursive: true });
   await writeFile(join(workspace, "src", "agent.ts"), "export const ready = true;\n", "utf8");
+  await writeFile(join(workspace, "src", "book.xlsx"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 1, 2]));
   process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
   process.env.XDG_DATA_HOME = join(root, "data");
@@ -36,20 +37,60 @@ test("workspace routes browse and read files inside the configured workspace", a
     const filesResponse = await fetch(`${baseUrl}/api/workspace/files?path=src`);
     expect(filesResponse.status).toBe(200);
     expect(await filesResponse.json()).toMatchObject({
-      entries: [{ name: "agent.ts", type: "file" }],
+      entries: [{ name: "agent.ts", type: "file" }, { name: "book.xlsx", type: "file" }],
     });
 
     const quickOpenResponse = await fetch(
       `${baseUrl}/api/workspace/files?recursive=true`,
     );
     expect(quickOpenResponse.status).toBe(200);
-    expect(await quickOpenResponse.json()).toEqual({ files: ["src/agent.ts"] });
+    expect(await quickOpenResponse.json()).toEqual({ files: ["src/agent.ts", "src/book.xlsx"] });
 
     const fileResponse = await fetch(`${baseUrl}/api/workspace/file?path=src/agent.ts`);
     expect(fileResponse.status).toBe(200);
     expect(await fileResponse.json()).toMatchObject({
       content: "export const ready = true;\n",
     });
+
+    const rawResponse = await fetch(`${baseUrl}/api/workspace/raw?path=src/book.xlsx`);
+    expect(rawResponse.status).toBe(200);
+    const rawFile = await rawResponse.json() as { contentBase64: string; revision: string; mime: string };
+    expect(rawFile.mime).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    expect(Buffer.from(rawFile.contentBase64, "base64")).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 1, 2]));
+
+    const rawSaveResponse = await fetch(`${baseUrl}/api/workspace/raw`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        path: "src/book.xlsx",
+        contentBase64: Buffer.from([0x50, 0x4b, 0x05, 0x06, 3, 4]).toString("base64"),
+        expectedRevision: rawFile.revision,
+      }),
+    });
+    expect(rawSaveResponse.status).toBe(200);
+    expect(await readFile(join(workspace, "src", "book.xlsx"))).toEqual(Buffer.from([0x50, 0x4b, 0x05, 0x06, 3, 4]));
+
+    const staleRawSaveResponse = await fetch(`${baseUrl}/api/workspace/raw`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "src/book.xlsx", contentBase64: "AA==", expectedRevision: rawFile.revision }),
+    });
+    expect(staleRawSaveResponse.status).toBe(409);
+
+    const convertedFileResponse = await fetch(`${baseUrl}/api/workspace/raw`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "src/converted.xlsx", contentBase64: Buffer.from([0x50, 0x4b, 0x07]).toString("base64") }),
+    });
+    expect(convertedFileResponse.status).toBe(201);
+    expect(await readFile(join(workspace, "src", "converted.xlsx"))).toEqual(Buffer.from([0x50, 0x4b, 0x07]));
+
+    const occupiedConversionPathResponse = await fetch(`${baseUrl}/api/workspace/raw`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "src/converted.xlsx", contentBase64: "AA==" }),
+    });
+    expect(occupiedConversionPathResponse.status).toBe(409);
 
     const saveResponse = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
