@@ -4921,14 +4921,7 @@ function App() {
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === "plan"}
-                onClick={() => {
-                  if (composerMode === "plan"
-                    && latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []) >= 0) {
-                    openLatestPlanReply();
-                  } else {
-                    setInspectorTab("plan");
-                  }
-                }}
+                onClick={() => setInspectorTab("plan")}
               >计划</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
