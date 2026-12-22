@@ -73,7 +73,7 @@ import {
 } from "./planFreshness.js";
 import {
   isPlanModeToolAllowed,
-} from "./planDocumentMode.js";
+} from "./planModePolicy.js";
 
 export interface SteeringQueue {
   begin(sessionId: string): void;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { isPlanModeToolAllowed } from "./planDocumentMode.js";
+import { isPlanModeToolAllowed } from "./planModePolicy.js";
 
 test("plan mode allows local read-only research and blocks mutations and MCP tools", () => {
   const read = { id: "read", definition: { name: "read", readOnly: true } };

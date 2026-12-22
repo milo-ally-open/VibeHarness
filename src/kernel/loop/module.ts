@@ -1,2 +1,2 @@
 export * from "./ReAct/react.js";
-export * from "./ReAct/planDocumentMode.js";
+export * from "./ReAct/planModePolicy.js";
