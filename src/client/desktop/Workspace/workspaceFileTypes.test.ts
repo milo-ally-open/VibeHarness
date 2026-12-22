@@ -13,6 +13,10 @@ test("workspace file icons distinguish source, config, and documentation types",
   expect(fileTypeOf("src/theme.css").key).toBe("css");
   expect(fileTypeOf("package.json").key).toBe("json");
   expect(fileTypeOf("README.md").key).toBe("markdown");
+  expect(fileTypeOf("books/budget.xlsb").key).toBe("spreadsheet");
+  expect(fileTypeOf("books/budget.ods").key).toBe("spreadsheet");
+  expect(fileTypeOf("docs/notes.fodt").key).toBe("document");
+  expect(fileTypeOf("slides/brief.fodp").key).toBe("presentation");
   expect(fileTypeOf("Dockerfile.dev").key).toBe("docker");
   expect(fileTypeOf(".gitignore").key).toBe("git");
 });

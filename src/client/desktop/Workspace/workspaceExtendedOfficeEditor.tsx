@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createViewerController, DocViewer } from "@p10node/office-engine";
+
+export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
+  readonly bytes: Uint8Array;
+  readonly path: string;
+  readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
+}) {
+  const controller = useMemo(() => createViewerController(), []);
+  const timerRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = path.split(/[\\/]/).at(-1) ?? path;
+  const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
+  const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm"].includes(extension);
+  const convertedExtension = ["xls", "ods", "xltm", "xla", "xlam"].includes(extension) ? "xlsx"
+    : ["docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt"].includes(extension) ? "docx"
+      : ["ppt", "pptm", "ppsx", "ppsm", "pot", "potm", "potx", "odp", "otp", "fodp"].includes(extension) ? "pptx"
+        : null;
+
+  const persist = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    let saved = false;
+    try {
+      await controller.save();
+      saved = true;
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      savingRef.current = false;
+      if (saved && dirtyRef.current && timerRef.current === null) {
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          void persist();
+        }, 900);
+      }
+    }
+  }, [controller]);
+
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
+
+  return <div className="workspace-extended-office-editor">
+    {readOnly ? <div className="workspace-editor__conversion-note">此格式在内置引擎中为只读预览。</div>
+      : convertedExtension ? <div className="workspace-editor__conversion-note">编辑后将另存为同目录下的 {convertedExtension.toUpperCase()} 文件，原文件保留。</div> : null}
+    {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
+    <DocViewer
+      src={bytes}
+      name={name}
+      controller={controller}
+      theme="dark"
+      locale="zh-CN"
+      editable={!readOnly}
+      fileMenu={false}
+      allowOpen={false}
+      allowDownload={false}
+      onDirtyChange={(dirty) => {
+        dirtyRef.current = dirty;
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+        if (!dirty) return;
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          void persist();
+        }, 900);
+      }}
+      onSave={async (file) => {
+        await onSave(new Uint8Array(await file.arrayBuffer()));
+        setError(null);
+      }}
+      onError={(cause) => setError(cause.message)}
+    />
+  </div>;
+}

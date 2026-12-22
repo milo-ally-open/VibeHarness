@@ -15,6 +15,7 @@
         "@milkdown/crepe": "^7.26.1",
         "@modelcontextprotocol/sdk": "^1.32.1",
         "@monaco-editor/react": "^4.7.0",
+        "@p10node/office-engine": "^0.23.0",
         "@types/markdown-it": "^14.2.0",
         "@vibeharness/agent": "workspace:*",
         "@vibeharness/context": "workspace:*",
@@ -408,6 +409,8 @@
     "@ocavue/utils": ["@ocavue/utils@1.14.0", "", {}, "sha512-jg6wBBkWJEQW4ZSUVg9x9wEfsriQ07WvZ+KVUAzz1naMiE7fGm66KInx+cno1iJm4Q8slSI57warXmPOkMKe1g=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.161.0", "", {}, "sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg=="],
+
+    "@p10node/office-engine": ["@p10node/office-engine@0.23.0", "", { "peerDependencies": { "pdfjs-dist": ">=4", "react": ">=18", "react-dom": ">=18" }, "optionalPeers": ["pdfjs-dist"] }, "sha512-LtDqIoXs/1Rn0wJA5VwNT4fDzVmzL0fIqfcQbqiqlgB3IHTTW04N6ra6+S64qPzc9tbGhC0WZAFuyA0s4bt0Ig=="],
 
     "@radix-ui/react-arrow": ["@radix-ui/react-arrow@1.1.21", "", { "dependencies": { "@radix-ui/react-primitive": "2.2.4" }, "peerDependencies": { "@types/react": "*", "@types/react-dom": "*", "react": "^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc", "react-dom": "^16.8 || ^17.0 || ^18.0 || ^19.0 || ^19.0.0-rc" }, "optionalPeers": ["@types/react", "@types/react-dom"] }, "sha512-c6oXHZAo/BTr0sqR/+pdaBjyH1Bf7vtEpoviJBIrZSyhO20Mm+C7r4mxSh67cJW8kDS6DMMdVmOZap1FYAh2dg=="],
 

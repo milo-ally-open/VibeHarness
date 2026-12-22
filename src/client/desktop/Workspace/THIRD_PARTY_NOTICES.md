@@ -46,3 +46,11 @@ The package's distributed font and asset licenses are copied into
 cover Apache-2.0, SIL Open Font License 1.1, GUST Font License, and LPPL 1.3c
 assets as identified by the original package. No emoji font assets are loaded
 by the workspace editor.
+
+## @p10node/office-engine
+
+`@p10node/office-engine` is distributed under the MIT License; its license text
+is reproduced in `THIRD_PARTY_LICENSES/office-engine-LICENSE.txt`. The lazily
+loaded adapter covers additional legacy Office and OpenDocument variants. It
+keeps unsupported or view-only formats in the viewer's explicit read-only path
+and saves editable converted documents alongside their originals.

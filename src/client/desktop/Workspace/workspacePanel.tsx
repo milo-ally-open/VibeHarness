@@ -34,6 +34,10 @@ const SlidesEditor = lazy(async () => {
     const module = await import("./workspaceLegacyWordEditor.js");
     return { default: module.WorkspaceLegacyWordEditor };
   });
+const ExtendedOfficeEditor = lazy(async () => {
+  const module = await import("./workspaceExtendedOfficeEditor.js");
+  return { default: module.WorkspaceExtendedOfficeEditor };
+});
 const WorkspaceMarkdown = lazy(async () => {
   const module = await import("./workspaceMarkdownEditor.js");
   return { default: module.WorkspaceMarkdownEditor };
@@ -696,7 +700,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           <button type="button" onClick={() => void reloadFile(activeTab.path)}>重新载入文件</button>
           <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>
         </div>}
-        <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-slides" ? " is-office" : ""}`}>
+        <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-slides" || activeKind === "legacy-office" ? " is-office" : ""}`}>
           <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
           {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载电子表格编辑器…</div>}>
             <SpreadsheetEditor
@@ -725,10 +729,14 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               path={activeTab.path}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
             />
-          </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <div className="workspace-editor__format-notice">
-            <strong>此 Office 格式暂不受内置编辑器支持</strong>
-            <p>{activeTab.path.split(".").at(-1)?.toUpperCase()} 文件仍可在工作区中安全保留。请先用 LibreOffice 或桌面 Office 转存为受支持格式：表格转为 XLSX，文档转为 DOCX，演示文稿转为 PPTX。</p>
-          </div> : activeKind === "image" || activeKind === "video" || activeKind === "audio" || activeKind === "pdf" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
+          </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Office 格式适配器…</div>}>
+            <ExtendedOfficeEditor
+              key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
+              bytes={activeTab.binaryContent}
+              path={activeTab.path}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+            />
+          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" || activeKind === "pdf" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
             <WorkspaceMarkdown
               path={activeTab.path}
               workspacePath={workspacePath}
