@@ -4913,7 +4913,7 @@ function App() {
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "plan" ? <PlanProgressPanel progress={planProgress} /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          {inspectorTab === "plan" ? <PlanProgressPanel progress={planProgress} mode={composerMode} /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>

@@ -58,13 +58,24 @@ const STATUS_LABEL: Record<PlanProgressStep["status"], string> = {
   cancelled: "已取消",
 };
 
-export function PlanProgressPanel({ progress }: { readonly progress: PlanProgress | null }) {
+export function PlanProgressPanel({
+  progress,
+  mode = "default",
+}: {
+  readonly progress: PlanProgress | null;
+  readonly mode?: "default" | "plan" | "goal";
+}) {
   if (!progress) {
+    const emptyDescription = mode === "plan"
+      ? "计划模式会把完整计划直接放在助手的最终回复中；这里不会重复显示一份。"
+      : mode === "goal"
+        ? "目标模式的执行清单会在 Agent 调用 update_plan 后显示在这里。"
+        : "当前会话还没有执行清单。启用计划或目标模式后，相关内容会显示在聊天中或这里。";
     return <section className="plan-progress" aria-label="任务计划">
       <div className="plan-progress__empty">
         <LuListChecks size={22} aria-hidden="true" />
-        <strong>当前会话还没有执行清单</strong>
-        <span>Agent 更新任务步骤后，会在这里显示进度。</span>
+        <strong>{mode === "plan" ? "计划已在聊天回复中" : "当前会话还没有执行清单"}</strong>
+        <span>{emptyDescription}</span>
       </div>
     </section>;
   }

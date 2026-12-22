@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { latestPlanProgress } from "./planProgressPanel.js";
+import { PlanProgressPanel } from "./planProgressPanel.js";
 
 test("uses the latest successful update_plan checklist and ignores failed updates", () => {
   const progress = latestPlanProgress([
@@ -44,4 +47,25 @@ test("returns no checklist when the session has no valid plan update", () => {
     { type: "tool_result", tool: "update_plan", isError: true, input: { steps: [{ title: "Failed", status: "pending" }] } },
     { type: "tool_result", tool: "update_plan", input: { steps: [null, { title: "Bad status", status: "unknown" }] } },
   ])).toBeNull();
+});
+
+test("explains that plan-mode content is in the final chat reply without duplicating it", () => {
+  const markup = renderToStaticMarkup(createElement(PlanProgressPanel, {
+    progress: null,
+    mode: "plan",
+  }));
+
+  expect(markup).toContain("计划已在聊天回复中");
+  expect(markup).toContain("完整计划直接放在助手的最终回复中");
+  expect(markup).toContain("不会重复显示一份");
+});
+
+test("explains that goal-mode execution steps appear after update_plan", () => {
+  const markup = renderToStaticMarkup(createElement(PlanProgressPanel, {
+    progress: null,
+    mode: "goal",
+  }));
+
+  expect(markup).toContain("当前会话还没有执行清单");
+  expect(markup).toContain("调用 update_plan 后显示在这里");
 });
