@@ -1765,9 +1765,14 @@ function App() {
     const messages = session?.messages ?? [];
     const messageIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
     if (messageIndex < 0) return;
-    streamRef.current?.querySelector<HTMLElement>(
-      `[data-message-index="${messageIndex}"]`,
-    )?.scrollIntoView({ block: "center", behavior: "smooth" });
+    setInspector(false);
+    // Let the conversation reclaim the inspector width before calculating the
+    // target position, so the plan itself is visible after navigation.
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      streamRef.current?.querySelector<HTMLElement>(
+        `[data-message-index="${messageIndex}"]`,
+      )?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }));
   }
 
   async function compactSessionContext() {
@@ -4916,7 +4921,14 @@ function App() {
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === "plan"}
-                onClick={() => setInspectorTab("plan")}
+                onClick={() => {
+                  if (composerMode === "plan"
+                    && latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []) >= 0) {
+                    openLatestPlanReply();
+                  } else {
+                    setInspectorTab("plan");
+                  }
+                }}
               >计划</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
