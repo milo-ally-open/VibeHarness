@@ -61,11 +61,13 @@ const STATUS_LABEL: Record<PlanProgressStep["status"], string> = {
 export function PlanProgressPanel({
   progress,
   mode = "default",
+  onOpenPlanReply,
 }: {
   readonly progress: PlanProgress | null;
   readonly mode?: "default" | "plan" | "goal";
+  readonly onOpenPlanReply?: () => void;
 }) {
-  if (!progress) {
+  if (!progress || mode === "plan") {
     const emptyDescription = mode === "plan"
       ? "计划模式会把完整计划直接放在助手的最终回复中；这里不会重复显示一份。"
       : mode === "goal"
@@ -76,6 +78,11 @@ export function PlanProgressPanel({
         <LuListChecks size={22} aria-hidden="true" />
         <strong>{mode === "plan" ? "计划已在聊天回复中" : "当前会话还没有执行清单"}</strong>
         <span>{emptyDescription}</span>
+        {mode === "plan" && onOpenPlanReply && <button
+          type="button"
+          className="plan-progress__open-reply"
+          onClick={onOpenPlanReply}
+        >定位最终回复</button>}
       </div>
     </section>;
   }

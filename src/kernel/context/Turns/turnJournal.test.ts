@@ -28,7 +28,7 @@ afterEach(async () => {
 test("projects completed, failed and open turns without changing the conversation transcript", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-turn-journal-"));
   directories.push(directory);
-  await appendTurnStarted(directory, "session-a", { runId: "run-a", model: "model-a" });
+  await appendTurnStarted(directory, "session-a", { runId: "run-a", model: "model-a", mode: "plan" });
   await appendTurnEnded(directory, "session-a", { runId: "run-a", status: "completed" });
   await appendTurnStarted(directory, "session-a", { runId: "run-b" });
   await appendTurnEnded(directory, "session-a", {
@@ -40,7 +40,7 @@ test("projects completed, failed and open turns without changing the conversatio
 
   const turns = await readTurnHistory(directory, "session-a");
   expect(turns).toHaveLength(3);
-  expect(turns[0]).toMatchObject({ runId: "run-a", model: "model-a", status: "completed" });
+  expect(turns[0]).toMatchObject({ runId: "run-a", model: "model-a", mode: "plan", status: "completed" });
   expect(turns[1]).toMatchObject({
     runId: "run-b",
     status: "error",

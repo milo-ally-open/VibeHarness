@@ -822,7 +822,7 @@ export async function startServer(options: {
           }
           sessionMode = body.sessionMode
             ?? await readPersistentSessionMode(sessionsDirectory, sessionId);
-          await appendTurnStarted(sessionsDirectory, sessionId, { runId });
+          await appendTurnStarted(sessionsDirectory, sessionId, { runId, mode: sessionMode });
         } catch (error) {
           mutatingSessions.delete(sessionId);
           sendJson(response, 500, {
@@ -1038,6 +1038,7 @@ export async function startServer(options: {
         try {
           await appendTurnStarted(sessionsDirectory, sessionId, {
             runId,
+            mode: sessionMode,
             ...(selectedModel === undefined ? {} : { model: selectedModel }),
           });
           for await (const event of runtime.run({

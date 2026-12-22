@@ -11,6 +11,7 @@ export type TurnJournalStatus =
 
 export type CompactionJournalStatus = "completed" | "failed" | "interrupted";
 export type CompactionMode = "provider" | "summary";
+export type SessionTurnMode = "default" | "plan" | "goal";
 
 export interface CompactionRecord {
   readonly id: string;
@@ -38,6 +39,7 @@ export interface TurnRecord {
   readonly runId: string;
   readonly startedAt: string;
   readonly model?: string;
+  readonly mode?: SessionTurnMode;
   readonly status?: TurnJournalStatus;
   readonly endedAt?: string;
   readonly error?: string;
@@ -57,6 +59,7 @@ interface TurnStartedEntry {
   readonly runId: string;
   readonly startedAt: string;
   readonly model?: string;
+  readonly mode?: SessionTurnMode;
 }
 
 interface TurnEndedEntry {
@@ -143,13 +146,14 @@ function journalPath(directory: string, sessionId: string): string {
 export async function appendTurnStarted(
   directory: string,
   sessionId: string,
-  input: { readonly runId: string; readonly model?: string },
+  input: { readonly runId: string; readonly model?: string; readonly mode?: SessionTurnMode },
 ): Promise<void> {
   await appendEntry(directory, sessionId, {
     type: "turn_started",
     runId: input.runId,
     startedAt: new Date().toISOString(),
     ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
   });
 }
 
@@ -455,6 +459,7 @@ function projectTurns(entries: readonly TurnJournalEntry[]): TurnRecord[] {
         runId: entry.runId,
         startedAt: entry.startedAt,
         ...(entry.model === undefined ? {} : { model: entry.model }),
+        ...(entry.mode === undefined ? {} : { mode: entry.mode }),
       });
       continue;
     }

@@ -53,11 +53,13 @@ test("explains that plan-mode content is in the final chat reply without duplica
   const markup = renderToStaticMarkup(createElement(PlanProgressPanel, {
     progress: null,
     mode: "plan",
+    onOpenPlanReply: () => undefined,
   }));
 
   expect(markup).toContain("计划已在聊天回复中");
   expect(markup).toContain("完整计划直接放在助手的最终回复中");
   expect(markup).toContain("不会重复显示一份");
+  expect(markup).toContain("定位最终回复");
 });
 
 test("explains that goal-mode execution steps appear after update_plan", () => {
@@ -68,4 +70,16 @@ test("explains that goal-mode execution steps appear after update_plan", () => {
 
   expect(markup).toContain("当前会话还没有执行清单");
   expect(markup).toContain("调用 update_plan 后显示在这里");
+});
+
+test("plan mode never replaces the final-reply link with an older goal checklist", () => {
+  const markup = renderToStaticMarkup(createElement(PlanProgressPanel, {
+    progress: { steps: [{ title: "Old goal step", status: "completed" }] },
+    mode: "plan",
+    onOpenPlanReply: () => undefined,
+  }));
+
+  expect(markup).toContain("计划已在聊天回复中");
+  expect(markup).toContain("定位最终回复");
+  expect(markup).not.toContain("Old goal step");
 });

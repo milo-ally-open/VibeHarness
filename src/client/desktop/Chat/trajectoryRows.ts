@@ -52,6 +52,7 @@ export type TrajectoryTurn = {
   readonly startedAt: string;
   readonly endedAt?: string;
   readonly model?: string;
+  readonly mode?: "default" | "plan" | "goal";
   readonly error?: string;
   readonly status?:
     | "completed"

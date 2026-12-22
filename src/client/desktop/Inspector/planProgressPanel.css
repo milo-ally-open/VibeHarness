@@ -2,6 +2,8 @@
 .plan-progress__empty { min-height: 220px; display: grid; align-content: center; justify-items: center; gap: 10px; color: var(--fg-subtle); text-align: center; }
 .plan-progress__empty strong { color: var(--fg); font-size: var(--fs-sm); }
 .plan-progress__empty span { max-width: 260px; font-size: var(--fs-xs); line-height: 1.6; }
+.plan-progress__open-reply { margin-top: 3px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.plan-progress__open-reply:hover { border-color: var(--border-hover); background: var(--surface-hover); }
 .plan-progress__summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .plan-progress__summary > div { display: flex; align-items: center; gap: 8px; }
 .plan-progress__summary > span { color: var(--fg-subtle); font-size: var(--fs-xs); }

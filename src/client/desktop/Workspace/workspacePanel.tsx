@@ -9,6 +9,7 @@ import {
   LuX,
 } from "react-icons/lu";
 import type { WorkspaceEntry } from "@vibeharness/agent";
+import { workspaceDirectoriesToRefresh } from "./workspaceTree.js";
 import "./workspacePanel.css";
 
 const WorkspaceMonacoEditor = lazy(async () => {
@@ -158,6 +159,12 @@ export function WorkspacePanel() {
         next.delete(path);
         return next;
       });
+    }
+  }
+
+  function refreshWorkspaceTree() {
+    for (const path of workspaceDirectoriesToRefresh(expandedDirectories)) {
+      void loadDirectory(path);
     }
   }
 
@@ -328,7 +335,7 @@ export function WorkspacePanel() {
       window.removeEventListener("vibe-workspace-changed", refresh);
       window.removeEventListener("vibe-open-workspace-file", openDiagnosticFile);
     };
-  }, [entriesByDirectory]);
+  }, [entriesByDirectory, expandedDirectories]);
 
   function toggleDirectory(path: string) {
     const willExpand = !expandedDirectories.has(path);
@@ -338,7 +345,9 @@ export function WorkspacePanel() {
       else next.add(path);
       return next;
     });
-    if (willExpand && !entriesByDirectory[path]) void loadDirectory(path);
+    // A directory can change on disk while it stays in the tree cache. Read it
+    // again whenever it is expanded so deleted files do not remain visible.
+    if (willExpand) void loadDirectory(path);
   }
 
   function renderDirectory(path: string, depth: number): ReactNode {
@@ -406,7 +415,7 @@ export function WorkspacePanel() {
     <aside className="workspace-tree" style={{ width: treeWidth }}>
       <div className="workspace-tree__heading">
         <span>资源管理器</span>
-        <button type="button" title="刷新工作区" aria-label="刷新工作区" onClick={() => void loadDirectory("")}>
+        <button type="button" title="刷新工作区" aria-label="刷新工作区" onClick={refreshWorkspaceTree}>
           <LuRefreshCw size={13} />
         </button>
       </div>

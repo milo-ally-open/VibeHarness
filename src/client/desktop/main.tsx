@@ -122,6 +122,7 @@ import { WorkspacePanel, listWorkspaceSessionsForPath } from "./Workspace/module
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { InspectorHome, latestPlanProgress, PlanProgressPanel } from "./Inspector/module.js";
+import { latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { ModelSelector } from "./Models/module.js";
 import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
@@ -1760,6 +1761,15 @@ function App() {
     void persistComposerMode(toggleComposerMode(composerModeRef.current, requested), undefined, true);
   }
 
+  function openLatestPlanReply() {
+    const messages = session?.messages ?? [];
+    const messageIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
+    if (messageIndex < 0) return;
+    streamRef.current?.querySelector<HTMLElement>(
+      `[data-message-index="${messageIndex}"]`,
+    )?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
   async function compactSessionContext() {
     if (!session || contextCompacting) return;
     const sessionId = session.id;
@@ -3041,7 +3051,7 @@ function App() {
       setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
       const availableModels = await loadModels(true);
       const accountModels = availableModels.filter((item) => item.provider === "openai");
-      setStatus(accountModels.length > 0 ? "OpenAI 已连接" : "OpenAI 已连接，但没有返回可选模型");
+      setStatus(accountModels.length > 0 ? "" : "OpenAI 账户已登录，但未返回可选模型");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setOpenAIConnectionError(message);
@@ -4846,7 +4856,7 @@ function App() {
             profile={workflowProfile}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
-          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p><div className="feature-card"><strong>Agent Runtime 在线</strong><span>当前 Agent 由独立运行时 package 与对应 BFF 服务提供。</span></div></section>}
+          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p></section>}
         </main>
         {inspector && view === "chat" && contentTab === "chat" && <>
           <div
@@ -4913,7 +4923,13 @@ function App() {
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "plan" ? <PlanProgressPanel progress={planProgress} mode={composerMode} /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          {inspectorTab === "plan" ? <PlanProgressPanel
+            progress={planProgress}
+            mode={composerMode}
+            onOpenPlanReply={latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []) >= 0
+              ? openLatestPlanReply
+              : undefined}
+          /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>
