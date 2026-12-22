@@ -458,6 +458,7 @@ export async function startServer(options: {
         return;
       }
       const handledByWorkspace = await handleWorkspaceRoutes({
+        request,
         method: request.method,
         pathname: url.pathname,
         searchParams: url.searchParams,

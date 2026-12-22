@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../server.js";
@@ -51,8 +51,40 @@ test("workspace routes browse and read files inside the configured workspace", a
       content: "export const ready = true;\n",
     });
 
+    const saveResponse = await fetch(`${baseUrl}/api/workspace/file`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        path: "src/agent.ts",
+        expectedContent: "export const ready = true;\n",
+        content: "export const ready = false;\n",
+      }),
+    });
+    expect(saveResponse.status).toBe(200);
+    expect(await readFile(join(workspace, "src", "agent.ts"), "utf8"))
+      .toBe("export const ready = false;\n");
+
+    const staleSaveResponse = await fetch(`${baseUrl}/api/workspace/file`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        path: "src/agent.ts",
+        expectedContent: "export const ready = true;\n",
+        content: "export const ready = true;\n",
+      }),
+    });
+    expect(staleSaveResponse.status).toBe(409);
+    expect(await readFile(join(workspace, "src", "agent.ts"), "utf8"))
+      .toBe("export const ready = false;\n");
+
     const escapedResponse = await fetch(`${baseUrl}/api/workspace/file?path=../outside.txt`);
     expect(escapedResponse.status).toBe(400);
+    const escapedSaveResponse = await fetch(`${baseUrl}/api/workspace/file`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ path: "../outside.txt", expectedContent: "", content: "unsafe" }),
+    });
+    expect(escapedSaveResponse.status).toBe(400);
   } finally {
     await server.close();
   }

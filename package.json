@@ -40,6 +40,7 @@
   "dependencies": {
     "@joplin/turndown-plugin-gfm": "^1.0.71",
     "@modelcontextprotocol/sdk": "^1.32.1",
+    "@monaco-editor/react": "^4.7.0",
     "@vibeharness/agent": "workspace:*",
     "@vibeharness/context": "workspace:*",
     "@vibeharness/loop": "workspace:*",
@@ -53,6 +54,7 @@
     "highlight.js": "^11.12.0",
     "koffi": "3.1.1",
     "marked": "^18.4.1",
+    "monaco-editor": "^0.58.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",

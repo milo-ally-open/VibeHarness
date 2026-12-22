@@ -10,6 +10,7 @@ import {
   LuChevronRight,
   LuCircleHelp,
   LuCornerDownLeft,
+  LuCopy,
   LuDownload,
   LuEllipsis,
   LuFileText,
@@ -3711,7 +3712,7 @@ function App() {
       </div>
       {window.vibeHarness && <div className="mc-titlebar__controls">
         <button className="mc-winbtn" title="最小化" aria-label="最小化" onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
-        <button className="mc-winbtn" title={maximized ? "还原" : "最大化"} aria-label={maximized ? "还原" : "最大化"} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}><LuSquare size={12} /></button>
+        <button className="mc-winbtn" title={maximized ? "还原" : "最大化"} aria-label={maximized ? "还原" : "最大化"} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}>{maximized ? <LuCopy size={12} /> : <LuSquare size={12} />}</button>
         <button className="mc-winbtn mc-winbtn--close" title="关闭" aria-label="关闭" onClick={() => window.vibeHarness?.controlWindow("close")}><LuX size={15} /></button>
       </div>}
     </header>

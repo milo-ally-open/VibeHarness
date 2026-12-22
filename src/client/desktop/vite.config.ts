@@ -8,6 +8,14 @@ const directory = fileURLToPath(new URL(".", import.meta.url));
 export default defineConfig({
   root: directory,
   plugins: [react()],
+  resolve: {
+    alias: [
+      {
+        find: /^monaco-editor\/esm\/vs\//,
+        replacement: `${resolve(directory, "../../../node_modules/monaco-editor/esm/vs")}/`,
+      },
+    ],
+  },
   server: process.env.VIBEHARNESS_BACKEND_URL
     ? {
         proxy: {
