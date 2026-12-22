@@ -14,9 +14,10 @@ const translatePptx: PptxTranslate = (key, params) => {
   return value;
 };
 
-export function WorkspaceSlidesEditor({ bytes, path, onSave }: {
+export function WorkspaceSlidesEditor({ bytes, path, workspacePath, onSave }: {
   readonly bytes: Uint8Array;
   readonly path: string;
+  readonly workspacePath: string;
   readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
 }) {
   const timerRef = useRef<number | null>(null);
@@ -57,6 +58,7 @@ export function WorkspaceSlidesEditor({ bytes, path, onSave }: {
       <PowerPointViewer
         content={bytes}
         fileName={path.split(/[\\/]/).at(-1)}
+        filePath={`${workspacePath.replace(/[\\/]+$/, "")}/${path.replace(/^[\\/]+/, "")}`}
         canEdit
         defaultThemeKey="vermilionDark"
         onDirtyChange={(dirty) => { dirtyRef.current = dirty; }}

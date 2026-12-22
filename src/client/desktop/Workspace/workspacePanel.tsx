@@ -724,6 +724,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
             <SlidesEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               path={activeTab.path}
+              workspacePath={workspacePath}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
