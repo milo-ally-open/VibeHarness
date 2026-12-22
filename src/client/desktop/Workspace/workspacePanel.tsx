@@ -9,7 +9,8 @@ import {
   LuX,
 } from "react-icons/lu";
 import type { WorkspaceEntry } from "@vibeharness/agent";
-import { workspaceDirectoriesToRefresh } from "./workspaceTree.js";
+import { workspaceDirectoriesToRefresh, workspaceEntriesForRender } from "./workspaceTree.js";
+import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
 import "./workspacePanel.css";
 
 const WorkspaceMonacoEditor = lazy(async () => {
@@ -62,25 +63,6 @@ class WorkspaceEditorBoundary extends Component<WorkspaceEditorBoundaryProps, Wo
     }
     return this.props.children;
   }
-}
-
-function WorkspaceFileIcon({ path }: { readonly path: string }) {
-  const name = path.split("/").at(-1)?.toLowerCase() ?? "";
-  const extension = name.includes(".") ? name.split(".").at(-1) ?? "" : "";
-  const known: Record<string, { label: string; color: string }> = {
-    ts: { label: "TS", color: "#3178c6" }, tsx: { label: "TS", color: "#3178c6" },
-    js: { label: "JS", color: "#e8c547" }, jsx: { label: "JS", color: "#e8c547" },
-    json: { label: "{}", color: "#e8c547" }, jsonc: { label: "{}", color: "#e8c547" },
-    md: { label: "M↓", color: "#519aba" }, mdx: { label: "M↓", color: "#519aba" },
-    css: { label: "#", color: "#519aba" }, scss: { label: "#", color: "#cd6799" },
-    html: { label: "<> ", color: "#e37933" }, htm: { label: "<> ", color: "#e37933" },
-    py: { label: "Py", color: "#4584b6" }, rs: { label: "Rs", color: "#dea584" },
-    go: { label: "Go", color: "#00add8" }, yml: { label: "Y", color: "#cb171e" },
-    yaml: { label: "Y", color: "#cb171e" }, sh: { label: "$", color: "#89e051" },
-    lock: { label: "{}", color: "#e8c547" },
-  };
-  const icon = known[extension] ?? (name === "dockerfile" ? { label: "◈", color: "#2496ed" } : { label: "·", color: "#9da5b4" });
-  return <span className="workspace-file-icon" style={{ color: icon.color }} aria-hidden="true">{icon.label}</span>;
 }
 
 type WorkspaceFile = {
@@ -381,7 +363,11 @@ export function WorkspacePanel() {
     if (directoryErrors[path]) {
       return <div className="workspace-tree__message" role="alert" style={{ paddingLeft: 20 + depth * 14 }}>{directoryErrors[path]}</div>;
     }
-    const entries = entriesByDirectory[path];
+    const entries = workspaceEntriesForRender(
+      entriesByDirectory[path],
+      loadingDirectories.has(path),
+      Boolean(directoryErrors[path]),
+    );
     if (!entries) {
       return null;
     }

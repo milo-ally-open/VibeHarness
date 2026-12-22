@@ -105,18 +105,14 @@
 .workspace-tree__row:hover { background: var(--surface-hover); color: var(--fg); }
 .workspace-tree__row[data-active="true"] { background: color-mix(in srgb, var(--accent) 21%, var(--surface)); color: var(--fg); }
 .workspace-tree__row[data-directory="true"] { color: var(--fg); }
-.workspace-tree__row svg { flex: none; color: var(--fg-subtlest); }
+.workspace-tree__row svg:not(.workspace-file-icon) { flex: none; color: var(--fg-subtlest); }
 .workspace-file-icon {
-  display: inline-flex;
-  width: 15px;
-  height: 16px;
+  display: block;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  font: 700 9px/1 var(--font-mono);
-  letter-spacing: -.08em;
-  white-space: nowrap;
+  color: var(--file-tint, currentColor);
+}
+[data-theme="light"] .workspace-file-icon {
+  color: color-mix(in oklab, var(--file-tint, currentColor) 82%, black);
 }
 .workspace-tree__row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-tree__row i,
