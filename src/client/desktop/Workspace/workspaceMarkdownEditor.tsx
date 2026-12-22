@@ -83,12 +83,34 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
     let disposed = false;
     const urls = new Set<string>();
     const inFlight = new Map<HTMLImageElement, string>();
-    const loadImages = () => {
+    const sourceByImage = new Map<HTMLImageElement, string>();
+    const blobByImage = new Map<HTMLImageElement, string>();
+    const reloadAfterFlight = new Set<HTMLImageElement>();
+    const loadImages = (changedPaths = new Set<string>()) => {
       for (const image of root.querySelectorAll<HTMLImageElement>("img[src]")) {
-        const source = image.getAttribute("src") ?? "";
-        if (!source || /^(?:https?:|data:|blob:|file:)/i.test(source) || inFlight.has(image)) continue;
+        const attributeSource = image.getAttribute("src") ?? "";
+        const currentBlob = blobByImage.get(image);
+        const source = currentBlob && attributeSource === currentBlob
+          ? sourceByImage.get(image) ?? attributeSource
+          : attributeSource;
+        if (!source || /^(?:https?:|data:|blob:|file:)/i.test(source)) continue;
         const assetPath = resolveMarkdownAssetPath(path, source);
         if (!assetPath) continue;
+        const forceReload = changedPaths.has(assetPath);
+        if (blobByImage.has(image) && !forceReload && sourceByImage.get(image) === source) continue;
+        if (sourceByImage.get(image) !== source) {
+          const previousBlob = blobByImage.get(image);
+          if (previousBlob) {
+            URL.revokeObjectURL(previousBlob);
+            urls.delete(previousBlob);
+            blobByImage.delete(image);
+          }
+          sourceByImage.set(image, source);
+        }
+        if (inFlight.has(image)) {
+          if (forceReload) reloadAfterFlight.add(image);
+          continue;
+        }
         inFlight.set(image, source);
         void (async () => {
           try {
@@ -97,24 +119,40 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
             const response = await fetch(`/api/workspace/raw?path=${encodeURIComponent(assetPath)}`, { headers });
             const result = await response.json() as RawFileResponse & { error?: string };
             if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
-            if (disposed || image.getAttribute("src") !== source) return;
+            if (disposed || sourceByImage.get(image) !== source) return;
             const url = bytesToBlobUrl(result.contentBase64, result.mime);
             urls.add(url);
+            const previousBlob = blobByImage.get(image);
+            if (previousBlob) {
+              URL.revokeObjectURL(previousBlob);
+              urls.delete(previousBlob);
+            }
+            blobByImage.set(image, url);
             image.src = url;
           } catch (cause) {
             if (!disposed) setError(`图片引用加载失败（${source}）：${cause instanceof Error ? cause.message : String(cause)}`);
           } finally {
             inFlight.delete(image);
+            if (reloadAfterFlight.delete(image)) loadImages(new Set([assetPath]));
+            else if (!disposed && sourceByImage.get(image) !== source) loadImages();
           }
         })();
       }
     };
-    const observer = new MutationObserver(loadImages);
+    const observer = new MutationObserver(() => loadImages());
     observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     loadImages();
+    const refreshChangedAssets = (event: Event) => {
+      const changed = (event as CustomEvent<{ paths?: unknown }>).detail?.paths;
+      if (!Array.isArray(changed)) return;
+      const changedPaths = new Set(changed.filter((item): item is string => typeof item === "string"));
+      if (changedPaths.size > 0) loadImages(changedPaths);
+    };
+    window.addEventListener("vibe-workspace-changed", refreshChangedAssets);
     return () => {
       disposed = true;
       observer.disconnect();
+      window.removeEventListener("vibe-workspace-changed", refreshChangedAssets);
       for (const url of urls) URL.revokeObjectURL(url);
     };
   }, [path, workspacePath]);

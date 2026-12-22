@@ -31,8 +31,8 @@ export function isBinaryWorkspaceKind(kind: WorkspaceFileKind): boolean {
 export function convertedWorkspaceBinaryPath(path: string): string | null {
   const extension = path.split(".").at(-1)?.toLowerCase();
   const targetExtension = ["xls", "xlsb", "xlsm", "xltx", "fods", "ods", "xltm", "xla", "xlam"].includes(extension ?? "") ? "xlsx"
-    : ["doc", "docm", "dot", "dotm", "dotx", "rtf", "odt", "ott"].includes(extension ?? "") ? "docx"
-    : ["ppt", "pptm", "ppsx", "ppsm", "pot", "potm", "odp", "otp", "fodp"].includes(extension ?? "") ? "pptx"
+    : ["doc", "docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt"].includes(extension ?? "") ? "docx"
+    : ["ppt", "pptm", "ppsx", "ppsm", "pot", "potm", "potx", "odp", "otp", "fodp"].includes(extension ?? "") ? "pptx"
         : null;
   return targetExtension ? `${path.slice(0, path.lastIndexOf("."))}.${targetExtension}` : null;
 }

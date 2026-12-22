@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { PowerPointViewer, PptxI18nProvider, type PptxTranslate } from "pptx-react-viewer/no-i18next";
 import { translationsZhCN } from "pptx-react-viewer/i18n/zh-CN";
 import "pptx-react-viewer/styles";
+import { convertedWorkspaceBinaryPath } from "./workspaceFileKind.js";
 
 const translatePptx: PptxTranslate = (key, params) => {
   let value = translationsZhCN[key] ?? params?.defaultValue ?? null;
@@ -22,6 +23,7 @@ export function WorkspaceSlidesEditor({ bytes, path, onSave }: {
   const pendingRef = useRef<Uint8Array | null>(null);
   const dirtyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const convertedPath = convertedWorkspaceBinaryPath(path);
 
   const flush = useCallback(async () => {
     const pending = pendingRef.current;
@@ -49,6 +51,7 @@ export function WorkspaceSlidesEditor({ bytes, path, onSave }: {
   }, []);
 
   return <div className="workspace-slides-editor" data-office-theme="dark">
+    {convertedPath && <div className="workspace-editor__conversion-note">编辑后将另存为同目录下的 {convertedPath.split(".").at(-1)?.toUpperCase()} 文件，原文件保留。</div>}
     {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
     <PptxI18nProvider locale="zh-CN" translate={translatePptx}>
       <PowerPointViewer

@@ -38,7 +38,9 @@ test("legacy Office edits save beside the original as OOXML", () => {
   expect(convertedWorkspaceBinaryPath("data/sheet.fods")).toBe("data/sheet.xlsx");
   expect(convertedWorkspaceBinaryPath("data/archive.xlsb")).toBe("data/archive.xlsx");
   expect(convertedWorkspaceBinaryPath("docs/notes.odt")).toBe("docs/notes.docx");
+  expect(convertedWorkspaceBinaryPath("docs/notes.fodt")).toBe("docs/notes.docx");
   expect(convertedWorkspaceBinaryPath("data/sheet.ods")).toBe("data/sheet.xlsx");
   expect(convertedWorkspaceBinaryPath("docs/slides.odp")).toBe("docs/slides.pptx");
+  expect(convertedWorkspaceBinaryPath("docs/template.potx")).toBe("docs/template.pptx");
   expect(convertedWorkspaceBinaryPath("docs/report.docx")).toBeNull();
 });
