@@ -3,11 +3,13 @@ import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind 
 
 test("workspace file kinds route editable documents to their lazy editor", () => {
   expect(workspaceFileKind("reports/sales.csv")).toBe("spreadsheet");
+  expect(workspaceFileKind("reports/sales.csv.gz")).toBe("legacy-office");
   expect(workspaceFileKind("reports/sales.xls")).toBe("spreadsheet");
   expect(workspaceFileKind("reports/sales.xlsx")).toBe("spreadsheet");
   expect(workspaceFileKind("reports/sales.xlsm")).toBe("spreadsheet");
   expect(workspaceFileKind("reports/data.fods")).toBe("legacy-office");
   expect(workspaceFileKind("notes/plan.md")).toBe("markdown");
+  expect(workspaceFileKind("docs/article.mdx")).toBe("markdown");
   expect(workspaceFileKind("docs/brief.docx")).toBe("word");
   expect(workspaceFileKind("docs/archive.doc")).toBe("legacy-word");
   expect(workspaceFileKind("docs/deck.pptx")).toBe("slides");
@@ -27,6 +29,15 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
   expect(workspaceFileKind("docs/archive.xlsb")).toBe("spreadsheet");
   expect(workspaceFileKind("docs/archive.odp")).toBe("legacy-office");
   expect(workspaceFileKind("docs/slides.fodp")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/guide.html")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/diagram.svg")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/diagram.svgz")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/flow.mmd")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/flow.mermaid")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/flow.puml")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/flow.plantuml")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/flow.gv")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/flow.graphviz")).toBe("legacy-office");
   expect(workspaceFileKind("design/mockup.vsdx")).toBe("legacy-office");
   expect(workspaceFileKind("mail/message.eml")).toBe("legacy-office");
   expect(workspaceFileKind("mail/message.msg")).toBe("legacy-office");
@@ -37,6 +48,7 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
 test("converted Office formats save beside the original as OOXML while package variants retain their format", () => {
   expect(convertedWorkspaceBinaryPath("docs/report.doc")).toBe("docs/report.docx");
   expect(convertedWorkspaceBinaryPath("data/sales.xls")).toBe("data/sales.xlsx");
+  expect(convertedWorkspaceBinaryPath("data/sales.csv.gz")).toBe("data/sales.xlsx");
   expect(convertedWorkspaceBinaryPath("data/macros.xlsm")).toBe("data/macros.xlsx");
   expect(convertedWorkspaceBinaryPath("data/template.xltx")).toBe("data/template.xlsx");
   expect(convertedWorkspaceBinaryPath("data/legacy-template.xlt")).toBe("data/legacy-template.xlsx");

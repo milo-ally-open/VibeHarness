@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Crepe } from "@milkdown/crepe";
+import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { resolveMarkdownAssetPath } from "./workspaceMarkdown.js";
 import "@milkdown/crepe/theme/classic-dark.css";
 
@@ -38,6 +38,7 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
       defaultValue: contentRef.current,
       preserveSource: true,
       ariaLabel: `Markdown 编辑器：${path}`,
+      features: { [CrepeFeature.Mdx]: path.toLowerCase().endsWith(".mdx") },
       featureConfigs: {
         "latex": { katexOptions: { throwOnError: false, strict: "ignore" } },
         "image-block": { resizable: true, maxWidth: 1200, maxHeight: 1000 },

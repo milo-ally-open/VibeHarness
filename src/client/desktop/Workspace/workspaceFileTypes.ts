@@ -344,6 +344,7 @@ export function fileNameOf(pathOrName: string): string {
 /** 扩展名（小写，不含点）；`.gitignore` 这类点开头的文件没有扩展名 */
 export function extensionOf(pathOrName: string): string {
   const name = fileNameOf(pathOrName).toLowerCase();
+  if (name.endsWith(".csv.gz")) return "csv";
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1) : "";
 }
