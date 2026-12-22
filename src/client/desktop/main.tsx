@@ -4456,16 +4456,6 @@ function App() {
                   rows={3}
                   readOnly={polishing}
                 />
-                {visibleComposerMode(composerMode, draft) !== "default" && <div className="mc-composer__mode-row">
-                  <ComposerModeChip
-                    mode={visibleComposerMode(composerMode, draft)}
-                    onExit={() => {
-                      const typedMode = parseModeSlashCommand(draft);
-                      if (typedMode) setDraft(typedMode.task);
-                      void persistComposerMode("default");
-                    }}
-                  />
-                </div>}
                 {polishing && <div className="mc-composer__polishlayer" role="status" aria-live="polite">
                   <LuLoaderCircle size={15} className="mc-composer__polishspin" />
                   <span className="mc-composer__polishlabel">正在优化提示词…</span>
@@ -4629,6 +4619,14 @@ function App() {
                         >管理 Agent 架构…</button>
                       </div>}
                     </div>
+                    {visibleComposerMode(composerMode, draft) !== "default" && <ComposerModeChip
+                      mode={visibleComposerMode(composerMode, draft)}
+                      onExit={() => {
+                        const typedMode = parseModeSlashCommand(draft);
+                        if (typedMode) setDraft(typedMode.task);
+                        void persistComposerMode("default");
+                      }}
+                    />}
                   </div>
                   <div className="mc-composer__right">
                     <div className="mc-composer__ctxwrap">

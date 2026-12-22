@@ -1113,13 +1113,7 @@
   color: var(--warning);
 }
 
-/* 会话模式徽章：权限胶囊右侧的小胶囊，点击即退出模式 */
-.mc-composer__mode-row {
-  display: flex;
-  align-items: center;
-  min-height: 38px;
-  padding: 0 14px 4px;
-}
+/* 会话模式徽章：位于输入框底栏，点击即可退出当前模式 */
 .mc-modebadge {
   display: inline-flex;
   align-items: center;
