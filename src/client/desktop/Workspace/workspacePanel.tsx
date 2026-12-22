@@ -372,10 +372,17 @@ export function WorkspacePanel() {
   }
 
   function renderDirectory(path: string, depth: number): ReactNode {
+    // A cached listing can contain files that have since been removed. Never
+    // keep rendering it while a fresh listing is in flight (or after a failed
+    // refresh), otherwise stale entries look like real workspace files.
+    if (loadingDirectories.has(path)) {
+      return <div className="workspace-tree__message" style={{ paddingLeft: 20 + depth * 14 }}>正在读取…</div>;
+    }
+    if (directoryErrors[path]) {
+      return <div className="workspace-tree__message" role="alert" style={{ paddingLeft: 20 + depth * 14 }}>{directoryErrors[path]}</div>;
+    }
     const entries = entriesByDirectory[path];
     if (!entries) {
-      if (directoryErrors[path]) return <div className="workspace-tree__message" style={{ paddingLeft: 20 + depth * 14 }}>{directoryErrors[path]}</div>;
-      if (loadingDirectories.has(path)) return <div className="workspace-tree__message" style={{ paddingLeft: 20 + depth * 14 }}>正在读取…</div>;
       return null;
     }
     const filter = treeFilter.trim().toLowerCase();
