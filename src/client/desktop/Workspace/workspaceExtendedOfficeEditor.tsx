@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createViewerController, DocViewer } from "@p10node/office-engine";
-import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
 
 async function loadPdfJs() {
   const pdfjs = await import("pdfjs-dist");
-  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  // Let Vite construct the worker so Electron's bundled asset URL and module
+  // loading policy are handled by its worker pipeline. A raw workerSrc URL
+  // falls back to a dynamic import in PDF.js, which some Chromium shells reject.
+  if (!pdfjs.GlobalWorkerOptions.workerPort) {
+    pdfjs.GlobalWorkerOptions.workerPort = new PdfWorker();
+  }
   return pdfjs;
 }
 
