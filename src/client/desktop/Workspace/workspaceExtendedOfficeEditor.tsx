@@ -13,7 +13,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
   const [error, setError] = useState<string | null>(null);
   const name = path.split(/[\\/]/).at(-1) ?? path;
   const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
-  const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm", "eml", "emlx", "msg", "oft"].includes(extension);
+  const readOnly = ["pages", "key", "numbers", "vsdx", "vsdm", "eml", "emlx", "msg", "oft", "pdf"].includes(extension);
   const convertedExtension = path.toLowerCase().endsWith(".csv.gz") ? "xlsx"
     : ["ods", "fods", "xlt"].includes(extension) ? "xlsx"
     : ["dot", "rtf", "odt", "ott", "fodt"].includes(extension) ? "docx"
@@ -57,6 +57,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
       controller={controller}
       theme="dark"
       locale="zh-CN"
+      pdfjs={() => import("pdfjs-dist")}
       editable={!readOnly}
       fileMenu={false}
       allowOpen={false}

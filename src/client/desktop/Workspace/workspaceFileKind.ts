@@ -14,10 +14,10 @@ const EXTENDED_DOCUMENT_EXTENSIONS = new Set([
   "docm", "dot", "dotm", "dotx", "rtf", "odt", "ott", "fodt",
   "ods", "fods", "ppt", "pptm", "ppsx", "ppsm", "potx", "pps", "pot", "potm",
   "odp", "otp", "fodp", "xlt", "xltm", "xla", "xlam",
-  "pages", "key", "numbers", "vsdx", "vsdm", "eml", "emlx", "msg", "oft",
+  "pages", "key", "numbers", "vsdx", "vsdm", "eml", "emlx", "msg", "oft", "pdf",
 ]);
 
-export type WorkspaceFileKind = "spreadsheet" | "word" | "slides" | "legacy-word" | "legacy-office" | "markdown" | "image" | "video" | "audio" | "pdf" | "text";
+export type WorkspaceFileKind = "spreadsheet" | "word" | "slides" | "legacy-word" | "legacy-office" | "markdown" | "image" | "video" | "audio" | "text";
 
 export function workspaceFileKind(path: string): WorkspaceFileKind {
   if (path.toLowerCase().endsWith(".csv.gz")) return "legacy-office";
@@ -31,12 +31,11 @@ export function workspaceFileKind(path: string): WorkspaceFileKind {
   if (IMAGE_EXTENSIONS.has(extension)) return "image";
   if (VIDEO_EXTENSIONS.has(extension)) return "video";
   if (AUDIO_EXTENSIONS.has(extension)) return "audio";
-  if (extension === "pdf") return "pdf";
   return "text";
 }
 
 export function isBinaryWorkspaceKind(kind: WorkspaceFileKind): boolean {
-  return kind === "spreadsheet" || kind === "word" || kind === "slides" || kind === "legacy-word" || kind === "legacy-office" || kind === "image" || kind === "video" || kind === "audio" || kind === "pdf";
+  return kind === "spreadsheet" || kind === "word" || kind === "slides" || kind === "legacy-word" || kind === "legacy-office" || kind === "image" || kind === "video" || kind === "audio";
 }
 
 export function convertedWorkspaceBinaryPath(path: string): string | null {

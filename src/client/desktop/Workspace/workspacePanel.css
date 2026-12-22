@@ -345,7 +345,6 @@
 .workspace-media img,
 .workspace-media video { max-width: 100%; max-height: 100%; object-fit: contain; }
 .workspace-media audio { width: min(520px, 100%); }
-.workspace-media__pdf { width: 100%; min-height: 0; flex: 1; border: 0; background: #fff; }
 .workspace-editor__format-notice { align-self: center; max-width: 520px; margin: 32px; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--fg); }
 .workspace-editor__format-notice p { color: var(--fg-subtle); line-height: 1.6; }
 

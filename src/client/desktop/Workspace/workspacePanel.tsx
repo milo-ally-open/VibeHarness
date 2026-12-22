@@ -170,7 +170,7 @@ function WorkspaceBinaryPreview({ bytes, path, mime }: { readonly bytes: Uint8Ar
   if (kind === "image") return <div className="workspace-media"><img src={url} alt={path} /></div>;
   if (kind === "video") return <div className="workspace-media"><video src={url} controls /></div>;
   if (kind === "audio") return <div className="workspace-media"><audio src={url} controls /></div>;
-  return <iframe className="workspace-media__pdf" src={url} title={path} />;
+  return null;
 }
 
 type WorkspaceChange = {
@@ -741,7 +741,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               path={activeTab.path}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
-          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" || activeKind === "pdf" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
+          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
             <WorkspaceMarkdown
               path={activeTab.path}
               workspacePath={workspacePath}

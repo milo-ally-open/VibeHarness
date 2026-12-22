@@ -38,6 +38,7 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
   expect(workspaceFileKind("docs/flow.plantuml")).toBe("legacy-office");
   expect(workspaceFileKind("docs/flow.gv")).toBe("legacy-office");
   expect(workspaceFileKind("docs/flow.graphviz")).toBe("legacy-office");
+  expect(workspaceFileKind("docs/manual.pdf")).toBe("legacy-office");
   expect(workspaceFileKind("design/mockup.vsdx")).toBe("legacy-office");
   expect(workspaceFileKind("mail/message.eml")).toBe("legacy-office");
   expect(workspaceFileKind("mail/message.msg")).toBe("legacy-office");
@@ -65,4 +66,5 @@ test("converted Office formats save beside the original as OOXML while package v
   expect(convertedWorkspaceBinaryPath("docs/deck.pptm")).toBeNull();
   expect(convertedWorkspaceBinaryPath("docs/slideshow.ppsx")).toBeNull();
   expect(convertedWorkspaceBinaryPath("docs/report.docx")).toBeNull();
+  expect(convertedWorkspaceBinaryPath("docs/manual.pdf")).toBeNull();
 });
