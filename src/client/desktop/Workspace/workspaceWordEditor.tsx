@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DocxEditor, LocaleProvider, type DocxEditorRef, useFonts } from "@docx-editor.dev/react";
 import { packagedFonts } from "@docx-editor.dev/fonts";
 import zhCN from "@docx-editor.dev/i18n/zh-CN";
@@ -10,10 +10,16 @@ export function WorkspaceWordEditor({ bytes, onSave }: {
 }) {
   const editorRef = useRef<DocxEditorRef>(null);
   const timerRef = useRef<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const fonts = useFonts(packagedFonts());
   const persist = useCallback(async () => {
-    const result = await editorRef.current?.save();
-    if (result) await onSave(new Uint8Array(result));
+    try {
+      const result = await editorRef.current?.save();
+      if (result) await onSave(new Uint8Array(result));
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
   }, [onSave]);
   const schedule = useCallback(() => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -23,7 +29,9 @@ export function WorkspaceWordEditor({ bytes, onSave }: {
     }, 1000);
   }, [persist]);
   useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
-  return <LocaleProvider i18n={zhCN}>
+  return <div className="workspace-word-editor">
+    {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
+    <LocaleProvider i18n={zhCN}>
     <DocxEditor
       ref={editorRef}
       document={bytes}
@@ -33,5 +41,6 @@ export function WorkspaceWordEditor({ bytes, onSave }: {
       onChange={schedule}
       onSave={() => { void persist(); }}
     />
-  </LocaleProvider>;
+    </LocaleProvider>
+  </div>;
 }

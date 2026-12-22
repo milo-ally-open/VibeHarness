@@ -312,6 +312,11 @@
 .workspace-editor__surface .monaco-editor .scroll-decoration { box-shadow: none; }
 .workspace-editor__surface.is-office { background: #1f1f1f; }
 .workspace-spreadsheet-editor { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.workspace-word-editor,
+.workspace-extended-office-editor { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.workspace-word-editor > *,
+.workspace-extended-office-editor > *:not(.workspace-editor__save-error):not(.workspace-editor__conversion-note) { min-width: 0; min-height: 0; flex: 1; }
+.workspace-editor__save-error { flex: none; padding: 6px 10px; border-bottom: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border)); background: color-mix(in srgb, var(--danger) 10%, var(--bg-chrome)); color: var(--danger); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .workspace-editor__conversion-note { flex: none; padding: 6px 10px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--warning, #d6a85d) 12%, var(--bg-chrome)); color: var(--fg-subtle); font-size: var(--fs-xs); }
 .workspace-editor__conversion-note details { margin-top: 5px; }
 .workspace-editor__conversion-note summary { color: var(--warning, #d6a85d); cursor: pointer; }

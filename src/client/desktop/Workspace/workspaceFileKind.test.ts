@@ -30,6 +30,8 @@ test("workspace file kinds route editable documents to their lazy editor", () =>
 test("legacy Office edits save beside the original as OOXML", () => {
   expect(convertedWorkspaceBinaryPath("docs/report.doc")).toBe("docs/report.docx");
   expect(convertedWorkspaceBinaryPath("data/sales.xls")).toBe("data/sales.xlsx");
+  expect(convertedWorkspaceBinaryPath("data/macros.xlsm")).toBe("data/macros.xlsx");
+  expect(convertedWorkspaceBinaryPath("data/template.xltx")).toBe("data/template.xlsx");
   expect(convertedWorkspaceBinaryPath("docs/deck.ppt")).toBe("docs/deck.pptx");
   expect(convertedWorkspaceBinaryPath("docs/deck.pptm")).toBe("docs/deck.pptx");
   expect(convertedWorkspaceBinaryPath("docs/deck.ppsx")).toBe("docs/deck.pptx");

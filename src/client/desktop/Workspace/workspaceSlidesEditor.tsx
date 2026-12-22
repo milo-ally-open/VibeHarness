@@ -36,7 +36,6 @@ export function WorkspaceSlidesEditor({ bytes, path, onSave }: {
   }, [onSave]);
 
   const schedule = useCallback((content: Uint8Array) => {
-    if (!dirtyRef.current) return;
     pendingRef.current = content;
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {

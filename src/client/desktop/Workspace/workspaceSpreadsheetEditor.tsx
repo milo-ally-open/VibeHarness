@@ -16,6 +16,7 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
   const outputFormat = extension === "csv" || isTsv ? "csv" : "xlsx";
   const [prepared, setPrepared] = useState<{ readonly source: Uint8Array; readonly bytes: Uint8Array } | null>(null);
   const [conversionError, setConversionError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   useEffect(() => {
     let disposed = false;
     setPrepared(null);
@@ -32,9 +33,14 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
   const storage = useMemo(() => ({ save: async (next: Uint8Array) => { await onSave(isTsv ? csvToTsv(next) : next); } }), [onSave, isTsv]);
   const persist = useCallback(async () => {
     if (!viewerRef.current) return;
-    const savedBytes = await viewerRef.current.saveBytes(outputFormat);
-    await onSave(isTsv ? csvToTsv(savedBytes) : savedBytes);
-    viewerRef.current?.markClean();
+    try {
+      const savedBytes = await viewerRef.current.saveBytes(outputFormat);
+      await onSave(isTsv ? csvToTsv(savedBytes) : savedBytes);
+      viewerRef.current?.markClean();
+      setSaveError(null);
+    } catch (cause) {
+      setSaveError(cause instanceof Error ? cause.message : String(cause));
+    }
   }, [onSave, outputFormat]);
   const schedule = useCallback(() => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -47,7 +53,8 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
   if (conversionError) return <div className="workspace-editor__format-notice" role="alert"><strong>无法打开 XLSB 工作簿</strong><p>{conversionError}</p></div>;
   if (!editorBytes) return <div className="workspace-editor__loading">正在将 XLSB 转换为可编辑工作簿…</div>;
   return <div className="workspace-spreadsheet-editor">
-    {(extension === "xls" || extension === "fods" || isXlsb) && <div className="workspace-editor__conversion-note">此格式编辑后会另存为同目录下的 XLSX 文件，原文件保留。</div>}
+    {saveError && <div className="workspace-editor__save-error" role="status">自动保存失败：{saveError}</div>}
+    {(extension === "xls" || extension === "xlsm" || extension === "xltx" || extension === "fods" || isXlsb) && <div className="workspace-editor__conversion-note">此格式编辑后会另存为同目录下的 XLSX 文件，原文件（包含宏或模板内容）保留。</div>}
     <SpreadsheetEditor
       ref={viewerRef}
       bytes={editorBytes}
