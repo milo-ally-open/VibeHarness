@@ -10,6 +10,7 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
 }) {
   const viewerRef = useRef<EditorHandle>(null);
   const timerRef = useRef<number | null>(null);
+  const dirtyRef = useRef(false);
   const extension = path.split(".").at(-1)?.toLowerCase();
   const isTsv = extension === "tsv";
   const isXlsb = extension === "xlsb";
@@ -62,8 +63,11 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
       locale="zh-CN"
       theme="dark"
       storage={storage}
-      onWorkbookChange={schedule}
-      onDirtyChange={(dirty) => { if (dirty) schedule(); }}
+      onWorkbookChange={() => { if (dirtyRef.current) schedule(); }}
+      onDirtyChange={(dirty) => {
+        dirtyRef.current = dirty;
+        if (dirty) schedule();
+      }}
       onError={(error) => console.error("Spreadsheet editor failed", error)}
     />
   </div>;

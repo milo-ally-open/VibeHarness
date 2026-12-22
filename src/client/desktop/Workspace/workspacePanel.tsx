@@ -473,7 +473,12 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     }));
   }
 
-  async function editBinaryFile(path: string, bytes: Uint8Array): Promise<void> {
+  async function editBinaryFile(path: string, bytes: Uint8Array, sourceRevision: string | undefined): Promise<void> {
+    // Office editors can finish a debounced save after a workspace watcher has
+    // already replaced their bytes with a newer Agent-authored revision. Never
+    // let that stale instance turn its old model into a write request.
+    const current = tabsRef.current.find((tab) => tab.path === path);
+    if (!current || sourceRevision === undefined || current.binaryRevision !== sourceRevision) return;
     updateTab(path, (current) => ({
       ...current,
       binaryContent: bytes,
@@ -707,34 +712,34 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               path={activeTab.path}
               bytes={activeTab.binaryContent}
-              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
           </Suspense> : activeKind === "word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Word 编辑器…</div>}>
             <WordEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
-              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
           </Suspense> : activeKind === "slides" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载演示文稿编辑器…</div>}>
             <SlidesEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               path={activeTab.path}
               bytes={activeTab.binaryContent}
-              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
           </Suspense> : activeKind === "legacy-word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 DOC 转换器…</div>}>
             <LegacyWordEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
               path={activeTab.path}
-              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
           </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Office 格式适配器…</div>}>
             <ExtendedOfficeEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
               path={activeTab.path}
-              onSave={(bytes) => editBinaryFile(activeTab.path, bytes)}
+              onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
             />
           </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" || activeKind === "pdf" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
             <WorkspaceMarkdown
