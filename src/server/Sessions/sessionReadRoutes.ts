@@ -5,6 +5,7 @@ import {
 } from "@vibeharness/sdk";
 import {
   exportSessionMarkdown,
+  isSessionModeContextNote,
   listPersistentSessionSummaries,
   listWorkspaceCheckpoints,
   readChildContexts,
@@ -229,6 +230,7 @@ export async function handleSessionReadRoutes(input: {
     sendJson(response, 200, {
       session: {
         ...session,
+        messages: session.messages.filter((message) => !isSessionModeContextNote(message)),
         title: await readPersistentSessionTitle(sessionsDirectory, sessionId),
         model: selectedModel,
         mode,

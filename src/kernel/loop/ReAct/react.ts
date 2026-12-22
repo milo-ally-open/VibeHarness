@@ -31,6 +31,7 @@ import {
   type MemoryExtractionService,
 } from "../../context/Memory/module.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
+import { ensureSessionModeContext } from "../../context/Sessions/sessionModeContext.js";
 import { estimateRequestBreakdown, scaleContextBreakdown } from "../../context/Sessions/contextBreakdown.js";
 import {
   appendPersistentSessionUsage,
@@ -580,7 +581,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           fileMentionContextNeedsRefresh = false;
         }
         yield { type: "iteration", index: iteration };
-        const session = await runtime.sessions.getOrCreate(input.sessionId);
+        let session = await runtime.sessions.getOrCreate(input.sessionId);
         const freshnessNudge = input.sessionMode === "plan"
           ? undefined
           : planNudge(planFreshness);
@@ -626,6 +627,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ? await workflowService.get(input.sessionId)
           : undefined;
         const isSubagentSession = workflowService?.isSubagentSession(input.sessionId) ?? false;
+        await ensureSessionModeContext(
+          runtime.sessions,
+          input.sessionId,
+          input.sessionMode ?? "default",
+          isSubagentSession,
+        );
+        session = await runtime.sessions.getOrCreate(input.sessionId);
         const workflowInstructions = workflowService
           ? await workflowService.context(input.sessionId)
           : undefined;
@@ -663,16 +671,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           : undefined;
         const instructions = [
           input.instructions ?? rootAgentPrompt ?? context.config.instructions,
-          input.sessionMode === "plan" ? [
-            "PLAN MODE is active for this session. Investigate the request with read-only tools and then present a complete, actionable implementation plan as the final assistant response in this chat.",
-            "Do not create or edit workspace files, execute commands, delegate work, or implement the requested change. Do not create a separate plan document or ask the user to confirm a file. Finish by replying with the plan text directly.",
-            "The final Markdown plan must state the goal, verified current state, ordered implementation steps with concrete file paths, risks, and verification steps. Clearly distinguish observed facts from assumptions.",
-          ].join(" ") : input.sessionMode === "goal" && isSubagentSession ? [
-            "GOAL MODE is active for this child session. Complete the assigned goal autonomously within this role's tool scope. If update_plan is available, keep its ordered steps current. Never claim completion without evidence; finish with completed work, verification, and any real blocker.",
-          ].join(" ") : input.sessionMode === "goal" ? [
-            "GOAL MODE is active for this session. Start by calling admit to declare the task shape, then call update_plan with concise ordered steps and keep it current as work progresses. Track progress through the configured workflow gates and continue autonomously until the goal is complete.",
-            "Use workspace and delegation tools when useful. Never weaken a failing test. Do not claim completion without evidence. If blocked on a decision that needs the user, state what is complete, what remains, and the decision needed.",
-          ].join(" ") : undefined,
           workspaceInstructions,
           learningNote,
           workflowInstructions,

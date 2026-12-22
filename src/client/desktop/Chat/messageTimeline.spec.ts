@@ -43,6 +43,27 @@ test("renders persisted thinking and tool activity before the final answer", () 
   expect(markup.indexOf("Searching the official source now.")).toBeGreaterThan(toolIndex);
 });
 
+test("keeps hidden runtime mode notes out of the visible conversation", () => {
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages: [
+      { role: "user", content: "Plan this change." },
+      {
+        role: "developer",
+        content: "Runtime context: [mode] plan",
+        metadata: { "vibeharness.context-note": "session-mode", mode: "plan" },
+      },
+      { role: "assistant", content: "Here is the plan." },
+    ],
+    events: [],
+    running: false,
+    renderEvent: (event) => createElement("span", null, String(event.type)),
+  }));
+
+  expect(markup).toContain("Plan this change.");
+  expect(markup).toContain("Here is the plan.");
+  expect(markup).not.toContain("Runtime context: [mode] plan");
+});
+
 test("renders one final answer when the finished live stream is reconciled with saved history", () => {
   const messages = [
     { role: "user", content: "Inspect the mode implementation." },

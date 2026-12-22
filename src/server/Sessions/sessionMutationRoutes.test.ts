@@ -172,6 +172,11 @@ test("session mode changes hold the mutation lock across asynchronous session re
         await readGate;
         return session;
       },
+      getOrCreate: async () => session,
+      append: async (_id: string, message: unknown) => {
+        session.messages.push(message as never);
+        return session;
+      },
     }],
     [SessionDirectoryToken, directory],
   ]);
@@ -218,6 +223,11 @@ test("session mode changes hold the mutation lock across asynchronous session re
     const response = await responsePromise;
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ mode: "goal" });
+    expect(session.messages).toHaveLength(1);
+    expect(session.messages[0]).toMatchObject({
+      role: "developer",
+      metadata: { "vibeharness.context-note": "session-mode", mode: "goal" },
+    });
     expect(mutatingSessions.has(sessionId)).toBe(false);
   } finally {
     releaseRead();

@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
-  "compilerOptions": { "composite": true, "noEmit": true },
+  "compilerOptions": { "composite": true, "noEmit": true, "jsx": "react-jsx" },
   "include": [
     "src/packages/system/test/**/*.test.ts",
     "src/packages/runtime/test/**/*.ts",
@@ -10,6 +10,7 @@
     "src/server/Commands/commandCatalog.ts",
     "src/server/Prompt/promptRoutes.ts",
     "src/client/desktop/**/*.test.ts",
+    "src/client/desktop/Inspector/planProgressPanel.tsx",
     "src/client/desktop/Chat/runCompletion.ts",
     "src/client/desktop/Chat/sessionRunState.ts",
     "src/client/desktop/Renderer/panelSizing.ts",

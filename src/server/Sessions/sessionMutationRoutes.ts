@@ -11,6 +11,8 @@ import { ModelProviderToken } from "@vibeharness/model";
 import {
   branchPersistentSession,
   deletePersistentSession,
+  ensureSessionModeContext,
+  isSessionModeContextNote,
   readPersistentSessionModel,
   writePersistentSessionMode,
   readPersistentSessionTitle,
@@ -276,6 +278,7 @@ export async function handleSessionMutationRoutes(input: {
         return true;
       }
       await writePersistentSessionMode(runtime.get(SessionDirectoryToken), sessionId, body.mode);
+      await ensureSessionModeContext(runtime.get(SessionStoreToken), sessionId, body.mode);
       sendJson(response, 200, { mode: body.mode });
     } finally {
       mutatingSessions.delete(sessionId);

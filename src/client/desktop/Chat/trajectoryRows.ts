@@ -103,6 +103,7 @@ export type TrajectoryMessage = {
     readonly arguments: unknown;
   }[];
   readonly isError?: boolean;
+  readonly metadata?: Readonly<Record<string, unknown>>;
 };
 
 const text = (value: unknown): string => typeof value === "string" ? value : "";

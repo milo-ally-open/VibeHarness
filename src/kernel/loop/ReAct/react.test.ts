@@ -988,6 +988,7 @@ it("starts compaction warmup after the completed ReAct transcript reaches its us
       .getOrCreate("react-loop-test-session");
     expect(session.messages.map((message) => message.role)).toEqual([
       "user",
+      "developer",
       "assistant",
       "tool",
       "assistant",
@@ -1157,7 +1158,9 @@ it("injects @file contents into model requests without adding a hidden chat mess
     expect(requestedMessages.some((message) => message.content.includes("workspace note contents")))
       .toBe(true);
     const session = await runtime.get(SessionStoreToken).getOrCreate("react-loop-file-mention");
-    expect(session.messages).toHaveLength(2);
+    expect(session.messages.filter((message) =>
+      message.metadata?.["vibeharness.context-note"] !== "session-mode",
+    )).toHaveLength(2);
     expect(session.messages[0]).toMatchObject({ role: "user", content: "Summarize @notes.txt" });
   } finally {
     await runtime.dispose();
@@ -1349,22 +1352,24 @@ async function runTurn(
   return events;
 }
 
-it("applies plan and goal modes as runtime instructions without rewriting the user message", async () => {
+it("persists plan and goal mode instructions as hidden session context without rewriting the user message", async () => {
   for (const mode of ["plan", "goal"] as const) {
-    let instructions = "";
     const runtime = await createLoopRuntime(
       [],
       async () => undefined,
       undefined,
       undefined,
-      (value) => { instructions = value ?? ""; },
     );
     try {
       await runTurn(runtime, undefined, undefined, mode);
-      expect(instructions).toContain(mode === "plan" ? "final assistant response" : "calling admit");
-      if (mode === "plan") expect(instructions).toContain("Do not create or edit workspace files");
-      if (mode === "goal") expect(instructions).toContain("update_plan");
       const session = await runtime.get(SessionStoreToken).get("react-loop-test-session");
+      const modeNote = session?.messages.find((message) =>
+        message.metadata?.["vibeharness.context-note"] === "session-mode",
+      );
+      expect(modeNote?.role).toBe("developer");
+      expect(modeNote?.content).toContain(mode === "plan" ? "final assistant response" : "calling admit");
+      if (mode === "plan") expect(modeNote?.content).toContain("Do not create or edit workspace files");
+      if (mode === "goal") expect(modeNote?.content).toContain("update_plan");
       expect(session?.messages.find((message) => message.role === "user")?.content)
         .toBe("Run the requested tools.");
     } finally {

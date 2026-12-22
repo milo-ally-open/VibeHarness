@@ -1,0 +1,61 @@
+import { expect, test } from "bun:test";
+import type { Session, SessionStore } from "@vibeharness/sdk";
+import { ensureSessionModeContext, isSessionModeContextNote } from "./sessionModeContext.js";
+
+function memorySessions(): SessionStore {
+  const sessions = new Map<string, Session>();
+  return {
+    async get(sessionId) {
+      return sessions.get(sessionId);
+    },
+    async getOrCreate(sessionId) {
+      const current = sessions.get(sessionId);
+      if (current) return current;
+      const now = new Date();
+      const session: Session = { id: sessionId, createdAt: now, updatedAt: now, messages: [] };
+      sessions.set(sessionId, session);
+      return session;
+    },
+    async append(sessionId, message) {
+      const current = await this.getOrCreate(sessionId);
+      const next: Session = {
+        ...current,
+        updatedAt: new Date(),
+        messages: [...current.messages, message],
+      };
+      sessions.set(sessionId, next);
+      return next;
+    },
+    async setPlan(sessionId, plan) {
+      const current = await this.getOrCreate(sessionId);
+      const next: Session = { ...current, ...(plan === undefined ? {} : { plan }) };
+      sessions.set(sessionId, next);
+      return next;
+    },
+  };
+}
+
+test("persists one hidden mode note and replaces it when the session mode changes", async () => {
+  const sessions = memorySessions();
+
+  await ensureSessionModeContext(sessions, "mode-session", "plan");
+  await ensureSessionModeContext(sessions, "mode-session", "plan");
+  await ensureSessionModeContext(sessions, "mode-session", "goal");
+  await ensureSessionModeContext(sessions, "mode-session", "default");
+  const session = await sessions.get("mode-session");
+
+  expect(session?.messages).toHaveLength(3);
+  expect(session?.messages.every(isSessionModeContextNote)).toBe(true);
+  expect(session?.messages[0]?.content).toContain("final assistant response");
+  expect(session?.messages[1]?.content).toContain("update_plan");
+  expect(session?.messages[2]?.content).toContain("Earlier plan or goal mode instructions are superseded");
+});
+
+test("keeps the child goal contract separate from the root admit workflow", async () => {
+  const sessions = memorySessions();
+  await ensureSessionModeContext(sessions, "child-session", "goal", true);
+  const note = (await sessions.get("child-session"))?.messages[0];
+
+  expect(note?.content).toContain("assigned goal autonomously");
+  expect(note?.content).not.toContain("Start by calling admit");
+});

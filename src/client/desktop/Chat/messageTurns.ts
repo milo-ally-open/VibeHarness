@@ -27,6 +27,7 @@ export function groupChatTurns(
   let current: ChatTimelineItem[] = [];
 
   for (const [index, message] of messages.entries()) {
+    if (message.metadata?.["vibeharness.context-note"] === "session-mode") continue;
     if (message.role === "user" && current.length > 0) {
       turns.push(current);
       current = [];

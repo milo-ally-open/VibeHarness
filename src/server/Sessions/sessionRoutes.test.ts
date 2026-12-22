@@ -62,9 +62,14 @@ test("session routes delete a chat and replace the active chat", async () => {
     });
     expect(switchedMode.status).toBe(200);
     expect(await switchedMode.json()).toEqual({ mode: "plan" });
-    expect(await fetch(`${baseUrl}/api/sessions/${session.id}`)
-      .then((response) => response.json()))
-      .toMatchObject({ session: { id: session.id, mode: "plan" } });
+    const visibleSession = await fetch(`${baseUrl}/api/sessions/${session.id}`)
+      .then((response) => response.json()) as {
+        session: { id: string; mode: string; messages: Array<{ content: string }> };
+      };
+    expect(visibleSession).toMatchObject({ session: { id: session.id, mode: "plan" } });
+    expect(visibleSession.session.messages.some((message) =>
+      message.content.includes("Runtime context: [mode]"),
+    )).toBe(false);
     const pendingAsks = await fetch(
       `${baseUrl}/api/ask-user/pending?sessionId=${encodeURIComponent(session.id)}`,
     );
