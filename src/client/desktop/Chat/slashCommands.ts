@@ -11,13 +11,13 @@ export type ComposerMode = "default" | "plan" | "goal";
 export const MODE_SLASH_COMMANDS: readonly SlashCommandSuggestion[] = [
   {
     name: "plan",
-    description: "只读调研并在 plans/ 中编写计划文档，等待确认",
+    description: "只读调研，并将可执行计划直接写在最终回复中",
     source: "builtin:mode",
     mode: "plan",
   },
   {
     name: "goal",
-    description: "声明任务、维护步骤清单并持续推进工作流，完成后核验结果",
+    description: "声明目标、持续推进工作流并核验完成结果",
     source: "builtin:mode",
     mode: "goal",
   },

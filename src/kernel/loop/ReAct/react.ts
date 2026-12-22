@@ -73,9 +73,6 @@ import {
 } from "./planFreshness.js";
 import {
   isPlanModeToolAllowed,
-  isPlanDocumentWriter,
-  planDocumentPaths,
-  validatePlanDocumentPaths,
 } from "./planDocumentMode.js";
 
 export interface SteeringQueue {
@@ -584,9 +581,12 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         }
         yield { type: "iteration", index: iteration };
         const session = await runtime.sessions.getOrCreate(input.sessionId);
-        const freshnessNudge = planNudge(planFreshness, input.sessionMode === "plan");
+        const freshnessNudge = input.sessionMode === "plan"
+          ? undefined
+          : planNudge(planFreshness);
         if (freshnessNudge?.kind === "create") rememberNoPlanNudge(input.sessionId);
-        const mayNeedPlanEndGate = planFreshness.hasOpenSteps
+        const mayNeedPlanEndGate = input.sessionMode !== "plan"
+          && planFreshness.hasOpenSteps
           && turnHadWorkspaceMutations
           && !planEndGateUsed;
         const planEndGateReminder = planEndGatePending;
@@ -650,7 +650,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 || (rootAgentTools.has(name) && (subagentTools === undefined || subagentTools.has(name)))));
         const planAllowedToolNames = input.sessionMode === "plan"
           ? new Set(availableTools.filter((tool) =>
-              isPlanModeToolAllowed(tool, planFreshness.hasPlan)
+              isPlanModeToolAllowed(tool)
             ).map((tool) => tool.definition.name))
           : undefined;
         const effectiveToolAllowlist = planAllowedToolNames
@@ -664,10 +664,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const instructions = [
           input.instructions ?? rootAgentPrompt ?? context.config.instructions,
           input.sessionMode === "plan" ? [
-            "PLAN MODE is active for this session. Research the request with read-only tools, then write a complete, actionable Markdown implementation plan under the workspace plans/ directory.",
-            "Only plan-document writes under plans/ and updates to an already-existing checklist are allowed. Do not execute commands, delegate to child agents, or modify any other files. Stop after writing the plan and wait for the user's confirmation; do not implement the requested change.",
-            "The plan document must state the goal, verified current state, ordered implementation steps with concrete file paths, risks, and verification steps.",
-            "If a checklist already exists, keep it current with update_plan. If none exists, do not create one; the plan document is the deliverable.",
+            "PLAN MODE is active for this session. Investigate the request with read-only tools and then present a complete, actionable implementation plan as the final assistant response in this chat.",
+            "Do not create or edit workspace files, execute commands, delegate work, or implement the requested change. Do not create a separate plan document or ask the user to confirm a file. Finish by replying with the plan text directly.",
+            "The final Markdown plan must state the goal, verified current state, ordered implementation steps with concrete file paths, risks, and verification steps. Clearly distinguish observed facts from assumptions.",
           ].join(" ") : input.sessionMode === "goal" && isSubagentSession ? [
             "GOAL MODE is active for this child session. Complete the assigned goal autonomously within this role's tool scope. If update_plan is available, keep its ordered steps current. Never claim completion without evidence; finish with completed work, verification, and any real blocker.",
           ].join(" ") : input.sessionMode === "goal" ? [
@@ -793,19 +792,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           try {
             if (planAllowedToolNames && !planAllowedToolNames.has(call.name)) {
               return {
-                content: `Tool '${call.name}' is blocked in plan mode. Only read-only tools and plan-document writes under plans/ are allowed.`,
+                content: `Tool '${call.name}' is blocked in plan mode. Plan mode only permits read-only tools; return the plan in the final assistant response.`,
                 isError: true,
               };
-            }
-            if (input.sessionMode === "plan" && isPlanDocumentWriter(call.name)) {
-              const paths = planDocumentPaths(call.name, call.arguments);
-              if (!workspaceRoot || !paths
-                || !await validatePlanDocumentPaths(workspaceRoot, paths)) {
-                return {
-                  content: "Plan mode only permits writing plan documents inside the workspace plans/ directory.",
-                  isError: true,
-                };
-              }
             }
             const catalog = catalogForTool(runtime, call.name);
             if (call.name === "web_search" && !webSearchAvailable) {
@@ -1247,16 +1236,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             ...(result.images === undefined ? {} : { images: result.images }),
             ...(result.isError === undefined ? {} : { isError: result.isError }),
           }];
-          if (input.sessionMode === "plan" && !result.isError) {
-            const documentedPaths = planDocumentPaths(call.name, call.arguments);
-            if (documentedPaths?.[0]) {
-              events.push({
-                type: "plan_documented",
-                sessionId: input.sessionId,
-                path: documentedPaths[0],
-              });
-            }
-          }
           if (call.name === "update_plan" && !result.isError) {
             const plan = typeof call.arguments === "object" && call.arguments !== null
               && !Array.isArray(call.arguments)

@@ -181,7 +181,7 @@ test("refreshes a file approval preview when the target changes before approval"
   broker.close();
 });
 
-test("plan mode permits only plan documents inside plans/", async () => {
+test("plan mode blocks every approval-requesting mutation", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-plan-approval-"));
   roots.push(root);
   await mkdir(join(root, "src"));
@@ -197,7 +197,7 @@ test("plan mode permits only plan documents inside plans/", async () => {
     tool: "write",
     arguments: { path: "plans/implementation.md", content: "plan" },
     context: { runId: "plan-run", sessionId: "plan-session" },
-  })).toBe(true);
+  })).toBe(false);
   expect(await approveTool({
     tool: "write",
     arguments: { path: "plans/../src/app.ts", content: "unsafe" },

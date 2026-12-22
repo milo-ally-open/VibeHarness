@@ -121,10 +121,7 @@ import {
 import { WorkspacePanel, listWorkspaceSessionsForPath } from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
-import {
-  InspectorHome,
-  PlanDocumentPanel,
-} from "./Inspector/module.js";
+import { InspectorHome } from "./Inspector/module.js";
 import { ModelSelector } from "./Models/module.js";
 import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
@@ -417,64 +414,19 @@ type ComposerFrameProps = {
   readonly className?: string;
   readonly disabled?: boolean;
   readonly ask?: boolean;
-  readonly plan?: {
-    readonly path: string;
-    readonly disabled?: boolean;
-    readonly onConfirm: () => void;
-    readonly onAdjust: (instruction: string) => void;
-    readonly onDismiss: () => void;
-  };
   readonly onDragOver?: React.DragEventHandler<HTMLDivElement>;
   readonly onDrop?: React.DragEventHandler<HTMLDivElement>;
 };
 
-function ComposerFrame({ children, className, disabled, ask, plan, onDragOver, onDrop }: ComposerFrameProps) {
-  const [adjustment, setAdjustment] = useState("");
-  useEffect(() => setAdjustment(""), [plan?.path]);
-  const submitAdjustment = () => {
-    const instruction = adjustment.trim();
-    if (!plan || !instruction || plan.disabled) return;
-    setAdjustment("");
-    plan.onAdjust(instruction);
-  };
+function ComposerFrame({ children, className, disabled, ask, onDragOver, onDrop }: ComposerFrameProps) {
   return <div className="mc-composer-host">
     <div
       className={className ? `mc-composer ${className}` : "mc-composer"}
       data-disabled={disabled ? "true" : undefined}
       data-ask={ask ? "true" : undefined}
-      data-plan={plan ? "true" : undefined}
       onDragOver={onDragOver}
       onDrop={onDrop}
-    >{plan ? <div className="mc-planconfirm" role="dialog" aria-label="计划已生成">
-      <button className="mc-planconfirm__exit" type="button" aria-label="退出计划模式"
-        title="退出计划模式" disabled={plan.disabled} onClick={plan.onDismiss}><LuX size={13} /></button>
-      <p className="mc-planconfirm__title">计划文档已写入，确认后开始执行？</p>
-      <p className="mc-planconfirm__sub">{plan.path}</p>
-      <button className="mc-planconfirm__option" data-primary="true" type="button"
-        disabled={plan.disabled} onClick={plan.onConfirm}>
-        <span className="mc-planconfirm__num">1</span>
-        <span className="mc-planconfirm__label">确认计划并开始执行</span>
-        <LuArrowUp size={15} className="mc-planconfirm__arrow" />
-      </button>
-      <div className="mc-planconfirm__option" data-field="true">
-        <span className="mc-planconfirm__num">2</span>
-        <input className="mc-planconfirm__input" value={adjustment}
-          placeholder="输入调整意见，按 Enter 重新生成计划"
-          disabled={plan.disabled}
-          onChange={(event) => setAdjustment(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              submitAdjustment();
-            }
-          }} />
-      </div>
-      <div className="mc-planconfirm__footer">
-        <button className="mc-planconfirm__send" type="button" aria-label="发送计划调整意见"
-          title="发送计划调整意见" disabled={!adjustment.trim() || plan.disabled}
-          onClick={submitAdjustment}><LuArrowUp size={16} /></button>
-      </div>
-    </div> : children}</div>
+    >{children}</div>
   </div>;
 }
 
@@ -697,35 +649,7 @@ function App() {
   subagentRunsRef.current = subagentRuns;
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan">("session");
-  const [planDocuments, setPlanDocuments] = useState<Record<string, {
-    readonly sessionId: string;
-    readonly workspace: string;
-    readonly path: string;
-    readonly version: number;
-  }>>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("vibeharness.planDocuments") ?? "{}");
-      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
-      return saved as Record<string, { sessionId: string; workspace: string; path: string; version: number }>;
-    } catch { return {}; }
-  });
-  const planDocument = session ? planDocuments[session.id] ?? null : null;
-  const planDocumentVersionRef = useRef(0);
-  useEffect(() => {
-    try { localStorage.setItem("vibeharness.planDocuments", JSON.stringify(planDocuments)); } catch { /* The current session still has its in-memory plan. */ }
-  }, [planDocuments]);
-  const rememberPlanDocument = (document: { sessionId: string; workspace: string; path: string; version: number }) => {
-    setPlanDocuments((current) => ({ ...current, [document.sessionId]: document }));
-  };
-  const forgetPlanDocument = (sessionId: string) => {
-    setPlanDocuments((current) => {
-      if (!(sessionId in current)) return current;
-      const next = { ...current };
-      delete next[sessionId];
-      return next;
-    });
-  };
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents">("session");
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
   const [subagentDraft, setSubagentDraft] = useState("");
@@ -2958,18 +2882,10 @@ function App() {
       }
       return;
     }
-    if (data.type === "plan_documented") {
-      const path = typeof data.path === "string" ? data.path : "";
-      if (path && sessionIdRef.current === runSessionId) {
-        const version = ++planDocumentVersionRef.current;
-        rememberPlanDocument({ sessionId: runSessionId, workspace: runWorkspace, path, version });
-        setInspectorTab("plan");
-        setInspector(true);
-      }
-      // This event updates the plan preview/confirmation state; tool_result
-      // already owns the chronological transcript row.
-      return;
-    }
+    // Older persisted run events can contain plan_documented. Plan mode now
+    // delivers its plan directly in the assistant response, so consume them
+    // without opening a separate panel or duplicating the result.
+    if (data.type === "plan_documented") return;
     if (parsed.event === "server_error") {
       completionTracker.terminal = true;
       if (!completionTracker.notified) {
@@ -4172,31 +4088,6 @@ function App() {
               </div>}
               <div className="mc-composerwrap"><div className="mc-composerstack"><ComposerFrame
                 ask={hasAskRequest}
-                plan={planDocument && planDocument.sessionId === session?.id ? {
-                  path: planDocument.path,
-                  disabled: busy,
-                  onConfirm: () => {
-                    const path = planDocument.path;
-                    forgetPlanDocument(session?.id ?? "");
-                    void send({
-                      mode: "default",
-                      content: `我已确认计划文档 ${path}。请按计划开始执行，先读取计划和相关文件，再逐项完成并验证。`,
-                    });
-                  },
-                  onAdjust: (instruction) => {
-                    const path = planDocument.path;
-                    forgetPlanDocument(session?.id ?? "");
-                    void send({
-                      mode: "plan",
-                      content: `请根据以下调整意见更新计划文档 ${path}，保持计划模式的只读调研和 plans/ 写入边界。调整意见：\n${instruction}`,
-                    });
-                  },
-                  onDismiss: () => {
-                    forgetPlanDocument(session?.id ?? "");
-                    void persistComposerMode("default");
-                    setInspectorTab("session");
-                  },
-                } : undefined}
                 onDragOver={(event) => {
                   if ([...event.dataTransfer.items].some((item) => item.type.startsWith("image/"))) {
                     event.preventDefault();
@@ -5012,26 +4903,12 @@ function App() {
                   </span>
                 )}
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === "plan"}
-                onClick={() => setInspectorTab("plan")}
-              >计划</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "plan" && planDocument ? <PlanDocumentPanel
-            workspace={planDocument.workspace}
-            path={planDocument.path}
-            version={planDocument.version}
-          /> : inspectorTab === "plan" ? <section className="plan-document-empty" aria-label="计划">
-            <LuListChecks size={22} />
-            <strong>此会话还没有计划文档</strong>
-            <span>在聊天框输入 <code>/plan</code> 开始只读调研并生成计划。</span>
-          </section> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          {inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>

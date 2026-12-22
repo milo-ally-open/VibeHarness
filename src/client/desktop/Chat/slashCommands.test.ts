@@ -21,6 +21,10 @@ import {
 test("built-in plan and goal slash commands match the native mode command behavior", () => {
   expect(filterSlashCommands(MODE_SLASH_COMMANDS, "").map(({ name }) => name))
     .toEqual(["goal", "plan"]);
+  expect(MODE_SLASH_COMMANDS.find(({ name }) => name === "plan")?.description)
+    .toContain("直接写在最终回复中");
+  expect(MODE_SLASH_COMMANDS.find(({ name }) => name === "goal")?.description)
+    .toContain("持续推进工作流");
   expect(parseModeSlashCommand("/plan")).toEqual({ mode: "plan", task: "" });
   expect(parseModeSlashCommand("/goal   finish the migration\nverify tests ")).toEqual({
     mode: "goal",

@@ -1361,8 +1361,8 @@ it("applies plan and goal modes as runtime instructions without rewriting the us
     );
     try {
       await runTurn(runtime, undefined, undefined, mode);
-      expect(instructions).toContain(mode === "plan" ? "workspace plans/ directory" : "calling admit");
-      if (mode === "plan") expect(instructions).toContain("wait for the user's confirmation");
+      expect(instructions).toContain(mode === "plan" ? "final assistant response" : "calling admit");
+      if (mode === "plan") expect(instructions).toContain("Do not create or edit workspace files");
       if (mode === "goal") expect(instructions).toContain("update_plan");
       const session = await runtime.get(SessionStoreToken).get("react-loop-test-session");
       expect(session?.messages.find((message) => message.role === "user")?.content)
@@ -1426,9 +1426,10 @@ it("finishes the visible turn before background memory extraction and injects it
   }
 });
 
-it("emits the documented plan event immediately after a successful plans/ writer result", async () => {
+it("blocks workspace writes in plan mode so the plan is delivered in the final response", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "vibeharness-plan-document-"));
   const documentPath = "plans/implementation.md";
+  let writeExecuted = false;
   const call = {
     id: "plan-document-write",
     name: "write",
@@ -1436,12 +1437,9 @@ it("emits the documented plan event immediately after a successful plans/ writer
   };
   const runtime = await createLoopRuntime(
     [call],
-    async (_name, argumentsValue) => {
-      const args = argumentsValue as { path: string; content: string };
-      const target = join(workspace, args.path);
-      await mkdir(join(workspace, "plans"), { recursive: true });
-      await writeFile(target, args.content, "utf8");
-      return { content: `Wrote ${args.path}.` };
+    async () => {
+      writeExecuted = true;
+      return { content: "Unexpected write." };
     },
     undefined,
     undefined,
@@ -1457,21 +1455,16 @@ it("emits the documented plan event immediately after a successful plans/ writer
     const events = await runTurn(runtime, undefined, undefined, "plan");
     const toolResultIndex = events.findIndex((event) =>
       event.type === "tool_result" && event.callId === call.id);
-    const documentedIndex = events.findIndex((event) => event.type === "plan_documented");
+    const documentedIndex = events.findIndex((event) => String(event.type) === "plan_documented");
 
-    expect(await readFile(join(workspace, documentPath), "utf8"))
-      .toBe("# Implementation plan\n");
+    expect(writeExecuted).toBe(false);
     expect(events[toolResultIndex]).toMatchObject({
       type: "tool_result",
       tool: "write",
       callId: call.id,
+      isError: true,
     });
-    expect(events[documentedIndex]).toMatchObject({
-      type: "plan_documented",
-      sessionId: "react-loop-test-session",
-      path: documentPath,
-    });
-    expect(documentedIndex).toBe(toolResultIndex + 1);
+    expect(documentedIndex).toBe(-1);
   } finally {
     await runtime.dispose();
     await rm(workspace, { recursive: true, force: true });

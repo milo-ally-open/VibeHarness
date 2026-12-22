@@ -4,9 +4,6 @@ import {
   matchApprovalRule,
   previewToolDiff,
   readApprovalRules,
-  isPlanDocumentWriter,
-  planDocumentPaths,
-  validatePlanDocumentPaths,
 } from "@vibeharness/agent";
 import type { ApprovalBroker } from "./approvalBroker.js";
 import {
@@ -25,9 +22,9 @@ export function createHostApprovalHandler(options: {
 }): (request: ToolApprovalRequest) => Promise<boolean> {
   return async (request) => {
     if (await options.sessionModeForSession?.(request.context.sessionId) === "plan") {
-      if (!isPlanDocumentWriter(request.tool)) return false;
-      const paths = planDocumentPaths(request.tool, request.arguments);
-      return paths !== null && await validatePlanDocumentPaths(options.workspaceRoot, paths);
+      // Read-only research does not request approval. Anything that reaches the
+      // approval broker in plan mode is a mutation and must remain blocked.
+      return false;
     }
     const mode = options.permissionModeForSession(request.context.sessionId);
     if (mode === "full") return true;
