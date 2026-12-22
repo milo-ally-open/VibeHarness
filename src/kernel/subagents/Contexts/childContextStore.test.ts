@@ -25,6 +25,7 @@ test("child role context survives reload and is removed with its session", async
       instructions: "Review only.",
       model: "openai/gpt-6-luna",
       reasoningEffort: "high",
+      maxIterations: 42,
       maxTokens: 3_000,
       maxToolCalls: 4,
       deadlineMs: 12 * 60_000,
@@ -36,6 +37,7 @@ test("child role context survives reload and is removed with its session", async
     expect(context).toMatchObject({
       model: "openai/gpt-6-luna",
       reasoningEffort: "high",
+      maxIterations: 42,
       deadlineMs: 12 * 60_000,
     });
     expect(await readChildContexts(directory)).toEqual([context]);
@@ -57,12 +59,18 @@ test("child role context persists explicit unlimited budgets", async () => {
       roleId: "general",
       roleName: "General",
       instructions: "Complete the task.",
+      maxIterations: 0,
       maxTokens: null,
       maxToolCalls: null,
       deadlineMs: null,
       depth: 101,
     });
-    expect(context).toMatchObject({ maxTokens: null, maxToolCalls: null, deadlineMs: null });
+    expect(context).toMatchObject({
+      maxIterations: 0,
+      maxTokens: null,
+      maxToolCalls: null,
+      deadlineMs: null,
+    });
     expect(context.depth).toBe(101);
     expect(await readChildContext(directory, context.sessionId)).toEqual(context);
   } finally {

@@ -39,6 +39,7 @@ export interface WorkflowNodeData {
   readonly maxTokens?: number | null;
   readonly maxToolCalls?: number | null;
   readonly deadlineMs?: number | null;
+  /** Maximum model/tool loop iterations; zero means unlimited. */
   readonly maxIterations?: number;
 }
 

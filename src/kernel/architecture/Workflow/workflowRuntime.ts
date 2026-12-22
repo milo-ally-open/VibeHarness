@@ -85,6 +85,7 @@ export interface WorkflowRoleOverride {
   readonly name?: string;
   readonly systemPrompt?: string;
   readonly tools?: readonly string[];
+  readonly maxIterations?: number;
   readonly maxTokens?: number | null;
   readonly maxToolCalls?: number | null;
   readonly deadlineMs?: number | null;
@@ -233,6 +234,7 @@ export class WorkflowRuntime {
       name: node.data.name,
       ...(systemPrompt ? { systemPrompt } : {}),
       ...(node.data.tools === undefined ? {} : { tools: [...node.data.tools] }),
+      ...(node.data.maxIterations === undefined ? {} : { maxIterations: node.data.maxIterations }),
       ...(node.data.maxTokens === undefined ? {} : { maxTokens: node.data.maxTokens }),
       ...(node.data.maxToolCalls === undefined ? {} : { maxToolCalls: node.data.maxToolCalls }),
       ...(node.data.deadlineMs === undefined ? {} : { deadlineMs: node.data.deadlineMs }),

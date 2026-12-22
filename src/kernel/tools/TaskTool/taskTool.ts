@@ -128,6 +128,9 @@ export const taskTool = definePlugin({
           sessionId: execution.sessionId,
           ...(execution.model === undefined ? {} : { model: execution.model }),
           ...(execution.reasoningEffort === undefined ? {} : { reasoningEffort: execution.reasoningEffort }),
+          ...(workflowRole?.maxIterations === undefined
+            ? {}
+            : { maxIterations: workflowRole.maxIterations }),
           background: background === true,
           task: [
             `[vibeharness-role:${roleId}]`,

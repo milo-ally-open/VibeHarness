@@ -4934,7 +4934,7 @@ function App() {
             onOpenPlanReply={latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []) >= 0
               ? openLatestPlanReply
               : undefined}
-          /> : inspectorTab === "workspace" ? <WorkspacePanel /> : inspectorTab === "subagents" ? (
+          /> : inspectorTab === "workspace" ? <WorkspacePanel workspacePath={workspace} /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>

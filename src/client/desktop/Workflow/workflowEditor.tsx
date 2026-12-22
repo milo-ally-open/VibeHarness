@@ -1212,6 +1212,24 @@ export function WorkflowEditor({
             </label>
             <div className="mc-workflow-role-tools">
               <strong>子 Agent 预算</strong>
+              <label>最大思考迭代（0 表示不限制）
+                <input
+                  type="number"
+                  min={0}
+                  value={selectedNode.data.maxIterations ?? 0}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    if (Number.isSafeInteger(value) && value >= 0) {
+                      updateNode(selectedNode.id, { maxIterations: value });
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="mc-workflow-role-tools__reset"
+                  onClick={() => updateNode(selectedNode.id, { maxIterations: undefined })}
+                >恢复默认</button>
+              </label>
               <label>最大 Token
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"

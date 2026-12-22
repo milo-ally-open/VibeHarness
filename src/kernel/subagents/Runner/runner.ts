@@ -214,6 +214,11 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         ? findCustomRoleBase(architecture)
         : findAgentRole(architecture, roleId);
       const workflowRole = workflow?.roleOverride(roleId);
+      const maxIterations = request.maxIterations ?? workflowRole?.maxIterations;
+      if (maxIterations !== undefined
+        && (!Number.isSafeInteger(maxIterations) || maxIterations < 0)) {
+        throw new RangeError("Child maxIterations must be a non-negative safe integer.");
+      }
       const withoutRole = roleMatch ? request.task.slice(roleMatch[0].length) : request.task;
       const laneMatch = /^\[vibeharness-lane:([a-z0-9_-]+)\]\n/.exec(withoutRole);
       const laneId = laneMatch?.[1];
@@ -270,6 +275,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         instructions,
         ...(request.model === undefined ? {} : { model: request.model }),
         ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+        ...(maxIterations === undefined ? {} : { maxIterations }),
         ...(budget.maxTokens === undefined ? {} : { maxTokens: budget.maxTokens }),
         ...(budget.maxToolCalls === undefined ? {} : { maxToolCalls: budget.maxToolCalls }),
         ...(budget.deadlineMs === undefined ? {} : { deadlineMs: budget.deadlineMs }),
@@ -330,6 +336,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           message: task,
           ...(request.model === undefined ? {} : { model: request.model }),
           ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+          ...(maxIterations === undefined ? {} : { maxIterations }),
           instructions,
           budget: {
             ...(budget.maxTokens === undefined ? {} : { maxTokens: budget.maxTokens }),
@@ -559,6 +566,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
             ? {}
             : { reasoningEffort: runOptions?.reasoningEffort ?? child.reasoningEffort }),
           ...(runOptions?.sessionMode === undefined ? {} : { sessionMode: runOptions.sessionMode }),
+          ...(child.maxIterations === undefined ? {} : { maxIterations: child.maxIterations }),
           instructions: child.instructions,
           budget: {
             ...(child.maxTokens == null ? {} : { maxTokens: child.maxTokens }),

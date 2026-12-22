@@ -83,6 +83,8 @@ export interface SubagentRequest {
   readonly childSessionId?: string;
   /** 0 for a direct child of the top-level run; the host decides how deep delegation may go. */
   readonly depth: number;
+  /** Per-child model/tool loop iterations; zero means unlimited. */
+  readonly maxIterations?: number;
   readonly budget?: TurnBudgetLimits;
 }
 

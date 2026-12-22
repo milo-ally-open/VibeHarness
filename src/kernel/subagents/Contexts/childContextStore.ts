@@ -14,6 +14,7 @@ export interface PersistedChildContext {
   readonly instructions: string;
   readonly model?: string;
   readonly reasoningEffort?: string;
+  readonly maxIterations?: number;
   readonly maxTokens?: number | null;
   readonly maxToolCalls?: number | null;
   readonly deadlineMs?: number | null;
@@ -77,6 +78,7 @@ const childContextSchema = z.object({
   instructions: z.string().min(1).max(20_000),
   model: z.string().min(1).max(300).optional(),
   reasoningEffort: z.string().max(50).optional(),
+  maxIterations: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   maxTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   maxToolCalls: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
   deadlineMs: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
@@ -292,6 +294,7 @@ function normalizeContext(
     instructions: value.instructions,
     ...(value.model === undefined ? {} : { model: value.model }),
     ...(value.reasoningEffort === undefined ? {} : { reasoningEffort: value.reasoningEffort }),
+    ...(value.maxIterations === undefined ? {} : { maxIterations: value.maxIterations }),
     ...(value.maxTokens === undefined ? {} : { maxTokens: value.maxTokens }),
     ...(value.maxToolCalls === undefined ? {} : { maxToolCalls: value.maxToolCalls }),
     ...(value.deadlineMs === undefined ? {} : { deadlineMs: value.deadlineMs }),

@@ -50,12 +50,15 @@ test("task tool applies a gate from the child's host-verified result", async () 
     nodes: workflowDocument.nodes.map((node) => node.id === "implementer"
       ? {
           ...node,
-          data: { ...node.data, maxTokens: 11_000, maxToolCalls: 7 },
+          data: { ...node.data, maxIterations: 42, maxTokens: 11_000, maxToolCalls: 7 },
         }
       : node),
   }, workspace);
 
-  const childBudgets: Array<{ maxTokens?: number | null; maxToolCalls?: number | null }> = [];
+  const childBudgets: Array<{
+    maxIterations?: number;
+    budget?: { maxTokens?: number | null; maxToolCalls?: number | null };
+  }> = [];
   const parentCallIds: Array<string | undefined> = [];
   const childModels: Array<string | undefined> = [];
   const waitedFor: string[] = [];
@@ -79,7 +82,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
   }, (context) => {
     const runner: SubagentRunner = {
       async run(request) {
-        childBudgets.push(request.budget ?? {});
+        childBudgets.push({ maxIterations: request.maxIterations, budget: request.budget });
         childTasks.push(request.task);
         parentCallIds.push(request.parentCallId);
         childModels.push(request.model);
@@ -134,7 +137,10 @@ test("task tool applies a gate from the child's host-verified result", async () 
 
     expect(result.isError).toBeUndefined();
     expect(result.content).toContain("Gate 'G4' passed");
-    expect(childBudgets[0]).toMatchObject({ maxTokens: 11_000, maxToolCalls: 7 });
+    expect(childBudgets[0]).toMatchObject({
+      maxIterations: 42,
+      budget: { maxTokens: 11_000, maxToolCalls: 7 },
+    });
     expect(parentCallIds[0]).toBe("delegate-review-1");
     expect(childModels[0]).toBe("deepseek/deepseek-chat");
     const workflow = await runtime.get(WorkflowSessionToken).get("parent-session");

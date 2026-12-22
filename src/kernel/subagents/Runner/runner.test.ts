@@ -114,6 +114,7 @@ describe("subagent delegation", () => {
       readonly message: string;
       readonly model?: string;
       readonly reasoningEffort?: string;
+      readonly maxIterations?: number;
       readonly sessionMode?: "default" | "plan" | "goal";
       readonly instructions?: string;
       readonly budget?: {
@@ -161,6 +162,7 @@ describe("subagent delegation", () => {
           id: "reviewer",
           name: "Reviewer",
           instructions: "Review only.",
+          maxIterations: 37,
           maxTokens: 3_000,
           maxToolCalls: 4,
           deadlineMs: 18 * 60_000,
@@ -173,6 +175,7 @@ describe("subagent delegation", () => {
         task: "[vibeharness-role:reviewer]\nInspect this change.",
         model: "openai/gpt-6-luna",
         reasoningEffort: "medium",
+        maxIterations: 37,
         depth: 0,
       });
       const childSessionId = first.sessionId!;
@@ -191,6 +194,8 @@ describe("subagent delegation", () => {
       expect(runInputs[1]?.model).toBe("deepseek/deepseek-chat");
       expect(runInputs[1]?.reasoningEffort).toBe("high");
       expect(runInputs[1]?.sessionMode).toBe("plan");
+      expect(runInputs[0]?.maxIterations).toBe(37);
+      expect(runInputs[1]?.maxIterations).toBe(37);
       expect(runInputs[1]?.instructions).toBe(runInputs[0]?.instructions);
       expect(runInputs[1]?.budget).toMatchObject({
         maxTokens: 3_000,
@@ -676,11 +681,13 @@ describe("subagent delegation", () => {
     let childMessage = "";
     let childInstructions = "";
     let childTools: string[] = [];
+    let childMaxIterations: number | undefined;
     let childBudget: { readonly maxTokens?: number | null; readonly maxToolCalls?: number | null; readonly deadlineMs?: number | null } | undefined;
     const fakeRuntime = {
-      run(input: { readonly runId?: string; readonly sessionId: string; readonly message: string; readonly instructions?: string; readonly budget?: typeof childBudget }) {
+      run(input: { readonly runId?: string; readonly sessionId: string; readonly message: string; readonly instructions?: string; readonly maxIterations?: number; readonly budget?: typeof childBudget }) {
         childMessage = input.message;
         childInstructions = input.instructions ?? "";
+        childMaxIterations = input.maxIterations;
         childBudget = input.budget;
         childTools = [...runtime.get(SubagentToolPolicyToken).allowedTools(
           input.sessionId,
@@ -736,6 +743,7 @@ describe("subagent delegation", () => {
                     name: "代码审查员",
                     systemPrompt: "Use the graph's review rubric.",
                     tools: ["read", "write"],
+                    maxIterations: 42,
                     maxTokens: null,
                     maxToolCalls: null,
                     deadlineMs: null,
@@ -751,6 +759,7 @@ describe("subagent delegation", () => {
               role: "custom",
               systemPrompt: "Make a focused patch and report the evidence.",
               tools: ["read"],
+              maxIterations: 0,
               maxTokens: 8_000,
               maxToolCalls: 6,
             },
@@ -771,11 +780,13 @@ describe("subagent delegation", () => {
       expect(childInstructions).toContain("Use the graph's review rubric.");
       expect(childInstructions).not.toContain("检查风险并给出可复现证据");
       expect(childTools).toEqual(["read"]);
+      expect(childMaxIterations).toBe(42);
       expect(childBudget).toEqual({});
 
       childMessage = "";
       childInstructions = "";
       childTools = [];
+      childMaxIterations = undefined;
       const customResult = await runtime.get(SubagentRunnerToken).run({
         parentRunId: "custom-role-parent",
         sessionId: "configured-session",
@@ -789,6 +800,7 @@ describe("subagent delegation", () => {
       expect(childInstructions).toContain("Make a focused patch and report the evidence.");
       expect(childInstructions).not.toContain("检查风险并给出可复现证据");
       expect(childTools).toEqual(["read"]);
+      expect(childMaxIterations).toBe(0);
 
     } finally {
       await runtime.dispose();

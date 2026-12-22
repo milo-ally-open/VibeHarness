@@ -1121,6 +1121,8 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-workflow-role-tools__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--fg-subtle); font-size: var(--fs-xs); }
 .mc-workflow-role-tools__heading > div { display: flex; gap: 8px; }
 .mc-workflow-role-tools__heading button { padding: 0; border: 0; background: transparent; color: var(--fg-subtlest); font: inherit; cursor: pointer; }
+.mc-workflow-role-tools__reset { justify-self: start; padding: 0; border: 0; background: transparent; color: var(--fg-subtlest); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.mc-workflow-role-tools__reset:hover { color: var(--fg); }
 .mc-workflow-role-tools__list { display: flex; flex-wrap: wrap; gap: 5px; }
 .mc-workflow-role-tools__chip { padding: 4px 7px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--fg-subtle); font: inherit; font-size: 10px; cursor: pointer; }
 .mc-workflow-role-tools__chip[data-on="true"] { border-color: color-mix(in srgb, var(--brand) 55%, var(--border)); background: color-mix(in srgb, var(--brand) 12%, transparent); color: var(--fg); }

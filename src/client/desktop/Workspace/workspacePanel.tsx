@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LuChevronDown,
   LuChevronRight,
@@ -82,14 +82,16 @@ type WorkspaceChange = {
   readonly paths: readonly string[];
 };
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
+async function request<T>(path: string, workspacePath: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (workspacePath.trim()) headers.set("x-vibeharness-workspace", workspacePath);
+  const response = await fetch(path, { ...init, headers });
   const value = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(value.error ?? `HTTP ${response.status}`);
   return value;
 }
 
-export function WorkspacePanel() {
+export function WorkspacePanel({ workspacePath }: { readonly workspacePath: string }) {
   const [entriesByDirectory, setEntriesByDirectory] = useState<Record<string, readonly WorkspaceEntry[]>>({});
   const [expandedDirectories, setExpandedDirectories] = useState<ReadonlySet<string>>(new Set());
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(new Set());
@@ -131,6 +133,7 @@ export function WorkspacePanel() {
     try {
       const result = await request<{ entries: WorkspaceEntry[] }>(
         `/api/workspace/files?path=${encodeURIComponent(path)}`,
+        workspacePath,
       );
       if (directoryRequestIdsRef.current.get(path) === requestId) {
         setEntriesByDirectory((current) => ({ ...current, [path]: result.entries }));
@@ -170,7 +173,7 @@ export function WorkspacePanel() {
     updateTab(path, (current) => current.revision === snapshot.revision
       ? { ...current, status: "saving", error: undefined }
       : current);
-    const save = request<WorkspaceFile>(`/api/workspace/file`, {
+    const save = request<WorkspaceFile>(`/api/workspace/file`, workspacePath, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -210,6 +213,7 @@ export function WorkspacePanel() {
     try {
       const file = await request<WorkspaceFile>(
         `/api/workspace/file?path=${encodeURIComponent(path)}`,
+        workspacePath,
       );
       const tab: WorkspaceEditorTab = {
         ...file,
@@ -234,6 +238,7 @@ export function WorkspacePanel() {
     try {
       const file = await request<WorkspaceFile>(
         `/api/workspace/file?path=${encodeURIComponent(path)}`,
+        workspacePath,
       );
       updateTab(path, () => ({
         ...file,
@@ -295,11 +300,27 @@ export function WorkspacePanel() {
     }
   }, [tabs]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Relative paths are only meaningful within one workspace. Invalidate all
+    // in-flight listings and discard the previous workspace's tree and tabs
+    // before loading the new root, so deleted/foreign files cannot leak over.
+    for (const [path, requestId] of directoryRequestIdsRef.current) {
+      directoryRequestIdsRef.current.set(path, requestId + 1);
+    }
+    setEntriesByDirectory({});
+    setExpandedDirectories(new Set());
+    setLoadingDirectories(new Set());
+    setDirectoryErrors({});
+    setTabs([]);
+    tabsRef.current = [];
+    setActivePath(null);
+    activePathRef.current = null;
+    setEditorError("");
     void loadDirectory("");
-    return () => {
-      for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
-    };
+  }, [workspacePath]);
+
+  useEffect(() => () => {
+    for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
