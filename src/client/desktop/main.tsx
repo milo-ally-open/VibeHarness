@@ -1621,10 +1621,14 @@ function App() {
   async function refreshSessions(selectId?: string, workspacePath = workspace) {
     const modeRevisionAtLoadStart = composerModeRevisionRef.current;
     const revision = workspaceSessionSnapshotGateRef.current.begin(workspacePath);
+    if (workspacePath) {
+      setLoadingWorkspaceSessions((current) => new Set(current).add(workspacePath));
+    }
     try {
       const result = await api<{ sessions: Session[] }>("/api/sessions", {}, workspacePath);
       if (!workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, revision)) return;
       for (const item of result.sessions) sessionWorkspaceRef.current.set(item.id, workspacePath);
+      setWorkspaceSessions((current) => ({ ...current, [workspacePath]: result.sessions }));
       if (!sameWorkspacePath(workspacePath, workspaceRef.current)) {
         if (window.vibeHarness) {
           const desktop = window.vibeHarness;
@@ -1667,6 +1671,15 @@ function App() {
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (workspacePath) {
+        setLoadingWorkspaceSessions((current) => {
+          if (!current.has(workspacePath)) return current;
+          const next = new Set(current);
+          next.delete(workspacePath);
+          return next;
+        });
+      }
     }
   }
 
@@ -4216,9 +4229,11 @@ function App() {
                         <span className="mc-truncate">
                           {workspaceNames[path] ?? workspaceName(path)}
                         </span>
-                        {(active || Object.hasOwn(workspaceSessions, path))
-                          ? <span className="mc-convpanel__groupcount">{groupedSessions.length}</span>
-                          : null}
+                        {(loadingWorkspaceSessions.has(path) || (active && !Object.hasOwn(workspaceSessions, path) && groupedSessions.length === 0))
+                          ? <span className="mc-convpanel__groupcount" aria-label={translate("main.loadingChats")}><LuLoaderCircle size={11} className="mc-plugin-view__spin" /></span>
+                          : (Object.hasOwn(workspaceSessions, path) || groupedSessions.length > 0)
+                            ? <span className="mc-convpanel__groupcount">{groupedSessions.length}</span>
+                            : null}
                       </button>
                       <span className="mc-convpanel__groupactions">
                         <button
@@ -4358,28 +4373,28 @@ function App() {
                       </div>
                     </div> : null}
                     {!collapsed && !active && loadingWorkspaceSessions.has(path)
-                      ? <div className="mc-convpanel__nochats">正在读取对话…</div>
+                      ? <div className="mc-convpanel__nochats">{translate("main.loadingChats")}</div>
                       : null}
                     {!collapsed && !active && !loadingWorkspaceSessions.has(path)
                       && Object.hasOwn(workspaceSessions, path)
                       && workspaceSessions[path]?.length === 0
-                      ? <div className="mc-convpanel__nochats">暂无对话</div>
+                      ? <div className="mc-convpanel__nochats">{translate("main.noChats")}</div>
                       : null}
                     {!collapsed && active && groupedSessions.length === 0
-                      && loadingWorkspaceSessions.has(path)
-                      ? <div className="mc-convpanel__nochats">正在读取对话…</div>
+                      && (loadingWorkspaceSessions.has(path) || !Object.hasOwn(workspaceSessions, path))
+                      ? <div className="mc-convpanel__nochats"><LuLoaderCircle size={12} className="mc-plugin-view__spin" /> {translate("main.loadingChats")}</div>
                       : null}
                     {!collapsed && active && groupedSessions.length === 0
                       && !loadingWorkspaceSessions.has(path)
                       && Object.hasOwn(workspaceSessions, path)
-                      ? <div className="mc-convpanel__nochats">暂无对话</div>
+                      ? <div className="mc-convpanel__nochats">{translate("main.noChats")}</div>
                       : null}
                     </div>;
                   }}
                 </WorkspaceDisclosure>
               ))}
             </div>
-            <div className="session-footer"><span className="avatar">V</span><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
+            <div className="session-footer"><img className="avatar" src={emptyLogo} alt="" /><span>VibeHarness</span><button className="icon-btn" title={translate("main.settings")} onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
           </section>}
           <div
             className="mc-listresize"
@@ -4895,13 +4910,13 @@ function App() {
                       void send();
                     }
                   }}
-                  placeholder="描述你想完成的任务…"
+                  placeholder={translate("chat.composerPlaceholder")}
                   rows={3}
                   readOnly={polishing}
                 />
                 {polishing && <div className="mc-composer__polishlayer" role="status" aria-live="polite">
                   <LuLoaderCircle size={15} className="mc-composer__polishspin" />
-                  <span className="mc-composer__polishlabel">正在优化提示词…</span>
+                  <span className="mc-composer__polishlabel">{translate("main.polishing")}</span>
                 </div>}
                 <div className="mc-composer__bar">
                   <div className="mc-composer__left">
