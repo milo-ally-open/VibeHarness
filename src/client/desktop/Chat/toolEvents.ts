@@ -33,9 +33,13 @@ export function groupToolActivityEvents(
   };
 
   for (const event of events) {
-    // Iteration markers are runtime bookkeeping. Rendering one as a standalone
-    // row inserted large timeline gaps between adjacent tool batches.
-    if (event.type === "iteration") continue;
+    // ReAct emits one marker before each model iteration. Use it as a visual
+    // boundary so a later thought/tool batch does not get swallowed into the
+    // first collapsed activity card. The marker itself stays invisible.
+    if (event.type === "iteration") {
+      flush();
+      continue;
+    }
     // Assistant text is rendered as the final reply by ChatTimeline. Keep it
     // outside the collapsible activity block, but do not let auxiliary runtime
     // events (retry, permission, completion, and similar markers) split the
