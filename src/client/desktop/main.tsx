@@ -4078,7 +4078,7 @@ function App() {
         ref={columnsRef}
         style={{ "--list-w": `${listWidth}px`, "--inspector-w": `${inspectorWidth}px` } as React.CSSProperties}
       >
-        {view !== "git" && <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
+        <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
           {view === "architecture" ? <ArchitectureNavigation
             sessionId={session?.id}
             profile={workflowProfile}
@@ -4094,16 +4094,63 @@ function App() {
           /> : view === "plugins" ? <PluginNavigation
             category={pluginCategory}
             onSelect={setPluginCategory}
-          /> : view === "automation" ? <AutomationNavigation /> : <section className="mc-panel mc-panel--conversations mc-convpanel">
+          /> : view === "automation" ? <AutomationNavigation /> : view === "git" ? <section className="mc-panel mc-panel--conversations mc-convpanel">
+            <div className="mc-convpanel__scroll">
+              <div className="mc-convpanel__sectionbar">
+                <p className="mc-convpanel__section">工作区仓库</p>
+                <button
+                  className="mc-convpanel__add-workspace"
+                  type="button"
+                  title="添加工作区"
+                  aria-label="添加工作区"
+                  disabled={addingWorkspace}
+                  onClick={() => void chooseWorkspace()}
+                >
+                  <LuFolderPlus size={15} />
+                  <span>{addingWorkspace ? "选择中…" : "添加"}</span>
+                </button>
+              </div>
+              {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : [])
+                .filter((path) => typeof path === "string" && path.trim().length > 0)
+                .map((path) => {
+                  const active = sameWorkspacePath(path, workspace);
+                  const displayName = workspaceNames[path] ?? workspaceName(path);
+                  return <div className="mc-convpanel__group" key={workspaceDisclosureKey(path)}>
+                    <div
+                      className="mc-convpanel__grouprow"
+                      data-active={active}
+                      onPointerEnter={() => {
+                        if (!active) void window.vibeHarness?.prewarmWorkspace(path);
+                      }}
+                    >
+                      <button
+                        className="mc-convpanel__groupname"
+                        type="button"
+                        title={path}
+                        aria-label={`切换到工作区仓库 ${displayName}`}
+                        aria-current={active ? "true" : undefined}
+                        onClick={() => {
+                          if (!active) void activateWorkspace(path).then(() => refreshGit());
+                        }}
+                      >
+                        <LuFolder className="mc-convpanel__folder" size={14} />
+                        <span className="mc-truncate">{displayName}</span>
+                      </button>
+                    </div>
+                  </div>;
+                })}
+            </div>
+            <div className="session-footer"><img className="avatar" src={emptyLogo} alt="" /><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
+          </section> : <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__top">
               <button className="mc-convpanel__new" onClick={() => void createSession()}>
                 <LuSquarePen size={14} />
-                <span>新建对话</span>
+                <span>{translate("chat.newConversation")}</span>
               </button>
             </div>
             <div className="mc-convpanel__scroll">
               <div className="mc-convpanel__sectionbar">
-                <p className="mc-convpanel__section">工作区</p>
+                <p className="mc-convpanel__section">{translate("chat.workspace")}</p>
                 <button
                   className="mc-convpanel__add-workspace"
                   type="button"
@@ -4355,7 +4402,7 @@ function App() {
               }
             }}
           />
-        </aside>}
+        </aside>
         <main className={`mc-panel mc-panel--content${empty ? " mc-panel--content-empty" : ""}`}>
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
