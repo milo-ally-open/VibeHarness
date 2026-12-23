@@ -12,6 +12,7 @@ import {
 } from "react-icons/lu";
 import { Markdown } from "../../Chat/module.js";
 import { ManualMcpDialog } from "./MCP/manualMcpDialog.js";
+import { ConfirmDialog, type ConfirmDialogState } from "../confirmDialog.js";
 
 type CatalogType = "skill" | "mcp";
 type Channel = "official" | "community" | "thirdparty" | "mine";
@@ -125,6 +126,8 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     return () => window.clearTimeout(timer);
   }, [channel, query]);
 
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+
   useEffect(() => {
     if (type === "mcp" && channel === "thirdparty") setChannel("official");
   }, [channel, type]);
@@ -213,11 +216,18 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     }
   };
 
-  const install = async (entry: CatalogEntry) => {
-    if (entry.type === "mcp" && !window.confirm(
-      "安装 MCP“" + entry.name + "”会写入用户配置并尝试连接该服务。只安装你信任的来源。",
-    )) return;
-    await mutate(entry, "install");
+  const install = (entry: CatalogEntry) => {
+    if (entry.type === "mcp") {
+      setConfirmDialog({
+        eyebrow: "VIBEHARNESS MCP",
+        title: `安装「${entry.name}」`,
+        message: "安装 MCP「" + entry.name + "」会写入用户配置并尝试连接该服务。只安装你信任的来源。",
+        confirmLabel: "安装 MCP",
+        onConfirm: () => void mutate(entry, "install"),
+      });
+      return;
+    }
+    void mutate(entry, "install");
   };
 
   const importSkill = async (kind: "file" | "directory") => {
@@ -246,10 +256,16 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     }
   };
 
-  const uninstall = async (entry: CatalogEntry) => {
-    const itemType = type === "skill" ? " Skill" : " MCP";
-    if (!window.confirm("确定移除市场管理的" + itemType + "“" + entry.name + "”吗？")) return;
-    await mutate(entry, "uninstall");
+  const uninstall = (entry: CatalogEntry) => {
+    const itemType = type === "skill" ? "Skill" : "MCP";
+    setConfirmDialog({
+      eyebrow: type === "skill" ? "VIBEHARNESS SKILL" : "VIBEHARNESS MCP",
+      title: `移除「${entry.name}」`,
+      message: "确定移除市场管理的 " + itemType + "「" + entry.name + "」吗？",
+      confirmLabel: "移除",
+      danger: true,
+      onConfirm: () => void mutate(entry, "uninstall"),
+    });
   };
 
   const toggleManualMcp = async (entry: CatalogEntry) => {
@@ -508,5 +524,6 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
         void refresh();
       }}
     />
+    <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
   </section>;
 }

@@ -12,6 +12,7 @@ import {
 import { MarketplaceCatalog } from "./Marketplace/marketplaceCatalog.js";
 import { filterExtensionRows } from "./Extensions/extensionRows.js";
 import { PluginDetail } from "./Marketplace/Plugins/pluginDetail.js";
+import { ConfirmDialog, type ConfirmDialogState } from "./confirmDialog.js";
 import { translate } from "../I18n/i18n.js";
 
 export type PluginCategory = "plugins" | "skills" | "mcp";
@@ -105,6 +106,7 @@ function PluginExtensionView() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [importMenuOpen, setImportMenuOpen] = useState(false);
@@ -166,11 +168,8 @@ function PluginExtensionView() {
   const selectedCatalogPlugin = [...marketplacePlugins, ...communityPlugins]
     .find((item) => item.id === selectedPluginId);
 
-  const toggleExtension = async (extension: Extension) => {
+  const applyToggleExtension = async (extension: Extension) => {
     const enabled = !extension.enabled;
-    if (enabled && !window.confirm(
-      translate("plugins.enableConfirm", { name: extension.name }),
-    )) return;
     setBusyId(extension.id);
     try {
       const response = await fetch(
@@ -196,6 +195,20 @@ function PluginExtensionView() {
     } finally {
       setBusyId("");
     }
+  };
+
+  const toggleExtension = (extension: Extension) => {
+    if (!extension.enabled) {
+      setConfirmDialog({
+        eyebrow: "VIBEHARNESS PLUGIN",
+        title: `启用「${extension.name}」`,
+        message: translate("plugins.enableConfirm", { name: extension.name }),
+        confirmLabel: "启用插件",
+        onConfirm: () => void applyToggleExtension(extension),
+      });
+      return;
+    }
+    void applyToggleExtension(extension);
   };
 
   const importExtension = async (kind: "file" | "directory") => {
@@ -247,8 +260,7 @@ function PluginExtensionView() {
     }
   };
 
-  const uninstallExtension = async (extension: Extension) => {
-    if (!window.confirm(translate("plugins.uninstallConfirm", { name: extension.name }))) return;
+  const performUninstallExtension = async (extension: Extension) => {
     setBusyId(extension.id);
     try {
       const response = await fetch(`/api/extensions/${encodeURIComponent(extension.id)}`, {
@@ -265,26 +277,40 @@ function PluginExtensionView() {
     }
   };
 
+  const uninstallExtension = (extension: Extension) => {
+    setConfirmDialog({
+      eyebrow: "VIBEHARNESS PLUGIN",
+      title: `移除「${extension.name}」`,
+      message: translate("plugins.uninstallConfirm", { name: extension.name }),
+      confirmLabel: "移除插件",
+      danger: true,
+      onConfirm: () => void performUninstallExtension(extension),
+    });
+  };
+
   if (selectedPluginId) {
-    return <PluginDetail
-      extension={selectedExtension}
-      entry={selectedCatalogPlugin}
-      iconUrl={marketplaceIcons[`plugin:${selectedPluginId}`]}
-      busy={busyId === selectedPluginId}
-      channel={source === "community" ? "community" : "official"}
-      errorMessage={error}
-      noticeMessage={notice}
-      onBack={() => { setNotice(""); setSelectedPluginId(""); }}
-      onInstall={(entry) => void installCatalogPlugin(entry)}
-      onToggle={(extension) => {
-        const current = extensions.find((item) => item.id === extension.id);
-        if (current) void toggleExtension(current);
-      }}
-      onUninstall={(extension) => {
-        const current = extensions.find((item) => item.id === extension.id);
-        if (current) void uninstallExtension(current);
-      }}
-    />;
+    return <>
+      <PluginDetail
+        extension={selectedExtension}
+        entry={selectedCatalogPlugin}
+        iconUrl={marketplaceIcons[`plugin:${selectedPluginId}`]}
+        busy={busyId === selectedPluginId}
+        channel={source === "community" ? "community" : "official"}
+        errorMessage={error}
+        noticeMessage={notice}
+        onBack={() => { setNotice(""); setSelectedPluginId(""); }}
+        onInstall={(entry) => void installCatalogPlugin(entry)}
+        onToggle={(extension) => {
+          const current = extensions.find((item) => item.id === extension.id);
+          if (current) toggleExtension(current);
+        }}
+        onUninstall={(extension) => {
+          const current = extensions.find((item) => item.id === extension.id);
+          if (current) uninstallExtension(current);
+        }}
+      />
+      <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+    </>;
   }
 
   return <section className="mc-plugin-view">
@@ -430,6 +456,7 @@ function PluginExtensionView() {
       <strong>{translate("plugins.noCommunity")}</strong>
       <span>{translate("plugins.noCommunityDescription")}</span>
     </div>)}
+    <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
   </section>;
 }
 
