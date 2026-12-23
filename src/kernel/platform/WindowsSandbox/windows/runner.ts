@@ -12,7 +12,7 @@
  * The child is NEVER spawned unrestricted. Success writes no bytes.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseRunnerArgv } from "../runner-args.js";
 import { win32 } from "./ffi.js";
@@ -102,9 +102,14 @@ async function main(): Promise<number> {
     const initStartedAt = Date.now();
     await session.init();
     debugLog(`init ${Date.now() - initStartedAt}ms`);
-    const isCancelled = () => parsed.action === "run"
-      && parsed.cancelFile !== undefined
-      && existsSync(parsed.cancelFile);
+    const isCancelled = () => {
+      if (parsed.action !== "run" || parsed.cancelFile === undefined) return false;
+      try {
+        return readFileSync(parsed.cancelFile, "utf8").trim().length > 0;
+      } catch {
+        return false;
+      }
+    };
     if (isCancelled()) return 130;
 
     if (privateTemp !== undefined) {
