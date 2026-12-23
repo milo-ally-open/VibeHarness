@@ -621,8 +621,11 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   font-size: var(--fs-xs);
   text-overflow: ellipsis;
 }
-.mc-settings__row select {
+.mc-settings__row select,
+.mc-settings__row > .mc-select__trigger {
   max-width: min(280px, 45%);
+}
+.mc-settings__row select {
   padding: 7px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -763,6 +766,12 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   background: var(--surface);
   color: var(--text-primary);
   font: inherit;
+}
+
+.mc-provider-editor .mc-select__trigger {
+  width: 100%;
+  height: 38px;
+  border-radius: var(--radius-sm);
 }
 
 .mc-provider-editor textarea {

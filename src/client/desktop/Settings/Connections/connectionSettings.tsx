@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LuChevronDown, LuPlus } from "react-icons/lu";
+import { LuChevronDown } from "react-icons/lu";
+import { CustomSelect } from "../customSelect";
 import "./connections.css";
 
 type Model = {
@@ -32,34 +33,13 @@ export type BuiltInProviderController = {
   }) => Promise<void>;
 };
 
-type ProviderProfile = {
-  id: string;
-  name: string;
-  baseUrl: string;
-  apiFormat: "openai-responses" | "anthropic-messages";
-  models: Array<{ id: string; displayName?: string; vision?: boolean; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }>;
-  hasApiKey: boolean;
-};
-
 type ConnectionSettingsProps = {
   models: Model[];
-  providers: ProviderProfile[];
-  modelError: string;
   openAIController: BuiltInProviderController;
   googleController: BuiltInProviderController;
   anthropicController: BuiltInProviderController;
   deepSeekController: BuiltInProviderController;
-  onSection: (section: "models") => void;
   onRefreshModels: () => void;
-  onSaveProvider: (input: {
-    id?: string;
-    name: string;
-    baseUrl: string;
-    apiFormat: "openai-responses" | "anthropic-messages";
-    apiKey?: string;
-    models: Array<{ id: string; displayName?: string; vision?: boolean }>;
-  }) => Promise<void>;
-  onDeleteProvider: (id: string) => Promise<void>;
 };
 
 function ProviderAccordion({
@@ -124,7 +104,6 @@ function BuiltInProviderAccordion({
   supportsReasoningSummary = false,
   defaultOpen = false,
   onRefreshModels,
-  onManageModels,
 }: {
   id: string;
   name: string;
@@ -140,7 +119,6 @@ function BuiltInProviderAccordion({
   supportsReasoningSummary?: boolean;
   defaultOpen?: boolean;
   onRefreshModels: () => void;
-  onManageModels: () => void;
 }) {
   const { profile, connecting, error } = controller;
   const [apiKeyDraft, setApiKeyDraft] = useState("");
@@ -264,12 +242,6 @@ function BuiltInProviderAccordion({
         >
           刷新模型
         </button>
-        <button
-          className="mc-settings__button"
-          onClick={onManageModels}
-        >
-          管理模型
-        </button>
       </div>
     </div>
 
@@ -279,30 +251,30 @@ function BuiltInProviderAccordion({
         <span>未单独覆盖模型档位时，作为 {name} 系列的默认推理设置。</span>
       </div>
       <div className="mc-settings__actions mc-connection-reasoning">
-        <select
-          aria-label={`${name} 默认推理强度`}
+        <CustomSelect
+          ariaLabel={`${name} 默认推理强度`}
           value={reasoningDraft}
           disabled={busy}
-          onChange={(event) => setReasoningDraft(event.target.value)}
-        >
-          <option value="">跟随模型推荐</option>
-          {effortOptions.map(([value, label]) => (
-            <option key={value} value={value}>{label}</option>
-          ))}
-        </select>
-        {supportsReasoningSummary && <select
-          aria-label={`${name} 推理摘要`}
+          options={[
+            { value: "", label: "跟随模型推荐" },
+            ...effortOptions.map(([value, label]) => ({ value, label })),
+          ]}
+          onChange={setReasoningDraft}
+        />
+        {supportsReasoningSummary && <CustomSelect
+          ariaLabel={`${name} 推理摘要`}
           value={summaryDraft}
           disabled={busy}
-          onChange={(event) => setSummaryDraft(
-            event.target.value as "none" | "auto" | "concise" | "detailed",
+          options={[
+            { value: "none", label: "关闭摘要" },
+            { value: "auto", label: "自动摘要" },
+            { value: "concise", label: "简洁摘要" },
+            { value: "detailed", label: "详细摘要" },
+          ]}
+          onChange={(value) => setSummaryDraft(
+            value as "none" | "auto" | "concise" | "detailed",
           )}
-        >
-          <option value="none">关闭摘要</option>
-          <option value="auto">自动摘要</option>
-          <option value="concise">简洁摘要</option>
-          <option value="detailed">详细摘要</option>
-        </select>}
+        />}
         <button
           className="mc-settings__button"
           disabled={busy}
@@ -333,8 +305,8 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
   return <div className="mc-settings__inner">
     <section className="mc-settings__section">
       <header>
-        <h2>连接</h2>
-        <p>按模型供应商管理账户授权、API Key、可用模型与默认推理设置。</p>
+        <h2>模型服务连接</h2>
+        <p>管理各模型供应商的账户授权、API Key 和连接状态。</p>
       </header>
       <div className="mc-connection-list">
         <BuiltInProviderAccordion
@@ -352,7 +324,6 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           supportsReasoningSummary
           defaultOpen
           onRefreshModels={props.onRefreshModels}
-          onManageModels={() => props.onSection("models")}
         />
 
         <BuiltInProviderAccordion
@@ -368,7 +339,6 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           models={googleModels}
           effortOptions={[["minimal", "最小"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "极高"]]}
           onRefreshModels={props.onRefreshModels}
-          onManageModels={() => props.onSection("models")}
         />
 
         <BuiltInProviderAccordion
@@ -384,7 +354,6 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           models={anthropicModels}
           effortOptions={[["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "极高"], ["max", "最大"]]}
           onRefreshModels={props.onRefreshModels}
-          onManageModels={() => props.onSection("models")}
         />
 
         <BuiltInProviderAccordion
@@ -397,34 +366,7 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           models={deepSeekModels}
           effortOptions={[["low", "低"], ["high", "高"], ["max", "最大"]]}
           onRefreshModels={props.onRefreshModels}
-          onManageModels={() => props.onSection("models")}
         />
-
-        <ProviderAccordion
-          id="custom-providers"
-          name="兼容 API 供应商"
-          summary="OpenAI Responses 或 Anthropic Messages API 端点"
-          status={`${props.providers.length} 个配置`}
-        >
-          <div className="mc-connection-custom-toolbar">
-            <span>连接状态和模型配置由各供应商独立管理。</span>
-            <button
-              className="mc-settings__button"
-              onClick={() => props.onSection("models")}
-            >
-              <LuPlus size={14} />管理供应商
-            </button>
-          </div>
-          {props.providers.length === 0 ? (
-            <p className="mc-settings__empty">还没有添加兼容 API 供应商。</p>
-          ) : props.providers.map((provider) => (
-            <div className="mc-connection-model" key={provider.id}>
-              <span>{provider.name}</span>
-              <span>{provider.models.length} 个模型 · API Key {provider.hasApiKey ? "已保存" : "未设置"}</span>
-              <code>{provider.apiFormat === "anthropic-messages" ? "Anthropic Messages" : "OpenAI Responses"} · {provider.baseUrl}</code>
-            </div>
-          ))}
-        </ProviderAccordion>
       </div>
     </section>
   </div>;

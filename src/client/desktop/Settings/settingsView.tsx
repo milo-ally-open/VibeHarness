@@ -1,9 +1,8 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import {
   LuBookOpen,
   LuBoxes,
-  LuCable,
   LuCheck,
   LuFolder,
   LuInfo,
@@ -11,6 +10,7 @@ import {
   LuShieldCheck,
   LuSettings,
   LuSparkles,
+  LuWrench,
   LuX,
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
@@ -20,6 +20,7 @@ import { LearningView } from "../Learning/module.js";
 import { McpSettingsView } from "./Mcp/mcpSettingsView.js";
 import { SkillsView } from "./Skills/module.js";
 import { ProviderFallbackView } from "./ProviderFallback/module.js";
+import { CustomSelect } from "./customSelect.js";
 import {
   ConnectionSettings,
   type BuiltInProviderController,
@@ -38,17 +39,17 @@ type ProviderProfile = {
   hasApiKey: boolean;
 };
 
-export type SettingsSection = "general" | "appearance" | "models" | "connections" | "approvals" | "learning" | "skills" | "about";
+export type SettingsSection = "general" | "appearance" | "models" | "approvals" | "learning" | "skills" | "tools" | "about";
 export type ThemePreference = "system" | "light" | "dark";
 
 const sections = [
   ["general", LuSettings, "常规"],
   ["appearance", LuPalette, "外观"],
   ["models", LuBoxes, "模型"],
-  ["connections", LuCable, "连接"],
   ["approvals", LuShieldCheck, "审批规则"],
   ["learning", LuSparkles, "学习"],
   ["skills", LuBookOpen, "Skills"],
+  ["tools", LuWrench, "工具"],
   ["about", LuInfo, "关于"],
 ] as const;
 
@@ -125,11 +126,14 @@ export function SettingsContent(props: SettingsViewProps) {
   return <div className="mc-settings__body">
     {section === "general" && <GeneralSettings {...props} />}
     {section === "appearance" && <AppearanceSettings {...props} />}
-    {section === "models" && <ModelSettings {...props} />}
-    {section === "connections" && <ConnectionSettings {...props} />}
+    {section === "models" && <>
+      <ModelSettings {...props} />
+      <ConnectionSettings {...props} />
+    </>}
     {section === "approvals" && <ApprovalSettings {...props} />}
     {section === "learning" && <LearningView sessionId={props.sessionId} />}
     {section === "skills" && <SkillsView />}
+    {section === "tools" && <div className="mc-settings__inner"><McpSettingsView /></div>}
     {section === "about" && <AboutSettings />}
   </div>;
 }
@@ -195,13 +199,16 @@ function GeneralSettings(props: SettingsViewProps) {
       </div>
       <div className="mc-settings__row">
         <div><strong>默认模型</strong><span>新对话将使用此模型。</span></div>
-        <select value={props.model} onChange={(event) => props.onModel(event.target.value)}>
-          {props.models.length === 0 && <option value="" disabled>无可用模型</option>}
-          {props.models.map((model) => <option key={model.id} value={model.id}>{model.displayName}</option>)}
-        </select>
+        <CustomSelect
+          ariaLabel="默认模型"
+          value={props.model}
+          placeholder="无可用模型"
+          disabled={props.models.length === 0}
+          options={props.models.map((model) => ({ value: model.id, label: model.displayName }))}
+          onChange={props.onModel}
+        />
       </div>
     </SettingSection>
-    <McpSettingsView />
   </div>;
 }
 
@@ -297,6 +304,7 @@ function AppearanceSettings(props: SettingsViewProps) {
               max="1"
               step="0.05"
               value={props.wallpaper.opacity}
+              style={rangeStyle(props.wallpaper.opacity, 0.05, 1)}
               onChange={(event) => props.onWallpaperChange({ opacity: Number(event.target.value) })}
             />
           </label>
@@ -308,6 +316,7 @@ function AppearanceSettings(props: SettingsViewProps) {
               max="2"
               step="0.05"
               value={props.wallpaper.brightness}
+              style={rangeStyle(props.wallpaper.brightness, 0.2, 2)}
               onChange={(event) => props.onWallpaperChange({ brightness: Number(event.target.value) })}
             />
           </label>
@@ -319,6 +328,7 @@ function AppearanceSettings(props: SettingsViewProps) {
               max="40"
               step="1"
               value={props.wallpaper.blur}
+              style={rangeStyle(props.wallpaper.blur, 0, 40)}
               onChange={(event) => props.onWallpaperChange({ blur: Number(event.target.value) })}
             />
           </label>
@@ -330,6 +340,7 @@ function AppearanceSettings(props: SettingsViewProps) {
               max="1"
               step="0.05"
               value={props.wallpaper.uiOpacity}
+              style={rangeStyle(props.wallpaper.uiOpacity, 0.2, 1)}
               onChange={(event) => props.onWallpaperChange({ uiOpacity: Number(event.target.value) })}
             />
           </label>
@@ -375,6 +386,11 @@ function AppearanceSettings(props: SettingsViewProps) {
   </div>;
 }
 
+function rangeStyle(value: number, min: number, max: number): CSSProperties {
+  const progress = max > min ? ((value - min) / (max - min)) * 100 : 0;
+  return { "--range-progress": `${Math.max(0, Math.min(100, progress))}%` } as CSSProperties;
+}
+
 function ModelSettings(props: SettingsViewProps) {
   const [editing, setEditing] = useState<ProviderProfile | null | undefined>();
   const providers = new Map<string, Model[]>();
@@ -386,8 +402,8 @@ function ModelSettings(props: SettingsViewProps) {
 
   return <div className="mc-settings__inner">
     <SettingSection
-      title="模型"
-      description="管理当前运行时已接入的模型，并选择默认模型。"
+      title="模型目录"
+      description="管理供应商、可用模型和新对话默认使用的模型。"
     >
       <div className="mc-settings__toolbar">
         <strong>已配置 {props.models.length} 个模型</strong>
@@ -445,7 +461,7 @@ function ModelSettings(props: SettingsViewProps) {
         ))}
     </SettingSection>
     <SettingSection
-      title="模型故障切换"
+      title="备用模型"
       description="开启后，临时供应商故障时可自动尝试兼容模型。每回合最多切换两次，超过 45 秒停止尝试。"
     >
       <ProviderFallbackView />
@@ -529,10 +545,15 @@ function ProviderEditor({
   return <section className="mc-provider-editor">
     <header><h3>{profile ? "编辑供应商" : "添加模型供应商"}</h3><p>选择 API 协议，填写端点和密钥，再添加或自动发现模型。</p></header>
     <label>名称<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：本地模型服务" /></label>
-    <label>API 格式<select value={apiFormat} onChange={(event) => setApiFormat(event.target.value as typeof apiFormat)}>
-      <option value="openai-responses">OpenAI Responses API</option>
-      <option value="anthropic-messages">Anthropic Messages API</option>
-    </select></label>
+    <label>API 格式<CustomSelect
+      ariaLabel="API 格式"
+      value={apiFormat}
+      options={[
+        { value: "openai-responses", label: "OpenAI Responses API" },
+        { value: "anthropic-messages", label: "Anthropic Messages API" },
+      ]}
+      onChange={(value) => setApiFormat(value as typeof apiFormat)}
+    /></label>
     <label>API Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://api.example.com/v1" /></label>
     <label>API Key<input type="password" autoComplete="new-password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={profile?.hasApiKey ? "留空以保留已保存的 Key" : "API Key（可选）"} /></label>
     <label>模型 ID<textarea rows={4} value={modelIds} onChange={(event) => setModelIds(event.target.value)} placeholder="每行一个模型 ID，也可自动发现" /></label>
@@ -550,17 +571,19 @@ function ProviderEditor({
       />
     </label>
     <label>推理摘要（需要配置推理强度才会请求）
-      <select
+      <CustomSelect
+        ariaLabel="推理摘要"
         value={reasoningSummary}
-        onChange={(event) => setReasoningSummary(
-          event.target.value as "none" | "auto" | "concise" | "detailed",
+        options={[
+          { value: "none", label: "关闭（默认）" },
+          { value: "auto", label: "自动" },
+          { value: "concise", label: "简洁" },
+          { value: "detailed", label: "详细" },
+        ]}
+        onChange={(value) => setReasoningSummary(
+          value as "none" | "auto" | "concise" | "detailed",
         )}
-      >
-        <option value="none">关闭（默认）</option>
-        <option value="auto">自动</option>
-        <option value="concise">简洁</option>
-        <option value="detailed">详细</option>
-      </select>
+      />
     </label>
     {error && <p className="mc-provider-editor__error">{error}</p>}
     <div className="mc-provider-editor__actions">
