@@ -14,6 +14,7 @@ import { DeepSeekModelToken, DeepSeekProvider } from "./DeepSeek/deepSeek.js";
 import { OpenAISubscriptionModelToken } from "./OpenAI/openAISubscription.js";
 import { OpenAIResponsesProvider } from "./OpenAI/openAIResponses.js";
 import { readProviderSettings } from "./OpenAI/providerSettings.js";
+import { resolveModelReasoningCapabilities } from "./modelCapabilities.js";
 
 type ProviderName = "deepseek" | "openai";
 
@@ -81,10 +82,7 @@ class ModelRouter implements ModelProvider {
             ? {}
             : { maxOutputTokens: model.maxOutputTokens }),
           ...(model.vision === undefined ? {} : { vision: model.vision }),
-          ...(model.reasoningEfforts === undefined ? {} : { reasoningEfforts: model.reasoningEfforts }),
-          ...(model.recommendedReasoningEffort === undefined
-            ? {}
-            : { recommendedReasoningEffort: model.recommendedReasoningEffort }),
+          ...resolveModelReasoningCapabilities(model.id, model),
         } satisfies ModelInfo));
     }));
 
@@ -109,10 +107,7 @@ class ModelRouter implements ModelProvider {
         ...(configuredModel.vision === undefined ? {} : { vision: configuredModel.vision }),
         ...(configuredModel.reasoningEffort === undefined ? {} : { reasoningEffort: configuredModel.reasoningEffort }),
         ...(configuredModel.reasoningSummary === undefined ? {} : { reasoningSummary: configuredModel.reasoningSummary }),
-        ...(configuredModel.reasoningEfforts === undefined ? {} : { reasoningEfforts: configuredModel.reasoningEfforts }),
-        ...(configuredModel.recommendedReasoningEffort === undefined
-          ? {}
-          : { recommendedReasoningEffort: configuredModel.recommendedReasoningEffort }),
+        ...resolveModelReasoningCapabilities(selection.model, configuredModel),
       };
     }
 

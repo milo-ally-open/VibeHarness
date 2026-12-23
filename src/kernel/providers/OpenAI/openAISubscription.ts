@@ -22,7 +22,10 @@ import { toResponsesInput } from "./openAIResponses.js";
 import { openAIWebSearch } from "./openAIWebSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
-import { readProviderModelReasoningCapabilities } from "../modelCapabilities.js";
+import {
+  readProviderModelReasoningCapabilities,
+  resolveModelReasoningCapabilities,
+} from "../modelCapabilities.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -334,14 +337,18 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     return (payload.models ?? [])
       .filter((model) => model.visibility === "list" && typeof model.slug === "string")
       .map((model) => {
-        const capabilities = readProviderModelReasoningCapabilities(model);
+        const id = model.slug as string;
+        const capabilities = resolveModelReasoningCapabilities(
+          id,
+          readProviderModelReasoningCapabilities(model),
+        );
         return {
-        id: model.slug as string,
-        displayName: typeof model.display_name === "string" ? model.display_name : model.slug as string,
-        provider: this.id,
-        vision: true,
-        ...capabilities,
-      };
+          id,
+          displayName: typeof model.display_name === "string" ? model.display_name : id,
+          provider: this.id,
+          vision: true,
+          ...capabilities,
+        };
       });
   }
 

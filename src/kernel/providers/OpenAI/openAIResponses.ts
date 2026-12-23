@@ -15,7 +15,10 @@ import {
 import type { ConfiguredProvider } from "./providerSettings.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
-import { readProviderModelReasoningCapabilities } from "../modelCapabilities.js";
+import {
+  readProviderModelReasoningCapabilities,
+  resolveModelReasoningCapabilities,
+} from "../modelCapabilities.js";
 
 export type ResponsesFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -55,7 +58,10 @@ export async function discoverOpenAIResponsesModels(
     ? [{
       id: model.id,
       ...(typeof model.name === "string" ? { displayName: model.name } : {}),
-      ...readProviderModelReasoningCapabilities(model),
+      ...resolveModelReasoningCapabilities(
+        model.id,
+        readProviderModelReasoningCapabilities(model),
+      ),
     }]
     : []);
 }
@@ -139,6 +145,7 @@ function modelInfo(provider: ConfiguredProvider, modelId: string): ModelInfo {
   if (!model) {
     throw new ProviderError("invalid_request", `Model '${modelId}' is not enabled for '${provider.name}'.`);
   }
+  const reasoning = resolveModelReasoningCapabilities(model.id, model);
   return {
     id: model.id,
     displayName: model.displayName ?? model.id,
@@ -148,10 +155,7 @@ function modelInfo(provider: ConfiguredProvider, modelId: string): ModelInfo {
       ? {}
       : { maxOutputTokens: model.maxOutputTokens }),
     ...(model.vision === undefined ? {} : { vision: model.vision }),
-    ...(model.reasoningEfforts === undefined ? {} : { reasoningEfforts: model.reasoningEfforts }),
-    ...(model.recommendedReasoningEffort === undefined
-      ? {}
-      : { recommendedReasoningEffort: model.recommendedReasoningEffort }),
+    ...reasoning,
     supportsTools: true,
   };
 }

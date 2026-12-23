@@ -14,7 +14,10 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { deepSeekWebSearch } from "./deepSeekSearch.js";
-import { readProviderModelReasoningCapabilities } from "../modelCapabilities.js";
+import {
+  readProviderModelReasoningCapabilities,
+  resolveModelReasoningCapabilities,
+} from "../modelCapabilities.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
@@ -60,7 +63,10 @@ export async function discoverAnthropicMessagesModels(
   const payload = await response.json() as { data?: Array<Record<string, unknown>> };
   return (payload.data ?? []).flatMap((model) => {
     if (typeof model.id !== "string") return [];
-    const capabilities = readProviderModelReasoningCapabilities(model);
+    const capabilities = resolveModelReasoningCapabilities(
+      model.id,
+      readProviderModelReasoningCapabilities(model),
+    );
     return [{
       id: model.id,
       ...(typeof model.display_name === "string" ? { displayName: model.display_name } : {}),
@@ -240,18 +246,18 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     }
     const entries = [...discovered];
     if (!entries.some((entry) => entry.id === this.model)) entries.push({ id: this.model });
-    const models = entries.map((entry) => ({
-      id: entry.id,
-      displayName: entry.displayName ?? entry.id,
-      provider: this.id,
-      ...(entry.id === this.model ? { contextWindow: 128_000, maxOutputTokens: 8_192 } : {}),
-      ...(entry.id === this.model ? { vision: this.#config.supportsVision ?? isVisionModel(entry.id) } : {}),
-      supportsTools: true,
-      ...(entry.reasoningEfforts === undefined ? {} : { reasoningEfforts: entry.reasoningEfforts }),
-      ...(entry.recommendedReasoningEffort === undefined
-        ? {}
-        : { recommendedReasoningEffort: entry.recommendedReasoningEffort }),
-    }));
+    const models = entries.map((entry) => {
+      const reasoning = resolveModelReasoningCapabilities(entry.id, entry);
+      return {
+        id: entry.id,
+        displayName: entry.displayName ?? entry.id,
+        provider: this.id,
+        ...(entry.id === this.model ? { contextWindow: 128_000, maxOutputTokens: 8_192 } : {}),
+        ...(entry.id === this.model ? { vision: this.#config.supportsVision ?? isVisionModel(entry.id) } : {}),
+        supportsTools: true,
+        ...reasoning,
+      };
+    });
     this.#catalogCache = { expiresAt: Date.now() + 60_000, models };
     return models;
   }
