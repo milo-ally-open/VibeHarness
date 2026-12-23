@@ -1719,6 +1719,10 @@ function App() {
     sessionWorkspaceRef.current.set(id, workspacePath);
     sessionIdRef.current = id;
     setSession(result.session);
+    // A selected cross-workspace or newly branched session can be missing
+    // from the sidebar snapshot while that workspace index catches up. Keep
+    // the successfully loaded session visible in the active list.
+    setSessions((items) => mergeWorkspaceSessionSnapshot(items, result.session));
     const modeResolution = preservePendingComposerMode
       ? { mode: composerModeRef.current, persistToLoadedSession: true }
       : resolveComposerModeAfterSessionLoad({
