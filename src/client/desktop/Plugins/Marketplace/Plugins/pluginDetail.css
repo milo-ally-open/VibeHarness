@@ -1,6 +1,10 @@
 .mc-plugin-detail {
-  width: min(920px, calc(100% - 48px));
-  margin: 34px auto;
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 34px max(24px, calc((100% - 920px) / 2)) 48px;
+  overflow-y: auto;
 }
 
 .mc-plugin-detail__back {
