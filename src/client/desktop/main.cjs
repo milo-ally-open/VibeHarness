@@ -1057,14 +1057,32 @@ async function createWindow() {
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const appOrigin = new URL(rendererUrl || workspaceGatewayUrl || serverUrl).origin;
-    if (new URL(url).origin === appOrigin) {
-      return { action: "allow" };
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin === appOrigin) {
+        return { action: "allow" };
+      }
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // Ignore invalid URLs.
     }
     return { action: "deny" };
   });
   mainWindow.webContents.on("will-navigate", (event, url) => {
     const appOrigin = new URL(rendererUrl || workspaceGatewayUrl || serverUrl).origin;
-    if (new URL(url).origin !== appOrigin) event.preventDefault();
+    try {
+      const parsed = new URL(url);
+      if (parsed.origin !== appOrigin) {
+        event.preventDefault();
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+          void shell.openExternal(parsed.toString());
+        }
+      }
+    } catch {
+      event.preventDefault();
+    }
   });
   mainWindow.once("ready-to-show", () => mainWindow.show());
   mainWindow.on("maximize", () => mainWindow.webContents.send("vibeharness:window-state", true));
