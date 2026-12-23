@@ -2313,6 +2313,9 @@ function App() {
           workspacePath,
         );
         sessionWorkspaceRef.current.set(result.session.id, workspacePath);
+        // Invalidate any list request that began before this session existed.
+        // Otherwise its older snapshot can overwrite the newly-created row.
+        workspaceSessionSnapshotGateRef.current.begin(workspacePath);
         sessionIdRef.current = result.session.id;
         setSession(result.session);
         setComposerMode(composerModeRef.current);
@@ -2321,6 +2324,13 @@ function App() {
         setModel(localStorage.getItem("vibeharness.model") ?? "");
         localStorage.setItem("vibeharness.session", result.session.id);
         setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
+        setWorkspaceSessions((current) => ({
+          ...current,
+          [workspacePath]: [
+            result.session,
+            ...(current[workspacePath] ?? []).filter((item) => item.id !== result.session.id),
+          ],
+        }));
         updateSessionRun(result.session.id, () => EMPTY_SESSION_RUN);
         setStatus("新会话已就绪");
         textareaRef.current?.focus();

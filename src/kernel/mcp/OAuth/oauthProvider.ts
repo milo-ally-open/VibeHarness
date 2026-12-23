@@ -49,7 +49,7 @@ export function browserOpenCommand(
   url: string,
 ): { readonly command: string; readonly args: readonly string[] } {
   if (platform === "win32") {
-    return { command: "rundll32", args: ["url.dll,FileProtocolHandler", url] };
+    return { command: "explorer.exe", args: [url] };
   }
   if (platform === "darwin") return { command: "open", args: [url] };
   return { command: "xdg-open", args: [url] };

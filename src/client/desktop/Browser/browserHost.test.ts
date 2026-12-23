@@ -120,15 +120,50 @@ class FakeBrowserWindow extends EventEmitter {
   }
 }
 
-function createHost(workspaceRoot: string, scratchRoot: string): BrowserHostController {
+function createHost(
+  workspaceRoot: string,
+  scratchRoot: string,
+  shell?: { openExternal(url: string): Promise<void> },
+): BrowserHostController {
   const host = browserHost.createBrowserHostController({
     getWorkspaceRoot: () => workspaceRoot,
     BrowserWindow: FakeBrowserWindow,
     scratchRoot,
+    ...(shell ? { shell } : {}),
   });
   hosts.push(host);
   return host;
 }
+
+test("browser host opens external OAuth URLs through the desktop shell", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-test-"));
+  temporaryDirectories.push(directory);
+  const opened: string[] = [];
+  const host = createHost(directory, join(directory, "previews"), {
+    openExternal: async (url) => { opened.push(url); },
+  });
+  const { baseUrl, token } = await host.start();
+  const response = await fetch(new URL("/open-external", baseUrl), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-vibeharness-browser-token": token,
+    },
+    body: JSON.stringify({ url: "https://auth.openai.com/" }),
+  });
+  expect(response.status).toBe(200);
+  expect(opened).toEqual(["https://auth.openai.com/"]);
+
+  const rejected = await fetch(new URL("/open-external", baseUrl), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-vibeharness-browser-token": token,
+    },
+    body: JSON.stringify({ url: "javascript:alert(1)" }),
+  });
+  expect(rejected.status).toBe(400);
+});
 
 test("browser host authenticates commands and serves only canonical files inside the workspace", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-test-"));

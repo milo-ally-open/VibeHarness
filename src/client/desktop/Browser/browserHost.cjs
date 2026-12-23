@@ -134,6 +134,7 @@ function writeScratchHtml(html, name, root = SCRATCH_ROOT) {
 function createBrowserHostController(options = {}) {
   const BrowserWindow = options.BrowserWindow || electron.BrowserWindow;
   const nativeImage = options.nativeImage || electron.nativeImage;
+  const shell = options.shell || electron.shell;
   const scratchRoot = typeof options.scratchRoot === "string"
     ? options.scratchRoot
     : SCRATCH_ROOT;
@@ -774,6 +775,35 @@ function createBrowserHostController(options = {}) {
             const result = await Promise.race([run, guard]);
             clearTimeout(guardTimer);
             respond(200, result);
+          });
+          return;
+        }
+        if (req.method === "POST" && req.url === "/open-external") {
+          if (req.headers["x-vibeharness-browser-token"] !== token) {
+            respond(401, { ok: false, error: "invalid token" });
+            return;
+          }
+          let raw = "";
+          req.on("data", (chunk) => {
+            raw += chunk;
+            if (raw.length > 16_384) req.destroy();
+          });
+          req.on("end", async () => {
+            try {
+              const body = JSON.parse(raw || "{}");
+              const target = typeof body.url === "string" ? body.url : "";
+              if (!/^https?:\/\//i.test(target)) {
+                respond(400, { ok: false, error: "Only HTTP and HTTPS URLs can be opened externally." });
+                return;
+              }
+              await shell.openExternal(target);
+              respond(200, { ok: true });
+            } catch (error) {
+              respond(500, {
+                ok: false,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            }
           });
           return;
         }

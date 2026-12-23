@@ -92,12 +92,17 @@ async function prepareWritableDataDirectories() {
     await probeWritableDirectory(path.join(originalDataRoot, "VibeHarness"));
   } catch (error) {
     await probeWritableDirectory(fallbackRoot);
-    process.env.XDG_DATA_HOME = fallbackRoot;
     const legacyLocalData = path.join(
       process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
       "VibeHarness",
     );
     await copyDirectoryWithoutOverwriting(legacyLocalData, path.join(fallbackRoot, "VibeHarness"));
+    // The Agent server and its built-in providers resolve their durable data
+    // from these variables. Keep them aligned with the desktop fallback or
+    // OAuth credentials/settings keep targeting the denied AppData location.
+    process.env.XDG_DATA_HOME = fallbackRoot;
+    process.env.XDG_CONFIG_HOME = fallbackRoot;
+    process.env.LOCALAPPDATA = fallbackRoot;
     console.warn(`AppData is not writable (${error.message}); using '${fallbackRoot}' for VibeHarness data.`);
   }
 

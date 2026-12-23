@@ -167,8 +167,8 @@ test("rejects an OAuth callback with a mismatched state", async () => {
 test("uses a shell-free browser command on Windows and macOS", () => {
   const url = "https://example.test/authorize?code=abc&state=def";
   expect(browserOpenCommand("win32", url)).toEqual({
-    command: "rundll32",
-    args: ["url.dll,FileProtocolHandler", url],
+    command: "explorer.exe",
+    args: [url],
   });
   expect(browserOpenCommand("darwin", url)).toEqual({ command: "open", args: [url] });
 });

@@ -5,6 +5,24 @@ import { openExternalOnWindows } from "./Win/openExternal.js";
 import { childProcessEnvironment } from "./childEnvironment.js";
 
 export async function openExternal(url: string): Promise<void> {
+  const hostUrl = process.env.VIBEHARNESS_BROWSER_HOST;
+  const hostToken = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN;
+  if (hostUrl && hostToken) {
+    const response = await fetch(new URL("/open-external", hostUrl), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-vibeharness-browser-token": hostToken,
+      },
+      body: JSON.stringify({ url }),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new Error(`Desktop could not open the OAuth browser (${response.status}): ${detail.slice(0, 500)}`);
+    }
+    return;
+  }
+
   let command: string;
   let args: string[];
 
