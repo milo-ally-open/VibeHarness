@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,7 +56,30 @@ export async function createRuntimeManifest(
     }
   }
 
-  const runtimeDirectory = await mkdtemp(join(tmpdir(), "vibeharness-runtime-"));
+  let runtimeDirectory: string | undefined;
+  const configuredRoot = process.env.VIBEHARNESS_RUNTIME_TEMP_DIR?.trim();
+  const runtimeRoots = [
+    ...(configuredRoot ? [configuredRoot] : []),
+    tmpdir(),
+    join(process.cwd(), ".vibeharness-cache", "runtime-tmp"),
+  ];
+  let lastPermissionError: unknown;
+  for (const root of [...new Set(runtimeRoots)]) {
+    try {
+      await mkdir(root, { recursive: true });
+      runtimeDirectory = await mkdtemp(join(root, "vibeharness-runtime-"));
+      break;
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error
+        ? String(error.code)
+        : "";
+      if (code !== "EACCES" && code !== "EPERM") throw error;
+      lastPermissionError = error;
+    }
+  }
+  if (!runtimeDirectory) {
+    throw lastPermissionError ?? new Error("No writable Agent runtime temporary directory is available.");
+  }
   const runtimePath = join(runtimeDirectory, `manifest-${process.pid}-${randomUUID()}.json`);
   try {
     await writeFile(runtimePath, JSON.stringify({
