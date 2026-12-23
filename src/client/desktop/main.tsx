@@ -2317,7 +2317,7 @@ function App() {
         sessionWorkspaceRef.current.set(result.session.id, workspacePath);
         // Invalidate any list request that began before this session existed.
         // Otherwise its older snapshot can overwrite the newly-created row.
-        workspaceSessionSnapshotGateRef.current.begin(workspacePath);
+        const snapshotRevision = workspaceSessionSnapshotGateRef.current.begin(workspacePath);
         sessionIdRef.current = result.session.id;
         setSession(result.session);
         setComposerMode(composerModeRef.current);
@@ -2333,6 +2333,22 @@ function App() {
             ...(current[workspacePath] ?? []).filter((item) => item.id !== result.session.id),
           ],
         }));
+        // The session may be created before the initial workspace list has
+        // loaded. In that case the local array only contains this new row.
+        // Re-read the durable summaries so the workspace count and older rows
+        // are restored without changing the active transcript.
+        void api<{ sessions: Session[] }>("/api/sessions", {}, workspacePath)
+          .then(({ sessions: summaries }) => {
+            if (!workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, snapshotRevision)) return;
+            for (const summary of summaries) sessionWorkspaceRef.current.set(summary.id, workspacePath);
+            setWorkspaceSessions((current) => ({ ...current, [workspacePath]: summaries }));
+            if (sameWorkspacePath(workspacePath, workspaceRef.current)) setSessions(summaries);
+          })
+          .catch((error) => {
+            if (workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, snapshotRevision)) {
+              setStatus(`无法恢复工作区对话列表：${error instanceof Error ? error.message : String(error)}`);
+            }
+          });
         updateSessionRun(result.session.id, () => EMPTY_SESSION_RUN);
         setStatus("新会话已就绪");
         textareaRef.current?.focus();
@@ -2353,6 +2369,8 @@ function App() {
   }
 
   async function deleteSession(target: Session) {
+    setDeletingSession(true);
+    setDeleteError("");
     try {
       const targetWorkspace = sessionWorkspaceRef.current.get(target.id) ?? workspace;
       const result = await api<{ deleted: boolean; activeSessionId?: string }>(
@@ -2364,10 +2382,15 @@ function App() {
         targetWorkspace,
       );
       setSessionToDelete(null);
+      setDeleteError("");
       await refreshSessions(result.activeSessionId ?? session?.id, targetWorkspace);
       setStatus("会话已删除");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setDeleteError(message);
+      setStatus(message);
+    } finally {
+      setDeletingSession(false);
     }
   }
 
@@ -4404,7 +4427,10 @@ function App() {
                               type="button"
                               title={translate("chat.deleteSession")}
                               aria-label={`删除会话：${sessionTitle(item)}`}
-                              onClick={() => setSessionToDelete(item)}
+                              onClick={() => {
+                                setDeleteError("");
+                                setSessionToDelete(item);
+                              }}
                             >
                               <LuTrash2 size={13} />
                             </button>}
