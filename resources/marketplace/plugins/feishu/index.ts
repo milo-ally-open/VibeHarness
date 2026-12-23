@@ -1,24 +1,15 @@
 /**
- * 飞书插件（配合市场里的「飞书」MCP——飞书官方托管远程 MCP，OAuth 登录）
+ * 飞书插件（VibeHarness 原生扩展，配合市场里的「飞书」MCP）
  *
- * 每个技能全文内嵌在本文件里：安装后输入 /feishu-im、/feishu-doc、/feishu-base、
- * /feishu-calendar、/feishu-task <需求>，命令会把对应技能准则和需求一起交给模型，
- * 引导它调用飞书 MCP 工具完成操作。
- *
- * 能力边界（2026-11 实测）：「飞书」MCP（mcp__feishu__*，官方 OAuth）覆盖云文档场景
- * （搜索/创建/更新文档、评论）与消息读取（群搜索、群成员、消息列表）；发消息、多维表格、
- * 日历、任务等写操作不在其中——有需要时经「手动添加」配置自建应用的 lark-mcp
- * （npx -y @larksuiteoapi/lark-mcp，APP_ID/APP_SECRET 环境变量传凭据）即可获得全量能力。
+ * 安装后输入 /feishu-im、/feishu-doc、/feishu-base、/feishu-calendar、/feishu-task <需求>，
+ * 命令会把对应技能准则和需求一起交给模型，引导它调用飞书 MCP 工具完成操作。
  */
-import type { PluginFactory } from "meowcode";
-
-/** 全部技能共用的前置说明与排错指引 */
 const FEISHU_COMMON = `## 前置条件与能力边界
 
 - 需要已安装市场里的「飞书」MCP（官方托管，OAuth 登录）：装上后在 MCP 行点「授权」，浏览器登录飞书账号即可。
 - 工具前缀 \`mcp__feishu__*\`，覆盖：云文档搜索/创建/更新/评论/列表、取文件、搜索用户、搜索群、读群成员与群消息、已读状态。
 - **暂不覆盖**：发送消息、群管理写操作、多维表格、日历日程、任务待办（这些需要自建应用 + lark-mcp，可用「手动添加 MCP」自行配置）。
-- MeowCode 工具量大时部分工具会延迟加载（deferred）：动手前先 tool_search 关键词（"doc"、"search"、"im"、"message"）唤起工具；工具名以 tool_search 实际返回为准（官方端点在演进）。
+- VibeHarness 工具量大时部分工具会延迟加载（deferred）：动手前先通过工具搜索关键词（"doc"、"search"、"im"、"message"）唤起工具；工具名以实际返回为准。
 - 工具缺失或用户需求超出上述能力时，如实说明当前 MCP 不支持该操作，不要编造工具。
 
 ## 常见问题
@@ -127,7 +118,10 @@ const COMMANDS: Array<{ name: string; description: string; skill: string; fallba
   },
 ];
 
-const factory: PluginFactory = (api) => {
+export default function activate(api: {
+  registerCommand(command: { name: string; description?: string; run(args: string): string }): void;
+  logger: { info(...values: unknown[]): void };
+}) {
   for (const command of COMMANDS) {
     api.registerCommand({
       name: command.name,
@@ -135,7 +129,7 @@ const factory: PluginFactory = (api) => {
       run: (args) => {
         const brief = args.trim();
         return [
-          `使用飞书技能（${command.name}）完成下面的任务：先按技能要求确认工具可用性（tool_search 唤起被延迟的工具），再逐步执行；超出能力的部分如实说明，不要编造工具。`,
+          `使用飞书技能（${command.name}）完成下面的任务：先按技能要求确认工具可用性，再逐步执行；超出能力的部分如实说明，不要编造工具。`,
           brief ? `本次需求：${brief}` : command.fallback,
           "",
           `--- ${command.name} 技能全文 ---`,
@@ -145,6 +139,4 @@ const factory: PluginFactory = (api) => {
     });
   }
   api.logger.info("feishu loaded（/feishu-im /feishu-doc /feishu-base /feishu-calendar /feishu-task 命令）");
-};
-
-export default factory;
+}

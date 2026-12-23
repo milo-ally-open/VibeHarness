@@ -1,11 +1,12 @@
 /**
- * 会话总结命令插件（适配自 metis-main examples/extensions/summarize.ts）
+ * 会话总结命令插件（VibeHarness 原生扩展）
  *
  * /summarize 命令：生成一条结构化总结 prompt，让模型对当前会话做阶段小结。
  */
-import type { PluginFactory } from "meowcode";
-
-const factory: PluginFactory = (api) => {
+export default function activate(api: {
+  registerCommand(command: { name: string; description?: string; run(args: string): string }): void;
+  logger: { info(...values: unknown[]): void };
+}) {
   api.registerCommand({
     name: "summarize",
     description: "总结当前会话的进展（目标/已完成/待办/风险）",
@@ -25,6 +26,4 @@ const factory: PluginFactory = (api) => {
   });
 
   api.logger.info("summarize loaded（/summarize 命令）");
-};
-
-export default factory;
+}

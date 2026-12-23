@@ -2549,8 +2549,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/anthropic-frontend-design.ts",
-      "entryKind": "file",
+      "entry": "plugins/anthropic-frontend-design",
+      "entryKind": "dir",
       "icon": "icons/anthropic-frontend-design.svg",
       "usage": "包含技能：`frontend-design` —— 生成有辨识度的生产级前端界面，避开通用 AI 审美。\n\n安装后对话中输入 `/frontend-design <需求>`，插件会把技能全文随需求一起发给模型：先确定设计方向（用途 / 调性 / 约束 / 记忆点），再输出可运行代码。"
     },
@@ -2565,8 +2565,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/auto-commit.ts",
-      "entryKind": "file",
+      "entry": "plugins/auto-commit",
+      "entryKind": "dir",
       "icon": "icons/auto-commit.svg",
       "usage": "**默认关闭**。`/autocommit on` 开启后，每个正常完成的回合若有未提交改动，自动执行 `git add -A && git commit`（提交信息含回合 id）。`/autocommit off` 关闭。"
     },
@@ -2581,8 +2581,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/git-checkpoint.ts",
-      "entryKind": "file",
+      "entry": "plugins/git-checkpoint",
+      "entryKind": "dir",
       "icon": "icons/git-checkpoint.svg",
       "usage": "**默认关闭**。`/checkpoint on` 开启后，每回合结束用 `git stash create` + `stash store` 生成检查点提交——**不改动工作区文件**。\n\n`/checkpoint-now` 立即打点；回滚用 `git stash list` 找 `vibeharness-checkpoint` 条目后 `git stash apply stash@{N}`。"
     },
@@ -2597,8 +2597,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/permission-gate.ts",
-      "entryKind": "file",
+      "entry": "plugins/permission-gate",
+      "entryKind": "dir",
       "icon": "icons/permission-gate.svg",
       "usage": "安装后自动拦截 `run_command` 中的高危模式：\n- `rm -rf` / 递归强删\n- `sudo`\n- `chmod|chown … 777`\n- `format` / `diskpart` / `del /s` `rd /s`\n\n被拦截的调用会把原因返回给模型，不会执行。对话中发送 `/gate allow` 临时放行一回合，`/gate strict` 恢复拦截。"
     },
@@ -2613,8 +2613,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/protected-paths.ts",
-      "entryKind": "file",
+      "entry": "plugins/protected-paths",
+      "entryKind": "dir",
       "icon": "icons/protected-paths.svg",
       "usage": "安装后 `write_file` / `edit_file` / `multi_edit` 触碰以下路径片段会被拦截：`.env`、`.git/`、`node_modules/`、`.vibeharness/`、`id_rsa`。\n\n`/protect` 查看规则，`/protect add <片段>` 追加，`/protect remove <片段>` 解除。"
     },
@@ -2629,8 +2629,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/feishu.ts",
-      "entryKind": "file",
+      "entry": "plugins/feishu",
+      "entryKind": "dir",
       "icon": "icons/mcp-feishu.webp",
       "usage": "包含技能：`feishu-im`（搜群/读消息）、`feishu-doc`（云文档搜索/创建/更新）、`feishu-base` / `feishu-calendar` / `feishu-task`（官方 OAuth 版暂不支持，需自建应用 lark-mcp）。\n\n对话中输入对应命令（如 `/feishu-doc 帮我建一篇周报文档`），插件会把技能全文随需求一起发给模型，引导它调用飞书 MCP 完成操作。\n\n前置条件：安装市场里的「飞书」MCP 并点「授权」登录飞书账号。"
     },
@@ -2645,8 +2645,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/summarize.ts",
-      "entryKind": "file",
+      "entry": "plugins/summarize",
+      "entryKind": "dir",
       "icon": "icons/summarize.svg",
       "usage": "对话中输入 `/summarize [重点]`，生成一份结构化总结提示（目标 / 已完成 / 待办 / 风险），可带重点方向。"
     },
@@ -2661,8 +2661,8 @@
         "plugin"
       ],
       "version": "1.0.0",
-      "entry": "plugins/todo.ts",
-      "entryKind": "file",
+      "entry": "plugins/todo",
+      "entryKind": "dir",
       "icon": "icons/todo.svg",
       "usage": "注册 `todo` 工具（list / add / toggle / clear）供模型管理多步任务，状态持久化到 `~/.vibeharness/plugin-data/todo.json`。\n\n`/todos` 随时查看当前清单。"
     },

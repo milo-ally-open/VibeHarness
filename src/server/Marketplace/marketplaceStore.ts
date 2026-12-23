@@ -143,8 +143,7 @@ export function createMarketplaceStore(input: {
           ...item,
           installed: await isInstalled(item),
           managed: await hasMarker(item.type, item.id),
-          // The bundled plugins use MeowCode's PluginFactory API and cannot be loaded by VibeHarness.
-          installable: item.type !== "plugin",
+          installable: item.type !== "plugin" || item.entryKind === "dir",
           ...(item.type === "mcp" && item.requiresEnv
             ? { envReady: item.requiresEnv.every((key) => Boolean(process.env[key])) }
             : {}),
@@ -176,13 +175,16 @@ export function createMarketplaceStore(input: {
     async install(type: MarketType, id: string): Promise<MarketplaceInstallResult> {
       const item = await findItem(type, id);
       if (type === "plugin") {
-        throw new MarketplaceStoreError(
-          "This bundled plugin uses MeowCode's plugin API and has not been ported to VibeHarness yet.",
-          422,
-        );
+        if (item.entryKind !== "dir") {
+          throw new MarketplaceStoreError(
+            "This bundled plugin uses a legacy single-file plugin API and has not been ported to VibeHarness yet.",
+            422,
+          );
+        }
+        return installDirectory(item, join(homeDirectory, ".vibeharness", "extensions"), "plugin.json", "Plugin");
       }
       if (type === "skill") {
-        return installSkill(item);
+        return installDirectory(item, skillsDirectory, "SKILL.md", "Skill");
       }
       return installMcp(item);
     },
@@ -193,9 +195,11 @@ export function createMarketplaceStore(input: {
         throw new MarketplaceStoreError(`Marketplace does not own '${type}/${id}'.`, 404);
       }
       if (type === "plugin") {
-        throw new MarketplaceStoreError("MeowCode plugins cannot be uninstalled as VibeHarness extensions.", 422);
-      }
-      if (type === "skill") {
+        const extensionsDirectory = join(homeDirectory, ".vibeharness", "extensions");
+        const target = join(extensionsDirectory, id);
+        await assertManagedDirectory(target, extensionsDirectory);
+        await rm(target, { recursive: true, force: true });
+      } else if (type === "skill") {
         const target = join(skillsDirectory, id);
         await assertManagedDirectory(target, skillsDirectory);
         await rm(target, { recursive: true, force: true });
@@ -206,23 +210,28 @@ export function createMarketplaceStore(input: {
     },
   };
 
-  async function installSkill(item: MarketItem) {
+  async function installDirectory(
+    item: MarketItem,
+    destinationRoot: string,
+    requiredFile: string,
+    label: string,
+  ) {
     const source = await resolveBundledSource(item, "dir");
-    const sourceSkill = join(source, "SKILL.md");
-    const sourceInfo = await lstat(sourceSkill).catch(() => undefined);
+    const requiredPath = join(source, requiredFile);
+    const sourceInfo = await lstat(requiredPath).catch(() => undefined);
     if (!sourceInfo?.isFile() || sourceInfo.isSymbolicLink()) {
-      throw new MarketplaceStoreError(`Bundled skill '${item.id}' has no regular SKILL.md file.`, 422);
+      throw new MarketplaceStoreError(`Bundled ${label.toLowerCase()} '${item.id}' has no regular ${requiredFile} file.`, 422);
     }
     await assertNoSymlinks(source);
-    await mkdir(dirname(join(skillsDirectory, item.id)), { recursive: true });
-    const target = join(skillsDirectory, item.id);
+    await mkdir(dirname(join(destinationRoot, item.id)), { recursive: true });
+    const target = join(destinationRoot, item.id);
     const existed = await exists(target);
-    const managed = await hasMarker("skill", item.id);
+    const managed = await hasMarker(item.type, item.id);
     if (existed && !managed) {
-      throw new MarketplaceStoreError(`Skill '${item.id}' already exists and is not marketplace-managed.`, 409);
+      throw new MarketplaceStoreError(`${label} '${item.id}' already exists and is not marketplace-managed.`, 409);
     }
     const staging = await mkdtemp(join(dirname(target), `.marketplace-${item.id}-`));
-    const stagedTarget = join(staging, "skill");
+    const stagedTarget = join(staging, item.type);
     const backup = join(staging, "previous");
     let backedUp = false;
     let activated = false;

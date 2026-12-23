@@ -1,10 +1,9 @@
 /**
- * 自动提交插件（适配自 metis-main examples/extensions/auto-commit-on-exit.ts）
+ * 自动提交插件（VibeHarness 原生扩展）
  *
  * turn_end 且状态 completed 时，若工作区是 git 仓库且有未提交改动，自动 commit。
- * **默认关闭**（自动提交有风险）：/autocommit on 开启、/autocommit off 关闭，状态持久化。
+ * 默认关闭：/autocommit on 开启、/autocommit off 关闭，状态持久化。
  */
-import type { PluginFactory } from "meowcode";
 import { execFile } from "node:child_process";
 
 function git(cwd: string, args: string[]): Promise<{ ok: boolean; output: string }> {
@@ -18,7 +17,16 @@ function git(cwd: string, args: string[]): Promise<{ ok: boolean; output: string
   });
 }
 
-const factory: PluginFactory = (api) => {
+function resolveWorkspace(): string {
+  return process.env.VIBEHARNESS_WORKSPACE?.trim() || process.cwd();
+}
+
+export default function activate(api: {
+  registerCommand(command: { name: string; description?: string; run(args: string): string | Promise<string> }): void;
+  on(event: "turn_end", handler: (event: { turnId: string; status: string }) => void | Promise<void>): void;
+  storage: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void> };
+  logger: { info(...values: unknown[]): void; warn(...values: unknown[]): void };
+}) {
   let enabled = false;
   let running = false;
 
@@ -40,14 +48,15 @@ const factory: PluginFactory = (api) => {
     if (!enabled || event.status !== "completed" || running) return;
     running = true;
     try {
-      const status = await git(api.workspace, ["status", "--porcelain"]);
+      const cwd = resolveWorkspace();
+      const status = await git(cwd, ["status", "--porcelain"]);
       if (!status.ok || status.output.length === 0) return;
-      const add = await git(api.workspace, ["add", "-A"]);
+      const add = await git(cwd, ["add", "-A"]);
       if (!add.ok) {
         api.logger.warn(`auto-commit add failed: ${add.output}`);
         return;
       }
-      const commit = await git(api.workspace, [
+      const commit = await git(cwd, [
         "commit",
         "-m",
         `chore: auto-commit after completed turn (${event.turnId.slice(0, 8)})`,
@@ -60,6 +69,4 @@ const factory: PluginFactory = (api) => {
   });
 
   api.logger.info("auto-commit loaded（默认关闭，/autocommit on 开启）");
-};
-
-export default factory;
+}

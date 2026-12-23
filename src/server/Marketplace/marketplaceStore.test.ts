@@ -142,19 +142,50 @@ test("marketplace install rejects unowned MCP entries and invalid catalog paths"
   await expect(broken.detail("skill", "escape")).rejects.toMatchObject({ statusCode: 500 });
 });
 
-test("bundled MeowCode catalog metadata loads without advertising incompatible plugins as installable", async () => {
+test("bundled catalog plugins are installable and load cleanly in VibeHarness ExtensionHost", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-marketplace-bundle-"));
   roots.push(root);
   const bundlesDirectory = resolve("resources", "marketplace");
+  const homeDirectory = join(root, "home");
   const store = createMarketplaceStore({
     bundlesDirectory,
     skillsDirectory: join(root, "skills"),
-    homeDirectory: join(root, "home"),
+    homeDirectory,
     markerDirectory: join(root, "markers"),
   });
   const { entries } = await store.list();
   expect(entries.length).toBe(186);
   expect(entries.filter((entry) => entry.type === "skill")).toHaveLength(168);
   expect(entries.filter((entry) => entry.type === "mcp")).toHaveLength(10);
-  expect(entries.filter((entry) => entry.type === "plugin" && !entry.installable)).toHaveLength(8);
+  const plugins = entries.filter((entry) => entry.type === "plugin");
+  expect(plugins).toHaveLength(8);
+  expect(plugins.every((entry) => entry.installable && entry.entryKind === "dir")).toBe(true);
+
+  for (const plugin of plugins) {
+    const installed = await store.install("plugin", plugin.id);
+    expect(installed).toEqual({ id: plugin.id, type: "plugin", overwritten: false });
+  }
+
+  const { createAgentHarness } = await import("../../kernel/harness.js");
+  const harness = await createAgentHarness({
+    watch: false,
+    extensionStorageRoot: join(root, "extension-data"),
+    extensionRoots: [{ path: join(homeDirectory, ".vibeharness", "extensions"), source: "user" }],
+  });
+  try {
+    await harness.extensions.discover();
+    const discovered = harness.extensions.list();
+    expect(discovered.errors).toEqual([]);
+    expect(discovered.extensions).toHaveLength(8);
+    for (const plugin of plugins) {
+      const activated = await harness.extensions.setEnabled(plugin.id, true);
+      expect(activated.state).toBe("active");
+    }
+  } finally {
+    await harness.dispose();
+  }
+
+  for (const plugin of plugins) {
+    await store.uninstall("plugin", plugin.id);
+  }
 });

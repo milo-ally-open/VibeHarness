@@ -1,0 +1,8 @@
+{
+  "id": "summarize",
+  "name": "会话总结",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["commands"],
+  "main": "index.ts"
+}

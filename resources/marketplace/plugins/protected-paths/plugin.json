@@ -1,0 +1,8 @@
+{
+  "id": "protected-paths",
+  "name": "敏感文件保护",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["tool-hooks", "commands"],
+  "main": "index.ts"
+}

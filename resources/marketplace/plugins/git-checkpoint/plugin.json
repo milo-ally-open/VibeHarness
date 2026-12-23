@@ -1,0 +1,8 @@
+{
+  "id": "git-checkpoint",
+  "name": "Git 检查点",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["commands", "storage", "lifecycle-hooks"],
+  "main": "index.ts"
+}

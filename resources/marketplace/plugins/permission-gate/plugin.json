@@ -1,0 +1,8 @@
+{
+  "id": "permission-gate",
+  "name": "危险命令门禁",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["tool-hooks", "commands"],
+  "main": "index.ts"
+}

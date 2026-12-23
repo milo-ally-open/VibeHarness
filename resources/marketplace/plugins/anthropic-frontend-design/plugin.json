@@ -1,0 +1,8 @@
+{
+  "id": "anthropic-frontend-design",
+  "name": "Anthropic 前端界面设计",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["commands"],
+  "main": "index.ts"
+}
