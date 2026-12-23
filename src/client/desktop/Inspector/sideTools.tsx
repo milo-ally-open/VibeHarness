@@ -96,6 +96,10 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
           if (!cancelled) setSession(loaded.session);
         } else {
           const created = await request<{ session: SideSession }>("/api/sessions", { method: "POST", body: "{}" }, workspace);
+          await request(`/api/sessions/${encodeURIComponent(created.session.id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ title: "侧边聊天" }),
+          }, workspace);
           if (!cancelled) {
             localStorage.setItem(key, created.session.id);
             setSession(created.session);
@@ -121,7 +125,7 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
       const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/run`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-vibeharness-workspace": workspace },
-        body: JSON.stringify({ message, permissionMode: "ask", sessionMode: "default" }),
+        body: JSON.stringify({ message, permissionMode: "read-only", sessionMode: "default" }),
       });
       if (!response.ok || !response.body) throw new Error((await response.text()) || `HTTP ${response.status}`);
       const reader = response.body.getReader();
@@ -134,7 +138,7 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
   }
 
   return <section className="side-tool-panel side-tool-chat" aria-label="侧边聊天">
-    <header><strong>侧边聊天</strong><span>独立于主对话</span></header>
+    <header><strong>侧边聊天</strong><span>独立会话 · 只读工具权限</span></header>
     <div className="side-tool-chat__messages" ref={bodyRef}>
       {(session?.messages ?? []).map((item, index) => <article className={`side-tool-chat__message is-${item.role}`} key={`${item.createdAt ?? "message"}-${index}`}>
         <small>{item.role === "user" ? "你" : "Agent"}</small>
