@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { translate } from "../I18n/i18n.js";
 
 const WordEditor = lazy(async () => {
   const module = await import("./workspaceWordEditor.js");
@@ -30,22 +31,22 @@ export function WorkspaceLegacyWordEditor({ bytes, path, onSave, onPendingChange
     return () => { disposed = true; };
   }, [bytes]);
 
-  if (conversion.status === "loading") return <div className="workspace-editor__loading">正在将 DOC 转为可编辑文档…</div>;
+  if (conversion.status === "loading") return <div className="workspace-editor__loading">{translate("office.docConverting")}</div>;
   if (conversion.status === "error") return <div className="workspace-editor__format-notice" role="alert">
-    <strong>DOC 转换失败</strong>
+    <strong>{translate("office.docFailed")}</strong>
     <p>{conversion.message}</p>
   </div>;
 
   return <div className="workspace-legacy-word-editor">
     <div className="workspace-editor__conversion-note">
-      正在编辑转换后的 DOCX。首次保存会在同目录创建「{path.replace(/\.doc$/i, ".docx")}」，原 DOC 保留。
+      {translate("office.legacyNote", { path: path.replace(/\.doc$/i, ".docx") })}
       {conversion.losses.length > 0 && <details>
-        <summary>转换报告：{conversion.losses.length} 项可能降级或丢失</summary>
+        <summary>{translate("office.report", { count: conversion.losses.length })}</summary>
         <ul>{conversion.losses.slice(0, 20).map((loss, index) => <li key={`${loss.feature}:${index}`}>{loss.severity} · {loss.feature}{loss.where ? ` · ${loss.where}` : ""}：{loss.detail}</li>)}</ul>
-        {conversion.losses.length > 20 && <span>其余 {conversion.losses.length - 20} 项未展开</span>}
+        {conversion.losses.length > 20 && <span>{translate("office.remaining", { count: conversion.losses.length - 20 })}</span>}
       </details>}
     </div>
-    <Suspense fallback={<div className="workspace-editor__loading">正在加载 Word 编辑器…</div>}>
+    <Suspense fallback={<div className="workspace-editor__loading">{translate("office.loadingWord")}</div>}>
       <WordEditor bytes={conversion.bytes} onSave={onSave} onPendingChange={onPendingChange} />
     </Suspense>
   </div>;

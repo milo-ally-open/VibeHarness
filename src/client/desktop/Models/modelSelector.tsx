@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from "react-dom";
 import { LuCheck, LuChevronDown, LuChevronRight, LuSettings2 } from "react-icons/lu";
 import { SiGooglegemini } from "react-icons/si";
+import { translate } from "../I18n/i18n.js";
 import openAiLogo from "./assets/model-provider-openai.webp";
 import deepSeekLogo from "./assets/model-provider-deepseek.webp";
 import claudeLogo from "./assets/model-provider-claude.svg";
@@ -66,7 +67,7 @@ export function ModelSelector({
   const recommendedIndex = Math.max(0, levels.findIndex((level) => level.value === selected?.recommendedReasoningEffort));
   const index = automatic ? recommendedIndex : matchedIndex;
   const selectedLevel = levels[index];
-  const effortLabel = levels.length === 0 ? "推理设置" : automatic ? (selectedLevel?.label ?? selectedLevel?.value ?? "推荐") : (selectedLevel?.label ?? selectedLevel?.value ?? "");
+  const effortLabel = levels.length === 0 ? translate("model.reasoning") : automatic ? (selectedLevel?.label ?? selectedLevel?.value ?? translate("model.recommended")) : (selectedLevel?.label ?? selectedLevel?.value ?? "");
   const groupedModels = useMemo(() => {
     const groups = new Map<string, SelectableModel[]>();
     for (const model of models) groups.set(model.provider, [...(groups.get(model.provider) ?? []), model]);
@@ -104,18 +105,18 @@ export function ModelSelector({
       type="button"
       aria-haspopup="dialog"
       aria-expanded={open}
-      aria-label={`选择模型${selected ? `：${selected.provider} ${selected.displayName}` : ""}`}
+      aria-label={`${translate("model.select")}${selected ? `: ${selected.provider} ${selected.displayName}` : ""}`}
       onClick={() => { if (!open) setShowList(models.length === 0); setOpen((value) => !value); }}
     >
       <ProviderMark provider={selected?.provider ?? ""} />
-      <span className="mc-model-trigger__name">{selected?.displayName ?? "选择模型"}</span>
+      <span className="mc-model-trigger__name">{selected?.displayName ?? translate("model.select")}</span>
       <span className="mc-model-trigger__effort">{effortLabel}</span>
       <LuChevronDown className="mc-model-trigger__chevron" size={13} />
     </button>
     {open ? createPortal(
-      <div className="mc-model-popover" ref={panelRef} style={style} role="dialog" aria-label="模型与推理设置">
+      <div className="mc-model-popover" ref={panelRef} style={style} role="dialog" aria-label={translate("model.settings")}>
         {showList ? <>
-          <div className="mc-model-popover__list" role="listbox" aria-label="按供应商选择模型">
+          <div className="mc-model-popover__list" role="listbox" aria-label={translate("model.chooseByProvider")}>
             {groupedModels.map(([provider, entries]) => <section className="mc-model-popover__group" key={provider}>
               <div className="mc-model-popover__groupname">{provider}</div>
               {entries.map((item) => <button
@@ -131,26 +132,26 @@ export function ModelSelector({
                 {item.id === selectedId && <LuCheck size={15} />}
               </button>)}
             </section>)}
-            {models.length === 0 && <p className="mc-model-popover__empty">还没有可用模型</p>}
+            {models.length === 0 && <p className="mc-model-popover__empty">{translate("model.none")}</p>}
           </div>
-          {showManage && <div className="mc-model-popover__manage"><button type="button" onClick={onManage}><LuSettings2 size={14} />管理模型</button></div>}
+          {showManage && <div className="mc-model-popover__manage"><button type="button" onClick={onManage}><LuSettings2 size={14} />{translate("model.manage")}</button></div>}
         </> : levels.length === 0 ? <>
-          <button className="mc-model-popover__levelbtn" type="button" aria-label="返回模型列表" onClick={() => setShowList(true)}>
-            <span className="mc-model-popover__level">推理设置</span>
-            <span className="mc-model-popover__model">{selected?.displayName ?? "选择模型"}<LuChevronRight size={13} /></span>
+          <button className="mc-model-popover__levelbtn" type="button" aria-label={translate("model.back")} onClick={() => setShowList(true)}>
+            <span className="mc-model-popover__level">{translate("model.reasoning")}</span>
+            <span className="mc-model-popover__model">{selected?.displayName ?? translate("model.select")}<LuChevronRight size={13} /></span>
           </button>
           <div className="mc-reasoning-empty">
-            <span className="mc-reasoning-empty__eyebrow">推理强度</span>
-            <strong>供应商未提供此模型的推理档位</strong>
-            <span>连接供应商后，将按该模型返回的能力显示可选档位。</span>
+            <span className="mc-reasoning-empty__eyebrow">{translate("model.intensity")}</span>
+            <strong>{translate("model.noLevels")}</strong>
+            <span>{translate("model.connectForLevels")}</span>
           </div>
         </> : <>
-          <button className="mc-model-popover__levelbtn" type="button" aria-label="返回模型列表" onClick={() => setShowList(true)}>
+          <button className="mc-model-popover__levelbtn" type="button" aria-label={translate("model.back")} onClick={() => setShowList(true)}>
             <span className="mc-model-popover__level">{selectedLevel?.label ?? selectedLevel?.value}</span>
-            <span className="mc-model-popover__model">{selected?.displayName ?? "选择模型"}<LuChevronRight size={13} /></span>
+            <span className="mc-model-popover__model">{selected?.displayName ?? translate("model.select")}<LuChevronRight size={13} /></span>
           </button>
           <div className="mc-reasoning-control">
-            <div className="mc-reasoning-control__heading"><span>推理强度</span><span>{index + 1}<i>/</i>{levels.length}</span></div>
+            <div className="mc-reasoning-control__heading"><span>{translate("model.intensity")}</span><span>{index + 1}<i>/</i>{levels.length}</span></div>
             <div className="mc-reasoning-slider" style={{ "--reasoning-progress": `${index / Math.max(1, levels.length - 1) * 100}%` } as CSSProperties}>
               <div className="mc-reasoning-slider__rail" aria-hidden="true">
                 <div className="mc-reasoning-slider__liquid" />
@@ -162,7 +163,7 @@ export function ModelSelector({
                 />)}
                 <span className="mc-reasoning-slider__thumb" />
               </div>
-              <input type="range" min={0} max={levels.length - 1} step={1} value={index} aria-label="推理强度"
+              <input type="range" min={0} max={levels.length - 1} step={1} value={index} aria-label={translate("model.intensity")}
                 onChange={(event) => onReasoningEffortChange(levels[Number(event.target.value)]?.value ?? "")} />
             </div>
             <div className="mc-reasoning-control__labels" aria-hidden="true">

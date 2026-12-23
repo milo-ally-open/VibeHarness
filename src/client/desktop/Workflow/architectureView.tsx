@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LuBot, LuPlus, LuTrash2 } from "react-icons/lu";
 import { WorkflowEditor, type WorkflowProfileId } from "./workflowEditor.js";
 import type { WorkflowDocument } from "@vibeharness/agent";
+import { translate } from "../I18n/i18n.js";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -20,9 +21,9 @@ type ProfileSummary = {
 };
 
 const builtinProfileNames: Record<string, string> = {
-  standard: "标准 Agent",
-  minimal: "极简 Agent",
-  complex: "复杂 Agent",
+  standard: "architecture.standard",
+  minimal: "architecture.minimal",
+  complex: "architecture.complex",
 };
 
 export function ArchitectureNavigation({
@@ -39,9 +40,9 @@ export function ArchitectureNavigation({
   readonly onSelectNode?: (nodeId: string | null) => void;
 }) {
   const [profiles, setProfiles] = useState<ProfileSummary[]>([
-    { id: "standard", name: "标准", builtin: true },
-    { id: "minimal", name: "极简", builtin: true },
-    { id: "complex", name: "复杂", builtin: true },
+    { id: "standard", name: translate("architecture.standard"), builtin: true },
+    { id: "minimal", name: translate("architecture.minimal"), builtin: true },
+    { id: "complex", name: translate("architecture.complex"), builtin: true },
   ]);
   const [roles, setRoles] = useState<WorkflowDocument["nodes"]>([]);
   const [error, setError] = useState("");
@@ -89,7 +90,7 @@ export function ArchitectureNavigation({
   };
 
   const createProfile = async () => {
-    const name = window.prompt("新建 Agent 架构", "自定义 Agent")?.trim();
+    const name = window.prompt(translate("architecture.newPrompt"), translate("architecture.defaultName"))?.trim();
     if (!name) return;
     try {
       const result = await request<{ profile: WorkflowProfileId }>("/api/workflow/profiles", {
@@ -121,7 +122,7 @@ export function ArchitectureNavigation({
   };
 
   const deleteProfile = async (item: ProfileSummary) => {
-    if (item.builtin || !window.confirm(`删除自定义架构“${item.name}”？`)) return;
+    if (item.builtin || !window.confirm(translate("architecture.deleteConfirm", { name: item.name }))) return;
     try {
       if (sessionId && profile === item.id && !await selectProfile("standard")) return;
       await request(`/api/workflow/profiles?profile=${encodeURIComponent(item.id)}`, {
@@ -134,18 +135,18 @@ export function ArchitectureNavigation({
     }
   };
 
-  return <nav className="mc-panel mc-panel--conversations mc-arch__nav" aria-label="Agent 架构列表">
-    <div className="mc-arch__head"><h1 className="mc-arch__heading">Agent 架构</h1></div>
+  return <nav className="mc-panel mc-panel--conversations mc-arch__nav" aria-label={translate("architecture.list")}>
+    <div className="mc-arch__head"><h1 className="mc-arch__heading">{translate("architecture.title")}</h1></div>
     <div className="mc-arch__grouprow">
-      <p className="mc-arch__grouplabel">主 Agent</p>
-      <button className="mc-arch__groupadd" title="新建架构" aria-label="新建架构" onClick={() => void createProfile()}>
+      <p className="mc-arch__grouplabel">{translate("architecture.primary")}</p>
+      <button className="mc-arch__groupadd" title={translate("architecture.create")} aria-label={translate("architecture.create")} onClick={() => void createProfile()}>
         <LuPlus size={12} />
       </button>
     </div>
     <ul className="mc-arch__roles">
       {profiles.map((item) => {
         const builtinName = builtinProfileNames[item.id];
-        const label = item.builtin ? builtinName ?? item.name : item.name;
+        const label = item.builtin && builtinName ? translate(builtinName) : item.name;
         const editing = editingId === item.id;
         return <li className="mc-arch__roleli" key={item.id}>
           <button
@@ -176,22 +177,22 @@ export function ArchitectureNavigation({
                   setDraftName(item.name);
                 }}
               >{label}</span>}
-              <span className="mc-arch__roleid">{item.builtin ? item.id : "自定义架构"}</span>
+              <span className="mc-arch__roleid">{item.builtin ? item.id : translate("architecture.custom")}</span>
             </span>
             <span className="mc-arch__rolebadges">
-              {profile === item.id && <span className="mc-arch__badge">当前</span>}
+              {profile === item.id && <span className="mc-arch__badge">{translate("architecture.current")}</span>}
             </span>
           </button>
           {!item.builtin && <button
             className="mc-arch__roledelete"
-            title={`删除 ${label}`}
-            aria-label={`删除 ${label}`}
+            title={translate("architecture.delete", { name: label })}
+            aria-label={translate("architecture.delete", { name: label })}
             onClick={() => void deleteProfile(item)}
           ><LuTrash2 size={12} /></button>}
         </li>;
       })}
     </ul>
-    <p className="mc-arch__grouplabel">子 Agent 角色</p>
+    <p className="mc-arch__grouplabel">{translate("architecture.subagents")}</p>
     {roles.length > 0 ? <ul className="mc-arch__roles">
       {roles.map((role) => <li key={role.id}>
         <button
@@ -207,7 +208,7 @@ export function ArchitectureNavigation({
           </span>
         </button>
       </li>)}
-    </ul> : <p className="mc-arch__navempty">此架构尚未配置子 Agent 角色。</p>}
+    </ul> : <p className="mc-arch__navempty">{translate("architecture.empty")}</p>}
     {error && <p className="git-error">{error}</p>}
   </nav>;
 }

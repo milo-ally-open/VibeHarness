@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LuSearch } from "react-icons/lu";
 import { filterQuickOpenFiles, splitQuickOpenPath } from "./quickOpen.js";
+import { translate } from "../I18n/i18n.js";
 import "./quickOpenDialog.css";
 
 type QuickOpenDialogProps = {
@@ -71,13 +72,13 @@ export function QuickOpenDialog({ open, onClose, onPick }: QuickOpenDialogProps)
         aria-modal="true"
         aria-labelledby="mc-quickopen-title"
       >
-        <span className="mc-dialog__title" id="mc-quickopen-title">快速打开</span>
+        <span className="mc-dialog__title" id="mc-quickopen-title">{translate("quickOpen.title")}</span>
         <div className="mc-quickopen__search">
           <LuSearch size={14} aria-hidden="true" />
           <input
             autoFocus
             value={query}
-            placeholder="按文件名或路径搜索工作区文件…"
+            placeholder={translate("quickOpen.placeholder")}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
@@ -97,12 +98,12 @@ export function QuickOpenDialog({ open, onClose, onPick }: QuickOpenDialogProps)
           />
         </div>
         {failed ? (
-          <p className="mc-quickopen__empty">读取工作区文件失败，请重试。</p>
+          <p className="mc-quickopen__empty">{translate("quickOpen.failed")}</p>
         ) : files === null ? (
-          <p className="mc-quickopen__empty">正在读取工作区文件…</p>
+          <p className="mc-quickopen__empty">{translate("quickOpen.loading")}</p>
         ) : results.length === 0 ? (
           <p className="mc-quickopen__empty">
-            {query.trim() ? "没有找到匹配的文件。" : "工作区中没有可打开的文件。"}
+            {translate(query.trim() ? "quickOpen.noMatch" : "quickOpen.empty")}
           </p>
         ) : (
           <ul className="mc-quickopen__list" ref={listRef}>

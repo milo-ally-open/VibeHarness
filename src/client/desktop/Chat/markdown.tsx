@@ -13,6 +13,7 @@ import typescript from "highlight.js/lib/languages/typescript";
 import yaml from "highlight.js/lib/languages/yaml";
 import { marked } from "marked";
 import { splitMarkdownBlocks, splitStreamingMarkdown } from "./streamingMarkdown.js";
+import { translate, useLocale } from "../I18n/i18n.js";
 
 const languages = {
   bash,
@@ -69,9 +70,9 @@ function renderMarkdown(source: string): string {
     copyButton.type = "button";
     copyButton.className = "mc-mdcode__copy";
     copyButton.dataset.copyCode = "";
-    copyButton.setAttribute("aria-label", "复制代码");
-    copyButton.title = "复制代码";
-    copyButton.textContent = "复制";
+    copyButton.setAttribute("aria-label", translate("chat.copyCode"));
+    copyButton.title = translate("chat.copyCode");
+    copyButton.textContent = translate("chat.copy");
     wrapper.append(copyButton);
   }
 
@@ -113,13 +114,14 @@ export function Markdown({
   readonly content: string;
   readonly streaming?: boolean;
 }) {
+  const locale = useLocale();
   const parts = useMemo(
     () => streaming ? splitStreamingMarkdown(content) : undefined,
     [content, streaming],
   );
   const stableBlocks = useMemo(
     () => parts ? splitMarkdownBlocks(parts.stable).map(renderStableBlock) : [],
-    [parts],
+    [parts, locale],
   );
   const tailHtml = useMemo(() => {
     if (!parts) return "";
@@ -130,10 +132,10 @@ export function Markdown({
       return `<pre><code${language}>${escapeHtml(parts.openFence.body)}</code></pre>`;
     }
     return parts.tail ? renderMarkdown(parts.tail) : "";
-  }, [parts]);
+  }, [parts, locale]);
   const html = useMemo(
     () => streaming ? "" : renderMarkdown(content),
-    [content, streaming],
+    [content, streaming, locale],
   );
 
   async function copyCode(event: MouseEvent<HTMLDivElement>) {
@@ -148,12 +150,12 @@ export function Markdown({
 
     try {
       await navigator.clipboard.writeText(code);
-      button.textContent = "已复制";
+      button.textContent = translate("chat.codeCopied");
       window.setTimeout(() => {
-        button.textContent = "复制";
+        button.textContent = translate("chat.copy");
       }, 1200);
     } catch {
-      button.textContent = "复制失败";
+      button.textContent = translate("chat.copyFailed");
     }
   }
 

@@ -29,6 +29,7 @@ import {
   LuPanelRight,
   LuPencil,
   LuPlus,
+  LuRefreshCw,
   LuSearch,
   LuSettings,
   LuShieldAlert,
@@ -39,7 +40,8 @@ import {
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
-import emptyLogo from "./Renderer/logo-vibe.svg";
+import emptyLogo from "./Renderer/logo-vibe.png";
+import { formatDate, formatNumber, translate, useLocale } from "./I18n/i18n.js";
 import {
   SettingsContent,
   SettingsNavigation,
@@ -73,6 +75,7 @@ import {
 } from "./Chat/module.js";
 import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
+import { ConversationNavigator } from "./Chat/conversationNavigator.js";
 import { anchorRunEventsToLatestTurn } from "./Chat/messageTurns.js";
 import { ReasoningEventCard, ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
@@ -159,9 +162,9 @@ class AppErrorBoundary extends Component<React.PropsWithChildren, { readonly err
   render() {
     if (!this.state.error) return this.props.children;
     return <main style={{ minHeight: "100vh", display: "grid", placeContent: "center", gap: 12, padding: 24, background: "#101216", color: "#e6e8ed", fontFamily: "system-ui, sans-serif" }}>
-      <strong>界面遇到渲染错误</strong>
-      <span role="alert" style={{ maxWidth: 640, color: "#d99494", overflowWrap: "anywhere" }}>{this.state.error.message || "未知错误"}</span>
-      <button type="button" onClick={() => window.location.reload()} style={{ justifySelf: "start", padding: "7px 12px", border: "1px solid #555", borderRadius: 6, background: "#222", color: "inherit", cursor: "pointer" }}>重新加载界面</button>
+      <strong>{translate("main.renderError")}</strong>
+      <span role="alert" style={{ maxWidth: 640, color: "#d99494", overflowWrap: "anywhere" }}>{this.state.error.message || translate("main.unknownError")}</span>
+      <button type="button" onClick={() => window.location.reload()} style={{ justifySelf: "start", padding: "7px 12px", border: "1px solid #555", borderRadius: 6, background: "#222", color: "inherit", cursor: "pointer" }}>{translate("main.reload")}</button>
     </main>;
   }
 }
@@ -546,6 +549,7 @@ function WorkspaceDisclosure({
 }
 
 function App() {
+  useLocale();
   const [sessions, setSessions] = useState<Session[]>([]);
   const workspaceSessionSnapshotGateRef = useRef(createWorkspaceSessionSnapshotGate());
   const [session, setSession] = useState<Session | null>(null);
@@ -619,6 +623,7 @@ function App() {
     readonly sourcePlan: string;
     readonly content: string;
   } | null>(null);
+  const historyEditRef = useRef(false);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -1651,13 +1656,13 @@ function App() {
       setSessions(result.sessions);
       const currentId = sessionIdRef.current;
       const currentBelongsHere = currentId
-        && sameWorkspacePath(sessionWorkspaceRef.current.get(currentId) ?? workspacePath, workspacePath);
+        && sameWorkspacePath(sessionWorkspaceRef.current.get(currentId) ?? effectiveWorkspace, effectiveWorkspace);
       const wanted = selectId ?? (currentBelongsHere ? currentId : undefined)
         ?? localStorage.getItem("vibeharness.session");
       const selected = result.sessions.find((item) => item.id === wanted) ?? result.sessions[0];
       if (selected) await selectSession(
         selected.id,
-        workspacePath,
+        effectiveWorkspace,
         modeRevisionAtLoadStart,
         !currentBelongsHere && pendingComposerModeRef.current,
       );
@@ -2486,35 +2491,6 @@ function App() {
     }
   }
 
-  async function saveProvider(input: {
-    id?: string;
-    name: string;
-    baseUrl: string;
-    apiFormat: "openai-responses" | "anthropic-messages";
-    apiKey?: string;
-    reasoningEffort?: string;
-    reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-    models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed"; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }>;
-  }) {
-    await api("/api/providers", {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
-    await Promise.all([loadProviders(), loadModels()]);
-  }
-
-  async function deleteProvider(id: string) {
-    await api(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" });
-    await Promise.all([loadProviders(), loadModels()]);
-  }
-
-  async function discoverProviderModels(baseUrl: string, apiKey: string, apiFormat: "openai-responses" | "anthropic-messages") {
-    return api<{ models: Array<{ id: string; displayName?: string; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }> }>(
-      "/api/providers/discover",
-      { method: "POST", body: JSON.stringify({ baseUrl, apiKey, apiFormat }) },
-    );
-  }
-
   function selectModel(modelId: string) {
     setModel(modelId);
     sessionModelRef.current = modelId;
@@ -2989,6 +2965,48 @@ function App() {
         events: current.events.filter((event) => event.type !== "steer_message"),
       }));
       if (sessionIdRef.current === sentSessionId) textareaRef.current?.focus();
+    }
+  }
+
+  async function editUserMessage(
+    messageIndex: number,
+    content: string,
+    images: readonly { readonly mimeType: string; readonly data: string }[],
+  ) {
+    const source = session;
+    if (!source || busy || contextCompacting || historyEditRef.current) {
+      setStatus("请等待当前回合或会话切换完成后，再编辑历史消息。");
+      return;
+    }
+    historyEditRef.current = true;
+    setStatus("正在从编辑的消息位置创建分支…");
+    try {
+      const result = await api<{ session: Pick<Session, "id"> }>(
+        `/api/sessions/${encodeURIComponent(source.id)}/branch`,
+        { method: "POST", body: JSON.stringify({ messageCount: messageIndex }) },
+        sessionWorkspaceRef.current.get(source.id) ?? workspace,
+      );
+      const branchWorkspace = sessionWorkspaceRef.current.get(source.id) ?? workspace;
+      const opened = await api<{ session: Session }>(
+        `/api/sessions/${encodeURIComponent(result.session.id)}`,
+        {},
+        branchWorkspace,
+      );
+      const branch = opened.session;
+      sessionWorkspaceRef.current.set(branch.id, branchWorkspace);
+      sessionIdRef.current = branch.id;
+      setSession(branch);
+      await send({
+        content,
+        mode: source.mode ?? "default",
+        session: branch,
+        images,
+        preserveComposerDraft: true,
+      });
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      historyEditRef.current = false;
     }
   }
 
@@ -4067,9 +4085,9 @@ function App() {
     void selectSession(row.hit.sessionId);
   };
   const navItems = [
-    ["chat", LuHouse, "对话"], ["architecture", LuWorkflow, "Agent 架构"],
-    ["git", LuGitBranch, "Git"], ["plugins", LuBlocks, "插件"],
-    ["automation", LuAlarmClock, "自动化"], ["settings", LuSettings, "设置"],
+    ["chat", LuHouse, "nav.chat"], ["architecture", LuWorkflow, "nav.architecture"],
+    ["git", LuGitBranch, "nav.git"], ["plugins", LuBlocks, "nav.plugins"],
+    ["automation", LuAlarmClock, "nav.automation"], ["settings", LuSettings, "nav.settings"],
   ] as const;
 
   return <div className="mc-root">
@@ -4117,7 +4135,7 @@ function App() {
           /> : view === "automation" ? <AutomationNavigation /> : view === "git" ? <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__scroll">
               <div className="mc-convpanel__sectionbar">
-                <p className="mc-convpanel__section">工作区仓库</p>
+                <p className="mc-convpanel__section">{translate("main.workspaceRepos")}</p>
                 <button
                   className="mc-convpanel__add-workspace"
                   type="button"
@@ -4127,7 +4145,7 @@ function App() {
                   onClick={() => void chooseWorkspace()}
                 >
                   <LuFolderPlus size={15} />
-                  <span>{addingWorkspace ? "选择中…" : "添加"}</span>
+                  <span>{translate(addingWorkspace ? "main.selecting" : "main.add")}</span>
                 </button>
               </div>
               {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : [])
@@ -4160,7 +4178,7 @@ function App() {
                   </div>;
                 })}
             </div>
-            <div className="session-footer"><img className="avatar" src={emptyLogo} alt="" /><span>VibeHarness</span><button className="icon-btn" title="设置" onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
+            <div className="session-footer"><img className="avatar" src={emptyLogo} alt="" /><span>VibeHarness</span><button className="icon-btn" title={translate("main.settings")} onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
           </section> : <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__top">
               <button className="mc-convpanel__new" onClick={() => void createSession()}>
@@ -4180,7 +4198,7 @@ function App() {
                   onClick={() => void chooseWorkspace()}
                 >
                   <LuFolderPlus size={15} />
-                  <span>{addingWorkspace ? "选择中…" : "添加"}</span>
+                  <span>{translate(addingWorkspace ? "main.selecting" : "main.add")}</span>
                 </button>
               </div>
               {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : [])
@@ -4342,13 +4360,13 @@ function App() {
                               />}
                               <span className="mc-convpanel__itemtitle">{sessionTitle(item)}</span>
                               <span className="mc-convpanel__itemtime">
-                                {new Date(item.updatedAt).toLocaleDateString()}
+                                {formatDate(new Date(item.updatedAt))}
                               </span>
                             </button>
                             {active && <button
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
                               type="button"
-                              title="重命名会话"
+                              title={translate("chat.renameSession")}
                               aria-label={`重命名会话：${sessionTitle(item)}`}
                               onClick={() => {
                                 setSessionToRename(item);
@@ -4369,7 +4387,7 @@ function App() {
                             {active && <button
                               className="mc-convpanel__rowbtn"
                               type="button"
-                              title="删除会话"
+                              title={translate("chat.deleteSession")}
                               aria-label={`删除会话：${sessionTitle(item)}`}
                               onClick={() => setSessionToDelete(item)}
                             >
@@ -4436,14 +4454,14 @@ function App() {
                   role="tab"
                   aria-selected={contentTab === "chat"}
                   onClick={() => setContentTab("chat")}
-                >对话</button>
+                >{translate("main.chatTab")}</button>
                 <button
                   type="button"
                   className="mc-viewtabs__tab"
                   role="tab"
                   aria-selected={contentTab === "trajectory"}
                   onClick={() => setContentTab("trajectory")}
-                >轨迹</button>
+                >{translate("main.trajectoryTab")}</button>
               </div>
               <div className="mc-header__right">
                 <div className="mc-header__actions">
@@ -4482,6 +4500,10 @@ function App() {
               running={busy}
             /> : <div className="mc-chatflow" data-empty={empty}>
               <div className="mc-streamwrap">
+                {!empty && <ConversationNavigator
+                  messages={session?.messages ?? []}
+                  scrollRef={streamRef}
+                />}
                 <div
                   className="mc-stream"
                   ref={streamRef}
@@ -4505,17 +4527,29 @@ function App() {
                     )}
                   </div>
                   <div className="mc-stream__inner">
-                    {empty ? <div className="mc-empty"><img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} /><p className="mc-empty__text">今天想构建什么？</p><span className="empty-description">描述任务，Agent 会使用当前工作区中的工具协助你。</span></div> : <div className="mc-stream__list">
+                    {empty ? <div className="mc-empty">
+                      <div className="mc-empty__emblem" aria-hidden="true">
+                        <span className="mc-empty__orbit" />
+                        <img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} />
+                      </div>
+                      <div className="mc-empty__copy">
+                        <p className="mc-empty__text">{translate("chat.emptyTitle")}</p>
+                        <span className="empty-description">{translate("chat.emptyDescription")}</span>
+                      </div>
+                    </div> : <div className="mc-stream__list">
                       <ChatTimeline
                         messages={session?.messages ?? []}
                         events={chatEvents}
                         running={busy}
                         renderEvent={(event) => <EventCard event={event as AgentEvent} />}
+                        onEditUserMessage={!busy && !contextCompacting
+                          ? (messageIndex, content, images) => editUserMessage(messageIndex, content, images)
+                          : undefined}
                       />
                       {busy && toolProgress && (
                         <ToolPreparationCard progress={toolProgress} />
                       )}
-                      {busy && !toolProgress && <div className="thinking"><span /> Agent 正在处理</div>}
+                      {busy && !toolProgress && <div className="thinking"><span /> {translate("chat.processing")}</div>}
                     </div>}
                   </div>
                 </div>
@@ -4524,10 +4558,10 @@ function App() {
                 {currentSessionApprovals.map((approval) => <section className="approval-card" key={approval.approvalId}>
                   <div className="approval-title">
                     <LuShieldAlert size={17} />
-                    <strong>需要批准：{approval.tool}</strong>
+                    <strong>{translate("main.approvalRequired", { tool: approval.tool })}</strong>
                   </div>
                   {approval.risk && <div className="approval-risk">
-                    <strong>{approval.risk.level === "high" ? "高风险命令" : "敏感命令"}</strong>
+                    <strong>{translate(approval.risk.level === "high" ? "main.highRisk" : "main.sensitive")}</strong>
                     <span>{approval.risk.reasons.join("；")}</span>
                   </div>}
                   {approval.preview
@@ -4544,7 +4578,7 @@ function App() {
                       className="btn-quiet"
                       disabled={approvalActions.has(approval.approvalId)}
                       onClick={() => void decide(approval, true, true)}
-                    >记住此命令</button>}
+                    >{translate("main.rememberCommand")}</button>}
                     <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}>
                       <LuCheck size={14} />允许一次
                     </button>
@@ -4603,7 +4637,7 @@ function App() {
                     onAnswer={answerAsk}
                   />)}
                 {session?.queuedPrompts?.length ? <div className="mc-queuedlist mc-queuedlist--recovered">
-                  <div className="mc-queuedlist__head">待发送消息 · 重启恢复后不会自动执行</div>
+                  <div className="mc-queuedlist__head">{translate("main.queuedHead")}</div>
                   {session.queuedPrompts.map((prompt) => <div className="mc-queued" key={prompt.id}>
                     <span className="mc-queued__text" title={prompt.text}>{prompt.text}</span>
                     <div className="mc-queued__actions">
@@ -4611,20 +4645,20 @@ function App() {
                         className="mc-queued__action mc-queued__action--steer"
                         type="button"
                         onClick={() => void useQueuedPrompt(prompt)}
-                      >{busy ? <><LuCornerDownLeft size={13} /> Steer · 插入本轮</> : "放入输入框"}</button>
+                      >{busy ? <><LuCornerDownLeft size={13} />{translate("main.steerInsert")}</> : translate("main.putInComposer")}</button>
                       <button
                         className="mc-queued__action mc-queued__action--danger"
                         type="button"
                         aria-label="删除待发送消息"
                         onClick={() => void discardQueuedPrompt(prompt)}
-                      >删除</button>
+                      >{translate("main.delete")}</button>
                     </div>
                   </div>)}
                 </div> : null}
                 {mentionQuery && <div className="mc-mention" role="listbox" aria-label="工作区文件">
                   <div className="mc-mention__head">
                     <LuAtSign size={14} />选择工作区文件
-                    <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
+                    <span className="mc-mention__hint">{translate("main.mentionHint")}</span>
                   </div>
                   {mentionEntries.length > 0 ? <ul className="mc-mention__list">
                     {mentionEntries.map((entry, index) => {
@@ -4647,7 +4681,7 @@ function App() {
                         </button>
                       </li>;
                     })}
-                  </ul> : <p className="mc-mention__empty">未找到匹配的工作区文件</p>}
+                  </ul> : <p className="mc-mention__empty">{translate("main.noWorkspaceMatches")}</p>}
                 </div>}
                   {slashQuery !== null && <SlashCommandMenu
                   commands={slashSuggestions}
@@ -4937,15 +4971,15 @@ function App() {
                         <button className="mc-plusmenu__item" type="button" role="menuitem"
                           disabled={busy || composerImages.length >= MAX_COMPOSER_IMAGES}
                           onClick={() => { setPlusMenuOpen(false); imageInputRef.current?.click(); }}>
-                          <LuImagePlus size={15} /><span>添加图片</span>
+                          <LuImagePlus size={15} /><span>{translate("main.addImage")}</span>
                         </button>
                         <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy}
                           onClick={() => { setPlusMenuOpen(false); void chooseComposerAttachments("files"); }}>
-                          <LuPaperclip size={15} /><span>上传附件</span>
+                          <LuPaperclip size={15} /><span>{translate("main.uploadAttachment")}</span>
                         </button>
                         <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy}
                           onClick={() => { setPlusMenuOpen(false); void chooseComposerAttachments("folder"); }}>
-                          <LuFolder size={15} /><span>添加文件夹</span>
+                          <LuFolder size={15} /><span>{translate("chat.addFolder")}</span>
                         </button>
                         <div className="mc-plusmenu__divider" />
                         {(["plan", "goal"] as const).map((mode) => <button key={mode}
@@ -4953,7 +4987,7 @@ function App() {
                           aria-checked={composerMode === mode} data-active={composerMode === mode}
                           onClick={() => { toggleSessionComposerMode(mode); setPlusMenuOpen(false); }}>
                           {mode === "plan" ? <LuListChecks size={15} /> : <LuTarget size={15} />}
-                          <span>{mode === "plan" ? "计划模式" : "目标模式"}</span>
+                          <span>{mode === "plan" ? translate("chat.planMode") : translate("chat.goalMode")}</span>
                           {composerMode === mode && <LuCheck size={14} />}
                         </button>)}
                         <div className="mc-plusmenu__divider" />
@@ -4961,34 +4995,34 @@ function App() {
                           <button className="mc-plusmenu__item" type="button" aria-haspopup="menu"
                             aria-expanded={plusFlyout === "plugins"} data-active={plusFlyout === "plugins"}
                             onClick={() => setPlusFlyout(plusFlyout === "plugins" ? null : "plugins")}>
-                            <LuPuzzle size={15} /><span>插件</span><LuChevronRight size={14} />
+                            <LuPuzzle size={15} /><span>{translate("main.plugins")}</span><LuChevronRight size={14} />
                           </button>
                           {plusFlyout === "plugins" && <div className="mc-plusmenu__flyout" role="menu" aria-label="选择插件命令">
-                            <div className="mc-plusmenu__group">可用插件命令 · {slashCommands.filter(isPluginCommand).length}</div>
+                            <div className="mc-plusmenu__group">{translate("main.pluginCommands", { count: slashCommands.filter(isPluginCommand).length })}</div>
                             {slashCommands.filter(isPluginCommand).slice(0, 12).map((command) => <button
                               className="mc-plusmenu__item" type="button" role="menuitem" key={`${command.source}:${command.name}`}
                               onClick={() => { insertSlashSuggestion(command); setPlusMenuOpen(false); setPlusFlyout(null); }}>
                               <LuPuzzle size={14} /><span>{command.pluginName ?? command.source.slice(7)} · /{command.name}</span>
                             </button>)}
                             {slashCommands.filter(isPluginCommand).length === 0 && <button className="mc-plusmenu__item" type="button"
-                              onClick={() => { setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); }}>浏览插件市场</button>}
+                              onClick={() => { setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); }}>{translate("main.browsePlugins")}</button>}
                           </div>}
                         </div>
                         <div className="mc-plusmenu__row" onMouseEnter={() => setPlusFlyout("skills")}>
                           <button className="mc-plusmenu__item" type="button" aria-haspopup="menu"
                             aria-expanded={plusFlyout === "skills"} data-active={plusFlyout === "skills"}
                             onClick={() => setPlusFlyout(plusFlyout === "skills" ? null : "skills")}>
-                            <LuSparkles size={15} /><span>技能</span><LuChevronRight size={14} />
+                            <LuSparkles size={15} /><span>{translate("main.skills")}</span><LuChevronRight size={14} />
                           </button>
                           {plusFlyout === "skills" && <div className="mc-plusmenu__flyout" role="menu" aria-label="选择技能">
-                            <div className="mc-plusmenu__group">可用技能 · {slashSkills.length}</div>
+                            <div className="mc-plusmenu__group">{translate("main.availableSkills", { count: slashSkills.length })}</div>
                             {slashSkills.slice(0, 12).map((skill) => <button className="mc-plusmenu__item" type="button"
                               role="menuitem" key={skill.id} onClick={() => {
                                 setPlusMenuOpen(false); setPlusFlyout(null); void selectSlashSkill(skill);
-                              }}><LuSparkles size={14} /><span>{skill.name}{skill.installed ? "" : " · 安装并使用"}</span>
+                              }}><LuSparkles size={14} /><span>{skill.name}{skill.installed ? "" : ` · ${translate("main.installAndUse")}`}</span>
                             </button>)}
                             {slashSkills.length === 0 && <button className="mc-plusmenu__item" type="button"
-                              onClick={() => { setPluginCategory("skills"); setView("plugins"); setPlusMenuOpen(false); }}>浏览技能市场</button>}
+                              onClick={() => { setPluginCategory("skills"); setView("plugins"); setPlusMenuOpen(false); }}>{translate("main.browseSkills")}</button>}
                           </div>}
                         </div>
                       </div>}
@@ -5069,7 +5103,7 @@ function App() {
                             onClick={() => void selectWorkflowProfile(option.id)}
                           >
                             <span className="mc-permmenu__label">{option.name}</span>
-                            <span className="mc-permmenu__desc">切换当前会话使用的工作流架构</span>
+                            <span className="mc-permmenu__desc">{translate("main.workflowPermission")}</span>
                             {workflowProfile === option.id && <LuCheck className="mc-permmenu__check" size={14} />}
                           </button>
                         ))}
@@ -5081,7 +5115,7 @@ function App() {
                             setWorkflowMenuOpen(false);
                             setView("architecture");
                           }}
-                        >管理 Agent 架构…</button>
+                        >{translate("main.manageArchitecture")}</button>
                       </div>}
                     </div>
                     {visibleComposerMode(composerMode, draft) !== "default" && <ComposerModeChip
@@ -5098,9 +5132,9 @@ function App() {
                       <button
                         className="mc-contextmeter"
                         type="button"
-                        aria-label="查看上下文用量"
+                        aria-label={translate("chat.contextUsage")}
                         aria-expanded={contextMenuOpen}
-                        title="上下文用量"
+                        title={translate("chat.contextUsageTitle")}
                         onClick={() => setContextMenuOpen((open) => !open)}
                       >
                         <ContextMeterRing usage={session?.usage?.contextUsage ?? null} />
@@ -5137,8 +5171,8 @@ function App() {
                       : <LuSparkles size={15} />}</button>
                     {busy && <button
                       className="mc-sendbtn"
-                      aria-label="停止本轮"
-                      title="停止本轮"
+                      aria-label={translate("chat.stop")}
+                      title={translate("chat.stop")}
                       onClick={() => void stopRun()}
                     >
                       <LuSquare size={13} />
@@ -5147,14 +5181,14 @@ function App() {
                       className="mc-sendbtn"
                       disabled={!draft.trim() && composerImages.length === 0}
                       onClick={() => void send()}
-                      title={busy ? "加入当前回合" : "发送"}
-                      aria-label={busy ? "加入当前回合" : "发送"}
+                      title={translate(busy ? "chat.queue" : "chat.send")}
+                      aria-label={translate(busy ? "chat.queue" : "chat.send")}
                     >
                       <LuArrowUp size={17} />
                     </button>
                   </div>
                 </div>
-              </ComposerFrame><div className="composer-hint">Enter 发送 · Shift + Enter 换行</div></div></div>
+              </ComposerFrame><div className="composer-hint">{translate("chat.composerHint")}</div></div></div>
             </div>}
           </> : view === "git" ? <section className="git-view">
             <header className="git-view__header">
@@ -5165,11 +5199,11 @@ function App() {
               </div>
               <div className="git-header-actions">
                 <button className="btn-quiet" disabled={gitLoading || !gitStatus?.upstream}
-                  onClick={() => setGitConfirmation({ action: "pull" })}>拉取</button>
+                  onClick={() => setGitConfirmation({ action: "pull" })}>{translate("main.gitPull")}</button>
                 <button className="btn-quiet" disabled={gitLoading || gitStatus?.branch === "HEAD"}
-                  onClick={() => setGitConfirmation({ action: "push", force: false, step: 1 })}>推送</button>
+                  onClick={() => setGitConfirmation({ action: "push", force: false, step: 1 })}>{translate("main.gitPush")}</button>
                 {gitStatus?.upstream && <button className="btn-quiet git-force-push" disabled={gitLoading}
-                  onClick={() => setGitConfirmation({ action: "push", force: true, step: 1 })}>强制推送</button>}
+                  onClick={() => setGitConfirmation({ action: "push", force: true, step: 1 })}>{translate("main.gitForcePush")}</button>}
                 <button className="btn-quiet" onClick={() => void refreshGit()} disabled={gitLoading}>
                   {gitLoading ? "刷新中…" : "刷新状态"}
                 </button>
@@ -5178,14 +5212,14 @@ function App() {
             {gitError && <div className="git-error">{gitError}</div>}
             {gitStatus && <>
               <div className="git-summary">
-                <div><span>当前分支</span><strong><LuGitBranch size={14} />{gitStatus.branch}{gitStatus.upstream ? ` → ${gitStatus.upstream}` : ""}</strong></div>
-                <div><span>更改</span><strong>{gitStatus.files.length}</strong></div>
-                <div><span>领先 / 落后</span><strong>{gitStatus.ahead} / {gitStatus.behind}</strong></div>
+                <div><span>{translate("main.currentBranch")}</span><strong><LuGitBranch size={14} />{gitStatus.branch}{gitStatus.upstream ? ` → ${gitStatus.upstream}` : ""}</strong></div>
+                <div><span>{translate("main.changes")}</span><strong>{gitStatus.files.length}</strong></div>
+                <div><span>{translate("main.aheadBehind")}</span><strong>{gitStatus.ahead} / {gitStatus.behind}</strong></div>
               </div>
               <div className="git-toolbar">
                 <div className="git-tabs" role="tablist" aria-label="Git 视图">
-                  <button data-active={gitTab === "changes"} onClick={() => setGitTab("changes")}>更改</button>
-                  <button data-active={gitTab === "history"} onClick={() => setGitTab("history")}>历史</button>
+                  <button data-active={gitTab === "changes"} onClick={() => setGitTab("changes")}>{translate("main.changes")}</button>
+                  <button data-active={gitTab === "history"} onClick={() => setGitTab("history")}>{translate("main.history")}</button>
                 </div>
                 <label className="git-branch-select"><LuGitBranch size={13} />
                   <select aria-label="切换分支" value={gitStatus.branch}
@@ -5196,12 +5230,12 @@ function App() {
                 <button className="btn-quiet" onClick={() => {
                   const name = window.prompt("新分支名称");
                   if (name?.trim()) void changeGitBranch("create", name);
-                }}>新建分支</button>
+                }}>{translate("main.newBranch")}</button>
               </div>
               {gitTab === "history" ? <div className="git-history">
-                {gitCommits.length === 0 ? <p className="muted-note">还没有提交记录。</p> : gitCommits.map((commit) => <article className="git-history__item" key={commit.hash}>
+                {gitCommits.length === 0 ? <p className="muted-note">{translate("main.noCommits")}</p> : gitCommits.map((commit) => <article className="git-history__item" key={commit.hash}>
                   <code>{commit.shortHash}</code>
-                  <div><strong>{commit.subject}</strong><small>{commit.author} · {new Date(commit.timestamp * 1000).toLocaleString()}</small></div>
+                  <div><strong>{commit.subject}</strong><small>{commit.author} · {formatDate(new Date(commit.timestamp * 1000), { dateStyle: "short", timeStyle: "short" })}</small></div>
                 </article>)}
               </div> : <>
                 <section className="git-commitbox">
@@ -5213,31 +5247,31 @@ function App() {
                     {commitMessageGenerating ? "生成中…" : "AI 生成"}
                   </button>
                   <button className="btn-primary" disabled={!commitMessage.trim() || !gitStatus.files.some((file) => file.index.trim())}
-                    onClick={() => void createGitCommit()}>提交暂存更改</button>
+                    onClick={() => void createGitCommit()}>{translate("main.commitStaged")}</button>
                 </section>
                 <div className="git-browser">
                   <section className="git-files">
-                    <div className="git-files__heading"><h2>更改文件</h2>
-                      <button className="btn-quiet" disabled={!gitStatus.files.length} onClick={() => void stageAllGit()}>暂存全部</button>
+                    <div className="git-files__heading"><h2>{translate("main.changedFiles")}</h2>
+                      <button className="btn-quiet" disabled={!gitStatus.files.length} onClick={() => void stageAllGit()}>{translate("main.stageAll")}</button>
                     </div>
                     {gitStatus.files.length === 0
-                      ? <p className="muted-note">工作区干净，没有待查看的更改。</p>
+                      ? <p className="muted-note">{translate("main.cleanWorkspace")}</p>
                       : gitStatus.files.map((file) => <div className="git-file-row" key={file.path}>
                         <button className="git-file" data-active={gitFile === file.path}
                           onClick={() => void loadGitDiff(file.path, Boolean(file.index.trim() && !file.worktree.trim()))}>
                           <span>{file.path}</span>
-                          <small>{file.untracked ? "未跟踪" : `${file.index}${file.worktree}`.trim()}</small>
+                          <small>{file.untracked ? translate("main.untracked") : `${file.index}${file.worktree}`.trim()}</small>
                         </button>
                         {file.worktree.trim() || file.untracked ? <button className="git-file-action" title="暂存文件"
-                          onClick={() => void updateGitStage(file.path, true)}>暂存</button> : null}
+                          onClick={() => void updateGitStage(file.path, true)}>{translate("main.stage")}</button> : null}
                         {file.index.trim() ? <button className="git-file-action" title="取消暂存"
-                          onClick={() => void updateGitStage(file.path, false)}>撤销</button> : null}
+                          onClick={() => void updateGitStage(file.path, false)}>{translate("main.revert")}</button> : null}
                         {file.worktree.trim() || file.untracked ? <button className="git-file-action git-file-action--danger" title="丢弃工作区更改"
-                          onClick={() => setGitConfirmation({ action: "discard", paths: [file.path] })}>丢弃</button> : null}
+                          onClick={() => setGitConfirmation({ action: "discard", paths: [file.path] })}>{translate("main.discard")}</button> : null}
                       </div>)}
                   </section>
                   <section className="git-diff">
-                    <h2>{gitFile || "差异预览"}</h2>
+                    <h2>{gitFile || translate("main.diffPreview")}</h2>
                     <pre>{gitFile
                       ? gitDiff || "此文件暂无可显示的文本差异（可能是二进制文件）。"
                       : "选择一个更改文件以查看差异。"}</pre>
@@ -5247,7 +5281,7 @@ function App() {
             </>}
             {gitConfirmation && <div className="git-confirm-backdrop" role="presentation">
               <section className="git-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="git-confirm-title">
-                <span className="inspector-eyebrow">确认 Git 操作</span>
+                <span className="inspector-eyebrow">{translate("main.confirmGit")}</span>
                 <h2 id="git-confirm-title">{gitConfirmation.action === "discard"
                   ? "丢弃选中的工作区更改？"
                   : gitConfirmation.action === "pull"
@@ -5263,7 +5297,7 @@ function App() {
                       ? "使用 --force-with-lease。第二次确认后才会开始操作。"
                       : "提交将发送到当前分支的上游。首次推送会设置 origin 上游。"}</p>
                 <div className="git-confirm-dialog__actions">
-                  <button className="btn-quiet" onClick={() => setGitConfirmation(null)}>取消</button>
+                  <button className="btn-quiet" onClick={() => setGitConfirmation(null)}>{translate("main.cancel")}</button>
                   <button className={gitConfirmation.action === "discard" || (gitConfirmation.action === "push" && gitConfirmation.force) ? "btn-danger" : "btn-primary"}
                     onClick={() => void confirmGitAction()}>
                     {gitConfirmation.action === "push" && gitConfirmation.force && gitConfirmation.step === 1
@@ -5279,7 +5313,6 @@ function App() {
             workspace={workspace}
             model={model}
             models={models}
-            providers={providers}
             modelError={openAIModelError}
             openAIController={{
               profile: {
@@ -5333,9 +5366,6 @@ function App() {
             onRemoveWallpaper={removeWallpaper}
             onModel={selectModel}
             onRefreshModels={() => void refreshOpenAIModels()}
-            onSaveProvider={saveProvider}
-            onDeleteProvider={deleteProvider}
-            onDiscoverProviderModels={discoverProviderModels}
             onWorkspace={() => void chooseWorkspace()}
             approvalRules={approvalRules}
             approvalRulesLoading={approvalRulesLoading}
@@ -5347,7 +5377,7 @@ function App() {
             profile={workflowProfile}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
-          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>管理 VibeHarness Agent 的运行能力与工作区配置。</p></section>}
+          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>{translate("main.runtimeSettings")}</p></section>}
         </main>
         {inspector && view === "chat" && contentTab === "chat" && <>
           <div
@@ -5373,14 +5403,14 @@ function App() {
           />
           <aside className="mc-panel mc-panel--inspector" style={{ width: "var(--inspector-w)" }}>
           <div className="inspector-head">
-            <div className="inspector-tabs" role="tablist" aria-label="右侧面板">
+            <div className="inspector-tabs" role="tablist" aria-label={translate("main.resizeInspector")}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === "session"}
                 onClick={() => setInspectorTab("session")}
               >
-                会话
+                {translate("main.session")}
               </button>
               <button
                 type="button"
@@ -5388,7 +5418,7 @@ function App() {
                 aria-selected={inspectorTab === "workspace"}
                 onClick={() => setInspectorTab("workspace")}
               >
-                工作区
+                {translate("main.workspace")}
               </button>
               <button
                 type="button"
@@ -5396,7 +5426,7 @@ function App() {
                 aria-selected={inspectorTab === "subagents"}
                 onClick={() => setInspectorTab("subagents")}
               >
-                子 Agent
+                {translate("main.subagents")}
                 {activeSubagentCount > 0 && (
                   <span className="inspector-tabs__count">
                     {activeSubagentCount}
@@ -5408,17 +5438,17 @@ function App() {
                 role="tab"
                 aria-selected={inspectorTab === "plan"}
                 onClick={() => setInspectorTab("plan")}
-              >计划</button>
+              >{translate("main.plan")}</button>
               <button
                 type="button"
                 role="tab"
                 aria-selected={inspectorTab === "goal"}
                 onClick={() => setInspectorTab("goal")}
-              >目标</button>
-              <button type="button" role="tab" aria-selected={inspectorTab === "sidechat"} onClick={() => setInspectorTab("sidechat")}>侧聊</button>
-              <button type="button" role="tab" aria-selected={inspectorTab === "terminal"} onClick={() => setInspectorTab("terminal")}>终端</button>
+              >{translate("main.goal")}</button>
+              <button type="button" role="tab" aria-selected={inspectorTab === "sidechat"} onClick={() => setInspectorTab("sidechat")}>{translate("main.sideChat")}</button>
+              <button type="button" role="tab" aria-selected={inspectorTab === "terminal"} onClick={() => setInspectorTab("terminal")}>{translate("main.terminal")}</button>
             </div>
-            <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
+            <button className="icon-btn" title={translate("main.closeInspector")} onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
@@ -5447,7 +5477,7 @@ function App() {
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">
                 <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>
-                  <LuChevronRight size={14} /> 子 Agent
+                  <LuChevronRight size={14} /> {translate("main.subagents")}
                 </button>
                 <span className="subagent-session-view__title" title={sessionTitle(openedSubagentSession)}>
                   {sessionTitle(openedSubagentSession)}
@@ -5455,25 +5485,25 @@ function App() {
                 <button
                   type="button"
                   className="icon-btn"
-                  title="关闭子会话"
-                  aria-label="关闭子会话"
+                  title={translate("main.closeSubchat")}
+                  aria-label={translate("main.closeSubchat")}
                   onClick={() => setOpenedSubagentSession(null)}
                 ><LuX size={15} /></button>
               </header>
               <div className="subagent-session-view__body">
                 {subagentApprovals.map((approval) => <section className="approval-card subagent-approval-card" key={approval.approvalId}>
-                  <div className="approval-title"><LuShieldAlert size={17} /><strong>需要批准：{approval.tool}</strong></div>
+                  <div className="approval-title"><LuShieldAlert size={17} /><strong>{translate("main.approvalRequired", { tool: approval.tool })}</strong></div>
                   {approval.risk && <div className="approval-risk">
-                    <strong>{approval.risk.level === "high" ? "高风险命令" : "敏感命令"}</strong>
+                    <strong>{translate(approval.risk.level === "high" ? "main.highRisk" : "main.sensitive")}</strong>
                     <span>{approval.risk.reasons.join("；")}</span>
                   </div>}
                   {approval.preview ? <ApprovalDiff content={approval.preview} />
                     : <pre>{JSON.stringify(approval.arguments, null, 2)}</pre>}
-                  {approvalErrors[approval.approvalId] && <div className="approval-error" role="alert">审批未生效：{approvalErrors[approval.approvalId]}</div>}
+                  {approvalErrors[approval.approvalId] && <div className="approval-error" role="alert">{translate("main.approvalError", { error: approvalErrors[approval.approvalId] })}</div>}
                   <div className="approval-actions">
-                    <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, false)}>拒绝</button>
-                    {approval.remember && <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true, true)}>记住此命令</button>}
-                    <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}><LuCheck size={14} />允许一次</button>
+                    <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, false)}>{translate("main.deny")}</button>
+                    {approval.remember && <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true, true)}>{translate("main.rememberCommand")}</button>}
+                    <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}><LuCheck size={14} />{translate("main.allowOnce")}</button>
                   </div>
                 </section>)}
                 {askRequests.filter((ask) => ask.sessionId === openedSubagentSession.id).map((ask) => <AskUserCard
@@ -5487,26 +5517,26 @@ function App() {
                   running={subagentRunning}
                   renderEvent={(event) => <EventCard event={event as AgentEvent} />}
                 />
-                {openedSubagentLoading && <div className="subagent-session-view__loading">正在载入子会话…</div>}
+                {openedSubagentLoading && <div className="subagent-session-view__loading">{translate("main.loadingSubchat")}</div>}
               </div>
               {subagentComposerError && <div className="approval-error subagent-composer__error" role="alert">{subagentComposerError}</div>}
               <div className="mc-composerwrap subagent-composerwrap">
                 <ComposerFrame className="subagent-composer">
-                  <div className="mc-composer__context" aria-label="子 Agent 工作区">
+                  <div className="mc-composer__context" aria-label={translate("main.subagentWorkspace")}>
                     <span className="mc-composer__projpill">
                       <span className="mc-composer__projicon" aria-hidden="true"><LuFolder size={15} /></span>
                       <span className="mc-composer__projname mc-truncate">{workspaceNames[sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace] ?? workspaceName(sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace)}</span>
                     </span>
                   </div>
                   {subagentComposerMode !== "default" && <button className="mc-mode-chip" type="button"
-                    title="退出当前子 Agent 模式"
+                    title={translate("main.exitSubagentMode")}
                     onClick={() => void persistSubagentComposerMode("default")}>
                     {subagentComposerMode === "plan" ? <LuListChecks size={13} /> : <LuTarget size={13} />}
-                    {subagentComposerMode === "plan" ? "计划模式 · 只读" : "目标模式"}<LuX size={12} />
+                    {subagentComposerMode === "plan" ? translate("main.planReadOnly") : translate("main.goal")}<LuX size={12} />
                   </button>}
                   {subagentSelectedCommand && <div className="mc-composer__skillrow">
                     <span className="mc-skillchip"><LuPuzzle size={13} />{subagentSelectedCommand.pluginName ?? subagentSelectedCommand.name}
-                      <button type="button" aria-label="移除命令" onClick={() => setSubagentSelectedCommand(null)}><LuX size={12} /></button>
+                      <button type="button" aria-label={translate("main.removeCommand")} onClick={() => setSubagentSelectedCommand(null)}><LuX size={12} /></button>
                     </span>
                   </div>}
                   {subagentSelectedSkills.length > 0 && <div className="mc-composer__skillrow">
@@ -5515,7 +5545,7 @@ function App() {
                         ? <img className="mc-skillchip__icon" src={slashIcons[`skill:${skill.id}`]} alt="" />
                         : <LuSparkles className="mc-skillchip__icon" size={14} />}
                       <span className="mc-skillchip__name">{skill.name}</span>
-                      <button type="button" aria-label={`移除技能 ${skill.name}`} onClick={() => setSubagentSelectedSkills((items) => items.filter((item) => item.id !== skill.id))}><LuX size={12} /></button>
+                      <button type="button" aria-label={translate("main.removeSkill", { name: skill.name })} onClick={() => setSubagentSelectedSkills((items) => items.filter((item) => item.id !== skill.id))}><LuX size={12} /></button>
                     </span>)}
                   </div>}
                   {subagentSlashQuery !== null && <SlashCommandMenu
@@ -5526,7 +5556,7 @@ function App() {
                     onActiveIndexChange={setSubagentSlashActiveIndex}
                     onSelectCommand={selectSubagentSlashCommand}
                     onSelectSkill={(skill) => void selectSubagentSlashSkill(skill)}
-                    ariaLabel="子 Agent 命令与技能"
+                    ariaLabel={translate("main.subagentCommands")}
                     idPrefix="subagent"
                   />}
                   <textarea
@@ -5539,7 +5569,7 @@ function App() {
                       : subagentSlashActiveIndex < subagentSlashChoiceCount
                         ? `slash-skill-subagent-${subagentSlashActiveIndex - subagentSlashSuggestions.length}`
                         : undefined}
-                    placeholder="继续这个子 Agent 的任务…"
+                    placeholder={translate("main.continueSubagent")}
                     rows={2}
                     onChange={(event) => {
                       setSubagentDraft(event.target.value);
@@ -5575,18 +5605,18 @@ function App() {
                     <div className="mc-composer__left">
                       <div className="mc-composer__accesswrap" ref={subagentPermissionMenuRef}>
                         <button className="mc-composer__access" type="button" data-mode={subagentEffectivePermission}
-                          aria-haspopup="menu" aria-expanded={subagentPermissionMenuOpen} title="权限默认继承父 Agent"
+                          aria-haspopup="menu" aria-expanded={subagentPermissionMenuOpen} title={translate("main.inheritParentDefault")}
                           onClick={() => setSubagentPermissionMenuOpen((open) => !open)}>
                           <LuShieldAlert size={14} />
-                          <span className="mc-composer__pilllabel">{{"read-only":"只读",ask:"每次询问",auto:"工作区内自动",full:"完全访问"}[subagentEffectivePermission]}</span>
+                          <span className="mc-composer__pilllabel">{translate(subagentEffectivePermission === "read-only" ? "main.readOnly" : subagentEffectivePermission === "ask" ? "main.askEveryTime" : subagentEffectivePermission === "auto" ? "main.workspaceAuto" : "main.fullAccess")}</span>
                           <LuChevronDown size={12} />
                         </button>
                         {subagentPermissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label="子 Agent 权限模式">
                           <button className="mc-permmenu__item" type="button" role="menuitemradio"
                             aria-checked={!openedSubagentSettings.permissionMode}
                             onClick={() => { updateSubagentSettings(openedSubagentSession.id, { permissionMode: undefined }); setSubagentPermissionMenuOpen(false); }}>
-                            <span className="mc-permmenu__label">继承父 Agent</span>
-                            <span className="mc-permmenu__desc">当前：{{"read-only":"只读",ask:"每次询问",auto:"工作区内自动",full:"完全访问"}[permissionMode]}</span>
+                            <span className="mc-permmenu__label">{translate("main.inheritParent")}</span>
+                            <span className="mc-permmenu__desc">{translate("main.currentPermission", { permission: translate(permissionMode === "read-only" ? "main.readOnly" : permissionMode === "ask" ? "main.askEveryTime" : permissionMode === "auto" ? "main.workspaceAuto" : "main.fullAccess") })}</span>
                             {!openedSubagentSettings.permissionMode && <LuCheck className="mc-permmenu__check" size={14} />}
                           </button>
                           {([ ["read-only", "只读"], ["ask", "每次询问"], ["auto", "工作区内自动"], ["full", "完全访问"] ] as const).map(([value, label]) =>
@@ -5598,14 +5628,14 @@ function App() {
                             </button>)}
                         </div>}
                       </div>
-                      <span className="subagent-composer__inherit">{openedSubagentSettings.permissionMode ? "自定义权限" : "继承父权限"}</span>
+                      <span className="subagent-composer__inherit">{translate(openedSubagentSettings.permissionMode ? "main.customPermission" : "main.inheritPermission")}</span>
                     </div>
                     <div className="mc-composer__right">
-                      {!openedSubagentSettings.model && !openedSubagentSettings.reasoningEffort && <span className="subagent-composer__inherit">继承父 Agent 模型与推理</span>}
+                      {!openedSubagentSettings.model && !openedSubagentSettings.reasoningEffort && <span className="subagent-composer__inherit">{translate("main.inheritModelReasoning")}</span>}
                       {openedSubagentSettings.model && <button type="button" className="subagent-composer__reset"
-                        title="恢复继承父 Agent 模型" onClick={() => updateSubagentSettings(openedSubagentSession.id, { model: undefined, reasoningEffort: undefined })}>继承模型</button>}
+                        title={translate("main.inheritParentModel")} onClick={() => updateSubagentSettings(openedSubagentSession.id, { model: undefined, reasoningEffort: undefined })}>{translate("main.inheritModel")}</button>}
                       {openedSubagentSettings.reasoningEffort && <button type="button" className="subagent-composer__reset"
-                        title="恢复继承父 Agent 推理档位" onClick={() => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: undefined })}>继承推理</button>}
+                        title={translate("main.inheritParentReasoning")} onClick={() => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: undefined })}>{translate("main.inheritReasoning")}</button>}
                       <ModelSelector
                         models={models}
                         selectedId={subagentEffectiveModel}
@@ -5621,7 +5651,7 @@ function App() {
                 </ComposerFrame>
               </div>
             </section> : <>
-              {openedSubagentLoading && <div className="subagent-session-view__loading">正在载入子会话…</div>}
+              {openedSubagentLoading && <div className="subagent-session-view__loading">{translate("main.loadingSubchat")}</div>}
             <SubagentsPanel
               runs={subagentRuns.filter((run) => run.parentSessionId === session?.id)}
               onOpen={(id) => void openSubagentSession(id)}
@@ -5680,8 +5710,8 @@ function App() {
           aria-modal="true"
           aria-labelledby="mc-sesssearch-title"
         >
-          <span className="mc-dialog__title" id="mc-sesssearch-title">
-            搜索对话
+              <span className="mc-dialog__title" id="mc-sesssearch-title">
+            {translate("main.searchChats")}
           </span>
           <div className="mc-sesssearch__search">
             <LuSearch size={14} />
@@ -5708,22 +5738,22 @@ function App() {
                   if (row) chooseSearchResult(row);
                 }
               }}
-              placeholder="搜索历史对话内容…"
+              placeholder={translate("main.searchPlaceholder")}
             />
             <span className="mc-sesssearch__count">
               {searchLoading ? "…" : searchQuery.trim() ? searchResults.length : "Ctrl+K"}
             </span>
           </div>
           {searchError ? (
-            <p className="mc-sesssearch__empty">搜索失败，请重试。</p>
+            <p className="mc-sesssearch__empty">{translate("main.sessionSearchFailed")}</p>
           ) : searchLoading ? (
-            <p className="mc-sesssearch__empty">正在搜索历史对话…</p>
+            <p className="mc-sesssearch__empty">{translate("main.searchingChats")}</p>
           ) : !searchQuery.trim() ? (
             <p className="mc-sesssearch__empty">
-              输入关键词搜索所有对话中的消息。
+              {translate("main.searchEmptyHint")}
             </p>
           ) : searchResults.length === 0 ? (
-            <p className="mc-sesssearch__empty">没有找到匹配的消息。</p>
+            <p className="mc-sesssearch__empty">{translate("main.noMessages")}</p>
           ) : (
             <ul className="mc-sesssearch__list">
               {searchRows.map((row, index) => row.snippet === null ? (
@@ -5736,7 +5766,7 @@ function App() {
                   >
                     <span className="mc-sesssearch__title">{row.hit.title}</span>
                     <span className="mc-sesssearch__time">
-                      {new Date(row.hit.updatedAt).toLocaleDateString()}
+                      {formatDate(new Date(row.hit.updatedAt))}
                     </span>
                   </button>
                 </li>
@@ -5764,7 +5794,7 @@ function App() {
             </ul>
           )}
           <div className="mc-sesssearch__hint">
-            <span>Esc 关闭 · 点击结果跳转到对话</span>
+            <span>{translate("main.searchResultHint")}</span>
           </div>
         </section>
       </div>
@@ -5790,7 +5820,7 @@ function App() {
           <span className="mc-dialog__title" id="mc-session-delete-title">
             删除这段对话？
           </span>
-          <p>删除后无法恢复。正在运行的会话需要先停止。</p>
+          <p>{translate("main.deleteWarning")}</p>
           <div className="mc-session-delete-dialog__actions">
             <button className="btn-quiet" onClick={() => setSessionToDelete(null)}>
               取消
@@ -5896,7 +5926,7 @@ function App() {
 }
 
 function Metric({ label, value }: { label: string; value: number | string }) {
-  const formatted = typeof value === "number" ? value.toLocaleString() : value;
+  const formatted = typeof value === "number" ? formatNumber(value) : value;
   return (
     <div className="run-metric">
       <span>{label}</span>
@@ -5910,7 +5940,7 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
     ?? usage?.recent.find((entry) => entry.source === "chat");
   const contextUsage = usage?.contextUsage;
   if (!latest && !contextUsage) {
-    return <p className="muted-note">完成一轮模型请求后显示服务商报告的输入用量。</p>;
+    return <p className="muted-note">{translate("main.usageHint")}</p>;
   }
 
   const usedTokens = contextUsage?.usedTokens
@@ -5929,11 +5959,11 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
   return (
     <>
       <div className="inspector-row">
-        <span>{contextUsage ? "估算上下文占用" : "最近请求输入"}</span>
+        <span>{translate(contextUsage ? "main.estimatedContext" : "main.latestInput")}</span>
         <strong>
-          {usedTokens.toLocaleString()}
+          {formatNumber(usedTokens)}
           {contextWindow
-            ? ` / ${contextWindow.toLocaleString()} Token`
+            ? ` / ${formatNumber(contextWindow)} Token`
             : " Token"}
         </strong>
       </div>
@@ -5955,14 +5985,14 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
           : contextUsage?.source === "estimate"
             ? "按会话消息估算，不含系统提示和工具定义"
             : "最近请求 Provider 用量"}
-        {latest && ` · ${latest.model} · ${new Date(latest.timestamp).toLocaleString()}`}
+        {latest && ` · ${latest.model} · ${formatDate(new Date(latest.timestamp), { dateStyle: "short", timeStyle: "short" })}`}
       </p>
       {latest
         && (latest.cacheReadTokens !== undefined || latest.cacheWriteTokens !== undefined) && (
         <p className="muted-note">
-          未缓存输入 {latest.inputTokens.toLocaleString()}
-          {" · 缓存命中 "}{latest.cacheReadTokens?.toLocaleString() ?? "0"}
-          {" · 缓存写入 "}{latest.cacheWriteTokens?.toLocaleString() ?? "0"} Token
+          未缓存输入 {formatNumber(latest.inputTokens)}
+          {" · 缓存命中 "}{latest.cacheReadTokens === undefined ? "0" : formatNumber(latest.cacheReadTokens)}
+          {" · 缓存写入 "}{latest.cacheWriteTokens === undefined ? "0" : formatNumber(latest.cacheWriteTokens)} Token
         </p>
       )}
     </>
@@ -6011,7 +6041,7 @@ function ContextPopover({
 
   return <div className="mc-ctxpop mc-contextpop" role="dialog" aria-label="上下文用量">
     <div className="mc-ctxpop__head">
-      <span className="mc-ctxpop__title">上下文用量</span>
+      <span className="mc-ctxpop__title">{translate("main.contextUsage")}</span>
       <button className="mc-ctxpop__close" type="button" onClick={onClose} aria-label="关闭">
         <LuX size={13} />
       </button>
@@ -6023,7 +6053,7 @@ function ContextPopover({
       <span className="mc-ctxpop__nums">
         已使用 {window
           ? `${formatContextTokens(used)} / ${formatContextTokens(window)}`
-          : `${used.toLocaleString()} tokens`}
+          : `${formatNumber(used)} tokens`}
       </span>
     </div>
     {hasBreakdown && <>
@@ -6121,11 +6151,11 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
   if (type === "file_changed" || type === "plan_updated") return null;
   if (type === "error") {
     const error = event.error as { message?: string; name?: string } | undefined;
-    if (error?.name === "AbortError") return <div className="event-note">本轮已停止</div>;
-    return <div className="error-event">{String(error?.message ?? "运行错误")}</div>;
+    if (error?.name === "AbortError") return <div className="event-note">{translate("main.turnStopped")}</div>;
+    return <div className="error-event">{String(error?.message ?? translate("main.runError"))}</div>;
   }
   if (type === "model_fallback") {
-    return <div className="event-note">模型暂时不可用，已切换到 {String(event.toModel ?? "备用模型")}。</div>;
+    return <div className="event-note">{translate("main.modelUnavailable", { model: String(event.toModel ?? "") })}</div>;
   }
   if (type === "provider_retry") {
     const phase = String(event.phase ?? "");
@@ -6136,10 +6166,10 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
         （{String(event.attempt ?? "?")}/{String(event.maxAttempts ?? "?")}）{reason}
       </div>;
     }
-    if (phase === "recovered") return <div className="event-note">模型连接已恢复。</div>;
-    if (phase === "stopped") return <div className="event-note">模型自动重试已停止。</div>;
+    if (phase === "recovered") return <div className="event-note">{translate("main.modelRecovered")}</div>;
+    if (phase === "stopped") return <div className="event-note">{translate("main.modelRetryStopped")}</div>;
   }
-  return <div className="event-note">{type === "done" ? "本轮完成" : type === "budget_exhausted" ? "已达到预算限制" : type}</div>;
+  return <div className="event-note">{type === "done" ? translate("main.turnComplete") : type === "budget_exhausted" ? translate("main.budgetReached") : type}</div>;
 }
 
 createRoot(document.getElementById("root")!).render(<React.StrictMode><AppErrorBoundary><App /></AppErrorBoundary></React.StrictMode>);

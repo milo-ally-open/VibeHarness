@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import { translate } from "../I18n/i18n.js";
 
 export type ConfirmDialogState = {
   readonly eyebrow?: string;
@@ -49,7 +50,7 @@ export function ConfirmDialog({
         <p id="mc-confirm-message">{dialog.message}</p>
         <div className="git-confirm-dialog__actions">
           <button type="button" className="btn-quiet" onClick={onClose}>
-            {dialog.cancelLabel ?? "取消"}
+            {dialog.cancelLabel ?? translate("confirm.cancel")}
           </button>
           <button
             type="button"
@@ -59,7 +60,7 @@ export function ConfirmDialog({
               dialog.onConfirm();
             }}
           >
-            {dialog.confirmLabel ?? "确定"}
+            {dialog.confirmLabel ?? translate("confirm.ok")}
           </button>
         </div>
       </div>

@@ -2,14 +2,14 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding-bottom: 14px;
+  padding: 16px 16px 14px;
 }
 
 .mc-wallpaper__grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 10px;
-  padding-bottom: 18px;
+  padding: 0 16px 18px;
 }
 
 .mc-wallpaper__item {
@@ -79,21 +79,74 @@
 
 .mc-wallpaper__controls {
   display: grid;
-  gap: 13px;
+  gap: 0;
+  padding: 4px 16px 12px;
 }
 
 .mc-wallpaper__controls > label {
   display: grid;
-  grid-template-columns: minmax(130px, 1fr) minmax(180px, 2fr);
+  min-height: 52px;
+  grid-template-columns: minmax(150px, 0.8fr) minmax(220px, 2fr);
   align-items: center;
-  gap: 14px;
+  gap: 20px;
+  border-top: 1px solid var(--border);
   color: var(--fg-subtle);
   font-size: var(--fs-sm);
 }
 
 .mc-wallpaper__controls input[type="range"] {
   width: 100%;
-  accent-color: var(--brand);
+  height: 20px;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mc-wallpaper__controls input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--brand), color-mix(in srgb, var(--brand) 30%, var(--surface))) 0 / var(--range-progress, 50%) 100% no-repeat, var(--surface-hover);
+}
+
+.mc-wallpaper__controls input[type="range"]::-webkit-slider-thumb {
+  width: 15px;
+  height: 15px;
+  margin-top: -6px;
+  appearance: none;
+  border: 2px solid var(--bg-panel);
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 70%, transparent), 0 2px 7px #0006;
+}
+
+.mc-wallpaper__controls input[type="range"]::-moz-range-track {
+  height: 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-hover);
+}
+
+.mc-wallpaper__controls input[type="range"]::-moz-range-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--brand);
+}
+
+.mc-wallpaper__controls input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--bg-panel);
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 70%, transparent), 0 2px 7px #0006;
+}
+
+.mc-wallpaper__controls input[type="range"]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 5px;
+  border-radius: 999px;
 }
 
 .mc-wallpaper__controls input[type="number"] {
@@ -108,6 +161,7 @@
 .mc-wallpaper__controls > .mc-wallpaper__toggle {
   display: flex;
   justify-content: space-between;
+  border-top: 1px solid var(--border);
 }
 
 .mc-wallpaper__toggle input {

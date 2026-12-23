@@ -12,15 +12,12 @@ import {
 } from "./trajectoryRows.js";
 import { loadTrajectoryToolCatalog, type TrajectoryToolDefinition } from "./toolCatalog.js";
 import { filterPersistedToolDuplicates, type ToolLifecycleEvent } from "./toolEvents.js";
+import { translate } from "../I18n/i18n.js";
 import "./trajectoryView.css";
 
 type TurnGroup = { readonly index?: number; readonly rows: TrajectoryRow[] };
 type Lane = "input" | "model" | "tool";
-const lanes: readonly { id: Lane; label: string }[] = [
-  { id: "input", label: "输入" },
-  { id: "model", label: "模型" },
-  { id: "tool", label: "工具" },
-];
+const lanes: readonly Lane[] = ["input", "model", "tool"];
 
 function pretty(value: unknown): string {
   if (typeof value === "string") return value;
@@ -37,7 +34,7 @@ function durationLabel(ms: number): string {
   if (ms < 1_000) return Math.round(ms) + " ms";
   const seconds = ms / 1_000;
   return seconds < 60
-    ? seconds.toFixed(1) + " 秒"
+    ? seconds.toFixed(1) + " s"
     : Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
 }
 
@@ -60,12 +57,12 @@ function eventIdentity(event: ToolLifecycleEvent): string | undefined {
 }
 
 function turnStatusLabel(status: string | undefined): string {
-  if (status === "completed") return "成功";
-  if (status === "aborted") return "已停止";
-  if (status === "budget_exhausted") return "预算耗尽";
-  if (status === "interrupted") return "应用中断";
-  if (status === "error") return "失败";
-  return "进行中";
+  if (status === "completed") return translate("chat.success");
+  if (status === "aborted") return translate("chat.stopped");
+  if (status === "budget_exhausted") return translate("chat.budget");
+  if (status === "interrupted") return translate("chat.interrupted");
+  if (status === "error") return translate("chat.failed");
+  return translate("chat.running");
 }
 
 function RowDetails({
@@ -86,23 +83,23 @@ function RowDetails({
   const output = event.result ?? event.error;
   const sections = row.lane === "tool"
     ? [
-        { label: "输入", value: event.input },
-        ...(output === undefined ? [] : [{ label: "输出", value: output }]),
+        { label: translate("chat.input"), value: event.input },
+        ...(output === undefined ? [] : [{ label: translate("chat.output"), value: output }]),
       ]
     : row.lane === "model"
-      ? [{ label: row.label === "思考" ? "思考" : "输出", value: event.text ?? event.error }]
-      : [{ label: "详情", value: event.text ?? event.error ?? event }];
-  const currentStatus = row.status === "failed" ? "失败" : row.status === "running" ? "运行中" : "成功";
+      ? [{ label: row.label === "思考" ? translate("chat.thinking") : translate("chat.output"), value: event.text ?? event.error }]
+      : [{ label: translate("chat.details"), value: event.text ?? event.error ?? event }];
+  const currentStatus = row.status === "failed" ? translate("chat.failed") : row.status === "running" ? translate("chat.running") : translate("chat.success");
 
   return <>
     <dl className="mc-traj__kv">
-      <dt>回合</dt><dd>#{turn.index ?? "—"}{turn.rows[0]?.summary ? " · " + turn.rows[0].summary : ""}</dd>
-      <dt>状态</dt><dd data-status={row.status === "failed" ? "error" : row.status}>{turnStatusLabel(row.turnStatus) === "进行中" ? currentStatus : turnStatusLabel(row.turnStatus)}</dd>
-      {toolName && <><dt>工具</dt><dd data-lane="tool">{toolName}</dd></>}
-      {startedAt && <><dt>时间</dt><dd>{startedAt}</dd></>}
-      {row.durationMs !== undefined && <><dt>耗时</dt><dd>{durationLabel(row.durationMs)}</dd></>}
+      <dt>{translate("chat.turnShort")}</dt><dd>#{turn.index ?? "—"}{turn.rows[0]?.summary ? " · " + turn.rows[0].summary : ""}</dd>
+      <dt>{translate("chat.status")}</dt><dd data-status={row.status === "failed" ? "error" : row.status}>{row.turnStatus ? turnStatusLabel(row.turnStatus) : currentStatus}</dd>
+      {toolName && <><dt>{translate("chat.tool")}</dt><dd data-lane="tool">{toolName}</dd></>}
+      {startedAt && <><dt>{translate("chat.time")}</dt><dd>{startedAt}</dd></>}
+      {row.durationMs !== undefined && <><dt>{translate("chat.duration")}</dt><dd>{durationLabel(row.durationMs)}</dd></>}
       {turn.rows[0]?.turnDurationMs !== undefined && row.lane !== "tool" && <>
-        <dt>回合耗时</dt><dd>{durationLabel(turn.rows[0].turnDurationMs)}</dd>
+        <dt>{translate("chat.turnDuration")}</dt><dd>{durationLabel(turn.rows[0].turnDurationMs)}</dd>
       </>}
     </dl>
     <div className="mc-traj__insbody">
@@ -112,7 +109,7 @@ function RowDetails({
         open={index === 0}
       >
         <summary>{section.label}</summary>
-        <pre>{section.value === undefined ? "（无内容）" : pretty(section.value)}</pre>
+        <pre>{section.value === undefined ? translate("chat.noContent") : pretty(section.value)}</pre>
       </details>)}
       {definition && <details className="mc-traj__insblock mc-traj__insblock--schema">
         <summary>Schema · {definition.name}</summary>
@@ -120,7 +117,7 @@ function RowDetails({
         <pre>{pretty(definition.parameters)}</pre>
       </details>}
       <details className="mc-traj__insblock">
-        <summary>原始事件 · 第 {step} 步</summary>
+        <summary>{translate("chat.rawEvent", { step })}</summary>
         <pre>{pretty(event)}</pre>
       </details>
     </div>
@@ -228,29 +225,29 @@ export function TrajectoryView({
   return <div className="mc-traj">
     <div className="mc-traj__main">
       <div className="mc-traj__bar">
-        <span className="mc-traj__stats">{groups.length} 轮 · {totalCalls} 次调用 · {durationLabel(totalDuration)}</span>
+        <span className="mc-traj__stats">{groups.length} · {totalCalls} {translate("chat.calls")} · {durationLabel(totalDuration)}</span>
         <input
           className="mc-traj__filter"
           value={query}
-          placeholder="筛选…"
-          aria-label="筛选轨迹"
+          placeholder={translate("chat.trajectoryFilter")}
+          aria-label={translate("chat.filterTrajectory")}
           onChange={(event) => setQuery(event.currentTarget.value)}
         />
         <button
           type="button"
           className="mc-traj__bulk"
           onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(filtered.map((group) => group.index ?? "unassigned")))}
-        >{allCollapsed ? "展开全部" : "折叠全部"}</button>
+        >{translate(allCollapsed ? "chat.expandAll" : "chat.collapseAll")}</button>
       </div>
-      <div className="mc-traj__strip" role="group" aria-label="运行时间线">
-        {lanes.map((lane) => <div key={lane.id} className="mc-traj__lane" data-lane={lane.id}>
-          <span className="mc-traj__lanelabel">{lane.label}</span>
+      <div className="mc-traj__strip" role="group" aria-label={translate("chat.timeline")}>
+        {lanes.map((lane) => <div key={lane} className="mc-traj__lane" data-lane={lane}>
+          <span className="mc-traj__lanelabel">{translate(`chat.${lane}`)}</span>
           <div className="mc-traj__laneticks">
             {timelineRows.map((row) => <span
               key={row.key}
               className="mc-traj__slot"
-              data-empty={row.lane !== lane.id ? "true" : undefined}
-            >{row.lane === lane.id && <button
+              data-empty={row.lane !== lane ? "true" : undefined}
+            >{row.lane === lane && <button
               type="button"
               className="mc-traj__tick"
               data-lane={row.lane}
@@ -264,11 +261,11 @@ export function TrajectoryView({
         </div>)}
       </div>
       <div className="mc-traj__ledger">
-        {filtered.length === 0 && <p className="mc-traj__empty">{query ? "没有匹配的轨迹记录。" : "发送消息后，这里会记录会话内容和实时工具调用。"}</p>}
+        {filtered.length === 0 && <p className="mc-traj__empty">{translate(query ? "chat.noTrajectory" : "chat.trajectoryHint")}</p>}
         {filtered.map((group, groupOffset) => {
           const key = group.index ?? "unassigned";
           const isCollapsed = collapsed.has(key);
-          const title = firstLine(group.rows.find((row) => row.lane === "input")?.summary ?? group.rows[0]?.summary ?? "新对话", 80);
+          const title = firstLine(group.rows.find((row) => row.lane === "input")?.summary ?? group.rows[0]?.summary ?? translate("chat.newConversation"), 80);
           const status = group.rows.find((row) => row.turnStatus)?.turnStatus;
           const duration = group.rows[0]?.turnDurationMs;
           return <section key={String(key)} className="mc-traj__turn">
@@ -280,7 +277,7 @@ export function TrajectoryView({
             >
               <span className="mc-traj__turnno">{group.index ?? groupOffset + 1}</span>
               <span className="mc-traj__turnlabel">{title}</span>
-              <span className="mc-traj__turnmeta">{group.rows.length} 条{duration === undefined ? "" : " · " + durationLabel(duration)}{status ? " · " + turnStatusLabel(status) : ""}</span>
+              <span className="mc-traj__turnmeta">{translate("chat.turnCount", { count: group.rows.length })}{duration === undefined ? "" : " · " + durationLabel(duration)}{status ? " · " + turnStatusLabel(status) : ""}</span>
             </button>
             {!isCollapsed && group.rows.map((row) => <button
               key={row.key}
@@ -305,15 +302,15 @@ export function TrajectoryView({
         })}
       </div>
     </div>
-    {selected && <aside className="mc-traj__inspector" aria-label="轨迹详情">
+    {selected && <aside className="mc-traj__inspector" aria-label={translate("chat.trajectoryDetails")}>
       <header className="mc-traj__inshead">
-        <span className="mc-traj__inskind" data-lane={selected.row.lane}>{selected.row.lane === "input" ? "输入" : selected.row.lane === "model" ? "模型" : selected.row.lane === "tool" ? "工具" : "运行时"}</span>
+        <span className="mc-traj__inskind" data-lane={selected.row.lane}>{translate(`chat.${selected.row.lane}`)}</span>
         <span className="mc-traj__institle">{selected.row.label}</span>
-        <span className="mc-traj__insstepmeta">第 {selected.group.index ?? "—"} 轮 · 第 {selected.step} 步</span>
-        <button className="mc-traj__insclose" type="button" aria-label="关闭详情" onClick={() => setSelectedKey(null)}><LuX size={15} /></button>
+        <span className="mc-traj__insstepmeta">{translate("chat.turn", { turn: selected.group.index ?? "—" })} · {translate("chat.step", { step: selected.step })}</span>
+        <button className="mc-traj__insclose" type="button" aria-label={translate("chat.closeDetails")} onClick={() => setSelectedKey(null)}><LuX size={15} /></button>
       </header>
       <RowDetails row={selected.row} turn={selected.group} step={selected.step} definitions={definitions} />
     </aside>}
-    {running && <div className="mc-traj__live"><LuLoaderCircle className="trajectory-spinner" size={13} /> 正在接收运行事件</div>}
+    {running && <div className="mc-traj__live"><LuLoaderCircle className="trajectory-spinner" size={13} /> {translate("chat.receivingEvents")}</div>}
   </div>;
 }

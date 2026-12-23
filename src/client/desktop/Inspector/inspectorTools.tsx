@@ -9,6 +9,7 @@ import {
   LuTerminal,
   LuUsers,
 } from "react-icons/lu";
+import { translate } from "../I18n/i18n.js";
 import "./inspectorTools.css";
 
 type InspectorToolsProps = {
@@ -23,12 +24,12 @@ type InspectorToolsProps = {
 };
 
 const tools = [
-  { id: "workspace", label: "文件", shortcut: "Ctrl+P", icon: LuFile },
-  { id: "search", label: "对话检索", shortcut: "Ctrl+K", icon: LuSearch },
-  { id: "sidechat", label: "侧边聊天", shortcut: "Ctrl+Alt+S", icon: LuMessageSquare },
-  { id: "terminal", label: "终端", shortcut: "Ctrl+`", icon: LuTerminal },
-  { id: "review", label: "审阅", icon: LuListChecks },
-  { id: "subagents", label: "子 Agent", icon: LuUsers },
+  { id: "workspace", label: "tool.files", shortcut: "Ctrl+P", icon: LuFile },
+  { id: "search", label: "tool.search", shortcut: "Ctrl+K", icon: LuSearch },
+  { id: "sidechat", label: "tool.sideChat", shortcut: "Ctrl+Alt+S", icon: LuMessageSquare },
+  { id: "terminal", label: "tool.terminal", shortcut: "Ctrl+`", icon: LuTerminal },
+  { id: "review", label: "tool.review", icon: LuListChecks },
+  { id: "subagents", label: "tool.subagents", icon: LuUsers },
 ] as const;
 
 export function InspectorTools(props: InspectorToolsProps) {
@@ -61,7 +62,7 @@ export function InspectorTools(props: InspectorToolsProps) {
 
   return (
     <section className="inspector-tools" aria-labelledby="inspector-tools-title">
-      <h3 id="inspector-tools-title">工具</h3>
+      <h3 id="inspector-tools-title">{translate("tool.title")}</h3>
       <div className="inspector-tools__grid">
         {tools.map((tool) => (
           <div
@@ -78,7 +79,7 @@ export function InspectorTools(props: InspectorToolsProps) {
               }}
             >
               <tool.icon size={14} aria-hidden="true" />
-              <span>{tool.label}</span>
+              <span>{translate(tool.label)}</span>
               {"shortcut" in tool && <kbd>{tool.shortcut}</kbd>}
             </button>
             {tool.id === "workspace" && (
@@ -86,7 +87,7 @@ export function InspectorTools(props: InspectorToolsProps) {
                 <button
                   type="button"
                   className="inspector-tools__more"
-                  aria-label="文件卡片菜单"
+                  aria-label={translate("tool.fileMenu")}
                   aria-expanded={fileMenuOpen}
                   onClick={() => setFileMenuOpen((open) => !open)}
                 >
@@ -103,7 +104,7 @@ export function InspectorTools(props: InspectorToolsProps) {
                       }}
                     >
                       <LuSearch size={14} />
-                      快速打开
+                      {translate("tool.quickOpen")}
                     </button>
                     <button
                       type="button"
@@ -114,7 +115,7 @@ export function InspectorTools(props: InspectorToolsProps) {
                       }}
                     >
                       <LuFolderOpen size={14} />
-                      在文件管理器中显示
+                      {translate("tool.reveal")}
                     </button>
                   </div>
                 )}

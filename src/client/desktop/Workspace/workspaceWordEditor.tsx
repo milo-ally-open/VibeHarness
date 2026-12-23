@@ -2,7 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DocxEditor, LocaleProvider, type DocxEditorRef, useFonts } from "@docx-editor.dev/react";
 import { packagedFonts } from "@docx-editor.dev/fonts";
 import zhCN from "@docx-editor.dev/i18n/zh-CN";
+import en from "@docx-editor.dev/i18n/en";
+import ja from "@docx-editor.dev/i18n/ja";
+import { intlLocale, translate } from "../I18n/i18n.js";
 import "@docx-editor.dev/react/styles.css";
+
+// The bundled DOCX editor ships English, Japanese, and Simplified Chinese.
+// Korean currently uses the closest complete bundled locale until its vendor
+// package provides a Korean catalog.
+const wordLocales = { "zh-CN": zhCN, en, ja, ko: en };
 
 export function WorkspaceWordEditor({ bytes, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
@@ -42,13 +50,13 @@ export function WorkspaceWordEditor({ bytes, onSave, onPendingChange }: {
     if (pendingRef.current) void persistRef.current();
   }, []);
   return <div className="workspace-word-editor">
-    {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
-    <LocaleProvider i18n={zhCN}>
+    {error && <div className="workspace-editor__save-error" role="status">{translate("office.saveFailed", { error })}</div>}
+    <LocaleProvider i18n={wordLocales[intlLocale() as keyof typeof wordLocales]}>
     <DocxEditor
       ref={editorRef}
       document={bytes}
       fonts={fonts}
-      locale="zh-CN"
+      locale={intlLocale()}
       mode="edit"
       onChange={schedule}
       onSave={() => { void persist(); }}

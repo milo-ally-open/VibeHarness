@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { LuArrowLeft, LuBlocks } from "react-icons/lu";
 import { pluginDetailRequestUrl } from "./pluginDetailRequest.js";
+import { translate } from "../../../I18n/i18n.js";
 import "./pluginDetail.css";
 
 export type PluginDetailExtension = {
@@ -80,18 +81,18 @@ export function PluginDetail({
     return () => controller.abort();
   }, [entry, id, channel]);
 
-  const name = extension?.name ?? entry?.name ?? id ?? "插件";
+  const name = extension?.name ?? entry?.name ?? id ?? translate("pluginDetail.defaultName");
   const stateLabel = extension?.state === "active"
-    ? "运行中"
+    ? translate("pluginDetail.active")
     : extension?.state === "failed"
-      ? "启动失败"
-      : "已停用";
+      ? translate("pluginDetail.failed")
+      : translate("pluginDetail.disabled");
 
   return <section className="mc-plugin-detail">
     {errorMessage && <p className="git-error">{errorMessage}</p>}
     {noticeMessage && <p className="mc-plugin-detail__notice" role="status">{noticeMessage}</p>}
     <button className="btn-quiet mc-plugin-detail__back" onClick={onBack}>
-      <LuArrowLeft size={15} />返回插件
+      <LuArrowLeft size={15} />{translate("pluginDetail.back")}
     </button>
     <header className="mc-plugin-detail__header">
       <div className="mc-plugin-detail__icon">
@@ -109,19 +110,19 @@ export function PluginDetail({
 
     {extension ? <>
       <section className="mc-plugin-detail__section">
-        <h2>插件状态</h2>
-        <p>来源：{extension.source === "builtin" ? "内置" : extension.source === "workspace" ? "工作区" : "用户"}</p>
-        <p>注册工具：{extension.tools.length ? extension.tools.join("、") : "暂无"}</p>
-        <p>前置钩子：{extension.hooks?.length ? extension.hooks.join("、") : "暂无"}</p>
-        <p>斜杠命令：{extension.commands?.length
+        <h2>{translate("pluginDetail.status")}</h2>
+        <p>{translate("pluginDetail.source", { source: translate(extension.source === "builtin" ? "plugins.builtinExtension" : extension.source === "workspace" ? "plugins.workspaceExtension" : "plugins.userExtension") })}</p>
+        <p>{translate("pluginDetail.tools", { items: extension.tools.length ? extension.tools.join(", ") : translate("pluginDetail.none") })}</p>
+        <p>{translate("pluginDetail.hooks", { items: extension.hooks?.length ? extension.hooks.join(", ") : translate("pluginDetail.none") })}</p>
+        <p>{translate("pluginDetail.commands", { items: extension.commands?.length
           ? extension.commands.map((command) => `/${command}`).join("、")
-          : "暂无"}</p>
+          : translate("pluginDetail.none") })}</p>
         {extension.error && <p className="mc-plugin-card__error">{extension.error}</p>}
       </section>
       <div className="mc-plugin-detail__actions">
-        <label className="mc-plugin-toggle" title={extension.enabled ? "停用插件" : "启用插件"}>
+        <label className="mc-plugin-toggle" title={translate(extension.enabled ? "pluginDetail.disable" : "pluginDetail.enable")}>
           <input
-            aria-label={`${extension.enabled ? "停用" : "启用"} ${extension.name}`}
+            aria-label={`${translate(extension.enabled ? "pluginDetail.disable" : "pluginDetail.enable")} ${extension.name}`}
             type="checkbox"
             checked={extension.enabled}
             disabled={busy}
@@ -129,35 +130,35 @@ export function PluginDetail({
           />
           <span />
         </label>
-        <span>{extension.enabled ? "已启用" : "已停用"}</span>
+        <span>{extension.enabled ? translate("pluginDetail.enabled") : translate("pluginDetail.disabled")}</span>
         {extension.managed && <button
           className="btn-quiet mc-plugin-remove"
           disabled={busy}
           onClick={() => onUninstall(extension)}
-        >移除插件</button>}
+        >{translate("pluginDetail.remove")}</button>}
       </div>
     </> : entry ? <>
       <section className="mc-plugin-detail__section">
-        <h2>插件说明</h2>
-        <p>{entry.description || "暂无说明。"}</p>
-        <p>分类：{entry.category || "未分类"} · 来源：{entry.source}</p>
-        {loading && <p>正在读取详细说明…</p>}
+        <h2>{translate("pluginDetail.description")}</h2>
+        <p>{entry.description || translate("pluginDetail.noDescription")}</p>
+        <p>{translate("pluginDetail.categorySource", { category: entry.category || "—", source: entry.source })}</p>
+        {loading && <p>{translate("pluginDetail.loading")}</p>}
         {description && <div className="mc-plugin-detail__usage">{description}</div>}
         {error && <p className="git-error">{error}</p>}
       </section>
       <section className="mc-plugin-detail__compatibility">
-        <strong>{entry.installable ? "可安装" : "尚未兼容 VibeHarness"}</strong>
+        <strong>{translate(entry.installable ? "pluginDetail.installable" : "pluginDetail.incompatible")}</strong>
         <p>{entry.installable
-          ? "该插件已声明兼容的 VibeHarness 原生扩展接口。"
-          : "该目录插件使用旧版单文件格式；适配 VibeHarness 的扩展清单与权限声明后才能启用。"}</p>
+          ? translate("pluginDetail.compatibleHelp")
+          : translate("pluginDetail.incompatibleHelp")}</p>
       </section>
       <button
         className="btn-quiet"
         disabled={!entry.installable || busy}
         onClick={() => onInstall?.(entry)}
       >
-        {busy ? "正在安装…" : entry.installable ? "安装插件" : "暂不可安装"}
+        {busy ? translate("pluginDetail.installing") : entry.installable ? translate("pluginDetail.install") : translate("pluginDetail.notInstallable")}
       </button>
-    </> : <p className="mc-plugin-empty">插件已不在当前运行时中。</p>}
+    </> : <p className="mc-plugin-empty">{translate("pluginDetail.missing")}</p>}
   </section>;
 }

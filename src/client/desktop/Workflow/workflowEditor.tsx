@@ -19,6 +19,7 @@ import type {
   WorkflowNode,
   WorkflowNodeType,
 } from "@vibeharness/agent";
+import { translate } from "../I18n/i18n.js";
 
 export type WorkflowProfileId = "standard" | "minimal" | "complex" | `custom-${string}`;
 type Point = { x: number; y: number };
@@ -76,7 +77,7 @@ function addNode(document: WorkflowDocument, type: WorkflowNodeType): WorkflowNo
   let index = 1;
   let id = base === "main" ? base : `${base}-${index}`;
   while (document.nodes.some((node) => node.id === id)) id = `${base}-${++index}`;
-  const name = type === "agent" ? "新 Agent" : type === "tier" ? "新任务层级" : type === "gate" ? "新门禁" : "新角色";
+  const name = translate(type === "agent" ? "workflow.nodeAgent" : type === "tier" ? "workflow.nodeTier" : type === "gate" ? "workflow.nodeGate" : "workflow.nodeRole");
   return {
     id,
     type,
@@ -382,7 +383,7 @@ export function WorkflowEditor({
     const nextId = value.trim();
     if (!document || !nextId || nextId === nodeId) return;
     if (document.nodes.some((node) => node.id === nextId)) {
-      setError(`节点 ID “${nextId}”已存在。`);
+      setError(translate("workflow.idExists", { id: nextId }));
       return;
     }
     setDocument({
@@ -453,10 +454,10 @@ export function WorkflowEditor({
       const deferred = result.deferredSessions ?? 0;
       const updated = result.updatedSessions ?? 0;
       setStatus([
-        "工作流已保存",
-        updated > 0 ? `已立即更新 ${updated} 个空闲会话` : "新会话将使用更新后的配置",
-        ...(deferred > 0 ? [`${deferred} 个活动回合结束后应用更新`] : []),
-      ].join("；") + "。");
+        translate("workflow.saved"),
+        updated > 0 ? translate("workflow.savedIdle", { count: updated }) : translate("workflow.savedFuture"),
+        ...(deferred > 0 ? [translate("workflow.deferred", { count: deferred })] : []),
+      ].join(" · "));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setStatus("");
@@ -479,7 +480,7 @@ export function WorkflowEditor({
       setDirty(true);
       requestAnimationFrame(() => fitToNodes(result.document.nodes));
       setError("");
-      setStatus("已恢复内置模板，点击保存后生效。");
+      setStatus(translate("workflow.resetDone"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setStatus("");
@@ -677,9 +678,9 @@ export function WorkflowEditor({
   return <section className="mc-workflow-editor">
     <header className="mc-workflow-editor__header">
       <div>
-        <span className="inspector-eyebrow">WORKFLOW GRAPH</span>
-        <h2><LuGitBranch size={18} />可编辑 Agent 工作流</h2>
-        <p>节点定义 Agent、任务层级、门禁和角色；边定义委派、门禁顺序与角色绑定。</p>
+        <span className="inspector-eyebrow">{translate("workflow.eyebrow")}</span>
+        <h2><LuGitBranch size={18} />{translate("workflow.title")}</h2>
+        <p>{translate("workflow.description")}</p>
       </div>
       <div className="mc-workflow-editor__actions">
         <button
@@ -688,7 +689,7 @@ export function WorkflowEditor({
           onClick={() => void save()}
           disabled={!document || busy}
         >
-          <LuSave size={14} />{busy ? "保存中…" : "保存工作流"}
+          <LuSave size={14} />{translate(busy ? "workflow.saving" : "workflow.save")}
         </button>
       </div>
     </header>
@@ -698,12 +699,12 @@ export function WorkflowEditor({
       data-dirty={dirty && !status}
       role="status"
     >
-      {status || "工作流有未保存的更改。"}
+      {status || translate("workflow.unsaved")}
     </p>}
     <div className="mc-workflow-editor__toolbar">
-      <span>添加节点</span>
+      <span>{translate("workflow.addNode")}</span>
       {(["agent", "tier", "gate", "role"] as const).map((type) => <button className="btn-quiet" key={type} onClick={() => add(type)} disabled={!document || busy}>
-        <LuPlus size={13} />{({ agent: "Agent", tier: "层级", gate: "门禁", role: "角色" })[type]}
+        <LuPlus size={13} />{type === "agent" ? "Agent" : translate(type === "tier" ? "workflow.tier" : type === "gate" ? "workflow.gate" : "workflow.role")}
       </button>)}
       <button
         className="btn-quiet"
@@ -716,21 +717,21 @@ export function WorkflowEditor({
         disabled={!connectFrom && selectedNodes.length !== 1}
       >
         {connectFrom ? <LuUnlink size={13} /> : <LuLink2 size={13} />}
-        {connectFrom ? "取消连线" : "连接节点"}
+        {translate(connectFrom ? "workflow.cancelConnect" : "workflow.connect")}
       </button>
-      <button className="btn-quiet" onClick={removeSelected} disabled={!selected.length}><LuTrash2 size={13} />删除所选</button>
+      <button className="btn-quiet" onClick={removeSelected} disabled={!selected.length}><LuTrash2 size={13} />{translate("workflow.deleteSelected")}</button>
       <button className="btn-quiet" onClick={() => document && fitToNodes(document.nodes)} disabled={!document}>
-        <LuMaximize size={13} />适配画布
+        <LuMaximize size={13} />{translate("workflow.fitCanvas")}
       </button>
       <button
         className="btn-quiet"
         onClick={() => void resetToSeed()}
         disabled={!document || busy || profile.startsWith("custom-")}
         title={profile.startsWith("custom-")
-          ? "自定义工作流没有内置模板"
-          : "恢复该内置工作流模板"}
+          ? translate("workflow.customNoTemplate")
+          : translate("workflow.restoreTemplate")}
       >
-        <LuRotateCcw size={13} />恢复默认
+        <LuRotateCcw size={13} />{translate("workflow.restoreTemplate")}
       </button>
       <label className="mc-workflow-editor__zoom">
         {Math.round(zoom * 100)}%
@@ -740,7 +741,7 @@ export function WorkflowEditor({
           max={maxZoom}
           step="0.01"
           value={zoom}
-          aria-label="画布缩放"
+          aria-label={translate("workflow.fitCanvas")}
           onChange={(event) => setZoom(Number(event.target.value))}
         />
       </label>
@@ -764,7 +765,7 @@ export function WorkflowEditor({
           ref={worldRef}
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
-          <svg className="mc-workflow-canvas__edges" width="3200" height="2400" aria-label="工作流连接">
+          <svg className="mc-workflow-canvas__edges" width="3200" height="2400" aria-label={translate("workflow.canvasConnections")}>
             <defs><marker id="workflow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" /></marker></defs>
             {document.edges.map((edge) => {
               const from = document.nodes.find((node) => node.id === edge.source)?.position;
@@ -813,12 +814,7 @@ export function WorkflowEditor({
               ? roleOrdinals.get(node.id)
               : undefined;
             const roleName = node.data.role ?? node.id;
-            const typeLabel = {
-              agent: "Agent",
-              tier: "层级",
-              gate: "门禁",
-              role: "角色",
-            }[node.type];
+            const typeLabel = node.type === "agent" ? "Agent" : translate(node.type === "tier" ? "workflow.tier" : node.type === "gate" ? "workflow.gate" : "workflow.role");
             const description = node.data.description
               || node.data.invariant
               || (node.type === "role" ? roleName : "");
@@ -855,7 +851,7 @@ export function WorkflowEditor({
                       : ""}`
                     : node.id}</small>
                   <span className="mc-workflow-node__chip" data-kind={node.type}>
-                    {terminalTier ? "直通层级" : typeLabel}
+                    {terminalTier ? translate("workflow.passTier") : typeLabel}
                   </span>
                 </span>
                 <span className="mc-workflow-node__description">
@@ -873,19 +869,19 @@ export function WorkflowEditor({
       </div>
       {(selectedNode || selectedEdge) && <aside
         className="mc-workflow-inspector"
-        aria-label="工作流节点设置"
+        aria-label={translate("workflow.panelLabel")}
       >
         <header className="mc-workflow-inspector__header">
           <div>
-            <strong>{selectedNode?.data.name ?? "工作流连接"}</strong>
+            <strong>{selectedNode?.data.name ?? translate("workflow.connection")}</strong>
             <small>{selectedNode
               ? `${selectedNode.type} · ${selectedNode.id}`
-              : `连接 · ${selectedEdge?.type ?? "flow"}`}</small>
+              : translate("workflow.edge", { type: selectedEdge?.type ?? "flow" })}</small>
           </div>
           <button
             className="mc-workflow-inspector__close"
             type="button"
-            aria-label="关闭工作流设置"
+            aria-label={translate("workflow.closePanel")}
             onClick={() => {
               setSelected([]);
               onSelectNode?.(null);
@@ -895,17 +891,17 @@ export function WorkflowEditor({
           </button>
         </header>
         {selectedNode ? <>
-          <label>名称<input value={selectedNode.data.name} onChange={(event) => updateNode(selectedNode.id, { name: event.target.value })} /></label>
+          <label>{translate("workflow.name")}<input value={selectedNode.data.name} onChange={(event) => updateNode(selectedNode.id, { name: event.target.value })} /></label>
           {(selectedNode.type === "agent" || selectedNode.type === "tier") && <label>
-            节点 ID
+            {translate("workflow.nodeId")}
             <input
               value={selectedNode.id}
               onChange={(event) => renameNode(selectedNode.id, event.target.value)}
             />
           </label>}
-          <label>描述<textarea rows={3} value={selectedNode.data.description ?? ""} onChange={(event) => updateNode(selectedNode.id, { description: event.target.value })} /></label>
+          <label>{translate("workflow.descriptionField")}<textarea rows={3} value={selectedNode.data.description ?? ""} onChange={(event) => updateNode(selectedNode.id, { description: event.target.value })} /></label>
           {selectedNode.type === "gate" && <>
-            <label>负责关闭门禁的角色
+            <label>{translate("workflow.gateCloser")}
               <select
                 value={selectedGateCloser}
                 onChange={(event) => bindGateRole(
@@ -913,7 +909,7 @@ export function WorkflowEditor({
                   event.target.value || undefined,
                 )}
               >
-                <option value="">未绑定</option>
+                <option value="">{translate("workflow.unbound")}</option>
                 {document?.nodes.filter((node) => node.type === "role").map((node) => (
                   <option key={node.id} value={node.id}>
                     {node.data.role ?? node.id} · {node.data.name}
@@ -921,7 +917,7 @@ export function WorkflowEditor({
                 ))}
               </select>
             </label>
-            <label>失败策略
+            <label>{translate("workflow.failurePolicy")}
               <select
                 value={selectedNode.data.onFail ?? ""}
                 onChange={(event) => updateNode(selectedNode.id, {
@@ -930,30 +926,30 @@ export function WorkflowEditor({
                     : undefined,
                 })}
               >
-                <option value="">返工当前层级</option>
-                <option value="block">阻断</option>
+                <option value="">{translate("workflow.retryTier")}</option>
+                <option value="block">{translate("workflow.block")}</option>
                 {document?.nodes
                   .filter((node) => node.type === "gate" && node.id !== selectedNode.id)
                   .map((node) => (
                     <option key={node.id} value={`loop-to:${node.id}`}>
-                      回到 {node.data.name}
+                      {translate("workflow.loopTo", { name: node.data.name })}
                     </option>
                   ))}
               </select>
             </label>
-            <label>不变量<textarea rows={3} value={selectedNode.data.invariant ?? ""} onChange={(event) => updateNode(selectedNode.id, { invariant: event.target.value })} /></label>
+            <label>{translate("workflow.invariant")}<textarea rows={3} value={selectedNode.data.invariant ?? ""} onChange={(event) => updateNode(selectedNode.id, { invariant: event.target.value })} /></label>
           </>}
           {selectedNode.type === "agent" && <>
             <div className="mc-workflow-role-tools">
-              <strong>委派边界</strong>
-              <label>最大委派深度
+              <strong>{translate("workflow.delegation")}</strong>
+              <label>{translate("workflow.maxDepth")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxDepth === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxDepth: event.target.checked ? null : 2,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={0}
@@ -966,14 +962,14 @@ export function WorkflowEditor({
                   })}
                 />
               </label>
-              <label>每个 Agent 最多创建的子任务
+              <label>{translate("workflow.childTaskLimit")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxChildrenPerRun === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxChildrenPerRun: event.target.checked ? null : 5,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={0}
@@ -986,14 +982,14 @@ export function WorkflowEditor({
                   })}
                 />
               </label>
-              <label>并行后台子 Agent 数
+              <label>{translate("workflow.parallelAgents")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxBackgroundSubagents === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxBackgroundSubagents: event.target.checked ? null : 4,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={0}
@@ -1007,14 +1003,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>并行工具调用数
+              <label>{translate("workflow.parallelTools")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxParallelToolCalls === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxParallelToolCalls: event.target.checked ? null : 2,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1}
@@ -1028,7 +1024,7 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>单轮最大思考迭代（0 表示不限制）
+              <label>{translate("workflow.maxIterations")}
                 <input
                   type="number"
                   min={0}
@@ -1041,14 +1037,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>T2 最大并行车道数
+              <label>{translate("workflow.maxLanes")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxWorkflowLanes === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxWorkflowLanes: event.target.checked ? null : 6,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1}
@@ -1062,14 +1058,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>门禁最大返工次数
+              <label>{translate("workflow.maxRework")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxWorkflowRepairs === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxWorkflowRepairs: event.target.checked ? null : 3,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={0}
@@ -1083,14 +1079,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>单轮 Token 上限
+              <label>{translate("workflow.maxTokens")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxTokens === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxTokens: event.target.checked ? null : 100_000,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1_000}
@@ -1105,14 +1101,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>单轮工具调用上限
+              <label>{translate("workflow.maxToolCalls")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxToolCalls === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxToolCalls: event.target.checked ? null : 100,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1}
@@ -1126,14 +1122,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>单轮最长时长（分钟）
+              <label>{translate("workflow.maxDuration")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.deadlineMs === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     deadlineMs: event.target.checked ? null : 30 * 60_000,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1}
@@ -1147,14 +1143,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <small>思考迭代数设为 0 表示不限制。数值预算可勾选“不限制”；仍可随时停止 Agent。</small>
-              <small>委派深度和每轮子任务数设为 0 会禁用委派；后台并发数设为 0 会禁用后台任务。勾选“不限制”取消数量限制。</small>
+              <small>{translate("workflow.iterationHelp")}</small>
+              <small>{translate("workflow.delegationHelp")}</small>
             </div>
-            <label>系统提示词
+            <label>{translate("workflow.systemPrompt")}
               <textarea
                 rows={8}
                 maxLength={20_000}
-                placeholder="留空时使用 ReAct Loop 的默认提示词。"
+                placeholder={translate("workflow.promptPlaceholder")}
                 value={selectedNode.data.systemPrompt ?? ""}
                 onChange={(event) => updateNode(selectedNode.id, {
                   systemPrompt: event.target.value || undefined,
@@ -1163,16 +1159,16 @@ export function WorkflowEditor({
             </label>
             <div className="mc-workflow-role-tools">
               <div className="mc-workflow-role-tools__heading">
-                <span>主 Agent 可用工具</span>
+                <span>{translate("workflow.mainTools")}</span>
                 <div>
                   <button onClick={() => updateNode(selectedNode.id, { tools: roleToolOptions.filter((tool) => tool !== "task" && tool !== "admit") })}>
-                    全选
+                    {translate("workflow.selectAll")}
                   </button>
                   <button onClick={() => updateNode(selectedNode.id, { tools: [] })}>
-                    清空
+                    {translate("workflow.clear")}
                   </button>
                   <button onClick={() => updateNode(selectedNode.id, { tools: undefined })}>
-                    恢复默认
+                    {translate("workflow.restoreDefault")}
                   </button>
                 </div>
               </div>
@@ -1193,17 +1189,17 @@ export function WorkflowEditor({
                   >{tool}</button>;
                 })}
               </div>
-              <small>留空表示跟随全部已注册工具；`task` 和 `admit` 是固定工作流通道。</small>
+              <small>{translate("workflow.toolsHelp")}</small>
             </div>
           </>}
           {selectedNode.type === "role" && <>
-            <label>角色类型
+            <label>{translate("workflow.roleType")}
               <select
                 value={selectedRoleId}
                 onChange={(event) => updateNode(selectedNode.id, { role: event.target.value })}
               >
                 {selectedRoleId && !selectedRoleDefinition && <option value={selectedRoleId}>
-                  {selectedRoleId}（未注册）
+                  {translate("workflow.unregistered", { id: selectedRoleId })}
                 </option>}
                 {roleDefinitions.map((role) => <option key={role.id} value={role.id}>
                   {role.name} · {role.id}
@@ -1211,8 +1207,8 @@ export function WorkflowEditor({
               </select>
             </label>
             <div className="mc-workflow-role-tools">
-              <strong>子 Agent 预算</strong>
-              <label>最大思考迭代（0 表示不限制）
+              <strong>{translate("workflow.subagentBudget")}</strong>
+              <label>{translate("workflow.roleMaxIterations")}
                 <input
                   type="number"
                   min={0}
@@ -1228,16 +1224,16 @@ export function WorkflowEditor({
                   type="button"
                   className="mc-workflow-role-tools__reset"
                   onClick={() => updateNode(selectedNode.id, { maxIterations: undefined })}
-                >恢复默认</button>
+                >{translate("workflow.restoreDefault")}</button>
               </label>
-              <label>最大 Token
+              <label>{translate("workflow.roleMaxTokens")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxTokens === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxTokens: event.target.checked ? null : 20_000,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1_000}
@@ -1252,14 +1248,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>最大工具调用
+              <label>{translate("workflow.roleMaxTools")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.maxToolCalls === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     maxToolCalls: event.target.checked ? null : 16,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1}
@@ -1273,14 +1269,14 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>最长运行时间（分钟）
+              <label>{translate("workflow.roleMaxDuration")}
                 <span className="mc-workflow-unlimited"><input
                   type="checkbox"
                   checked={selectedNode.data.deadlineMs === null}
                   onChange={(event) => updateNode(selectedNode.id, {
                     deadlineMs: event.target.checked ? null : 5 * 60_000,
                   })}
-                />不限制</span>
+                />{translate("workflow.unlimited")}</span>
                 <input
                   type="number"
                   min={1}
@@ -1294,15 +1290,15 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <small>保存后这些预算会覆盖该角色默认预算；勾选“不限制”会取消对应预算。</small>
+              <small>{translate("workflow.roleBudgetHelp")}</small>
             </div>
             <div className="mc-workflow-role-tools">
               <div className="mc-workflow-role-tools__heading">
-                <span>可用工具</span>
+                <span>{translate("workflow.availableTools")}</span>
                 <div>
-                  <button onClick={() => updateNode(selectedNode.id, { tools: roleToolOptions })}>全选</button>
-                  <button onClick={() => updateNode(selectedNode.id, { tools: [] })}>清空</button>
-                  <button onClick={() => updateNode(selectedNode.id, { tools: undefined })}>恢复默认</button>
+                  <button onClick={() => updateNode(selectedNode.id, { tools: roleToolOptions })}>{translate("workflow.selectAll")}</button>
+                  <button onClick={() => updateNode(selectedNode.id, { tools: [] })}>{translate("workflow.clear")}</button>
+                  <button onClick={() => updateNode(selectedNode.id, { tools: undefined })}>{translate("workflow.restoreDefault")}</button>
                 </div>
               </div>
               <div className="mc-workflow-role-tools__list">
@@ -1322,17 +1318,17 @@ export function WorkflowEditor({
                 })}
               </div>
               <small>{selectedNode.data.tools === undefined
-                ? "当前遵循该角色的运行时默认工具。"
-                : `已明确配置 ${selectedNode.data.tools.length} 个工具。`}</small>
+                ? translate("workflow.runtimeDefaults")
+                : translate("workflow.configuredTools", { count: selectedNode.data.tools.length })}</small>
             </div>
-            <label>系统指令
+            <label>{translate("workflow.systemInstructions")}
               <span className="mc-workflow-role-tools__heading">
-                <span>{selectedNode.data.systemPrompt ? "已覆盖角色默认指令" : "当前显示角色默认指令"}</span>
+                <span>{translate(selectedNode.data.systemPrompt ? "workflow.overridesInstructions" : "workflow.showsDefaultInstructions")}</span>
                 <button
                   type="button"
                   disabled={!selectedNode.data.systemPrompt}
                   onClick={() => updateNode(selectedNode.id, { systemPrompt: undefined })}
-                >恢复默认</button>
+                >{translate("workflow.restoreDefault")}</button>
               </span>
               <textarea
                 rows={8}
@@ -1349,9 +1345,9 @@ export function WorkflowEditor({
             </label>
           </>}
           {selectedNode.type === "tier" && <>
-            <label>任务指令<textarea rows={5} value={selectedNode.data.instructions ?? ""} onChange={(event) => updateNode(selectedNode.id, { instructions: event.target.value })} /></label>
+            <label>{translate("workflow.taskInstructions")}<textarea rows={5} value={selectedNode.data.instructions ?? ""} onChange={(event) => updateNode(selectedNode.id, { instructions: event.target.value })} /></label>
             <div className="mc-workflow-role-tools">
-              <strong>门禁执行顺序</strong>
+              <strong>{translate("workflow.gateOrder")}</strong>
               <div className="mc-workflow-role-tools__list">
                 {document?.nodes.filter((node) => node.type === "gate").map((gate) => {
                   const enabled = selectedTierGates.some((edge) => edge.target === gate.id);
@@ -1366,19 +1362,19 @@ export function WorkflowEditor({
                 })}
               </div>
               <small>{selectedTierGates.length
-                ? `按连接顺序执行：${selectedTierGates.map((edge) =>
+                ? translate("workflow.gateOrderHelp", { items: selectedTierGates.map((edge) =>
                   document?.nodes.find((node) => node.id === edge.target)?.data.name
                     ?? edge.target,
-                ).join(" → ")}`
-                : "未绑定门禁时，该层级直接通过。"}</small>
+                ).join(" → ") })
+                : translate("workflow.noGatesPass")}</small>
             </div>
           </>}
-          <button className="btn-quiet" onClick={removeSelected}><LuTrash2 size={13} />删除节点</button>
+          <button className="btn-quiet" onClick={removeSelected}><LuTrash2 size={13} />{translate("workflow.deleteNode")}</button>
         </> : selectedEdge ? <>
-          <small>连接 · {selectedEdge.type ?? "flow"}</small>
-          <label>起点<input value={document?.nodes.find((node) => node.id === selectedEdge.source)?.data.name ?? selectedEdge.source} readOnly /></label>
-          <label>终点<input value={document?.nodes.find((node) => node.id === selectedEdge.target)?.data.name ?? selectedEdge.target} readOnly /></label>
-          {selectedEdge.type === "tier-gate" && <label>门禁顺序
+          <small>{translate("workflow.edge", { type: selectedEdge.type ?? "flow" })}</small>
+          <label>{translate("workflow.start")}<input value={document?.nodes.find((node) => node.id === selectedEdge.source)?.data.name ?? selectedEdge.source} readOnly /></label>
+          <label>{translate("workflow.end")}<input value={document?.nodes.find((node) => node.id === selectedEdge.target)?.data.name ?? selectedEdge.target} readOnly /></label>
+          {selectedEdge.type === "tier-gate" && <label>{translate("workflow.gateOrderField")}
             <input
               type="number"
               min={1}
@@ -1396,7 +1392,7 @@ export function WorkflowEditor({
               }}
             />
           </label>}
-          <p>连接类型根据起点和终点的节点类型推断。</p>
+          <p>{translate("workflow.connectionType")}</p>
           <button className="btn-quiet" onClick={() => {
             setDocument((current) => current && ({
               ...current,
@@ -1404,7 +1400,7 @@ export function WorkflowEditor({
             }));
             setSelected([]);
             markDirty();
-          }}><LuTrash2 size={13} />删除连接</button>
+          }}><LuTrash2 size={13} />{translate("workflow.deleteEdge")}</button>
         </> : null}
       </aside>}
       </div>

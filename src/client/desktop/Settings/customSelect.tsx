@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { translate } from "../I18n/i18n.js";
 import { LuCheck, LuChevronDown } from "react-icons/lu";
 import "./customSelect.css";
 
@@ -31,7 +32,7 @@ export function CustomSelect({
   options,
   onChange,
   disabled = false,
-  placeholder = "请选择",
+  placeholder = translate("settings.select"),
   ariaLabel,
   className,
 }: CustomSelectProps) {

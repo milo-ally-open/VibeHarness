@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { resolveMarkdownAssetPath } from "./workspaceMarkdown.js";
+import { translate } from "../I18n/i18n.js";
 import "@milkdown/crepe/theme/classic-dark.css";
 
 type RawFileResponse = { readonly contentBase64: string; readonly mime: string };
@@ -37,7 +38,7 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
       root,
       defaultValue: contentRef.current,
       preserveSource: true,
-      ariaLabel: `Markdown 编辑器：${path}`,
+      ariaLabel: translate("workspace.markdownAria", { path }),
       features: { [CrepeFeature.Mdx]: path.toLowerCase().endsWith(".mdx") },
       featureConfigs: {
         "latex": { katexOptions: { throwOnError: false, strict: "ignore" } },
@@ -131,7 +132,7 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
             blobByImage.set(image, url);
             image.src = url;
           } catch (cause) {
-            if (!disposed) setError(`图片引用加载失败（${source}）：${cause instanceof Error ? cause.message : String(cause)}`);
+            if (!disposed) setError(translate("workspace.imageError", { source, error: cause instanceof Error ? cause.message : String(cause) }));
           } finally {
             inFlight.delete(image);
             if (reloadAfterFlight.delete(image)) loadImages(new Set([assetPath]));
@@ -159,7 +160,7 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
   }, [path, workspacePath]);
 
   return <div className="workspace-markdown-editor">
-    {error && <div className="workspace-markdown-editor__error" role="status">Markdown 编辑器：{error}</div>}
+    {error && <div className="workspace-markdown-editor__error" role="status">{error}</div>}
     <div className="workspace-markdown-editor__surface" ref={rootRef} onKeyDown={(event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();

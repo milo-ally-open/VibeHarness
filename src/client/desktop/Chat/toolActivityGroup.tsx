@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { LuChevronRight, LuListChecks } from "react-icons/lu";
 import type { ToolLifecycleEvent } from "./toolEvents.js";
+import { translate } from "../I18n/i18n.js";
 import "./toolActivityGroup.css";
 
 export function ToolActivityGroup({
@@ -28,10 +29,10 @@ export function ToolActivityGroup({
   const open = userOpen ?? (running || defaultOpen);
 
   const summary = tools.length > 0
-    ? `执行工具 ${tools.length} 次${failed > 0 ? ` · 失败 ${failed} 次` : ""}`
-    : `思考 ${thoughts} 次`;
+    ? `${translate("chat.executionTools", { count: tools.length })}${failed > 0 ? ` · ${translate("chat.failCount", { count: failed })}` : ""}`
+    : translate("chat.thoughtCount", { count: thoughts });
   const label = thoughts > 0 && tools.length > 0
-    ? `${summary} · 思考 ${thoughts} 次`
+    ? `${summary} · ${translate("chat.thoughtCount", { count: thoughts })}`
     : summary;
   const planEvent = planCallId
     ? events.find((event) => event.type === "plan_updated"
@@ -78,8 +79,8 @@ export function ToolActivityGroup({
         ))}
         {planSteps.length > 0 ? <div className="mc-toolactivity__plan" role="status">
           <LuListChecks size={14} aria-hidden="true" />
-          <span>{activePlanStep ? "当前计划" : "计划进度"}</span>
-          <strong>{planCompleted}/{planSteps.length} 项完成</strong>
+          <span>{translate(activePlanStep ? "chat.planCurrent" : "chat.planProgress")}</span>
+          <strong>{translate("chat.itemsCompleted", { done: planCompleted, total: planSteps.length })}</strong>
           {activePlanStep ? <span className="mc-toolactivity__plan-step">{activePlanStep.title}</span> : null}
         </div> : null}
       </div> : null}

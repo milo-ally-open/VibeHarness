@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseUserMessage, userMessagePlainText } from "./userReferences.js";
+import { parseUserMessage, replaceUserMessageBody, userMessagePlainText } from "./userReferences.js";
 
 describe("parseUserMessage", () => {
   test("leaves ordinary user text unchanged", () => {
@@ -52,5 +52,12 @@ describe("parseUserMessage", () => {
       .toBe("修正布局");
     const headerOnly = "【附件】main.ts · E:/project/main.ts";
     expect(userMessagePlainText(headerOnly)).toBe(headerOnly);
+  });
+
+  test("edits only the authored body and preserves structured references", () => {
+    const original = "【附件】src/ · E:/project/src/\n【技能引用】前端规范 · frontend-rules\n\n修正布局";
+    expect(replaceUserMessageBody(original, "重新检查组件\n"))
+      .toBe("【附件】src/ · E:/project/src/\n【技能引用】前端规范 · frontend-rules\n\n重新检查组件");
+    expect(replaceUserMessageBody("旧请求", "新请求")).toBe("新请求");
   });
 });

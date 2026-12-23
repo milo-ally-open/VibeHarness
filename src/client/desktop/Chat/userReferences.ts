@@ -95,3 +95,10 @@ export function userMessagePlainText(content: string): string {
   const parsed = parseUserMessage(content);
   return parsed.body.trim() ? parsed.body : content;
 }
+
+/** Replace only the authored body while retaining attachment/skill/command headers. */
+export function replaceUserMessageBody(content: string, body: string): string {
+  const parsed = parseUserMessage(content);
+  const header = parsed.body === content ? "" : content.slice(0, content.length - parsed.body.length);
+  return `${header}${body.trim()}`;
+}

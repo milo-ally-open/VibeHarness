@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SpreadsheetEditor, type EditorHandle } from "@christophervr/xlsx-react-viewer";
 import { csvToTsv, tsvToCsv } from "./workspaceSpreadsheetFormat.js";
 import { convertXlsbToXlsx } from "./workspaceXlsbConversion.js";
+import { translate } from "../I18n/i18n.js";
 
 export function WorkspaceSpreadsheetEditor({ bytes, path, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
@@ -57,11 +58,11 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave, onPendingChang
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     if (dirtyRef.current) void persistRef.current();
   }, []);
-  if (conversionError) return <div className="workspace-editor__format-notice" role="alert"><strong>无法打开 XLSB 工作簿</strong><p>{conversionError}</p></div>;
-  if (!editorBytes) return <div className="workspace-editor__loading">正在将 XLSB 转换为可编辑工作簿…</div>;
+  if (conversionError) return <div className="workspace-editor__format-notice" role="alert"><strong>{translate("office.xlsbFailed")}</strong><p>{conversionError}</p></div>;
+  if (!editorBytes) return <div className="workspace-editor__loading">{translate("office.xlsbConverting")}</div>;
   return <div className="workspace-spreadsheet-editor">
-    {saveError && <div className="workspace-editor__save-error" role="status">自动保存失败：{saveError}</div>}
-    {(extension === "xls" || extension === "xlsm" || extension === "xltx" || extension === "fods" || isXlsb) && <div className="workspace-editor__conversion-note">此格式编辑后会另存为同目录下的 XLSX 文件，原文件（包含宏或模板内容）保留。</div>}
+    {saveError && <div className="workspace-editor__save-error" role="status">{translate("office.saveFailed", { error: saveError })}</div>}
+    {(extension === "xls" || extension === "xlsm" || extension === "xltx" || extension === "fods" || isXlsb) && <div className="workspace-editor__conversion-note">{translate("office.xlsxSaved")}</div>}
     <SpreadsheetEditor
       ref={viewerRef}
       bytes={editorBytes}

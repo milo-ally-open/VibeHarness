@@ -11,6 +11,7 @@ import {
   LuWorkflow,
 } from "react-icons/lu";
 import { Markdown } from "../Chat/module.js";
+import { translate } from "../I18n/i18n.js";
 import "./subagentsPanel.css";
 
 export interface SubagentActivity {
@@ -40,11 +41,11 @@ export interface SubagentActivity {
 }
 
 function statusLabel(status: SubagentActivity["status"]): string {
-  if (status === "running") return "运行中";
-  if (status === "completed") return "已完成";
-  if (status === "aborted") return "已停止";
-  if (status === "interrupted") return "应用关闭时中断";
-  return "失败";
+  if (status === "running") return translate("subagent.running");
+  if (status === "completed") return translate("subagent.completed");
+  if (status === "aborted") return translate("subagent.stopped");
+  if (status === "interrupted") return translate("subagent.interrupted");
+  return translate("subagent.failed");
 }
 
 function formatTokens(value: number | undefined): string | undefined {
@@ -101,7 +102,7 @@ export function SubagentsPanel({
     const outputTokens = formatTokens(run.usage?.outputTokens);
     const resultLabel = run.childResult === undefined
       ? undefined
-      : run.childResult.valid ? "结果已校验" : "结果未通过校验";
+      : run.childResult.valid ? translate("subagent.valid") : translate("subagent.invalid");
     const criticalFindings = run.childResult?.findings
       ?.filter((finding) => finding.severity === "critical").length ?? 0;
 
@@ -119,7 +120,7 @@ export function SubagentsPanel({
               : <LuCircleX size={15} />}
           <strong>{run.role}</strong>
           <span>{statusLabel(run.status)}</span>
-          {run.background && <span>后台</span>}
+          {run.background && <span>{translate("subagent.background")}</span>}
         </header>
         <p className="subagents-panel__task">{run.task}</p>
         {run.preparing && (
@@ -134,15 +135,15 @@ export function SubagentsPanel({
             className="subagents-panel__open"
             onClick={() => onOpen(run.childSessionId)}
           >
-            打开子会话
+            {translate("subagent.open")}
             <LuArrowUpRight size={13} aria-hidden="true" />
           </button>
           {run.status === "running" && (
             <button
               type="button"
               className="subagents-panel__stop"
-              title="停止子任务"
-              aria-label={`停止 ${run.role}`}
+              title={translate("subagent.stop")}
+              aria-label={`${translate("subagent.stop")} ${run.role}`}
               onClick={() => onStop(run.childSessionId)}
             >
               <LuSquare size={12} />
@@ -156,13 +157,13 @@ export function SubagentsPanel({
           onContinue={onContinue}
         />
         <div className="subagents-panel__meta">
-          <span>{run.toolCalls} 次工具调用</span>
-          {durationMs !== undefined && <span>{(durationMs / 1_000).toFixed(1)} 秒</span>}
+          <span>{translate("subagent.toolCalls", { count: run.toolCalls })}</span>
+          {durationMs !== undefined && <span>{translate("subagent.seconds", { count: (durationMs / 1_000).toFixed(1) })}</span>}
           {(inputTokens !== undefined || outputTokens !== undefined) && (
             <span>
-              {inputTokens === undefined ? "" : `输入 ${inputTokens}`}
+              {inputTokens === undefined ? "" : translate("subagent.input", { count: inputTokens })}
               {inputTokens !== undefined && outputTokens !== undefined ? " · " : ""}
-              {outputTokens === undefined ? "" : `输出 ${outputTokens}`}
+              {outputTokens === undefined ? "" : translate("subagent.output", { count: outputTokens })}
             </span>
           )}
           {resultLabel !== undefined && (
@@ -171,11 +172,11 @@ export function SubagentsPanel({
               data-valid={run.childResult?.valid}
               title={run.childResult?.valid
                 ? run.childResult.summary
-                : run.childResult?.invalidReason ?? "结果未通过验证"}
+                : run.childResult?.invalidReason ?? translate("subagent.invalidTitle")}
             >
               {resultLabel}
               {criticalFindings > 0
-                ? ` · ${criticalFindings} 项严重发现`
+                ? ` · ${translate("subagent.critical", { count: criticalFindings })}`
                 : ""}
             </span>
           )}
@@ -183,7 +184,7 @@ export function SubagentsPanel({
         {run.error && <p className="subagents-panel__error">{run.error}</p>}
         {run.output && (
           <details className="subagents-panel__output" open={run.status === "running"}>
-            <summary>{run.status === "running" ? "实时进度" : "任务报告"}</summary>
+            <summary>{translate(run.status === "running" ? "subagent.live" : "subagent.report")}</summary>
             <Markdown content={run.output} />
           </details>
         )}
@@ -193,12 +194,12 @@ export function SubagentsPanel({
 
   return (
     <div className="subagents-panel">
-      <p className="subagents-panel__hint">仅显示当前会话派生的子 Agent。</p>
+      <p className="subagents-panel__hint">{translate("subagent.hint")}</p>
       {ordered.length === 0 ? (
         <div className="subagents-panel__empty">
           <LuWorkflow size={19} />
-          <span>暂无委派任务</span>
-          <span>主 Agent 使用 task 工具后，子任务进度会显示在这里。</span>
+          <span>{translate("subagent.empty")}</span>
+          <span>{translate("subagent.emptyDescription")}</span>
         </div>
       ) : (
         <>
@@ -217,7 +218,7 @@ export function SubagentsPanel({
                   data-open={doneOpen}
                   size={13}
                 />
-                已结束（{finished.length}）
+                {translate("subagent.finished", { count: finished.length })}
               </button>
               <div
                 className="subagents-panel__finished-body"
@@ -274,13 +275,11 @@ function SubagentSteerComposer({
         onSubmit={(event) => void submit(event)}
       >
         <textarea
-          aria-label="向子 Agent 发送指令"
+          aria-label={translate("subagent.messageLabel")}
           value={message}
           rows={1}
           maxLength={4_000}
-          placeholder={mode === "steer"
-            ? "向运行中的子 Agent 追加指令…"
-            : "继续此子 Agent 的任务…"}
+          placeholder={translate(mode === "steer" ? "subagent.steerPlaceholder" : "subagent.continuePlaceholder")}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
@@ -293,8 +292,8 @@ function SubagentSteerComposer({
         />
         <button
           type="submit"
-          aria-label={mode === "steer" ? "发送子 Agent 指令" : "继续子 Agent"}
-          title={mode === "steer" ? "发送指令" : "继续任务"}
+          aria-label={translate(mode === "steer" ? "subagent.send" : "subagent.continue")}
+          title={translate(mode === "steer" ? "subagent.sendTitle" : "subagent.continueTitle")}
           disabled={!message.trim() || sending}
         >
           <LuArrowUp size={14} />

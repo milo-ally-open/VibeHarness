@@ -1,6 +1,7 @@
 import { InspectorSpeedCurve } from "./inspectorSpeedCurve.js";
 import { InspectorTools } from "./inspectorTools.js";
 import { InspectorUsage } from "./inspectorUsage.js";
+import { formatNumber, translate } from "../I18n/i18n.js";
 import "./inspectorHome.css";
 
 type InspectorHomeProps = {
@@ -73,7 +74,7 @@ export function InspectorHome(props: InspectorHomeProps) {
         onOpenTerminal={props.onOpenTerminal}
       />
 
-      <section className="inspector-home__session" aria-label="会话信息">
+      <section className="inspector-home__session" aria-label={translate("inspector.sessionInfo")}>
         <InspectorUsage
           hitRate={props.hitRate}
           inputTokens={props.inputTokens}
@@ -88,25 +89,25 @@ export function InspectorHome(props: InspectorHomeProps) {
 
         <article className="inspector-home__details">
           <div className="inspector-home__details-list">
-            <DetailRow label="工作区" value={props.workspace || "—"} />
-            <DetailRow label="服务商" value={props.provider || "—"} />
-            <DetailRow label="模型" value={props.model || "—"} />
-            <DetailRow label="会话 ID" value={props.sessionId ?? "—"} mono />
+            <DetailRow label={translate("inspector.workspace")} value={props.workspace || "—"} />
+            <DetailRow label={translate("inspector.provider")} value={props.provider || "—"} />
+            <DetailRow label={translate("inspector.model")} value={props.model || "—"} />
+            <DetailRow label={translate("inspector.sessionId")} value={props.sessionId ?? "—"} mono />
             {props.contextWindow !== null && (
               <DetailRow
-                label="上下文窗口"
-                value={props.contextWindow.toLocaleString()}
+                label={translate("inspector.contextWindow")}
+                value={formatNumber(props.contextWindow)}
               />
             )}
           </div>
           <div className="inspector-home__metrics">
-            <MiniStat label="工具调用" value={String(props.toolCalls)} />
+            <MiniStat label={translate("inspector.toolCalls")} value={String(props.toolCalls)} />
             <MiniStat
-              label="生成速度"
+              label={translate("inspector.speed")}
               value={props.speed === null ? "—" : `${props.speed.toFixed(1)} tok/s`}
             />
-            <MiniStat label="响应时间" value={formatDuration(props.responseMs)} />
-            <MiniStat label="首字延迟" value={formatDuration(props.firstTokenMs)} />
+            <MiniStat label={translate("inspector.responseTime")} value={formatDuration(props.responseMs)} />
+            <MiniStat label={translate("inspector.firstToken")} value={formatDuration(props.firstTokenMs)} />
           </div>
         </article>
       </section>

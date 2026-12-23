@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { translate } from "../../I18n/i18n.js";
 
 type SkillSummary = {
   readonly name: string;
@@ -49,14 +50,14 @@ export function SkillsView() {
   return <div className="mc-settings__inner mc-skills">
     <section className="mc-settings__section">
       <header>
-        <h2>Skills</h2>
-        <p>查看当前 Agent 可用的工作区、用户级和内置操作说明。具体内容按需读取进上下文。</p>
+          <h2>{translate("skills.title")}</h2>
+        <p>{translate("skills.description")}</p>
       </header>
       {error && <p className="git-error" role="alert">{error}</p>}
       <div className="mc-settings__card mc-skills__browser">
-        <div className="mc-skills__list" aria-label="可用 Skills">
-          {loading ? <p className="mc-learning__empty">正在读取…</p>
-            : skills.length === 0 ? <p className="mc-learning__empty">还没有可用的 Skills。</p>
+        <div className="mc-skills__list" aria-label={translate("skills.list")}>
+          {loading ? <p className="mc-learning__empty">{translate("skills.loading")}</p>
+            : skills.length === 0 ? <p className="mc-learning__empty">{translate("skills.empty")}</p>
               : skills.map((skill) => <button
                   className="mc-skills__item"
                   data-active={selected?.name === skill.name}
@@ -65,7 +66,7 @@ export function SkillsView() {
                 >
                   <strong>{skill.name}</strong>
                   <span>{skill.description}</span>
-                  <small>{sourceLabel(skill.source)}{skill.always ? " · 始终注入" : ""}</small>
+                  <small>{sourceLabel(skill.source)}{skill.always ? ` · ${translate("skills.always")}` : ""}</small>
                 </button>)}
         </div>
         <article className="mc-skills__detail">
@@ -74,8 +75,8 @@ export function SkillsView() {
               <div><h3>{selected.name}</h3><p>{selected.path}</p></div>
               <span>{sourceLabel(selected.source)}</span>
             </div>
-            <pre>{selected.body || "此 Skill 没有正文。"}</pre>
-          </> : <p className="mc-learning__empty">选择一项查看内容。</p>}
+            <pre>{selected.body || translate("skills.emptyBody")}</pre>
+          </> : <p className="mc-learning__empty">{translate("skills.select")}</p>}
         </article>
       </div>
     </section>
@@ -83,5 +84,5 @@ export function SkillsView() {
 }
 
 function sourceLabel(source: SkillSummary["source"]): string {
-  return ({ project: "工作区", user: "用户", builtin: "内置" })[source];
+  return translate(({ project: "skills.project", user: "skills.user", builtin: "skills.builtin" })[source]);
 }

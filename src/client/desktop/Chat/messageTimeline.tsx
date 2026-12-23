@@ -8,17 +8,20 @@ import {
   type ToolLifecycleEvent,
 } from "./toolEvents.js";
 import type { TrajectoryMessage } from "./trajectoryRows.js";
+import { translate } from "../I18n/i18n.js";
 
 export function ChatTimeline({
   messages,
   events,
   running,
   renderEvent,
+  onEditUserMessage,
 }: {
   readonly messages: readonly TrajectoryMessage[];
   readonly events: readonly ToolLifecycleEvent[];
   readonly running: boolean;
   readonly renderEvent: (event: ToolLifecycleEvent) => ReactNode;
+  readonly onEditUserMessage?: (messageIndex: number, content: string, images: readonly { readonly mimeType: string; readonly data: string }[]) => void | Promise<void>;
 }) {
   const turns = useMemo(() => groupChatTurns(messages, events), [messages, events]);
   const latestActivityIndex = latestActivityTurnIndex(turns);
@@ -62,7 +65,7 @@ export function ChatTimeline({
                     messageIndex={-1}
                   />
                   <span className="mc-steer-message__status">
-                    {event.status === "delivered" ? "已插入本轮" : "已排入本轮，等待安全步骤接收"}
+                    {translate(event.status === "delivered" ? "chat.steerDelivered" : "chat.steerQueued")}
                   </span>
                 </div>
                 : renderEvent(event)}
@@ -182,6 +185,7 @@ export function ChatTimeline({
             content={message.content}
             images={message.images}
             messageIndex={index}
+            onEdit={onEditUserMessage}
             key={`message:${index}`}
           />);
           continue;
@@ -194,7 +198,7 @@ export function ChatTimeline({
         >
           <article className={`message message--${message.role}`}>
             {message.role !== "user" && <div className="message-author">
-              工具 · {message.name ?? "result"}
+              {translate("chat.toolLabel", { name: message.name ?? "result" })}
             </div>}
             <div className="message-content">
               {message.content}

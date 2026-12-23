@@ -201,9 +201,9 @@ function PluginExtensionView() {
     if (!extension.enabled) {
       setConfirmDialog({
         eyebrow: "VIBEHARNESS PLUGIN",
-        title: `启用「${extension.name}」`,
+        title: translate("plugins.enableConfirmTitle", { name: extension.name }),
         message: translate("plugins.enableConfirm", { name: extension.name }),
-        confirmLabel: "启用插件",
+        confirmLabel: translate("plugins.enable"),
         onConfirm: () => void applyToggleExtension(extension),
       });
       return;
@@ -251,7 +251,7 @@ function PluginExtensionView() {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       setError("");
-      setNotice(`已安装「${entry.name ?? entry.id}」，可点击下方开关启用。`);
+      setNotice(translate("plugins.installNotice", { name: entry.name ?? entry.id }));
       await refresh(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -280,9 +280,9 @@ function PluginExtensionView() {
   const uninstallExtension = (extension: Extension) => {
     setConfirmDialog({
       eyebrow: "VIBEHARNESS PLUGIN",
-      title: `移除「${extension.name}」`,
+      title: translate("plugins.removeTitle", { name: extension.name }),
       message: translate("plugins.uninstallConfirm", { name: extension.name }),
-      confirmLabel: "移除插件",
+      confirmLabel: translate("plugins.remove"),
       danger: true,
       onConfirm: () => void performUninstallExtension(extension),
     });
@@ -502,6 +502,6 @@ function MarketplacePluginCard({
         onOpen();
       }}
       title={translate(community ? "plugins.communityWarning" : "plugins.officialWarning")}
-    >{plugin.installed ? "已安装 · 查看" : translate("plugins.details")}</button>
+    >{plugin.installed ? translate("plugins.installedView") : translate("plugins.details")}</button>
   </article>;
 }

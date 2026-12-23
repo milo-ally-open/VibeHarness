@@ -9,6 +9,7 @@ import {
   LuX,
 } from "react-icons/lu";
 import type { WorkspaceEntry } from "@vibeharness/agent";
+import { formatNumber, translate } from "../I18n/i18n.js";
 import { workspaceDirectoriesToRefresh, workspaceEntriesForRender } from "./workspaceTree.js";
 import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
 import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
@@ -68,12 +69,12 @@ class WorkspaceEditorBoundary extends Component<WorkspaceEditorBoundaryProps, Wo
     if (this.state.error) {
       return <div className="workspace-editor__crash-fallback">
         <div className="workspace-editor__crash-message" role="alert">
-          <strong>代码编辑器加载失败</strong>
-          <span>{this.state.error.message || "未知错误"}</span>
-          <button type="button" onClick={this.props.onRetry}>重试代码编辑器</button>
+          <strong>{translate("workspace.editorFailed")}</strong>
+          <span>{this.state.error.message || translate("workspace.unknown")}</span>
+          <button type="button" onClick={this.props.onRetry}>{translate("workspace.retryEditor")}</button>
         </div>
         <textarea
-          aria-label="文件内容（代码编辑器备用模式）"
+          aria-label={translate("workspace.fileFallback")}
           spellCheck={false}
           value={this.props.value}
           onChange={(event) => this.props.onChange(event.target.value)}
@@ -106,9 +107,9 @@ class WorkspaceFileEditorBoundary extends Component<{
 
   render() {
     if (this.state.error) return <div className="workspace-editor__document-error" role="alert">
-      <strong>文件编辑器无法打开此文件</strong>
-      <span>{this.state.error.message || "请确认文件格式有效，或重新载入文件。"}</span>
-      <button type="button" onClick={this.props.onRetry}>重试</button>
+      <strong>{translate("workspace.documentFailed")}</strong>
+      <span>{this.state.error.message || translate("workspace.documentHelp")}</span>
+      <button type="button" onClick={this.props.onRetry}>{translate("workspace.retry")}</button>
     </div>;
     return this.props.children;
   }
@@ -475,7 +476,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     }
     tab = tabsRef.current.find((item) => item.path === targetPath);
     if (tab?.status === "dirty" && !await saveFile(targetPath)) return;
-    if (tab?.status === "error" && !window.confirm(`无法保存 ${targetPath}。仍要关闭并丢弃未保存的修改吗？`)) return;
+    if (tab?.status === "error" && !window.confirm(translate("workspace.confirmDiscard", { path: targetPath }))) return;
     if (tab?.binaryRevision) {
       discardedBinaryRevisionsRef.current.set(targetPath, tab.binaryRevision);
     }
@@ -505,9 +506,9 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     // already replaced their bytes with a newer Agent-authored revision. Never
     // let that stale instance turn its old model into a write request.
     const current = tabsRef.current.find((tab) => tab.path === path);
-    if (!current) throw new Error("文件标签已关闭，无法保存编辑内容。");
+    if (!current) throw new Error(translate("workspace.closedSave"));
     if (sourceRevision === undefined || current.binaryRevision !== sourceRevision) {
-      const message = "文件在编辑期间已被工作区中的其他写入修改。请重新载入文件查看最新版本。";
+      const message = translate("workspace.conflict");
       updateTab(path, (tab) => ({ ...tab, status: "error", error: message }));
       throw new Error(message);
     }
@@ -518,7 +519,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       revision: current.revision + 1,
       error: undefined,
     }));
-    if (!await saveFile(path)) throw new Error(tabsRef.current.find((tab) => tab.path === path)?.error ?? "文件自动保存失败。");
+    if (!await saveFile(path)) throw new Error(tabsRef.current.find((tab) => tab.path === path)?.error ?? translate("workspace.saveFailed"));
   }
 
   useEffect(() => {
@@ -621,7 +622,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     // keep rendering it while a fresh listing is in flight (or after a failed
     // refresh), otherwise stale entries look like real workspace files.
     if (loadingDirectories.has(path)) {
-      return <div className="workspace-tree__message" style={{ paddingLeft: 20 + depth * 14 }}>正在读取…</div>;
+      return <div className="workspace-tree__message" style={{ paddingLeft: 20 + depth * 14 }}>{translate("workspace.loading")}</div>;
     }
     if (directoryErrors[path]) {
       return <div className="workspace-tree__message" role="alert" style={{ paddingLeft: 20 + depth * 14 }}>{directoryErrors[path]}</div>;
@@ -665,9 +666,9 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       >
         <WorkspaceFileIcon path={entry.path} />
         <span>{entry.name}</span>
-        {tabs.find((tab) => tab.path === entry.path)?.status === "dirty" && <i aria-label="未保存" />}
+        {tabs.find((tab) => tab.path === entry.path)?.status === "dirty" && <i aria-label={translate("workspace.unsaved")} />}
       </button>)}
-      {visibleEntries.length === 0 && <div className="workspace-tree__message" style={{ paddingLeft: 21 + depth * 14 }}>没有匹配的文件</div>}
+      {visibleEntries.length === 0 && <div className="workspace-tree__message" style={{ paddingLeft: 21 + depth * 14 }}>{translate("workspace.noMatch")}</div>}
     </>;
   }
 
@@ -689,57 +690,57 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  return <section className="workspace-panel" aria-label="工作区文件">
+  return <section className="workspace-panel" aria-label={translate("workspace.files")}>
     <aside className="workspace-tree" style={{ width: treeWidth }}>
       <div className="workspace-tree__heading">
-        <span>资源管理器</span>
-        <button type="button" title="刷新工作区" aria-label="刷新工作区" onClick={refreshWorkspaceTree}>
+        <span>{translate("workspace.explorer")}</span>
+        <button type="button" title={translate("workspace.refresh")} aria-label={translate("workspace.refresh")} onClick={refreshWorkspaceTree}>
           <LuRefreshCw size={13} />
         </button>
       </div>
       <label className="workspace-tree__filter">
-        <input value={treeFilter} onChange={(event) => setTreeFilter(event.target.value)} placeholder="筛选文件" aria-label="筛选文件" />
+        <input value={treeFilter} onChange={(event) => setTreeFilter(event.target.value)} placeholder={translate("workspace.filter")} aria-label={translate("workspace.filter")} />
       </label>
       <div className="workspace-tree__list" aria-busy={loadingDirectories.has("")}>
         {renderDirectory("", 0)}
-        {entriesByDirectory[""]?.length === 0 && <div className="workspace-tree__message">工作区为空</div>}
+        {entriesByDirectory[""]?.length === 0 && <div className="workspace-tree__message">{translate("workspace.empty")}</div>}
       </div>
     </aside>
     <div
       className="workspace-panel__resize"
       role="separator"
       aria-orientation="vertical"
-      aria-label="调整文件树宽度"
+      aria-label={translate("workspace.resize")}
       onPointerDown={startTreeResize}
       onPointerMove={moveTreeResize}
       onPointerUp={stopTreeResize}
       onPointerCancel={stopTreeResize}
     />
     <main className="workspace-editor">
-      {tabs.length > 0 && <div className="workspace-editor__tabs" role="tablist" aria-label="打开的文件">
+      {tabs.length > 0 && <div className="workspace-editor__tabs" role="tablist" aria-label={translate("workspace.openFiles")}>
         {tabs.map((tab) => <div className="workspace-editor__tab" data-active={activePath === tab.path} key={tab.path}>
           <button type="button" role="tab" aria-selected={activePath === tab.path} title={tab.path} onClick={() => setActivePath(tab.path)}>
-            <WorkspaceFileIcon path={tab.path} /><span>{tab.path.split("/").at(-1)}</span>{tab.status === "dirty" && <i aria-label="未保存" />}
+            <WorkspaceFileIcon path={tab.path} /><span>{tab.path.split("/").at(-1)}</span>{tab.status === "dirty" && <i aria-label={translate("workspace.unsaved")} />}
           </button>
-          <button type="button" className="workspace-editor__close" aria-label={`关闭 ${tab.path}`} title={tab.status === "editing" ? "等待自动保存完成后再关闭" : "关闭"} disabled={tab.status === "editing"} onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
+          <button type="button" className="workspace-editor__close" aria-label={`${translate("workspace.close")} ${tab.path}`} title={tab.status === "editing" ? translate("workspace.waitSave") : translate("workspace.close")} disabled={tab.status === "editing"} onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
         </div>)}
       </div>}
       {activeTab ? <>
         <div className="workspace-editor__toolbar">
           <span title={activeTab.path}>{activeTab.path}</span>
           <span className={`workspace-editor__save-state is-${activeTab.status}`}>
-            {activeTab.status === "editing" ? "编辑中…" : activeTab.status === "dirty" ? "未保存" : activeTab.status === "saving" ? "正在保存…" : activeTab.status === "error" ? "保存失败" : "已自动保存"}
+            {activeTab.status === "editing" ? translate("workspace.editing") : activeTab.status === "dirty" ? translate("workspace.unsaved") : activeTab.status === "saving" ? translate("workspace.saving") : activeTab.status === "error" ? translate("workspace.saveError") : translate("workspace.saved")}
           </span>
-          <button type="button" title="立即保存" aria-label="立即保存" disabled={activeTab.status !== "dirty"} onClick={() => void saveFile(activeTab.path)}><LuSave size={13} /></button>
+          <button type="button" title={translate("workspace.saveNow")} aria-label={translate("workspace.saveNow")} disabled={activeTab.status !== "dirty"} onClick={() => void saveFile(activeTab.path)}><LuSave size={13} /></button>
         </div>
         {activeTab.error && <div className="workspace-editor__error" role="alert">
           <span>{activeTab.error}</span>
-          <button type="button" onClick={() => activeKind && isBinaryWorkspaceKind(activeKind) ? void discardBinaryEditsAndReload(activeTab.path) : void reloadFile(activeTab.path)}>重新载入文件</button>
-          {!activeTab.error.includes("文件在编辑期间已被工作区中的其他写入修改") && <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>}
+          <button type="button" onClick={() => activeKind && isBinaryWorkspaceKind(activeKind) ? void discardBinaryEditsAndReload(activeTab.path) : void reloadFile(activeTab.path)}>{translate("workspace.reload")}</button>
+          {!activeTab.error.includes(translate("workspace.conflict")) && <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>{translate("workspace.retrySave")}</button>}
         </div>}
         <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-office" ? " is-office" : ""}`}>
           <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
-          {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载电子表格编辑器…</div>}>
+          {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingSheet")}</div>}>
             <SpreadsheetEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               path={activeTab.path}
@@ -747,14 +748,14 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Word 编辑器…</div>}>
+          </Suspense> : activeKind === "word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingWord")}</div>}>
             <WordEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "slides" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载演示文稿编辑器…</div>}>
+          </Suspense> : activeKind === "slides" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingSlides")}</div>}>
             <SlidesEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               path={activeTab.path}
@@ -763,7 +764,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "legacy-word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 DOC 转换器…</div>}>
+          </Suspense> : activeKind === "legacy-word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingDoc")}</div>}>
             <LegacyWordEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
@@ -771,7 +772,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Office 格式适配器…</div>}>
+          </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingOffice")}</div>}>
             <ExtendedOfficeEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
@@ -779,7 +780,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
+          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingMarkdown")}</div>}>
             <WorkspaceMarkdown
               path={activeTab.path}
               workspacePath={workspacePath}
@@ -794,7 +795,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
             onSave={() => void saveFile(activeTab.path)}
             onRetry={() => setEditorRetry((current) => current + 1)}
           >
-            <Suspense fallback={<div className="workspace-editor__loading">正在加载代码编辑器…</div>}>
+            <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingCode")}</div>}>
               <WorkspaceMonacoEditor
                 path={activeTab.path}
                 value={activeTab.content}
@@ -806,11 +807,11 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           </WorkspaceFileEditorBoundary>
         </div>
       </> : <div className="workspace-editor__welcome">
-        {editorError ? <><p role="alert">无法打开文件：{editorError}</p><button type="button" onClick={() => setEditorError("")}>关闭</button></> : <p>从资源管理器选择文件以开始编辑</p>}
+        {editorError ? <><p role="alert">{translate("workspace.openError", { error: editorError })}</p><button type="button" onClick={() => setEditorError("")}>{translate("workspace.close")}</button></> : <p>{translate("workspace.startEditing")}</p>}
       </div>}
       <footer className="workspace-editor__statusbar">
-        <span>{!activeTab ? "工作区" : activeKind === "spreadsheet" ? "电子表格" : activeKind === "word" || activeKind === "legacy-word" ? "Word 文档" : activeKind === "slides" ? "演示文稿" : activeKind === "markdown" ? `${activeLines.length} 行 · Markdown` : activeKind && isBinaryWorkspaceKind(activeKind) ? "文件预览" : `${activeLines.length} 行`}</span>
-        <span>{activeTab ? `${activeTab.size.toLocaleString()} B` : "点击文件夹展开目录"}</span>
+        <span>{!activeTab ? translate("workspace.workspace") : activeKind === "spreadsheet" ? translate("workspace.spreadsheet") : activeKind === "word" || activeKind === "legacy-word" ? translate("workspace.word") : activeKind === "slides" ? translate("workspace.slides") : activeKind === "markdown" ? translate("workspace.markdownLines", { count: activeLines.length }) : activeKind && isBinaryWorkspaceKind(activeKind) ? translate("workspace.preview") : `${activeLines.length}`}</span>
+        <span>{activeTab ? `${formatNumber(activeTab.size)} B` : translate("workspace.expand")}</span>
       </footer>
     </main>
   </section>;

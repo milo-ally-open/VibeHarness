@@ -12,6 +12,7 @@ import {
 } from "react-icons/lu";
 import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary } from "./toolProgress.js";
 import { Markdown } from "./markdown.js";
+import { translate } from "../I18n/i18n.js";
 import {
   parseDirectoryOutput,
   parseDiagnosticOutput,
@@ -105,52 +106,11 @@ function label(tool: string, input: Record<string, unknown>): string {
     || stringValue(input.name)
     || stringValue(input.tool)
     || (tool === "update_plan" && Array.isArray(input.steps)
-      ? `${input.steps.length} 个步骤`
+      ? translate("tool.stepsCount", { count: input.steps.length })
       : "")
     || action;
-  const names: Record<string, string> = {
-    read: "读取文件",
-    read_file: "读取文件",
-    read_many: "批量读取",
-    read_video: "读取视频",
-    write: "写入文件",
-    write_file: "写入文件",
-    edit: "编辑文件",
-    edit_file: "编辑文件",
-    multi_edit: "批量编辑",
-    apply_patch: "应用补丁",
-    patch: "应用补丁",
-    exec: "运行命令",
-    run_command: "运行命令",
-    list_dir: "列出目录",
-    glob: "查找文件",
-    grep: "搜索内容",
-    diagnostics: "代码诊断",
-    git: "Git",
-    list_directory: "列出目录",
-    web_search: "网页搜索",
-    web_fetch: "读取网页",
-    task: "子 Agent",
-    memory_read: "读取记忆",
-    memory_write: "保存记忆",
-    memory_delete: "删除记忆",
-    ask_user: "询问用户",
-    update_plan: "更新任务计划",
-    spec: "查看工具规格",
-    enhance: "改进工具",
-    admit: "声明任务工作流",
-    browser_navigate: "浏览器导航",
-    browser_snapshot: "读取页面结构",
-    browser_click: "点击页面元素",
-    browser_type: "输入页面文本",
-    browser_screenshot: "截取页面",
-    browser_back: "浏览器后退",
-    browser_reload: "重新加载页面",
-    browser_preview: "预览页面",
-    delete_file: "删除文件",
-    move_file: "移动文件",
-  };
-  const title = names[tool] ?? tool;
+  const translatedTitle = translate(`tool.name.${tool}`);
+  const title = translatedTitle === `tool.name.${tool}` ? tool : translatedTitle;
   const resolvedDetail = tool === "move_file"
     ? [stringValue(input.from), stringValue(input.to)].filter(Boolean).join(" → ") || detail
     : detail;

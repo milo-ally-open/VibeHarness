@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { LuArrowUp, LuFolder, LuShield } from "react-icons/lu";
 import { ComposerFrame } from "../Chat/module.js";
 import { ModelSelector, type SelectableModel } from "../Models/module.js";
+import { translate } from "../I18n/i18n.js";
 import "@xterm/xterm/css/xterm.css";
 import "./sideTools.css";
 
@@ -71,7 +72,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       if (chunk.id === id) terminal.write(chunk.data);
     });
     const exit = window.vibeHarness.terminal.onExit((event) => {
-      if (event.id === id) terminal.writeln("\r\n\x1b[90m终端会话已结束。\x1b[0m");
+      if (event.id === id) terminal.writeln(`\r\n\x1b[90m${translate("tool.terminalEnded")}\x1b[0m`);
     });
     const input = terminal.onData((value) => { if (id) void window.vibeHarness?.terminal.write(id, value); });
     const observer = new ResizeObserver(sync);
@@ -86,9 +87,9 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
       terminal.dispose();
     };
   }, [workspace]);
-  return <section className="side-tool-panel side-tool-terminal" aria-label="终端">
-    <header><strong>终端</strong><span title={workspace}>{workspace}</span></header>
-    {error && <div className="side-tool-error" role="alert">终端启动失败：{error}</div>}
+  return <section className="side-tool-panel side-tool-terminal" aria-label={translate("tool.terminal")}>
+    <header><strong>{translate("tool.terminal")}</strong><span title={workspace}>{workspace}</span></header>
+    {error && <div className="side-tool-error" role="alert">{translate("tool.terminalStartError", { error })}</div>}
     <div className="side-tool-terminal__viewport" ref={containerRef} />
   </section>;
 }
@@ -116,7 +117,7 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
           const created = await request<{ session: SideSession }>("/api/sessions", { method: "POST", body: "{}" }, workspace);
           await request(`/api/sessions/${encodeURIComponent(created.session.id)}`, {
             method: "PATCH",
-            body: JSON.stringify({ title: "侧边聊天" }),
+            body: JSON.stringify({ title: translate("tool.sideChat") }),
           }, workspace);
           if (!cancelled) {
             localStorage.setItem(key, created.session.id);
@@ -171,20 +172,20 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
     } finally { setBusy(false); }
   }
 
-  return <section className="side-tool-panel side-tool-chat" aria-label="侧边聊天">
-    <header><strong>侧边聊天</strong><span>独立会话 · 只读工具权限</span></header>
+  return <section className="side-tool-panel side-tool-chat" aria-label={translate("tool.sideChat")}>
+    <header><strong>{translate("tool.sideChat")}</strong><span>{translate("tool.sideChatScope")}</span></header>
     <div className="side-tool-chat__messages" ref={bodyRef}>
       {(session?.messages ?? []).map((item, index) => <article className={`side-tool-chat__message is-${item.role}`} key={`${item.createdAt ?? "message"}-${index}`}>
-        <small>{item.role === "user" ? "你" : "Agent"}</small>
+        <small>{item.role === "user" ? translate("tool.you") : "Agent"}</small>
         <div>{typeof item.content === "string" ? item.content : JSON.stringify(item.content)}</div>
       </article>)}
-      {!session && !error && <p className="side-tool-chat__empty">正在准备独立会话…</p>}
-      {busy && <p className="side-tool-chat__empty">Agent 正在回复…</p>}
+      {!session && !error && <p className="side-tool-chat__empty">{translate("tool.preparingChat")}</p>}
+      {busy && <p className="side-tool-chat__empty">{translate("tool.agentReplying")}</p>}
     </div>
     {error && <div className="side-tool-error" role="alert">{error}</div>}
     <div className="mc-composerwrap side-tool-chat__composerwrap">
       <ComposerFrame className="side-tool-chat__composer" disabled={!session || busy}>
-        <div className="mc-composer__context" aria-label="侧边聊天工作区">
+        <div className="mc-composer__context" aria-label={translate("tool.workspace")}>
           <span className="mc-composer__projpill"><span className="mc-composer__projicon" aria-hidden="true"><LuFolder size={15} /></span><span className="mc-composer__projname mc-truncate">{workspace.split(/[\\/]/).at(-1) || workspace}</span></span>
         </div>
         <textarea
@@ -197,12 +198,12 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
               void send();
             }
           }}
-          placeholder="描述你想完成的任务…"
+          placeholder={translate("chat.composerPlaceholder")}
           rows={3}
           disabled={!session || busy}
         />
         <div className="mc-composer__bar">
-          <div className="mc-composer__left"><span className="mc-composer__access" data-mode="read-only" title="侧边聊天使用只读工具权限"><LuShield size={15} /><span className="mc-composer__pilllabel">只读</span></span></div>
+          <div className="mc-composer__left"><span className="mc-composer__access" data-mode="read-only" title={translate("tool.readOnlyTitle")}><LuShield size={15} /><span className="mc-composer__pilllabel">{translate("tool.readOnly")}</span></span></div>
           <div className="mc-composer__right">
             <ModelSelector
               models={models}
@@ -219,8 +220,8 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
             <button
               className="mc-sendbtn"
               type="button"
-              aria-label={busy ? "正在发送" : "发送"}
-              title={busy ? "正在发送" : "发送"}
+              aria-label={translate(busy ? "tool.sending" : "tool.send")}
+              title={translate(busy ? "tool.sending" : "tool.send")}
               disabled={!session || busy || !draft.trim()}
               onClick={() => void send()}
             ><LuArrowUp size={17} /></button>

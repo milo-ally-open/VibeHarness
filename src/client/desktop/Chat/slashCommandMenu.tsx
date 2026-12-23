@@ -5,6 +5,7 @@ import {
   type SlashCommandSuggestion,
   type SlashSkillSuggestion,
 } from "./slashCommands.js";
+import { translate } from "../I18n/i18n.js";
 
 export function SlashCommandMenu({
   commands,
@@ -36,8 +37,8 @@ export function SlashCommandMenu({
 
   return <div className="mc-mention mc-slashmenu mc-slash-commands" role="listbox" aria-label={ariaLabel}>
     <div className="mc-mention__head mc-slashmenu__head">
-      <LuWorkflow size={14} />命令与技能
-      <span className="mc-mention__hint">↑↓ 选择 · Enter 插入</span>
+      <LuWorkflow size={14} />{translate("chat.slashTitle")}
+      <span className="mc-mention__hint">{translate("chat.selectInsert")}</span>
     </div>
     {choiceCount > 0 ? <ul className="mc-mention__list mc-slashmenu__list">
       {commands.map((command, index) => {
@@ -51,9 +52,9 @@ export function SlashCommandMenu({
           && (!previous || !isPluginCommand(previous));
         const icon = pluginCommand ? icons[command.source] : undefined;
         return <Fragment key={`${command.source}:${command.name}`}>
-          {startsModeGroup && <li className="mc-mention__group" role="presentation">模式</li>}
-          {startsMarkdownGroup && <li className="mc-mention__group" role="presentation">工作区命令</li>}
-          {startsPluginGroup && <li className="mc-mention__group" role="presentation">插件命令</li>}
+          {startsModeGroup && <li className="mc-mention__group" role="presentation">{translate("chat.mode")}</li>}
+          {startsMarkdownGroup && <li className="mc-mention__group" role="presentation">{translate("chat.workspaceCommands")}</li>}
+          {startsPluginGroup && <li className="mc-mention__group" role="presentation">{translate("chat.pluginCommands")}</li>}
           <li>
             <button
               id={`slash-command-${idPrefix}-${index}`}
@@ -79,13 +80,13 @@ export function SlashCommandMenu({
               <span className="mc-slashmenu__title">/{command.name}</span>
               <span className="mc-slashmenu__desc">
                 {[command.pluginName, command.description].filter(Boolean).join(" · ")
-                  || (pluginCommand ? "插件命令" : "工作区命令")}
+                  || translate(pluginCommand ? "chat.pluginCommands" : "chat.workspaceCommands")}
               </span>
             </button>
           </li>
         </Fragment>;
       })}
-      {skills.length > 0 && <li className="mc-mention__group mc-slashmenu__group" role="presentation">技能</li>}
+      {skills.length > 0 && <li className="mc-mention__group mc-slashmenu__group" role="presentation">{translate("chat.skills")}</li>}
       {skills.map((skill, index) => {
         const selectedIndex = commands.length + index;
         return <li key={`skill:${skill.id}`}>
@@ -106,11 +107,11 @@ export function SlashCommandMenu({
               : <LuSparkles className="mc-slashmenu__icon" size={14} />}
             <span className="mc-slashmenu__title">{skill.name}</span>
             <span className="mc-slashmenu__desc">
-              {skill.description || (skill.installed ? "已安装" : "选择后安装")}
+              {skill.description || translate(skill.installed ? "chat.installed" : "chat.installOnSelect")}
             </span>
           </button>
         </li>;
       })}
-    </ul> : <p className="mc-mention__empty">没有匹配的命令或技能</p>}
+    </ul> : <p className="mc-mention__empty">{translate("chat.noCommands")}</p>}
   </div>;
 }

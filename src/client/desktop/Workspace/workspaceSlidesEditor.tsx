@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PowerPointViewer, PptxI18nProvider, type PptxTranslate } from "pptx-react-viewer/no-i18next";
+import { translationsEn } from "pptx-react-viewer/i18n";
+import { translationsJa } from "pptx-react-viewer/i18n/ja";
+import { translationsKo } from "pptx-react-viewer/i18n/ko";
 import { translationsZhCN } from "pptx-react-viewer/i18n/zh-CN";
 import "pptx-react-viewer/styles";
 import { convertedWorkspaceBinaryPath } from "./workspaceFileKind.js";
+import { translate } from "../I18n/i18n.js";
+import { intlLocale } from "../I18n/i18n.js";
+
+const pptxTranslations: Record<string, Record<string, string>> = {
+  "zh-CN": translationsZhCN,
+  ja: translationsJa,
+  en: translationsEn,
+  ko: translationsKo,
+};
 
 const translatePptx: PptxTranslate = (key, params) => {
-  let value = translationsZhCN[key] ?? params?.defaultValue ?? null;
+  let value = pptxTranslations[intlLocale()]?.[key] ?? translationsEn[key] ?? params?.defaultValue ?? null;
   if (value === null) return null;
   for (const [name, replacement] of Object.entries(params ?? {})) {
     if (name === "defaultValue" || replacement === undefined) continue;
@@ -58,9 +70,9 @@ export function WorkspaceSlidesEditor({ bytes, path, workspacePath, onSave, onPe
   }, []);
 
   return <div className="workspace-slides-editor" data-office-theme="dark">
-    {convertedPath && <div className="workspace-editor__conversion-note">编辑后将另存为同目录下的 {convertedPath.split(".").at(-1)?.toUpperCase()} 文件，原文件保留。</div>}
-    {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
-    <PptxI18nProvider locale="zh-CN" translate={translatePptx}>
+    {convertedPath && <div className="workspace-editor__conversion-note">{translate("office.savedAs", { format: convertedPath.split(".").at(-1)?.toUpperCase() ?? "" })}</div>}
+    {error && <div className="workspace-editor__save-error" role="status">{translate("office.saveFailed", { error })}</div>}
+    <PptxI18nProvider locale={intlLocale()} translate={translatePptx}>
       <PowerPointViewer
         content={bytes}
         fileName={path.split(/[\\/]/).at(-1)}

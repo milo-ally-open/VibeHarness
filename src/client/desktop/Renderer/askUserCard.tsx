@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { translate } from "../I18n/i18n.js";
 import { LuArrowRight } from "react-icons/lu";
 import type { AskUserQuestion } from "@vibeharness/agent";
 
@@ -32,7 +33,7 @@ export function AskUserCard({
       ...(lastAnswer === undefined ? {} : { [currentStep]: lastAnswer.trim() }),
     };
     const values = questions.map((_, index) =>
-      finalAnswers[index]?.trim() || "（未回答）");
+      finalAnswers[index]?.trim() || translate("chat.unanswered"));
     try {
       await onAnswer(request.callId, values);
     } finally {
@@ -50,7 +51,7 @@ export function AskUserCard({
   };
   const skipRest = () => {
     const values = questions.map((_, index) =>
-      index < currentStep ? answers[index]?.trim() || "（未回答）" : "（未回答）");
+      index < currentStep ? answers[index]?.trim() || translate("chat.unanswered") : translate("chat.unanswered"));
     if (submitting) return;
     setSubmitting(true);
     void onAnswer(request.callId, values)
@@ -58,7 +59,7 @@ export function AskUserCard({
   };
 
   return (
-    <section className="mc-planconfirm" role="dialog" aria-label="回答 Agent 的问题">
+    <section className="mc-planconfirm" role="dialog" aria-label={translate("chat.answerAgent")}>
       <p className="mc-planconfirm__title">
         {questions.length > 1 && (
           <span className="mc-planconfirm__progress">
@@ -69,8 +70,8 @@ export function AskUserCard({
       </p>
       <p className="mc-planconfirm__sub">
         {questions.length > 1
-          ? "选择一个答案，或在下方直接输入 · 选择后自动进入下一题"
-          : "选择一个答案，或在下方直接输入"}
+          ? translate("chat.chooseNext")
+          : translate("chat.chooseAnswer")}
       </p>
       <div className="mc-planconfirm__group">
         {question.options.map((option, index) => {
@@ -108,7 +109,7 @@ export function AskUserCard({
         <span className="mc-planconfirm__num">✎</span>
         <input
           className="mc-planconfirm__input"
-          aria-label="输入其他回答"
+          aria-label={translate("chat.otherAnswer")}
           disabled={submitting}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -117,7 +118,7 @@ export function AskUserCard({
               choose(draft);
             }
           }}
-          placeholder="其他想法，Enter 直接进入下一题"
+          placeholder={translate("chat.otherPlaceholder")}
           value={draft}
         />
       </form>
@@ -133,7 +134,7 @@ export function AskUserCard({
               }}
               type="button"
             >
-              ‹ 上一题
+              {translate("chat.previousQuestion")}
             </button>
           )}
           <button
@@ -142,7 +143,7 @@ export function AskUserCard({
             onClick={skipRest}
             type="button"
           >
-            不回答，跳过剩余 ›
+            {translate("chat.skipQuestions")}
           </button>
         </footer>
       )}

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { translate } from "../I18n/i18n.js";
 import "./inspectorSpeedCurve.css";
 
 const HEIGHT = 96;
@@ -59,16 +60,16 @@ export function InspectorSpeedCurve({ samples }: { samples: readonly number[] })
   }, []);
 
   if (samples.length === 0) {
-    return <p className="inspector-speed__empty">完成模型调用后显示速度曲线。</p>;
+    return <p className="inspector-speed__empty">{translate("inspector.speedEmpty")}</p>;
   }
 
   return (
     <div className="inspector-speed" ref={containerRef}>
       <header className="inspector-speed__header">
-        <span>生成速度 · Token/s</span>
+        <span>{translate("inspector.speedLabel")}</span>
         <span className="inspector-speed__live">
           <i aria-hidden="true" />
-          {samples.length} 次调用
+          {translate("inspector.calls", { count: samples.length })}
         </span>
       </header>
       {width > 0 && (
@@ -77,7 +78,7 @@ export function InspectorSpeedCurve({ samples }: { samples: readonly number[] })
           width={width}
           height={HEIGHT}
           role="img"
-          aria-label="最近模型调用的生成速度曲线"
+          aria-label={translate("inspector.speedAria")}
         >
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">

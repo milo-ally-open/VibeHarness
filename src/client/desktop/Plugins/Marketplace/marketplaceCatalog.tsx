@@ -13,6 +13,7 @@ import {
 import { Markdown } from "../../Chat/module.js";
 import { ManualMcpDialog } from "./MCP/manualMcpDialog.js";
 import { ConfirmDialog, type ConfirmDialogState } from "../confirmDialog.js";
+import { translate } from "../../I18n/i18n.js";
 
 type CatalogType = "skill" | "mcp";
 type Channel = "official" | "community" | "thirdparty" | "mine";
@@ -46,13 +47,6 @@ type CatalogEntry = {
 
 type ThirdPartySourceStatus = Partial<Record<ThirdPartySource, "ok" | "failed">>;
 type ThirdPartyCursors = Partial<Record<ThirdPartySource, string>>;
-
-const channelLabels: Record<Channel, string> = {
-  official: "官方",
-  community: "社区",
-  thirdparty: "第三方",
-  mine: "我的",
-};
 
 export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
@@ -220,9 +214,9 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     if (entry.type === "mcp") {
       setConfirmDialog({
         eyebrow: "VIBEHARNESS MCP",
-        title: `安装「${entry.name}」`,
-        message: "安装 MCP「" + entry.name + "」会写入用户配置并尝试连接该服务。只安装你信任的来源。",
-        confirmLabel: "安装 MCP",
+        title: translate("market.installMcpTitle", { name: entry.name }),
+        message: translate("market.installMcpMessage", { name: entry.name }),
+        confirmLabel: translate("market.installMcp"),
         onConfirm: () => void mutate(entry, "install"),
       });
       return;
@@ -232,7 +226,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
 
   const importSkill = async (kind: "file" | "directory") => {
     if (!window.vibeHarness) {
-      setError("手动导入 Skill 需要通过桌面应用选择本地文件。");
+      setError(translate("market.importSkillDesktop"));
       return;
     }
     setBusyId("manual-skill");
@@ -260,9 +254,9 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     const itemType = type === "skill" ? "Skill" : "MCP";
     setConfirmDialog({
       eyebrow: type === "skill" ? "VIBEHARNESS SKILL" : "VIBEHARNESS MCP",
-      title: `移除「${entry.name}」`,
-      message: "确定移除市场管理的 " + itemType + "「" + entry.name + "」吗？",
-      confirmLabel: "移除",
+      title: translate("market.removeTitle", { name: entry.name }),
+      message: translate("market.removeMessage", { type: itemType, name: entry.name }),
+      confirmLabel: translate("market.remove"),
       danger: true,
       onConfirm: () => void mutate(entry, "uninstall"),
     });
@@ -342,7 +336,13 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
     }
   };
 
-  const title = type === "skill" ? "技能" : "MCP";
+  const title = translate(type === "skill" ? "market.skill" : "market.mcp");
+  const channelLabels: Record<Channel, string> = {
+    official: translate("plugins.official"),
+    community: translate("plugins.community"),
+    thirdparty: translate("market.thirdParty"),
+    mine: translate("plugins.mine"),
+  };
   const icon = type === "skill" ? <LuBookOpen size={16} /> : <LuPlug size={16} />;
 
   return <section className="mc-plugin-view mc-market-catalog">
@@ -351,26 +351,26 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
         <span className="inspector-eyebrow">VIBEHARNESS MARKETPLACE</span>
         <h1>{title}</h1>
         <p>{type === "skill"
-          ? "浏览官方操作指南，安装后即可加入 Agent 的可用 Skill。"
-          : "浏览官方 MCP 服务配置。安装前会提示连接行为。"}
+          ? translate("market.skillHelp")
+          : translate("market.mcpHelp")}
         </p>
       </div>
       <div className="mc-plugin-view__actions">
         {type === "skill" && channel === "mine" && <>
           <button className="btn-quiet" onClick={() => void importSkill("directory")} disabled={busyId !== ""}>
-            <LuFolderOpen size={14} />导入目录
+            <LuFolderOpen size={14} />{translate("market.importDirectory")}
           </button>
           <button className="btn-quiet" onClick={() => void importSkill("file")} disabled={busyId !== ""}>
-            <LuSparkles size={14} />导入 SKILL.md
+            <LuSparkles size={14} />{translate("market.importSkill")}
           </button>
         </>}
         {type === "mcp" && channel === "mine" && <button
           className="btn-quiet"
           onClick={() => setManualMcpOpen(true)}
-        ><LuPlug size={14} />添加 MCP</button>}
+        ><LuPlug size={14} />{translate("market.addMcp")}</button>}
         <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
           <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
-          刷新
+          {translate("market.refresh")}
         </button>
       </div>
     </header>
@@ -380,10 +380,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       <input
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder={"搜索" + title}
+        placeholder={translate("market.search", { type: title })}
       />
     </label>
-    <nav className="mc-plugin-sources" aria-label={title + " 来源"}>
+    <nav className="mc-plugin-sources" aria-label={translate("market.sources", { type: title })}>
       {(Object.keys(channelLabels) as Channel[])
         .filter((item) => item !== "thirdparty" || type === "skill")
         .map((item) => (
@@ -396,9 +396,9 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       ))}
     </nav>
     {channel === "thirdparty" && <>
-      <nav className="mc-plugin-sources" aria-label="第三方 Skill 来源">
+      <nav className="mc-plugin-sources" aria-label={translate("market.thirdPartySkills")}>
         {([
-          ["all", "全部来源"],
+          ["all", translate("market.allSources")],
           ["clawhub", "ClawHub"],
           ["skillhub", "SkillHub"],
         ] as const).map(([id, label]) => <button
@@ -412,27 +412,27 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
         && <p className="git-error" role="status">
           {Object.entries(sourceStatus)
             .filter(([, status]) => status === "failed")
-            .map(([source]) => `${source} 暂不可用`)
+            .map(([source]) => `${source}: ${translate("market.connectionFailed")}`)
             .join("；")}
         </p>}
     </>}
     {error && <p className="git-error" role="alert">{error}</p>}
 
-    {loading ? <div className="mc-plugin-empty">正在读取市场目录…</div>
+    {loading ? <div className="mc-plugin-empty">{translate("market.loading")}</div>
       : visibleEntries.length === 0 ? <div className="mc-plugin-empty">
           {icon}
           <strong>{channel === "mine"
-            ? "还没有由市场安装的" + title
-            : channel === "community" ? "社区目录中没有匹配的" + title
-              : channel === "thirdparty" ? "第三方目录中没有匹配的 Skill"
-                : "官方目录中没有匹配的" + title}</strong>
+            ? translate("market.emptyMine", { type: title })
+            : channel === "community" ? translate("market.emptyCommunity", { type: title })
+              : channel === "thirdparty" ? translate("market.emptyThirdParty")
+                : translate("market.emptyOfficial", { type: title })}</strong>
           <span>{channel === "mine"
-            ? "由 VibeHarness 管理的 Skills 和 MCP 会显示在这里。"
+            ? translate("market.managedHelp")
             : channel === "community"
-              ? "可调整搜索词，或刷新社区目录。社区条目目前仅支持浏览。"
+              ? translate("market.communityHelp")
               : channel === "thirdparty"
-                ? "可调整搜索词，或切换 ClawHub、SkillHub 来源。"
-                : "可调整搜索词，或切换到“我的”查看已安装项目。"}
+                ? translate("market.thirdPartyHelp")
+                : translate("market.mineHelp")}
           </span>
         </div>
           : <div className="mc-plugin-view__list">
@@ -447,19 +447,19 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                 <span>{entry.category} · {entry.source} · v{entry.version}</span>
                 <span>{entry.description}</span>
                 {channel === "mine" && entry.type === "mcp" && entry.mcpStatus && <span>
-                  {entry.mcpStatus === "ready" ? `已连接 · ${entry.toolCount ?? 0} 个工具`
-                    : entry.mcpStatus === "failed" ? "连接失败"
-                      : entry.mcpStatus === "needs_auth" ? "需要授权"
-                        : entry.mcpStatus === "unconfigured" ? "待配置凭据" : "连接中"}
-                  {entry.missingEnv?.length ? ` · 缺少 ${entry.missingEnv.join("、")}` : ""}
+                  {entry.mcpStatus === "ready" ? translate("market.connectedTools", { count: entry.toolCount ?? 0 })
+                    : entry.mcpStatus === "failed" ? translate("market.connectionFailed")
+                      : entry.mcpStatus === "needs_auth" ? translate("market.authorizationNeeded")
+                        : entry.mcpStatus === "unconfigured" ? translate("market.credentialsNeeded") : translate("market.connecting")}
+                  {entry.missingEnv?.length ? ` · ${translate("market.missing", { items: entry.missingEnv.join(", ") })}` : ""}
                 </span>}
                 {channel === "thirdparty" && <span>
-                  {entry.author ? `作者 ${entry.author} · ` : ""}
-                  {entry.downloads === undefined ? "" : `${entry.downloads.toLocaleString()} 次下载`}
+                  {entry.author ? `${translate("market.author", { name: entry.author })} · ` : ""}
+                  {entry.downloads === undefined ? "" : translate("market.downloads", { count: entry.downloads.toLocaleString() })}
                 </span>}
-                {entry.updateAvailable && <span>有新版本可用</span>}
+                {entry.updateAvailable && <span>{translate("market.updateAvailable")}</span>}
                 {entry.type === "mcp" && entry.requiresEnv?.length
-                  ? <span>{entry.envReady ? "所需环境变量已配置" : "需要配置：" + entry.requiresEnv.join("、")}</span>
+                  ? <span>{entry.envReady ? translate("market.environmentReady") : translate("market.configure", { items: entry.requiresEnv.join(", ") })}</span>
                   : null}
                 {details[entry.id] !== undefined
                   && <div className="mc-market-card__detail">
@@ -472,7 +472,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                     className="btn-quiet"
                     disabled={busyId === entry.id}
                     onClick={() => void toggleManualMcp(entry)}
-                  >{entry.mcpEnabled === false ? "启用" : "停用"}</button>}
+                  >{entry.mcpEnabled === false ? translate("market.enable") : translate("market.disable")}</button>}
                 {channel === "mine" && entry.type === "mcp" && entry.installed
                   && entry.mcpStatus === "needs_auth" && <button className="btn-quiet"
                     disabled={busyId === entry.id}
@@ -481,38 +481,38 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                       "authorize",
                       entry.oauthAuthorized === true,
                     )}
-                  >{busyId === entry.id ? "等待授权…" : entry.oauthAuthorized ? "重新授权" : "授权"}</button>}
+                  >{busyId === entry.id ? translate("market.waitingAuthorization") : entry.oauthAuthorized ? translate("market.authorizeAgain") : translate("market.authorize")}</button>}
                 {channel === "mine" && entry.type === "mcp" && entry.installed
                   && entry.oauthAuthorized
                   && <button className="btn-quiet"
                     disabled={busyId === entry.id}
                     onClick={() => void changeMcpAuthorization(entry, "revoke")}
-                  >解除授权</button>}
+                  >{translate("market.revoke")}</button>}
                 {(channel !== "mine" || (entry.type === "skill" && entry.installed))
                   && <button className="btn-quiet" onClick={() => void showDetail(entry)}>
-                    {details[entry.id] !== undefined ? "收起" : "详情"}
+                    {details[entry.id] !== undefined ? translate("market.collapse") : translate("market.details")}
                   </button>}
                 {channel === "mine" && !entry.installed
-                  ? <span className="mc-market-card__installed">已缺失</span>
+                  ? <span className="mc-market-card__installed">{translate("market.missingInstall")}</span>
                   : entry.installed
-                  ? <span className="mc-market-card__installed"><LuCheck size={14} />已安装</span>
+                  ? <span className="mc-market-card__installed"><LuCheck size={14} />{translate("market.installed")}</span>
                   : <button
                     className="btn-quiet"
                     disabled={!entry.installable || busyId === entry.id}
-                    title={entry.installable ? undefined : "该插件尚未适配 VibeHarness 原生扩展接口。"}
+                    title={entry.installable ? undefined : translate("market.notAdapted")}
                     onClick={() => void install(entry)}
-                  ><LuDownload size={14} />{busyId === entry.id ? "处理中" : "安装"}</button>}
+                  ><LuDownload size={14} />{busyId === entry.id ? translate("market.processing") : translate("market.install")}</button>}
                 {entry.managed && <button
                   className="btn-quiet mc-plugin-remove"
                   disabled={busyId === entry.id}
                   onClick={() => void uninstall(entry)}
-                ><LuTrash2 size={14} />移除</button>}
+                ><LuTrash2 size={14} />{translate("market.remove")}</button>}
               </div>
             </article>)}
           </div>}
     {channel === "thirdparty" && Object.keys(cursors).length > 0 && <div className="mc-plugin-empty">
       <button className="btn-quiet" onClick={() => void loadMore()} disabled={loadingMore}>
-        {loadingMore ? "正在加载…" : "加载更多"}
+        {loadingMore ? translate("market.loadingMore") : translate("market.loadMore")}
       </button>
     </div>}
     <ManualMcpDialog

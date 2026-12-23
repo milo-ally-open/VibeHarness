@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createViewerController, DocViewer } from "@p10node/office-engine";
 import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
+import { translate } from "../I18n/i18n.js";
 
 async function loadPdfJs() {
   const pdfjs = await import("pdfjs-dist");
@@ -63,10 +64,10 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave, onPendingCh
   }, []);
 
   return <div className="workspace-extended-office-editor">
-    {readOnly ? <div className="workspace-editor__conversion-note">此格式在内置引擎中为只读预览。</div>
-      : convertedExtension ? <div className="workspace-editor__conversion-note">编辑后将另存为同目录下的 {convertedExtension.toUpperCase()} 文件，原文件保留。</div>
-        : preservesVariant ? <div className="workspace-editor__conversion-note">编辑后保存回原格式；宏内容会保留，但不会执行。</div> : null}
-    {error && <div className="workspace-editor__save-error" role="status">自动保存失败：{error}</div>}
+    {readOnly ? <div className="workspace-editor__conversion-note">{translate("office.readOnly")}</div>
+      : convertedExtension ? <div className="workspace-editor__conversion-note">{translate("office.convertedAs", { format: convertedExtension.toUpperCase() })}</div>
+        : preservesVariant ? <div className="workspace-editor__conversion-note">{translate("office.keepFormat")}</div> : null}
+    {error && <div className="workspace-editor__save-error" role="status">{translate("office.saveFailed", { error })}</div>}
     <DocViewer
       src={bytes}
       name={name}
