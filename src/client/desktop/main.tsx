@@ -2342,17 +2342,15 @@ function App() {
 
   async function deleteSession(target: Session) {
     try {
-      const targetWorkspace = sessionWorkspaceRef.current.get(target.id) ?? workspace;
       const result = await api<{ deleted: boolean; activeSessionId?: string }>(
         `/api/sessions/${encodeURIComponent(target.id)}`,
         {
           method: "DELETE",
           body: JSON.stringify({ activeSessionId: session?.id }),
         },
-        targetWorkspace,
       );
       setSessionToDelete(null);
-      await refreshSessions(result.activeSessionId ?? session?.id, targetWorkspace);
+      await refreshSessions(result.activeSessionId ?? session?.id);
       setStatus("会话已删除");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -2402,11 +2400,10 @@ function App() {
     const title = renameDraft.trim();
     if (!title) return;
     try {
-      const targetWorkspace = sessionWorkspaceRef.current.get(target.id) ?? workspace;
       await api(`/api/sessions/${encodeURIComponent(target.id)}`, {
         method: "PATCH",
         body: JSON.stringify({ title }),
-      }, targetWorkspace);
+      });
       setSessions((items) => items.map((item) =>
         item.id === target.id ? { ...item, title } : item,
       ));

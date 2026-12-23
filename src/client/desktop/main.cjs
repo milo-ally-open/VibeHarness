@@ -159,7 +159,6 @@ async function createAgentServer(workspace) {
     PORT: String(port),
     VIBEHARNESS_PROJECT_ROOT: root,
     VIBEHARNESS_WORKSPACE_ROOT: workspace,
-    VIBEHARNESS_RUNTIME_TEMP_DIR: path.join(app.getPath("userData"), "runtime-tmp"),
     VIBEHARNESS_BROWSER_HOST: browserHost.baseUrl,
     VIBEHARNESS_BROWSER_HOST_TOKEN: browserHost.token,
   });
