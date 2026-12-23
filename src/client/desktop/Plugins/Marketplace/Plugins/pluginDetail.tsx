@@ -35,6 +35,7 @@ export function PluginDetail({
   channel,
   errorMessage,
   onBack,
+  onInstall,
   onToggle,
   onUninstall,
 }: {
@@ -45,6 +46,7 @@ export function PluginDetail({
   readonly channel: "official" | "community";
   readonly errorMessage: string;
   readonly onBack: () => void;
+  readonly onInstall?: (entry: PluginDetailEntry) => void;
   readonly onToggle: (extension: PluginDetailExtension) => void;
   readonly onUninstall: (extension: PluginDetailExtension) => void;
 }) {
@@ -143,11 +145,15 @@ export function PluginDetail({
       <section className="mc-plugin-detail__compatibility">
         <strong>{entry.installable ? "可安装" : "尚未兼容 VibeHarness"}</strong>
         <p>{entry.installable
-          ? "该插件已声明兼容的运行时接口。"
-          : "该目录插件依赖 MeowCode 专属运行时接口；适配 VibeHarness 的插件 API 和权限声明后才能启用。"}</p>
+          ? "该插件已声明兼容的 VibeHarness 原生扩展接口。"
+          : "该目录插件使用旧版单文件格式；适配 VibeHarness 的扩展清单与权限声明后才能启用。"}</p>
       </section>
-      <button className="btn-quiet" disabled={!entry.installable || busy}>
-        {entry.installable ? "安装插件" : "暂不可安装"}
+      <button
+        className="btn-quiet"
+        disabled={!entry.installable || busy}
+        onClick={() => onInstall?.(entry)}
+      >
+        {busy ? "正在安装…" : entry.installable ? "安装插件" : "暂不可安装"}
       </button>
     </> : <p className="mc-plugin-empty">插件已不在当前运行时中。</p>}
   </section>;

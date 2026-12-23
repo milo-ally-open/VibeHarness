@@ -12,12 +12,13 @@ import {
 import { MarketplaceCatalog } from "./Marketplace/marketplaceCatalog.js";
 import { filterExtensionRows } from "./Extensions/extensionRows.js";
 import { PluginDetail } from "./Marketplace/Plugins/pluginDetail.js";
+import { translate } from "../I18n/i18n.js";
 
 export type PluginCategory = "plugins" | "skills" | "mcp";
 
 const categories = [
-  { id: "plugins", label: "插件", icon: LuPuzzle },
-  { id: "skills", label: "技能", icon: LuSparkles },
+  { id: "plugins", label: "plugins.plugins", icon: LuPuzzle },
+  { id: "skills", label: "plugins.skills", icon: LuSparkles },
   { id: "mcp", label: "MCP", icon: LuPlug },
 ] as const;
 
@@ -50,15 +51,15 @@ type MarketplacePlugin = {
 type Source = "official" | "community" | "mine";
 
 const sourceLabels: Record<Source, string> = {
-  official: "官方",
-  community: "社区",
-  mine: "我的",
+  official: "plugins.official",
+  community: "plugins.community",
+  mine: "plugins.mine",
 };
 
 const extensionSourceLabels: Record<Extension["source"], string> = {
-  user: "用户扩展",
-  workspace: "工作区扩展",
-  builtin: "内置扩展",
+  user: "plugins.userExtension",
+  workspace: "plugins.workspaceExtension",
+  builtin: "plugins.builtinExtension",
 };
 
 export function PluginNavigation({
@@ -69,9 +70,9 @@ export function PluginNavigation({
   readonly onSelect: (category: PluginCategory) => void;
 }) {
   return <section className="mc-panel mc-panel--conversations mc-plugin-nav">
-    <h1>插件市场</h1>
-    <p>发现并安装插件、技能和 MCP，拓展 VibeHarness 的能力。</p>
-    <nav className="mc-plugin-nav__categories" aria-label="市场类型">
+    <h1>{translate("plugins.marketplace")}</h1>
+    <p>{translate("plugins.marketplaceDescription")}</p>
+    <nav className="mc-plugin-nav__categories" aria-label={translate("plugins.categories")}>
       {categories.map((item) => <button
         className="mc-plugin-nav__item"
         key={item.id}
@@ -79,11 +80,11 @@ export function PluginNavigation({
         onClick={() => onSelect(item.id)}
       >
         <item.icon size={15} />
-        <span>{item.label}</span>
+        <span>{translate(item.label)}</span>
       </button>)}
     </nav>
     <div className="mc-plugin-nav__note">
-      插件是独立扩展包，可以向 Agent 注册工具，并受运行时权限与生命周期管理。
+      {translate("plugins.note")}
     </div>
   </section>;
 }
@@ -167,7 +168,7 @@ function PluginExtensionView() {
   const toggleExtension = async (extension: Extension) => {
     const enabled = !extension.enabled;
     if (enabled && !window.confirm(
-      `启用“${extension.name}”会执行该扩展中的代码。仅启用你信任的扩展。`,
+      translate("plugins.enableConfirm", { name: extension.name }),
     )) return;
     setBusyId(extension.id);
     try {
@@ -199,7 +200,7 @@ function PluginExtensionView() {
   const importExtension = async (kind: "file" | "directory") => {
     setImportMenuOpen(false);
     if (!window.vibeHarness) {
-      setError("插件导入需要通过桌面应用选择本地文件。");
+      setError(translate("plugins.importDesktop"));
       return;
     }
     try {
@@ -220,8 +221,31 @@ function PluginExtensionView() {
     }
   };
 
+  const installCatalogPlugin = async (entry: { readonly id: string }) => {
+    setBusyId(entry.id);
+    try {
+      const response = await fetch("/api/marketplace/install", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          type: "plugin",
+          id: entry.id,
+          ...(source === "community" ? { channel: "community" } : {}),
+        }),
+      });
+      const result = await response.json() as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+      setError("");
+      await refresh(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusyId("");
+    }
+  };
+
   const uninstallExtension = async (extension: Extension) => {
-    if (!window.confirm(`确定从 VibeHarness 移除插件“${extension.name}”吗？`)) return;
+    if (!window.confirm(translate("plugins.uninstallConfirm", { name: extension.name }))) return;
     setBusyId(extension.id);
     try {
       const response = await fetch(`/api/extensions/${encodeURIComponent(extension.id)}`, {
@@ -247,6 +271,7 @@ function PluginExtensionView() {
       channel={source === "community" ? "community" : "official"}
       errorMessage={error}
       onBack={() => setSelectedPluginId("")}
+      onInstall={(entry) => void installCatalogPlugin(entry)}
       onToggle={(extension) => {
         const current = extensions.find((item) => item.id === extension.id);
         if (current) void toggleExtension(current);
@@ -262,10 +287,10 @@ function PluginExtensionView() {
     <div className="mc-plugin-search mc-plugin-toolbar">
       <LuSearch size={16} />
       <input
-        aria-label="搜索插件"
+        aria-label={translate("plugins.search")}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
-        placeholder="搜索插件"
+        placeholder={translate("plugins.search")}
       />
       <div className="mc-plugin-view__actions">
         <div className="mc-plugin-import">
@@ -275,25 +300,25 @@ function PluginExtensionView() {
             aria-expanded={importMenuOpen}
           >
             <LuUpload size={14} />
-            导入
+            {translate("plugins.import")}
           </button>
           {importMenuOpen && <div className="mc-plugin-import__menu">
             <button onClick={() => void importExtension("file")}>
-              <LuUpload size={14} />导入入口文件
+              <LuUpload size={14} />{translate("plugins.importFile")}
             </button>
             <button onClick={() => void importExtension("directory")}>
-              <LuFolderOpen size={14} />导入插件目录
+              <LuFolderOpen size={14} />{translate("plugins.importDirectory")}
             </button>
           </div>}
         </div>
         <button className="btn-quiet" onClick={() => void refresh(true)} disabled={loading}>
           <LuRefreshCw size={14} className={loading ? "mc-plugin-view__spin" : undefined} />
-          刷新
+          {translate("plugins.refresh")}
         </button>
       </div>
     </div>
 
-    <nav className="mc-plugin-sources" aria-label="插件来源">
+    <nav className="mc-plugin-sources" aria-label={translate("plugins.sources")}>
       {(Object.keys(sourceLabels) as Source[]).map((item) => (
         <button
           className={source === item ? "is-active" : ""}
@@ -301,7 +326,7 @@ function PluginExtensionView() {
           onClick={() => setSource(item)}
           aria-pressed={source === item}
         >
-          {sourceLabels[item]}
+          {translate(sourceLabels[item])}
         </button>
       ))}
     </nav>
@@ -311,7 +336,7 @@ function PluginExtensionView() {
 
     {(source === "mine" || source === "official") && visibleExtensions.length > 0 && <>
       <h2 className="mc-plugin-section-title">
-        {source === "mine" ? "已安装插件" : "已加载插件"}（{visibleExtensions.length}）
+        {translate(source === "mine" ? "plugins.installed" : "plugins.loaded")}（{visibleExtensions.length}）
       </h2>
       <div className="mc-plugin-view__list">
         {visibleExtensions.map((extension) => (
@@ -323,22 +348,22 @@ function PluginExtensionView() {
             <div className="mc-plugin-card__icon"><LuBlocks size={16} /></div>
             <div className="mc-plugin-card__body">
               <strong>{extension.name}</strong>
-              <span>{extension.id} · 版本 {extension.version} · {extensionSourceLabels[extension.source]}</span>
-              {extension.tools.length > 0 && <span>工具：{extension.tools.join("、")}</span>}
+              <span>{extension.id} · {translate("plugins.version", { version: extension.version })} · {translate(extensionSourceLabels[extension.source])}</span>
+              {extension.tools.length > 0 && <span>{translate("plugins.tools", { items: extension.tools.join("、") })}</span>}
               {extension.commands && extension.commands.length > 0
-                && <span>命令：{extension.commands.map((command) => `/${command}`).join("、")}</span>}
+                && <span>{translate("plugins.commands", { items: extension.commands.map((command) => `/${command}`).join("、") })}</span>}
               {extension.error && <span className="mc-plugin-card__error">{extension.error}</span>}
             </div>
             <span className="mc-plugin-card__state" data-state={extension.state}>
-              <i />{extension.state === "active" ? "运行中" : extension.state === "failed" ? "启动失败" : "已停用"}
+              <i />{translate(extension.state === "active" ? "plugins.active" : extension.state === "failed" ? "plugins.failed" : "plugins.disabled")}
             </span>
             <label
               className="mc-plugin-toggle"
-              title={extension.enabled ? "停用插件" : "启用插件"}
+              title={translate(extension.enabled ? "plugins.disable" : "plugins.enable")}
               onClick={(event) => event.stopPropagation()}
             >
               <input
-                aria-label={`${extension.enabled ? "停用" : "启用"} ${extension.name}`}
+                aria-label={`${translate(extension.enabled ? "plugins.disable" : "plugins.enable")} ${extension.name}`}
                 type="checkbox"
                 checked={extension.enabled}
                 disabled={busyId === extension.id}
@@ -353,7 +378,7 @@ function PluginExtensionView() {
                 event.stopPropagation();
                 void uninstallExtension(extension);
               }}
-            >移除</button>}
+            >{translate("plugins.remove")}</button>}
           </article>
         ))}
       </div>
@@ -362,12 +387,12 @@ function PluginExtensionView() {
     {source === "mine" && loaded && visibleExtensions.length === 0 && (
       <div className="mc-plugin-empty">
         <LuPuzzle size={25} />
-        <strong>还没有已安装的插件</strong>
-        <span>用户目录或工作区扩展目录中发现的插件会显示在这里。</span>
+        <strong>{translate("plugins.noInstalled")}</strong>
+        <span>{translate("plugins.noInstalledDescription")}</span>
       </div>
     )}
     {source === "official" && visibleMarketplacePlugins.length > 0 && <>
-      <h2 className="mc-plugin-section-title">官方目录（{visibleMarketplacePlugins.length}）</h2>
+      <h2 className="mc-plugin-section-title">{translate("plugins.officialCatalog", { count: visibleMarketplacePlugins.length })}</h2>
       <div className="mc-plugin-view__market-grid">
         {visibleMarketplacePlugins.map((plugin) => <MarketplacePluginCard
           key={plugin.id}
@@ -381,12 +406,12 @@ function PluginExtensionView() {
       && visibleExtensions.length === 0 && (
       <div className="mc-plugin-empty">
         <LuPuzzle size={25} />
-        <strong>官方插件目录没有插件</strong>
-        <span>可刷新目录，或切换到“我的”管理本机扩展。</span>
+        <strong>{translate("plugins.noOfficial")}</strong>
+        <span>{translate("plugins.noOfficialDescription")}</span>
       </div>
     )}
     {source === "community" && (visibleMarketplacePlugins.length > 0 ? <>
-      <h2 className="mc-plugin-section-title">社区目录（{visibleMarketplacePlugins.length}）</h2>
+      <h2 className="mc-plugin-section-title">{translate("plugins.communityCatalog", { count: visibleMarketplacePlugins.length })}</h2>
       <div className="mc-plugin-view__market-grid">
         {visibleMarketplacePlugins.map((plugin) => <MarketplacePluginCard
           key={plugin.id}
@@ -398,8 +423,8 @@ function PluginExtensionView() {
       </div>
     </> : <div className="mc-plugin-empty">
       <LuPuzzle size={25} />
-      <strong>社区插件目录没有匹配项目</strong>
-      <span>可调整搜索词，或刷新社区目录。</span>
+      <strong>{translate("plugins.noCommunity")}</strong>
+      <span>{translate("plugins.noCommunityDescription")}</span>
     </div>)}
   </section>;
 }
@@ -419,7 +444,7 @@ function MarketplacePluginCard({
     className="mc-market-plugin-card"
     role="button"
     tabIndex={0}
-    aria-label={`${plugin.name} 查看详情`}
+    aria-label={`${plugin.name} ${translate("plugins.details")}`}
     onClick={onOpen}
     onKeyDown={(event) => {
       if (event.target !== event.currentTarget) return;
@@ -435,7 +460,7 @@ function MarketplacePluginCard({
       </div>
       <div className="mc-plugin-card__body">
         <strong>{plugin.name}</strong>
-        <span>{plugin.category} · {community ? "社区" : plugin.source} · v{plugin.version}</span>
+        <span>{plugin.category} · {community ? translate("plugins.community") : plugin.source} · v{plugin.version}</span>
       </div>
     </div>
     <p>{plugin.description}</p>
@@ -445,9 +470,7 @@ function MarketplacePluginCard({
         event.stopPropagation();
         onOpen();
       }}
-      title={community
-        ? "社区插件仍使用 MeowCode 专属运行时 API，适配和权限审查完成后才能安装。"
-        : "该插件仍使用 MeowCode 专属运行时 API，移植适配后即可安装。"}
-    >查看详情</button>
+      title={translate(community ? "plugins.communityWarning" : "plugins.officialWarning")}
+    >{translate("plugins.details")}</button>
   </article>;
 }

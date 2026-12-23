@@ -483,7 +483,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                   : <button
                     className="btn-quiet"
                     disabled={!entry.installable || busyId === entry.id}
-                    title={entry.installable ? undefined : "该插件仍使用 MeowCode 专属运行时 API。"}
+                    title={entry.installable ? undefined : "该插件尚未适配 VibeHarness 原生扩展接口。"}
                     onClick={() => void install(entry)}
                   ><LuDownload size={14} />{busyId === entry.id ? "处理中" : "安装"}</button>}
                 {entry.managed && <button
