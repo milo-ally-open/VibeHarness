@@ -64,7 +64,7 @@ const KNOWN_REASONING_PROFILES: readonly KnownModelProfile[] = [
   { match: /^claude[-_ ]?(?:opus|sonnet)[-_ ]?4(?:[.-]\d+)?\b/i, values: ["low", "medium", "high", "max"], recommended: "medium" },
 
   // Google Gemini family: Gemini 4 element models, Gemini 3 thinkingLevel, and Gemini 2.5 series.
-  { match: /^gemini[-_ ]?4[-_ ]?(?:hydrogen|neon|carbon|argon)\b/i, values: ["low", "medium", "high", "xhigh"], recommended: "medium" },
+  { match: /^gemini[-_ ]?(?:4[-_ ]?)?(?:hydrogen|neon|carbon|argon|argeon)\b/i, values: ["low", "medium", "high", "xhigh"], recommended: "medium" },
   { match: /^gemini[-_ ]?(?:4[-_ ]?)?helium\b/i, values: ["minimal", "low", "medium", "high", "xhigh"], recommended: "medium" },
   { match: /^gemini[-_ ]?3(?:\.\d+)?[-_ ]?(?:flash[-_ ]?lite|flash)\b/i, values: ["minimal", "low", "medium", "high"], recommended: "low" },
   { match: /^gemini[-_ ]?3(?:\.\d+)?/i, values: ["minimal", "low", "medium", "high"], recommended: "medium" },

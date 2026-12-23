@@ -49,6 +49,16 @@ const googleDefaultScopes = [
   "https://www.googleapis.com/auth/cloud-platform",
 ].join(" ");
 
+const NON_AGENT_GEMINI_PATTERN = /nano\s*banana|image|imagen|veo|transcribe|tts|audio|speech|\blive\b|\bomni\b|robotics|computer[-_ ]?use|embedding|aqa|bisheng|learnlm|lite\b/i;
+const LATEST_AGENT_GEMINI_PATTERN = /(?:carbon|neon|hydrogen|helium|argon|argeon|gemini[-_ ]?4|gemini[-_ ]?3\.[189]|gemini[-_ ]?2\.5[-_ ]?(?:pro|flash)$)/i;
+
+function isAgentCapableGeminiModel(id: string, displayName: string): boolean {
+  const combined = `${id} ${displayName}`;
+  if (!combined.toLowerCase().includes("gemini")) return false;
+  if (NON_AGENT_GEMINI_PATTERN.test(combined)) return false;
+  return LATEST_AGENT_GEMINI_PATTERN.test(combined);
+}
+
 const BUILTIN_GEMINI_MODELS: ReadonlyArray<{
   readonly id: string;
   readonly displayName: string;
@@ -477,10 +487,10 @@ export class GoogleProvider implements GoogleModelProvider {
           models = (payload.models ?? []).flatMap((entry) => {
             if (typeof entry.name !== "string") return [];
             const id = entry.name.replace(/^models\//u, "");
-            if (!id.toLowerCase().includes("gemini")) return [];
+            const displayName = typeof entry.displayName === "string" ? entry.displayName : id;
+            if (!isAgentCapableGeminiModel(id, displayName)) return [];
             const methods = Array.isArray(entry.supportedGenerationMethods) ? entry.supportedGenerationMethods : [];
             if (methods.length > 0 && !methods.includes("generateContent")) return [];
-            const displayName = typeof entry.displayName === "string" ? entry.displayName : id;
             return [{
               id,
               displayName,

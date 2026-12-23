@@ -28,13 +28,35 @@ test("GoogleProvider stores API key, discovers Gemini models, and streams thinki
 
     if (url.includes("/models?pageSize=")) {
       return Response.json({
-        models: [{
-          name: "models/gemini-4-neon",
-          displayName: "Gemini 4 Neon",
-          supportedGenerationMethods: ["generateContent"],
-          inputTokenLimit: 2_000_000,
-          outputTokenLimit: 65_536,
-        }],
+        models: [
+          {
+            name: "models/gemini-4-neon",
+            displayName: "Gemini 4 Neon",
+            supportedGenerationMethods: ["generateContent"],
+            inputTokenLimit: 2_000_000,
+            outputTokenLimit: 65_536,
+          },
+          {
+            name: "models/gemini-3.5-flash",
+            displayName: "Gemini 3.5 Flash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-omni-1.2-flash",
+            displayName: "Gemini Omni 1.2 Flash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-3.5-transcribe",
+            displayName: "Gemini 3.5 Transcribe",
+            supportedGenerationMethods: ["generateContent"],
+          },
+          {
+            name: "models/gemini-nano-banana-3",
+            displayName: "Nano Banana 3",
+            supportedGenerationMethods: ["generateContent"],
+          },
+        ],
       });
     }
 
