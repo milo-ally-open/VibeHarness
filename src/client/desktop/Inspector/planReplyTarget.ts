@@ -9,6 +9,17 @@ type PlanReplyTurn = {
   readonly startedAt?: string;
 };
 
+/** Keep the original user intent and the complete reviewed plan in the new execution chat. */
+export function buildPlanHandoffPrompt(originalRequest: string | undefined, approvedPlan: string): string {
+  return [
+    "Implement the approved plan below. Preserve the original request and constraints, verify each acceptance criterion, and report concrete evidence.",
+    originalRequest?.trim()
+      ? `Original request:\n${originalRequest.trim()}`
+      : "Original request: See the approved plan.",
+    `Approved plan:\n${approvedPlan.trim()}`,
+  ].join("\n\n");
+}
+
 /** Find the final assistant message belonging to the latest plan-mode turn. */
 export function latestPlanReplyMessageIndex(
   messages: readonly PlanReplyMessage[],

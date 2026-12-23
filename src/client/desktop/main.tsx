@@ -130,7 +130,7 @@ import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
 import { SideChatPanel, TerminalPanel } from "./Inspector/sideTools.js";
-import { latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
+import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { ModelSelector } from "./Models/module.js";
 import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
@@ -1880,11 +1880,7 @@ function App() {
       .find((message) => message.role === "user")?.content.trim();
     const executionSession = await createSession(sessionWorkspaceRef.current.get(session.id) ?? workspace);
     if (!executionSession) return;
-    const content = [
-      "Implement the approved plan below. Preserve the original request and constraints, verify each acceptance criterion, and report concrete evidence.",
-      request ? `Original request:\n${request}` : "Original request: See the approved plan.",
-      `Approved plan:\n${plan}`,
-    ].join("\n\n");
+    const content = buildPlanHandoffPrompt(request, plan);
     setStatus("已创建执行会话，正在交接完整计划…");
     await send({ content, mode: "default", session: executionSession });
   }

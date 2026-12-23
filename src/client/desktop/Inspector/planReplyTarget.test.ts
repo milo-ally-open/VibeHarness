@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { latestPlanReplyMessageIndex } from "./planReplyTarget.js";
+import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./planReplyTarget.js";
+
+test("plan handoff retains the original request and the entire reviewed plan", () => {
+  const plan = `# Plan\n\n${"- Verify a distinct acceptance criterion.\n".repeat(80)}`;
+  const prompt = buildPlanHandoffPrompt("  Keep user constraints.  ", plan);
+
+  expect(prompt).toContain("Original request:\nKeep user constraints.");
+  expect(prompt).toContain(`Approved plan:\n${plan.trim()}`);
+  expect(prompt).toContain("Preserve the original request and constraints");
+});
 
 test("does not target an old assistant answer before the first plan-mode turn", () => {
   expect(latestPlanReplyMessageIndex([
