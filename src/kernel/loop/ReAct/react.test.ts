@@ -2301,6 +2301,49 @@ it("replaces a repeated read with a stub only when the prior result is still in 
   }
 });
 
+it("persists internal continuation input as developer context, not a user message", async () => {
+  const sessionDirectory = await mkdtemp(join(tmpdir(), "vibeharness-goal-input-role-"));
+  const runtime = await createLoopRuntime([],
+    async () => undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { sessionDirectory },
+  );
+  const sessionId = "goal-continuation-input-role";
+
+  try {
+    for await (const _event of runtime.run({
+      sessionId,
+      runId: "goal-continuation-input-role-run",
+      message: "Continue the durable goal.",
+      messageRole: "developer",
+      sessionMode: "goal",
+    })) {
+      // The generated answer is immaterial; the session message role is the contract under test.
+    }
+    const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
+    expect(session.messages.some((message) =>
+      message.role === "developer" && message.content === "Continue the durable goal.",
+    )).toBe(true);
+    expect(session.messages.some((message) =>
+      message.role === "user" && message.content === "Continue the durable goal.",
+    )).toBe(false);
+  } finally {
+    await runtime.dispose();
+    await rm(sessionDirectory, { recursive: true, force: true });
+  }
+});
+
 async function collectEvents(
   runtime: AgentRuntime,
   sessionId: string,

@@ -3012,7 +3012,7 @@ function App() {
     frame: string,
     runSessionId: string,
     runWorkspace: string,
-    completionTracker: { notified: boolean; terminal: boolean },
+    completionTracker: { notified: boolean; terminal: boolean; goalStopReason?: string },
   ) {
     const parsed = parseSseFrame(frame);
     if (!parsed) return;
@@ -3021,6 +3021,21 @@ function App() {
       ...JSON.parse(parsed.data),
       receivedAt: Date.now(),
     } as AgentEvent;
+    if (data.type === "goal_continuation") {
+      batch.flush();
+      completionTracker.terminal = false;
+      const status = typeof data.progress === "string" && data.progress
+        ? `目标继续推进：${data.progress}`
+        : "目标继续推进…";
+      updateSessionRun(runSessionId, (current) => ({ ...current, busy: true, toolProgress: null, status }));
+      if (sessionIdRef.current === runSessionId) setStatus(status);
+      return;
+    }
+    if (data.type === "goal_stopped") {
+      const reason = String(data.reason ?? "no_progress");
+      completionTracker.goalStopReason = reason;
+      return;
+    }
     if (shouldIgnoreRunEventAfterTerminal(completionTracker.terminal, data.type)) return;
     const completion = runCompletionFromEvent(data);
     if (completion && !completionTracker.notified) {
@@ -3037,8 +3052,15 @@ function App() {
       const error = data.error && typeof data.error === "object"
         ? data.error as { message?: unknown; name?: unknown }
         : undefined;
+      const goalStopLabels: Record<string, string> = {
+        no_progress: "没有检测到新的目标进度，已停止自动续作",
+        queued_prompt: "检测到排队的新消息，已停止自动续作",
+        goal_complete: "目标已完成",
+        goal_blocked: "目标已阻塞",
+        goal_paused: "目标已暂停",
+      };
       const terminalStatus = completion.status === "completed"
-        ? "就绪"
+        ? goalStopLabels[completionTracker.goalStopReason ?? ""] ?? "就绪"
         : completion.status === "budget_exhausted"
           ? `已达到预算上限：${String(data.reason ?? "Agent budget exhausted")}`
           : completion.status === "aborted"

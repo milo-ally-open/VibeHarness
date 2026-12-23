@@ -325,7 +325,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     const release = context.acquireOperation();
     const loopGuard = new LoopGuard();
     const learningTrace = createTurnTrace();
-    learningTrace.userTexts.push(input.message);
+    const messageRole = input.messageRole ?? "user";
+    if (messageRole === "user") learningTrace.userTexts.push(input.message);
     const recalledGuidelines = new Map<string, Guideline>();
     const runId = input.runId ?? crypto.randomUUID();
     const persistUsage = async (
@@ -487,11 +488,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       let planEndGateUsed = false;
       let planEndGatePending = false;
       await runtime.sessions.append(input.sessionId, {
-        role: "user",
+        role: messageRole,
         content: input.message,
-        ...(input.images?.length ? { images: input.images } : {}),
+        ...(messageRole === "user" && input.images?.length ? { images: input.images } : {}),
       });
-      if (context.has(LearningServiceToken)) {
+      if (messageRole === "user" && context.has(LearningServiceToken)) {
         try {
           const learningTurn = await context.get(LearningServiceToken).beginTurn({
             sessionId: input.sessionId,
@@ -515,7 +516,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           return undefined;
         }
       };
-      let fileMentionContext = await loadFileMentionContext();
+      let fileMentionContext = messageRole === "user" ? await loadFileMentionContext() : undefined;
       let fileMentionContextNeedsRefresh = false;
       const workflowService = context.has(WorkflowSessionToken)
         ? context.get(WorkflowSessionToken)
@@ -628,7 +629,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ? await workflowService.get(input.sessionId)
           : undefined;
         const isSubagentSession = workflowService?.isSubagentSession(input.sessionId) ?? false;
-        const durableGoal = input.sessionMode === "goal"
+        const durableGoal = input.sessionMode === "goal" && context.has(SessionDirectoryToken)
           ? await readPersistentSessionGoal(context.get(SessionDirectoryToken), input.sessionId)
           : undefined;
         await ensureSessionModeContext(

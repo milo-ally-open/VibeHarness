@@ -7,6 +7,8 @@ import type { CompactionPolicy, ContextManager, SessionStore } from "@vibeharnes
 export interface AgentInput {
   readonly sessionId: string;
   readonly message: string;
+  /** Origin of this input. Hosts use developer for internal workflow continuation, never user-authored text. */
+  readonly messageRole?: "user" | "developer";
   readonly images?: readonly ImageAttachment[];
   readonly runId?: string;
   readonly model?: string;

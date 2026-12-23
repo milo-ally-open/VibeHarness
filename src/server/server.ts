@@ -24,6 +24,7 @@ import {
   settleQueuedPrompt,
   readPersistentSessionModel,
   readPersistentSessionMode,
+  readPersistentSessionGoal,
   readPersistentSessionTitle,
   SessionDirectoryToken,
   CacheDiagnosticsToken,
@@ -46,7 +47,9 @@ import {
 import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
 import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
 import { resolveWorkflowLimit } from "@vibeharness/agent";
+import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ActiveRuns } from "./Runtime/module.js";
+import { goalContinuationMessage, shouldContinueGoalSegment } from "./Sessions/goalContinuation.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
@@ -995,16 +998,9 @@ export async function startServer(options: {
         });
         response.flushHeaders();
         const runId = randomUUID();
-        permissionBlockedRunEvents.set(runId, (event) => {
-          if (!response.writableEnded) {
-            sse(response, "agent", { type: "permission_blocked", ...event });
-          }
-        });
         const startedAt = Date.now();
         let firstTokenAt: number | undefined;
         let recoveredPromptDelivered = false;
-        let turnStatus: "completed" | "aborted" | "error" | "budget_exhausted" = "completed";
-        let turnError: string | undefined;
         const workflowLimits = await runtime.get(WorkflowSessionToken).get(sessionId)
           .then((workflow) => workflow.agentLimits)
           .catch(() => ({
@@ -1030,54 +1026,190 @@ export async function startServer(options: {
         } catch {
           // Title generation setup is best-effort; the turn remains independent.
         }
+        let segmentRunId = runId;
+        let segmentMessage = message;
+        let segmentMessageRole: "user" | "developer" = "user";
+        let segmentIndex = 0;
+        let totalTokens = 0;
+        let totalToolCalls = 0;
+        let lastGoal: PersistentSessionGoal | undefined;
+        let finalCache: unknown = null;
+        let finalUsage = {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        };
+        let terminalSent = false;
         try {
-          await appendTurnStarted(sessionsDirectory, sessionId, {
-            runId,
-            mode: sessionMode,
-            ...(selectedModel === undefined ? {} : { model: selectedModel }),
-          });
-          for await (const event of runtime.run({
-            sessionId,
-            runId,
-            message,
-            ...(images?.length ? { images } : {}),
-            ...(selectedModel === undefined ? {} : { model: selectedModel }),
-            ...(typeof body.reasoningEffort === "string"
-              ? { reasoningEffort: body.reasoningEffort }
-              : {}),
-            sessionMode,
-            signal: controller.signal,
-            budget: {
-              ...(turnBudget.maxTokens === undefined ? {} : { maxTokens: turnBudget.maxTokens }),
-              ...(turnBudget.maxToolCalls === undefined ? {} : { maxToolCalls: turnBudget.maxToolCalls }),
-              ...(turnBudget.deadlineMs === undefined ? {} : { deadlineMs: turnBudget.deadlineMs }),
-            },
-          })) {
-            if (queuedPromptId && !recoveredPromptDelivered) {
-              await settleQueuedPrompt(sessionsDirectory, sessionId, {
-                id: queuedPromptId,
-                outcome: "delivered",
+          if (sessionMode === "goal") {
+            lastGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+          }
+          while (!response.writableEnded && !controller.signal.aborted) {
+            const elapsedMs = Date.now() - startedAt;
+            const remainingTokens = turnBudget.maxTokens === undefined
+              ? undefined
+              : Math.max(0, turnBudget.maxTokens - totalTokens);
+            const remainingToolCalls = turnBudget.maxToolCalls === undefined
+              ? undefined
+              : Math.max(0, turnBudget.maxToolCalls - totalToolCalls);
+            const remainingDeadline = turnBudget.deadlineMs === undefined
+              ? undefined
+              : Math.max(0, turnBudget.deadlineMs - elapsedMs);
+            const exhausted = remainingTokens === 0
+              ? { reason: "tokens", used: totalTokens, limit: turnBudget.maxTokens }
+              : remainingToolCalls === 0
+                ? { reason: "tool_calls", used: totalToolCalls, limit: turnBudget.maxToolCalls }
+                : remainingDeadline === 0
+                  ? { reason: "deadline", used: elapsedMs, limit: turnBudget.deadlineMs }
+                  : undefined;
+            if (exhausted) {
+              sse(response, "agent", { type: "budget_exhausted", ...exhausted, runId: segmentRunId });
+              terminalSent = true;
+              break;
+            }
+            await appendTurnStarted(sessionsDirectory, sessionId, {
+              runId: segmentRunId,
+              mode: sessionMode,
+              ...(selectedModel === undefined ? {} : { model: selectedModel }),
+            });
+            let segmentToolCalls = 0;
+            let userSteerDelivered = false;
+            let segmentStatus: "completed" | "aborted" | "error" | "budget_exhausted" = "completed";
+            let segmentError: string | undefined;
+            permissionBlockedRunEvents.set(segmentRunId, (event) => {
+              if (!response.writableEnded) {
+                sse(response, "agent", { type: "permission_blocked", ...event });
+              }
+            });
+            try {
+              for await (const event of runtime.run({
+                sessionId,
+                runId: segmentRunId,
+                message: segmentMessage,
+                messageRole: segmentMessageRole,
+                ...(segmentIndex === 0 && images?.length ? { images } : {}),
+                ...(selectedModel === undefined ? {} : { model: selectedModel }),
+                ...(typeof body.reasoningEffort === "string"
+                  ? { reasoningEffort: body.reasoningEffort }
+                  : {}),
+                sessionMode,
+                signal: controller.signal,
+                budget: {
+                  ...(remainingTokens === undefined ? {} : { maxTokens: remainingTokens }),
+                  ...(remainingToolCalls === undefined ? {} : { maxToolCalls: remainingToolCalls }),
+                  ...(remainingDeadline === undefined ? {} : { deadlineMs: remainingDeadline }),
+                },
+              })) {
+                if (queuedPromptId && !recoveredPromptDelivered) {
+                  await settleQueuedPrompt(sessionsDirectory, sessionId, {
+                    id: queuedPromptId,
+                    outcome: "delivered",
+                  });
+                  recoveredPromptDelivered = true;
+                }
+                if (response.writableEnded) break;
+                if (event.type === "budget_exhausted") segmentStatus = "budget_exhausted";
+                if (event.type === "error") {
+                  segmentStatus = "error";
+                  segmentError = event.error.message;
+                }
+                if (event.type === "tool_start") segmentToolCalls += 1;
+                if (event.type === "steer_delivered") userSteerDelivered = true;
+                if (event.type === "text_delta" && firstTokenAt === undefined) {
+                  firstTokenAt = Date.now();
+                }
+                if (event.type === "done" && sessionMode === "goal") continue;
+                sse(response, "agent", event);
+                if (event.type === "done" || event.type === "budget_exhausted" || event.type === "error") {
+                  terminalSent = true;
+                }
+                if (event.type === "error" || event.type === "budget_exhausted") break;
+              }
+            } catch (error) {
+              segmentStatus = controller.signal.aborted ? "aborted" : "error";
+              segmentError = error instanceof Error ? error.message : String(error);
+              throw error;
+            } finally {
+              if (controller.signal.aborted) segmentStatus = "aborted";
+              const usage = runtime.usage(segmentRunId);
+              totalTokens += usage.inputTokens + usage.outputTokens
+                + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+              totalToolCalls += segmentToolCalls;
+              finalUsage = {
+                inputTokens: finalUsage.inputTokens + usage.inputTokens,
+                outputTokens: finalUsage.outputTokens + usage.outputTokens,
+                cacheReadTokens: finalUsage.cacheReadTokens + (usage.cacheReadTokens ?? 0),
+                cacheWriteTokens: finalUsage.cacheWriteTokens + (usage.cacheWriteTokens ?? 0),
+              };
+              finalCache = runtime.get(CacheDiagnosticsToken).getRun(segmentRunId) ?? finalCache;
+              try {
+                await appendTurnEnded(sessionsDirectory, sessionId, {
+                  runId: segmentRunId,
+                  status: segmentStatus,
+                  ...(segmentError === undefined ? {} : { error: segmentError }),
+                });
+              } catch (error) {
+                if (!response.writableEnded) {
+                  sse(response, "turn_journal_error", {
+                    message: error instanceof Error ? error.message : String(error),
+                  });
+                }
+              }
+              permissionBlockedRunEvents.delete(segmentRunId);
+            }
+            if (segmentStatus !== "completed" || sessionMode !== "goal") {
+              break;
+            }
+            const nextGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+            const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
+            const userPromptQueued = queuedPrompts.length > 0 || userSteerDelivered;
+            if (!shouldContinueGoalSegment(lastGoal, nextGoal, userPromptQueued)) {
+              const stopReason = userPromptQueued
+                ? "queued_prompt"
+                : nextGoal?.status === "complete"
+                  ? "goal_complete"
+                  : nextGoal?.status === "blocked"
+                    ? "goal_blocked"
+                    : nextGoal?.status === "paused"
+                      ? "goal_paused"
+                      : "no_progress";
+              sse(response, "agent", {
+                type: "goal_stopped",
+                runId: segmentRunId,
+                reason: stopReason,
+                ...(nextGoal?.progress ? { progress: nextGoal.progress } : {}),
               });
-              recoveredPromptDelivered = true;
+              if (terminalSent) {
+                // The segment's done was held back until the durable goal was evaluated.
+                sse(response, "agent", { type: "done", runId: segmentRunId });
+                terminalSent = true;
+              }
+              break;
             }
-            if (response.writableEnded) break;
-            if (event.type === "done") turnStatus = "completed";
-            if (event.type === "budget_exhausted") turnStatus = "budget_exhausted";
-            if (event.type === "error") {
-              turnStatus = "error";
-              turnError = event.error.message;
-            }
-            if (event.type === "text_delta" && firstTokenAt === undefined) {
-              firstTokenAt = Date.now();
-            }
-            sse(response, "agent", event);
+            if (!nextGoal) break;
+            lastGoal = nextGoal;
+            segmentIndex += 1;
+            segmentRunId = randomUUID();
+            segmentMessageRole = "developer";
+            segmentMessage = goalContinuationMessage(nextGoal);
+            terminalSent = false;
+            sse(response, "agent", {
+              type: "goal_continuation",
+              runId: segmentRunId,
+              segment: segmentIndex + 1,
+              progress: nextGoal.progress ?? "",
+            });
           }
           if (!response.writableEnded) {
+            if (!terminalSent && !controller.signal.aborted) {
+              sse(response, "agent", { type: "done", runId: segmentRunId });
+            }
             sse(response, "agent", {
               type: "run_metrics",
-              runId,
-              usage: runtime.usage(runId),
-              cache: runtime.get(CacheDiagnosticsToken).getRun(runId) ?? null,
+              runId: segmentRunId,
+              usage: finalUsage,
+              cache: finalCache,
               durationMs: Date.now() - startedAt,
               timeToFirstTokenMs: firstTokenAt === undefined
                 ? null
@@ -1085,30 +1217,12 @@ export async function startServer(options: {
             });
           }
         } catch (error) {
-          turnStatus = controller.signal.aborted ? "aborted" : "error";
-          turnError = error instanceof Error ? error.message : String(error);
           throw error;
         } finally {
-          if (controller.signal.aborted) turnStatus = "aborted";
-          try {
-            await appendTurnEnded(sessionsDirectory, sessionId, {
-              runId,
-              status: turnStatus,
-              ...(turnError === undefined ? {} : { error: turnError }),
-            });
-          } catch (error) {
-            if (!response.writableEnded) {
-              sse(response, "turn_journal_error", {
-                message: error instanceof Error ? error.message : String(error),
-              });
-            }
-          } finally {
-            permissionBlockedRunEvents.delete(runId);
-            permissionModes.delete(sessionId);
-            steeringQueue.finish(sessionId);
-            activeRuns.finish(sessionId, controller);
-            if (!response.writableEnded) response.end();
-          }
+          permissionModes.delete(sessionId);
+          steeringQueue.finish(sessionId);
+          activeRuns.finish(sessionId, controller);
+          if (!response.writableEnded) response.end();
         }
         return;
       }
