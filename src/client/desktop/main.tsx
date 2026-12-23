@@ -560,6 +560,8 @@ function App() {
   const [checkpointError, setCheckpointError] = useState("");
   const [checkpointRestoreId, setCheckpointRestoreId] = useState<string | null>(null);
   const [sessionToDelete, setSessionToDelete] = useState<Session | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingSession, setDeletingSession] = useState(false);
   const [sessionToRename, setSessionToRename] = useState<Session | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [workspace, setWorkspace] = useState("");
@@ -5834,16 +5836,17 @@ function App() {
             删除这段对话？
           </span>
           <p>{translate("main.deleteWarning")}</p>
+          {deleteError && <p className="git-error" style={{ marginTop: 10 }}>{deleteError}</p>}
           <div className="mc-session-delete-dialog__actions">
-            <button className="btn-quiet" onClick={() => setSessionToDelete(null)}>
+            <button className="btn-quiet" disabled={deletingSession} onClick={() => { setDeleteError(""); setSessionToDelete(null); }}>
               取消
             </button>
             <button
               className="btn-danger"
-              disabled={busy && sessionToDelete.id === session?.id}
+              disabled={deletingSession || (busy && sessionToDelete.id === session?.id)}
               onClick={() => void deleteSession(sessionToDelete)}
             >
-              删除对话
+              {deletingSession ? "删除中…" : "删除对话"}
             </button>
           </div>
         </section>

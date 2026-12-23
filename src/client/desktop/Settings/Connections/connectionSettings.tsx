@@ -186,7 +186,12 @@ function BuiltInProviderAccordion({
         <button
           className="mc-settings__button"
           disabled={connecting || busy}
-          onClick={() => void runAction(controller.onSignIn!)}
+          onClick={() => {
+            setLocalError("");
+            void controller.onSignIn!().catch((cause) => {
+              setLocalError(cause instanceof Error ? cause.message : String(cause));
+            });
+          }}
         >
           {connecting ? translate("models.connecting") : <><LuLogIn size={14} />{profile.authMode === "oauth" ? translate("models.relogin") : translate("models.oauthLogin")}</>}
         </button>
