@@ -1811,6 +1811,20 @@ function App() {
     }
   }
 
+  async function resumeGoal(target: Session | undefined = session ?? undefined) {
+    if (!target?.goal) {
+      setStatus("当前会话没有可恢复的目标。");
+      return;
+    }
+    const updated = await changeGoal("resume", undefined, target);
+    if (!updated?.goal) return;
+    await send({
+      content: "Resume the durable goal and continue working toward its original objective. Verify the remaining acceptance criteria and update the goal with concrete evidence.",
+      mode: "goal",
+      session: updated,
+    });
+  }
+
   async function implementLatestPlan() {
     const messages = session?.messages ?? [];
     const planIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
@@ -2644,14 +2658,8 @@ function App() {
         openGoalPanel();
         return;
       }
-      const updated = await changeGoal(typedGoalCommand.action, undefined, target);
-      if (typedGoalCommand.action === "resume" && updated?.goal) {
-        await send({
-          content: "Resume the durable goal and continue working toward its original objective. Verify the remaining acceptance criteria and update the goal with concrete evidence.",
-          mode: "goal",
-          session: updated,
-        });
-      }
+      if (typedGoalCommand.action === "resume") await resumeGoal(target);
+      else await changeGoal(typedGoalCommand.action, undefined, target);
       return;
     }
     const typedModeCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0
@@ -5079,7 +5087,10 @@ function App() {
             goal={session?.goal}
             busy={busy || contextCompacting}
             editSignal={goalEditSignal}
-            onAction={(action, objective) => { void changeGoal(action, objective); }}
+            onAction={(action, objective) => {
+              if (action === "resume") void resumeGoal();
+              else void changeGoal(action, objective);
+            }}
           /> : inspectorTab === "workspace" ? <WorkspacePanel workspacePath={workspace} /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">

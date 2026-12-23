@@ -77,12 +77,12 @@ export function GoalPanel({
       </section>}
       {goal.stopReason && <p className="goal-panel__stop">{goal.stopReason}</p>}
       <div className="goal-panel__actions">
-        <button type="button" disabled={busy || goal.status === "complete"} onClick={() => setEditing(true)}>编辑目标</button>
-        {goal.status === "paused"
-          ? <button type="button" className="is-primary" disabled={busy} onClick={() => onAction("resume")}><LuPlay size={14} />恢复</button>
-          : goal.status === "active"
-            ? <button type="button" disabled={busy} onClick={() => onAction("pause")}><LuPause size={14} />暂停</button>
-            : null}
+        <button type="button" disabled={busy} onClick={() => setEditing(true)}>编辑目标</button>
+        {goal.status === "paused" || goal.status === "blocked" || goal.status === "complete"
+          ? <button type="button" className="is-primary" disabled={busy} onClick={() => onAction("resume")}>
+              <LuPlay size={14} />{goal.status === "complete" ? "重新开始" : "继续目标"}
+            </button>
+          : <button type="button" disabled={busy} onClick={() => onAction("pause")}><LuPause size={14} />暂停</button>}
         <button type="button" className="is-danger" disabled={busy} onClick={() => onAction("clear")}><LuTrash2 size={14} />清除</button>
       </div>
     </> : <div className="goal-panel__empty">
