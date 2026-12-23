@@ -50,7 +50,7 @@ const googleDefaultScopes = [
 ].join(" ");
 
 const NON_AGENT_GEMINI_PATTERN = /nano\s*banana|image|imagen|veo|transcribe|tts|audio|speech|\blive\b|\bomni\b|robotics|computer[-_ ]?use|embedding|aqa|bisheng|learnlm|lite\b/i;
-const LATEST_AGENT_GEMINI_PATTERN = /(?:carbon|neon|hydrogen|helium|argon|argeon|gemini[-_ ]?4|gemini[-_ ]?3\.[189]|gemini[-_ ]?2\.5[-_ ]?(?:pro|flash)$)/i;
+const LATEST_AGENT_GEMINI_PATTERN = /(?:carbon|neon|hydrogen|helium|argon|argeon)/i;
 
 function isAgentCapableGeminiModel(id: string, displayName: string): boolean {
   const combined = `${id} ${displayName}`;
@@ -65,14 +65,12 @@ const BUILTIN_GEMINI_MODELS: ReadonlyArray<{
   readonly contextWindow: number;
   readonly maxOutputTokens: number;
 }> = [
+  { id: "gemini-4-argon", displayName: "Gemini 4 Argon", contextWindow: 2_000_000, maxOutputTokens: 65_536 },
   { id: "gemini-4-carbon", displayName: "Gemini 4 Carbon", contextWindow: 2_000_000, maxOutputTokens: 65_536 },
-  { id: "gemini-4-neon", displayName: "Gemini 4 Neon", contextWindow: 2_000_000, maxOutputTokens: 65_536 },
   { id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen", contextWindow: 1_000_000, maxOutputTokens: 65_536 },
+  { id: "gemini-4-neon", displayName: "Gemini 4 Neon", contextWindow: 2_000_000, maxOutputTokens: 65_536 },
   { id: "gemini-helium", displayName: "Gemini Helium", contextWindow: 2_000_000, maxOutputTokens: 65_536 },
-  { id: "gemini-3.1-pro", displayName: "Gemini 3.1 Pro", contextWindow: 1_000_000, maxOutputTokens: 65_536 },
-  { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", contextWindow: 1_000_000, maxOutputTokens: 65_536 },
-  { id: "gemini-2.5-pro", displayName: "Gemini 2.5 Pro", contextWindow: 1_000_000, maxOutputTokens: 65_536 },
-  { id: "gemini-2.5-flash", displayName: "Gemini 2.5 Flash", contextWindow: 1_000_000, maxOutputTokens: 65_536 },
+  { id: "gemini-4-helium", displayName: "Gemini 4 Helium", contextWindow: 2_000_000, maxOutputTokens: 65_536 },
 ];
 
 interface StoredGoogleProfile {
