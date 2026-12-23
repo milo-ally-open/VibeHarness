@@ -70,12 +70,14 @@ export class MarketplaceStoreError extends Error {
 export function createMarketplaceStore(input: {
   readonly bundlesDirectory: string;
   readonly skillsDirectory: string;
+  readonly extensionsDirectory?: string;
   readonly homeDirectory: string;
   readonly markerDirectory: string;
 }) {
   const bundlesDirectory = resolve(input.bundlesDirectory);
   const skillsDirectory = resolve(input.skillsDirectory);
   const homeDirectory = resolve(input.homeDirectory);
+  const extensionsDirectory = resolve(input.extensionsDirectory ?? join(homeDirectory, ".vibeharness", "extensions"));
   const markerDirectory = resolve(input.markerDirectory);
   const indexPath = join(bundlesDirectory, "index.json");
 
@@ -124,7 +126,7 @@ export function createMarketplaceStore(input: {
     }
     const target = item.type === "skill"
       ? join(skillsDirectory, item.id)
-      : join(homeDirectory, ".vibeharness", "extensions", item.id);
+      : join(extensionsDirectory, item.id);
     return exists(target);
   }
 
@@ -181,7 +183,7 @@ export function createMarketplaceStore(input: {
             422,
           );
         }
-        return installDirectory(item, join(homeDirectory, ".vibeharness", "extensions"), "plugin.json", "Plugin");
+        return installDirectory(item, extensionsDirectory, "plugin.json", "Plugin");
       }
       if (type === "skill") {
         return installDirectory(item, skillsDirectory, "SKILL.md", "Skill");
@@ -195,7 +197,6 @@ export function createMarketplaceStore(input: {
         throw new MarketplaceStoreError(`Marketplace does not own '${type}/${id}'.`, 404);
       }
       if (type === "plugin") {
-        const extensionsDirectory = join(homeDirectory, ".vibeharness", "extensions");
         const target = join(extensionsDirectory, id);
         await assertManagedDirectory(target, extensionsDirectory);
         await rm(target, { recursive: true, force: true });

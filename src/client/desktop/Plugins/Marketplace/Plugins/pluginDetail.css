@@ -80,6 +80,16 @@
   color: var(--danger);
 }
 
+.mc-plugin-detail__notice {
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--success-strong) 40%, var(--border));
+  border-radius: var(--radius-sm);
+  background: var(--success-surface);
+  color: var(--success-strong);
+  font-size: var(--fs-sm);
+}
+
 .mc-plugin-detail__usage {
   max-height: 360px;
   overflow: auto;

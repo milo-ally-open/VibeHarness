@@ -64,8 +64,6 @@ import { handleWorkflowRoutes } from "./Workflow/module.js";
 import { handleToolCatalogRoutes } from "./Tools/module.js";
 import { handlePromptRoutes } from "./Prompt/promptRoutes.js";
 import {
-  readProviderFallbackSetting,
-  handleProviderFallbackRoute,
   handleAnthropicRoutes,
   handleDeepSeekRoutes,
   handleGoogleRoutes,
@@ -154,11 +152,6 @@ export async function startServer(options: {
   const userExtensionRoot = join(configRoot, "VibeHarness", "extensions");
   const extensionMarkerRoot = join(configRoot, "VibeHarness", "marketplace");
   const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
-  const providerFallbackSettingsPath = join(
-    configRoot,
-    "VibeHarness",
-    "provider-fallback.json",
-  );
   let learningEnabled = process.env.VIBEHARNESS_SELF_LEARNING === "1";
   try {
     const saved: unknown = JSON.parse(await readFile(learningSettingsPath, "utf8"));
@@ -167,11 +160,6 @@ export async function startServer(options: {
   } catch {
     // First launch and invalid preferences fall back to the environment default.
   }
-  const providerFallbackDefault = process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true";
-  const providerFallbackEnabled = await readProviderFallbackSetting(
-    providerFallbackSettingsPath,
-    providerFallbackDefault,
-  );
   const approvals = options.approvalBroker ?? new ApprovalBroker();
   const permissionModes = new Map<string, PermissionMode>();
   const permissionBlockedRunEvents = new Map<string, (event: {
@@ -300,6 +288,7 @@ export async function startServer(options: {
   const marketplace = createMarketplaceStore({
     bundlesDirectory: marketplaceDirectory,
     skillsDirectory: marketplaceSkillsDirectory,
+    extensionsDirectory: userExtensionRoot,
     homeDirectory: mcpHomeDirectory,
     markerDirectory: extensionMarkerRoot,
   });
@@ -311,7 +300,7 @@ export async function startServer(options: {
   });
   await mcpManager.start(initialMcpConfig.servers);
   const fallbackPolicy = runtime.get(ModelFallbackPolicyToken);
-  fallbackPolicy.setEnabled?.(providerFallbackEnabled);
+  fallbackPolicy.setEnabled?.(false);
   const steeringQueue = runtime.get(SteeringQueueToken);
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const workspaceKey = createHash("sha256").update(workspaceRoot).digest("hex");
@@ -521,15 +510,6 @@ export async function startServer(options: {
         runtime,
         settingsPath: learningSettingsPath,
       })) return;
-      if (await handleProviderFallbackRoute({
-        request,
-        response,
-        pathname: url.pathname,
-        settingsPath: providerFallbackSettingsPath,
-        policy: fallbackPolicy,
-      })) {
-        return;
-      }
       if (request.method === "GET" && url.pathname === "/api/plugins") {
         const plugins = runtime.get(ReloadManagerToken).list().map((plugin) => ({
           name: plugin.name,

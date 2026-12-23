@@ -104,6 +104,7 @@ function PluginExtensionView() {
   const [search, setSearch] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [importMenuOpen, setImportMenuOpen] = useState(false);
@@ -221,8 +222,9 @@ function PluginExtensionView() {
     }
   };
 
-  const installCatalogPlugin = async (entry: { readonly id: string }) => {
+  const installCatalogPlugin = async (entry: { readonly id: string; readonly name?: string }) => {
     setBusyId(entry.id);
+    setNotice("");
     try {
       const response = await fetch("/api/marketplace/install", {
         method: "POST",
@@ -236,6 +238,7 @@ function PluginExtensionView() {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       setError("");
+      setNotice(`已安装「${entry.name ?? entry.id}」，可点击下方开关启用。`);
       await refresh(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -270,7 +273,8 @@ function PluginExtensionView() {
       busy={busyId === selectedPluginId}
       channel={source === "community" ? "community" : "official"}
       errorMessage={error}
-      onBack={() => setSelectedPluginId("")}
+      noticeMessage={notice}
+      onBack={() => { setNotice(""); setSelectedPluginId(""); }}
       onInstall={(entry) => void installCatalogPlugin(entry)}
       onToggle={(extension) => {
         const current = extensions.find((item) => item.id === extension.id);
@@ -471,6 +475,6 @@ function MarketplacePluginCard({
         onOpen();
       }}
       title={translate(community ? "plugins.communityWarning" : "plugins.officialWarning")}
-    >{translate("plugins.details")}</button>
+    >{plugin.installed ? "已安装 · 查看" : translate("plugins.details")}</button>
   </article>;
 }

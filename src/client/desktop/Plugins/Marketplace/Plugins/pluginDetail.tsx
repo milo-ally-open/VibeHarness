@@ -34,6 +34,7 @@ export function PluginDetail({
   busy,
   channel,
   errorMessage,
+  noticeMessage,
   onBack,
   onInstall,
   onToggle,
@@ -45,6 +46,7 @@ export function PluginDetail({
   readonly busy: boolean;
   readonly channel: "official" | "community";
   readonly errorMessage: string;
+  readonly noticeMessage?: string;
   readonly onBack: () => void;
   readonly onInstall?: (entry: PluginDetailEntry) => void;
   readonly onToggle: (extension: PluginDetailExtension) => void;
@@ -87,6 +89,7 @@ export function PluginDetail({
 
   return <section className="mc-plugin-detail">
     {errorMessage && <p className="git-error">{errorMessage}</p>}
+    {noticeMessage && <p className="mc-plugin-detail__notice" role="status">{noticeMessage}</p>}
     <button className="btn-quiet mc-plugin-detail__back" onClick={onBack}>
       <LuArrowLeft size={15} />返回插件
     </button>
