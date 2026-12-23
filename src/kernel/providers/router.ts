@@ -10,13 +10,15 @@ import {
   type ModelRequestOptions,
   type ModelFallbackCandidate,
 } from "@vibeharness/sdk";
+import { AnthropicModelToken } from "./Anthropic/anthropic.js";
 import { DeepSeekModelToken, DeepSeekProvider } from "./DeepSeek/deepSeek.js";
+import { GoogleModelToken } from "./Google/google.js";
 import { OpenAISubscriptionModelToken } from "./OpenAI/openAISubscription.js";
 import { OpenAIResponsesProvider } from "./OpenAI/openAIResponses.js";
 import { readProviderSettings } from "./OpenAI/providerSettings.js";
 import { resolveModelReasoningCapabilities } from "./modelCapabilities.js";
 
-type ProviderName = "deepseek" | "openai";
+type ProviderName = "deepseek" | "openai" | "anthropic" | "google";
 
 type RoutedProvider = {
   readonly name: ProviderName;
@@ -39,7 +41,7 @@ function parseSelection(model: string): ProviderSelection | undefined {
     };
   }
 
-  const match = /^(deepseek|openai)\/(.+)$/.exec(model);
+  const match = /^(deepseek|openai|anthropic|google)\/(.+)$/.exec(model);
   if (!match) return undefined;
   return { provider: match[1] as ProviderName, model: match[2]! };
 }
@@ -263,7 +265,7 @@ function configuredProvider(
 export const modelRouter = definePlugin({
   name: "@vibeharness/agent.model-router",
   version: "0.1.0",
-  optionalInject: [DeepSeekModelToken, OpenAISubscriptionModelToken],
+  optionalInject: [DeepSeekModelToken, OpenAISubscriptionModelToken, AnthropicModelToken, GoogleModelToken],
   provides: [ModelProviderToken, ModelFallbackPolicyToken],
 }, (context) => {
   const providers: RoutedProvider[] = [];
@@ -273,8 +275,18 @@ export const modelRouter = definePlugin({
   if (context.has(OpenAISubscriptionModelToken)) {
     providers.push({ name: "openai", provider: context.get(OpenAISubscriptionModelToken) });
   }
+  if (context.has(AnthropicModelToken)) {
+    providers.push({ name: "anthropic", provider: context.get(AnthropicModelToken) });
+  }
+  if (context.has(GoogleModelToken)) {
+    providers.push({ name: "google", provider: context.get(GoogleModelToken) });
+  }
   const configuredDefault = process.env.VIBEHARNESS_DEFAULT_PROVIDER;
-  const defaultProvider = configuredDefault === "openai" ? "openai" : "deepseek";
+  const defaultProvider: ProviderName = configuredDefault === "openai"
+    || configuredDefault === "anthropic"
+    || configuredDefault === "google"
+    ? configuredDefault
+    : "deepseek";
   const router = new ModelRouter(providers, defaultProvider);
   let fallbackEnabled = process.env.VIBEHARNESS_PROVIDER_FALLBACK === "true";
   context.provide(ModelProviderToken, router);

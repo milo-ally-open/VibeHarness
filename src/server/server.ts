@@ -66,6 +66,9 @@ import { handlePromptRoutes } from "./Prompt/promptRoutes.js";
 import {
   readProviderFallbackSetting,
   handleProviderFallbackRoute,
+  handleAnthropicRoutes,
+  handleDeepSeekRoutes,
+  handleGoogleRoutes,
   handleOpenAIRoutes,
   handleProviderRoutes,
 } from "./Providers/module.js";
@@ -1318,6 +1321,24 @@ export async function startServer(options: {
         response,
         pathname: url.pathname,
         provider: harness.openAI,
+      })) return;
+      if (await handleAnthropicRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        provider: harness.anthropic,
+      })) return;
+      if (await handleGoogleRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        provider: harness.google,
+      })) return;
+      if (await handleDeepSeekRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        provider: harness.deepSeek,
       })) return;
       if (await handlePromptRoutes({
         request,

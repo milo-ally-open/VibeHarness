@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { LuCheck, LuChevronDown, LuChevronRight, LuSettings2 } from "react-icons/lu";
+import { SiGooglegemini } from "react-icons/si";
 import openAiLogo from "./assets/model-provider-openai.webp";
 import deepSeekLogo from "./assets/model-provider-deepseek.webp";
+import claudeLogo from "./assets/model-provider-claude.svg";
+import anthropicLogo from "./assets/model-provider-anthropic.webp";
 import "./modelSelector.css";
 
 export interface SelectableModel {
@@ -15,15 +18,23 @@ export interface SelectableModel {
 
 function ProviderMark({ provider, list = false }: { readonly provider: string; readonly list?: boolean }) {
   const normalized = provider.trim().toLowerCase().replaceAll("_", "-");
+  const className = list ? "mc-model-popover__provider-mark" : "mc-model-trigger__provider";
+  if (normalized === "google" || normalized.startsWith("google/") || normalized.includes("gemini")) {
+    return <SiGooglegemini className={className} size={list ? 17 : 16} aria-hidden="true" />;
+  }
   const brandLogo = normalized === "openai" || normalized === "openai-chatgpt-plan"
     || normalized === "chatgpt" || normalized.startsWith("openai/")
     ? openAiLogo
     : normalized === "deepseek" || normalized.startsWith("deepseek/")
       ? deepSeekLogo
-      : undefined;
+      : normalized === "claude" || normalized.startsWith("claude/")
+        ? claudeLogo
+        : normalized === "anthropic" || normalized.startsWith("anthropic/")
+          ? (list ? claudeLogo : anthropicLogo)
+          : undefined;
   return brandLogo
-    ? <img className={list ? "mc-model-popover__provider-mark" : "mc-model-trigger__provider"} src={brandLogo} alt="" aria-hidden="true" />
-    : <span className={list ? "mc-model-popover__provider-mark" : "mc-model-trigger__provider"} aria-hidden="true">{provider.slice(0, 1).toUpperCase() || "◈"}</span>;
+    ? <img className={className} src={brandLogo} alt="" aria-hidden="true" />
+    : <span className={className} aria-hidden="true">{provider.slice(0, 1).toUpperCase() || "◈"}</span>;
 }
 
 export function ModelSelector({

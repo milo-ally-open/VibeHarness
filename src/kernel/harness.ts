@@ -16,8 +16,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRuntimeManifest } from "./manifest.js";
 import {
+  AnthropicModelToken,
+  DeepSeekModelToken,
+  GoogleModelToken,
   OpenAISubscriptionModelToken,
+  type AnthropicModelProvider,
   type ChatGPTPlanModelProvider,
+  type DeepSeekModelProvider,
+  type GoogleModelProvider,
 } from "./providers/module.js";
 import {
   askUserInteractionPlugin,
@@ -51,6 +57,9 @@ export interface AgentHarnessOptions {
 export interface AgentHarness {
   readonly runtime: AgentRuntime;
   readonly openAI: ChatGPTPlanModelProvider;
+  readonly deepSeek: DeepSeekModelProvider;
+  readonly anthropic: AnthropicModelProvider;
+  readonly google: GoogleModelProvider;
   readonly builtinSkillsDirectory: string;
   readonly extensions: ExtensionHost;
   dispose(): Promise<void>;
@@ -133,6 +142,9 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
     return {
       runtime: bundle.runtime,
       openAI: bundle.runtime.get(OpenAISubscriptionModelToken),
+      deepSeek: bundle.runtime.get(DeepSeekModelToken),
+      anthropic: bundle.runtime.get(AnthropicModelToken),
+      google: bundle.runtime.get(GoogleModelToken),
       builtinSkillsDirectory,
       extensions,
       async dispose() {

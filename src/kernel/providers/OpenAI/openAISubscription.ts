@@ -26,6 +26,7 @@ import {
   readProviderModelReasoningCapabilities,
   resolveModelReasoningCapabilities,
 } from "../modelCapabilities.js";
+import type { BuiltInAccountProfile } from "../builtInProvider.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -67,27 +68,26 @@ function responseUsage(value: unknown): Usage | undefined {
 }
 
 interface StoredProfile {
-  readonly issuer: string;
-  readonly subject: string;
+  readonly issuer?: string;
+  readonly subject?: string;
   readonly email?: string;
-  readonly clientId: string;
-  readonly idToken: string;
-  readonly accessToken: string;
-  readonly refreshToken: string;
-  readonly expiresAt: number;
-  readonly scopes: readonly string[];
-  readonly hostId: string;
+  readonly clientId?: string;
+  readonly idToken?: string;
+  readonly accessToken?: string;
+  readonly refreshToken?: string;
+  readonly expiresAt?: number;
+  readonly scopes?: readonly string[];
+  readonly hostId?: string;
+  readonly apiKey?: string;
   readonly reasoningEffort?: string;
   readonly reasoningSummary?: "none" | "auto" | "concise" | "detailed";
 }
 
-export interface ChatGPTPlanAccount {
-  readonly email?: string;
-  readonly subject: string;
-  readonly clientId: string;
+export interface ChatGPTPlanAccount extends BuiltInAccountProfile {
+  readonly subject?: string;
+  readonly clientId?: string;
   readonly planUsageEnabled: boolean;
   readonly scopes: readonly string[];
-  readonly reasoningEffort?: string;
   readonly reasoningSummary?: "none" | "auto" | "concise" | "detailed";
 }
 
@@ -97,9 +97,11 @@ export interface ChatGPTPlanModelProvider extends ModelProvider {
   searchWeb(model: string, query: string, options?: WebSearchOptions): Promise<WebSearchResult>;
   signIn(): Promise<ChatGPTPlanAccount>;
   signOut(): Promise<void>;
+  setApiKey(apiKey: string): Promise<ChatGPTPlanAccount>;
+  clearApiKey(): Promise<ChatGPTPlanAccount | undefined>;
   updateReasoningSettings(settings: {
     reasoningEffort: string;
-    reasoningSummary: "none" | "auto" | "concise" | "detailed";
+    reasoningSummary?: "none" | "auto" | "concise" | "detailed";
   }): Promise<ChatGPTPlanAccount>;
 }
 
@@ -141,17 +143,30 @@ function decodeJwtPart<T>(encoded: string): T {
   return JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as T;
 }
 
-function toAccount(profile: StoredProfile): ChatGPTPlanAccount {
+function toAccount(profile: StoredProfile | undefined): ChatGPTPlanAccount | undefined {
+  const envKey = process.env.OPENAI_API_KEY?.trim();
+  const hasOAuth = Boolean(profile?.accessToken && profile?.scopes?.includes(requiredPlanScope));
+  const hasStoredKey = Boolean(profile?.apiKey);
+  if (!hasOAuth && !hasStoredKey && !envKey) return undefined;
+  const authMode: ChatGPTPlanAccount["authMode"] = hasOAuth
+    ? "oauth"
+    : hasStoredKey
+      ? "api_key"
+      : "env";
   return {
-    ...(profile.email === undefined ? {} : { email: profile.email }),
-    subject: profile.subject,
-    clientId: profile.clientId,
-    scopes: profile.scopes,
-    planUsageEnabled: profile.scopes.includes(requiredPlanScope),
-    ...(profile.reasoningEffort === undefined
+    connected: true,
+    authMode,
+    hasApiKey: hasStoredKey || Boolean(envKey),
+    supportsOAuth: true,
+    ...(profile?.email === undefined ? {} : { email: profile.email }),
+    ...(profile?.subject === undefined ? {} : { subject: profile.subject }),
+    ...(profile?.clientId === undefined ? {} : { clientId: profile.clientId }),
+    scopes: profile?.scopes ?? [],
+    planUsageEnabled: Boolean(profile?.scopes?.includes(requiredPlanScope)),
+    ...(profile?.reasoningEffort === undefined
       ? {}
       : { reasoningEffort: profile.reasoningEffort }),
-    reasoningSummary: profile.reasoningSummary ?? "none",
+    reasoningSummary: profile?.reasoningSummary ?? "none",
   };
 }
 
@@ -235,8 +250,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   }
 
   async getProfile(): Promise<ChatGPTPlanAccount | undefined> {
-    const stored = await this.#store.read();
-    return stored ? toAccount(stored) : undefined;
+    return toAccount(await this.#store.read());
   }
 
   async supportsWebSearch(): Promise<boolean> {
@@ -290,49 +304,110 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       hostId,
     };
     if (!profile.refreshToken) throw new Error("ChatGPT did not return a renewable session token.");
-    await this.#store.write(profile);
-    return toAccount(profile);
+    await this.#store.write({
+      ...profile,
+      ...(previous?.apiKey ? { apiKey: previous.apiKey } : {}),
+      ...(previous?.reasoningEffort ? { reasoningEffort: previous.reasoningEffort } : {}),
+      ...(previous?.reasoningSummary ? { reasoningSummary: previous.reasoningSummary } : {}),
+    });
+    return toAccount(profile)!;
   }
 
   async signOut(): Promise<void> {
     const profile = await this.#store.read();
     if (!profile) return;
-    const discoveryResponse = await fetch("https://auth.openai.com/.well-known/openid-configuration");
-    if (!discoveryResponse.ok) throw new Error(`Could not discover the ChatGPT revocation endpoint (${discoveryResponse.status}).`);
-    const discovery = await discoveryResponse.json() as { revocation_endpoint?: string };
-    if (!discovery.revocation_endpoint) throw new Error("ChatGPT did not publish a revocation endpoint.");
-    const body = new URLSearchParams({ token: profile.refreshToken, token_type_hint: "refresh_token", client_id: profile.clientId });
-    const response = await fetch(discovery.revocation_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
-    if (!response.ok) throw new Error(`ChatGPT session revocation failed (${response.status}); local credentials were retained.`);
+    if (profile.refreshToken && profile.clientId) {
+      const discoveryResponse = await fetch("https://auth.openai.com/.well-known/openid-configuration");
+      if (!discoveryResponse.ok) throw new Error(`Could not discover the ChatGPT revocation endpoint (${discoveryResponse.status}).`);
+      const discovery = await discoveryResponse.json() as { revocation_endpoint?: string };
+      if (!discovery.revocation_endpoint) throw new Error("ChatGPT did not publish a revocation endpoint.");
+      const body = new URLSearchParams({ token: profile.refreshToken, token_type_hint: "refresh_token", client_id: profile.clientId });
+      const response = await fetch(discovery.revocation_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+      if (!response.ok) throw new Error(`ChatGPT session revocation failed (${response.status}); local credentials were retained.`);
+    }
+    if (profile.apiKey) {
+      await this.#store.write({
+        apiKey: profile.apiKey,
+        ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+        ...(profile.reasoningSummary ? { reasoningSummary: profile.reasoningSummary } : {}),
+      });
+    } else {
+      await this.#store.clear();
+    }
+  }
+
+  async setApiKey(apiKey: string): Promise<ChatGPTPlanAccount> {
+    const trimmed = apiKey.trim();
+    if (!trimmed) throw new Error("OpenAI API key must not be empty.");
+    const previous = await this.#store.read();
+    const updated: StoredProfile = {
+      ...(previous ?? {}),
+      apiKey: trimmed,
+    };
+    await this.#store.write(updated);
+    return toAccount(updated)!;
+  }
+
+  async clearApiKey(): Promise<ChatGPTPlanAccount | undefined> {
+    const previous = await this.#store.read();
+    if (!previous) return toAccount(undefined);
+    const { apiKey: _removed, ...rest } = previous;
+    if (rest.accessToken && rest.scopes?.includes(requiredPlanScope)) {
+      await this.#store.write(rest);
+      return toAccount(rest);
+    }
     await this.#store.clear();
+    return toAccount(undefined);
   }
 
   async updateReasoningSettings(settings: {
     reasoningEffort: string;
-    reasoningSummary: "none" | "auto" | "concise" | "detailed";
+    reasoningSummary?: "none" | "auto" | "concise" | "detailed";
   }): Promise<ChatGPTPlanAccount> {
     const reasoningEffort = settings.reasoningEffort.trim();
     if (reasoningEffort.length > 50) {
       throw new Error("Reasoning effort must be 50 characters or fewer.");
     }
-    if (!["none", "auto", "concise", "detailed"].includes(settings.reasoningSummary)) {
+    const summary = settings.reasoningSummary ?? "none";
+    if (!["none", "auto", "concise", "detailed"].includes(summary)) {
       throw new Error("Reasoning summary must be none, auto, concise, or detailed.");
     }
     const profile = await this.#store.read();
-    if (!profile) throw new Error("Connect a ChatGPT account before editing its model settings.");
-    const { reasoningEffort: _previousEffort, ...profileWithoutEffort } = profile;
+    const envKey = process.env.OPENAI_API_KEY?.trim();
+    if (!profile && !envKey) throw new Error("Connect an OpenAI account or configure an API key before editing its model settings.");
+    const { reasoningEffort: _previousEffort, ...profileWithoutEffort } = profile ?? {};
     const updated: StoredProfile = {
       ...profileWithoutEffort,
       ...(reasoningEffort ? { reasoningEffort } : {}),
-      reasoningSummary: settings.reasoningSummary,
+      reasoningSummary: summary,
     };
     await this.#store.write(updated);
-    return toAccount(updated);
+    return toAccount(updated)!;
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
-    const profile = await this.#validProfile();
-    const response = await this.#fetch(`${apiBaseUrl}/models`, { headers: { authorization: `Bearer ${profile.accessToken}` } });
+    const auth = await this.#resolveAuth();
+    if (auth.kind === "api_key") {
+      const response = await this.#fetch(`${apiBaseUrl}/models`, {
+        headers: { authorization: `Bearer ${auth.token}` },
+      });
+      const payload = await this.#readApiResponse<{ readonly data?: readonly Record<string, unknown>[] }>(response);
+      return (payload.data ?? [])
+        .filter((model) => typeof model.id === "string" && /^(?:gpt-|o[134]\b|codex)/i.test(model.id))
+        .map((model) => {
+          const id = model.id as string;
+          const capabilities = resolveModelReasoningCapabilities(id, readProviderModelReasoningCapabilities(model));
+          return {
+            id,
+            displayName: typeof model.name === "string" ? model.name : id,
+            provider: this.id,
+            vision: true,
+            ...capabilities,
+          };
+        });
+    }
+
+    const response = await this.#fetch(`${apiBaseUrl}/models`, { headers: { authorization: `Bearer ${auth.token}` } });
     const payload = await this.#readApiResponse<ModelCatalogPayload>(response);
     return (payload.models ?? [])
       .filter((model) => model.visibility === "list" && typeof model.slug === "string")
@@ -363,9 +438,9 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     query: string,
     options: WebSearchOptions = {},
   ): Promise<WebSearchResult> {
-    const profile = await this.#validProfile();
+    const auth = await this.#resolveAuth();
     return openAIWebSearch(
-      profile.accessToken,
+      auth.token,
       model,
       query,
       options,
@@ -380,9 +455,10 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   }
 
   async *generate(request: ModelRequest, options: ModelRequestOptions = {}): AsyncIterable<ModelEvent> {
-    const profile = await this.#validProfile();
+    const auth = await this.#resolveAuth();
+    const profile = auth.profile;
     const model = request.model;
-    if (!model) throw new Error("Select a model from the connected ChatGPT account before generating a response.");
+    if (!model) throw new Error("Select a model from the connected OpenAI account before generating a response.");
     const endpoint = `${apiBaseUrl}/responses`;
     const input = request.messages.flatMap((message) => toResponsesInput(message, {
       model,
@@ -399,12 +475,12 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
         ? request.metadata.reasoningEffort
           ? { reasoning: {
               effort: request.metadata.reasoningEffort,
-              ...(profile.reasoningSummary && profile.reasoningSummary !== "none"
+              ...(profile?.reasoningSummary && profile.reasoningSummary !== "none"
                 ? { summary: profile.reasoningSummary }
                 : {}),
             } }
           : {}
-        : profile.reasoningEffort
+        : profile?.reasoningEffort
         ? {
             reasoning: {
               effort: profile.reasoningEffort,
@@ -424,7 +500,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     };
     const response = await this.#fetch(endpoint, {
       method: "POST",
-      headers: { authorization: `Bearer ${profile.accessToken}`, "content-type": "application/json", accept: "text/event-stream" },
+      headers: { authorization: `Bearer ${auth.token}`, "content-type": "application/json", accept: "text/event-stream" },
       body: JSON.stringify(body),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
@@ -585,7 +661,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   async compact(request: ModelRequest, options: ModelRequestOptions = {}): Promise<ModelCompactionResult> {
     const model = request.model;
     if (!model) throw new CompactionUnavailableError("Native compaction needs a selected OpenAI model.");
-    const profile = await this.#validProfile();
+    const auth = await this.#resolveAuth();
     const responsesEndpoint = `${apiBaseUrl}/responses`;
     const body = {
       model,
@@ -608,7 +684,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     const response = await this.#fetch(`${apiBaseUrl}/responses/compact`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${profile.accessToken}`,
+        authorization: `Bearer ${auth.token}`,
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
@@ -758,11 +834,20 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     return { issuer: claims.iss, subject: claims.sub, ...(claims.email === undefined ? {} : { email: claims.email }) };
   }
 
-  async #validProfile(): Promise<StoredProfile> {
-    const profile = await this.#store.read();
-    if (!profile) throw new Error("Connect a ChatGPT account first by calling the model provider's signIn() method.");
-    if (!profile.scopes.includes(requiredPlanScope)) throw new Error("The saved ChatGPT account has not granted ChatGPT plan usage permission.");
-    if (profile.expiresAt > Date.now() + 60_000) return profile;
+  async #resolveAuth(): Promise<{ kind: "oauth" | "api_key"; token: string; profile?: StoredProfile }> {
+    const stored = await this.#store.read();
+    if (stored?.accessToken && stored?.scopes?.includes(requiredPlanScope)) {
+      const active = (stored.expiresAt ?? 0) > Date.now() + 60_000
+        ? stored
+        : await this.#refreshProfile(stored);
+      return { kind: "oauth", token: active.accessToken!, profile: active };
+    }
+    const apiKey = stored?.apiKey ?? process.env.OPENAI_API_KEY?.trim();
+    if (apiKey) return { kind: "api_key", token: apiKey, ...(stored ? { profile: stored } : {}) };
+    throw new Error("Connect a ChatGPT account or configure an OpenAI API key first.");
+  }
+
+  async #refreshProfile(profile: StoredProfile): Promise<StoredProfile> {
     if (!this.#refreshInFlight) {
       this.#refreshInFlight = this.#refresh(profile).finally(() => { this.#refreshInFlight = undefined; });
     }
@@ -770,17 +855,22 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   }
 
   async #refresh(profile: StoredProfile): Promise<StoredProfile> {
-    const body = new URLSearchParams({ grant_type: "refresh_token", client_id: profile.clientId, refresh_token: profile.refreshToken, resource });
+    const body = new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: profile.clientId ?? "dynamic_agent_client",
+      refresh_token: profile.refreshToken ?? "",
+      resource,
+    });
     const response = await fetch(tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
     const tokens = await this.#readApiResponse<OAuthTokenResponse>(response);
     const refreshed: StoredProfile = {
       ...profile,
       accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token ?? profile.refreshToken,
+      refreshToken: tokens.refresh_token ?? profile.refreshToken ?? "",
       expiresAt: Date.now() + tokens.expires_in * 1_000,
-      scopes: parseScopes(tokens.scope, profile.scopes),
+      scopes: parseScopes(tokens.scope, profile.scopes ?? []),
     };
-    if (!refreshed.scopes.includes(requiredPlanScope)) throw new Error("The refreshed ChatGPT grant no longer includes ChatGPT plan usage permission.");
+    if (!refreshed.scopes?.includes(requiredPlanScope)) throw new Error("The refreshed ChatGPT grant no longer includes ChatGPT plan usage permission.");
     await this.#store.write(refreshed);
     return refreshed;
   }
@@ -851,6 +941,8 @@ export const openAISubscription = definePlugin<ChatGPTPlanConfig>({
     supportsWebSearch: () => withOperation(() => implementation.supportsWebSearch()),
     signIn: () => withOperation(() => implementation.signIn()),
     signOut: () => withOperation(() => implementation.signOut()),
+    setApiKey: (apiKey) => withOperation(() => implementation.setApiKey(apiKey)),
+    clearApiKey: () => withOperation(() => implementation.clearApiKey()),
     updateReasoningSettings: (settings) =>
       withOperation(() => implementation.updateReasoningSettings(settings)),
     listModels: () => withOperation(() => implementation.listModels()),

@@ -46,6 +46,7 @@ import {
   type SettingsSection,
   type ThemePreference,
 } from "./Settings/module.js";
+import type { BuiltInAccountProfile } from "./Settings/Connections/module.js";
 import {
   PluginNavigation,
   PluginView,
@@ -680,6 +681,16 @@ function App() {
   const [openAIConnecting, setOpenAIConnecting] = useState(false);
   const [openAIConnectionError, setOpenAIConnectionError] = useState("");
   const [openAIModelError, setOpenAIModelError] = useState("");
+  const EMPTY_BUILT_IN_PROFILE: BuiltInAccountProfile = { connected: false, authMode: "none", hasApiKey: false, supportsOAuth: true };
+  const [openAIProfile, setOpenAIProfile] = useState<BuiltInAccountProfile>(EMPTY_BUILT_IN_PROFILE);
+  const [googleProfile, setGoogleProfile] = useState<BuiltInAccountProfile>(EMPTY_BUILT_IN_PROFILE);
+  const [googleConnecting, setGoogleConnecting] = useState(false);
+  const [googleError, setGoogleError] = useState("");
+  const [anthropicProfile, setAnthropicProfile] = useState<BuiltInAccountProfile>(EMPTY_BUILT_IN_PROFILE);
+  const [anthropicConnecting, setAnthropicConnecting] = useState(false);
+  const [anthropicError, setAnthropicError] = useState("");
+  const [deepSeekProfile, setDeepSeekProfile] = useState<BuiltInAccountProfile>(EMPTY_BUILT_IN_PROFILE);
+  const [deepSeekError, setDeepSeekError] = useState("");
   const [theme, setTheme] = useState<ThemePreference>(() => {
     const saved = localStorage.getItem("vibeharness.theme");
     return saved === "light" || saved === "dark" ? saved : "system";
@@ -932,18 +943,45 @@ function App() {
         if (!window.vibeHarness) setWorkspaces([path]);
       })
       .catch(() => undefined);
-    void api<{ profile: {
+    void api<{ profile: (BuiltInAccountProfile & {
       reasoningEffort?: string;
       reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-    } | null }>("/api/openai/profile")
+    }) | null }>("/api/openai/profile")
       .then(({ profile }) => {
         const connected = Boolean(profile);
         setOpenAI(connected);
         if (profile) {
+          setOpenAIProfile({
+            connected: true,
+            authMode: profile.authMode ?? "oauth",
+            hasApiKey: Boolean(profile.hasApiKey),
+            supportsOAuth: true,
+            ...(profile.email === undefined ? {} : { email: profile.email }),
+            ...(profile.reasoningEffort === undefined ? {} : { reasoningEffort: profile.reasoningEffort }),
+            ...(profile.reasoningSummary === undefined ? {} : { reasoningSummary: profile.reasoningSummary }),
+          });
           setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
           setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
           void loadModels(true);
         }
+      })
+      .catch(() => {});
+    void api<{ profile: BuiltInAccountProfile }>("/api/google/profile")
+      .then(({ profile }) => {
+        setGoogleProfile(profile);
+        if (profile.connected) void loadModels(true);
+      })
+      .catch(() => {});
+    void api<{ profile: BuiltInAccountProfile }>("/api/anthropic/profile")
+      .then(({ profile }) => {
+        setAnthropicProfile(profile);
+        if (profile.connected) void loadModels(true);
+      })
+      .catch(() => {});
+    void api<{ profile: BuiltInAccountProfile }>("/api/deepseek/profile")
+      .then(({ profile }) => {
+        setDeepSeekProfile(profile);
+        if (profile.connected) void loadModels(true);
       })
       .catch(() => {});
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
@@ -3283,6 +3321,86 @@ function App() {
     setOpenAIReasoningSummary(result.profile.reasoningSummary);
   }
 
+  function builtInProviderHandlers(
+    vendor: "openai" | "google" | "anthropic" | "deepseek",
+    setProfile: (next: BuiltInAccountProfile) => void,
+    setConnecting: (busy: boolean) => void,
+    setVendorError: (message: string) => void,
+  ) {
+    return {
+      async signIn() {
+        setConnecting(true);
+        setVendorError("");
+        try {
+          const { profile } = await api<{ profile: BuiltInAccountProfile }>(`/api/${vendor}/sign-in`, { method: "POST" });
+          setProfile(profile);
+          if (vendor === "openai") {
+            setOpenAI(true);
+            setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
+            setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
+          }
+          await loadModels(true);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setVendorError(message);
+          throw error;
+        } finally {
+          setConnecting(false);
+        }
+      },
+      async signOut() {
+        setVendorError("");
+        const result = await api<{ profile?: BuiltInAccountProfile }>(`/api/${vendor}/sign-out`, { method: "POST" });
+        const next = result.profile ?? EMPTY_BUILT_IN_PROFILE;
+        setProfile(next);
+        if (vendor === "openai") setOpenAI(next.connected);
+        await loadModels(true);
+      },
+      async saveApiKey(apiKey: string) {
+        setVendorError("");
+        const { profile } = await api<{ profile: BuiltInAccountProfile }>(`/api/${vendor}/api-key`, {
+          method: "POST",
+          body: JSON.stringify({ apiKey }),
+        });
+        setProfile(profile);
+        if (vendor === "openai") setOpenAI(profile.connected);
+        await loadModels(true);
+      },
+      async clearApiKey() {
+        setVendorError("");
+        const { profile } = await api<{ profile: BuiltInAccountProfile }>(`/api/${vendor}/api-key`, { method: "DELETE" });
+        setProfile(profile);
+        if (vendor === "openai") setOpenAI(profile.connected);
+        await loadModels(true);
+      },
+      async saveReasoning(settings: {
+        reasoningEffort: string;
+        reasoningSummary?: "none" | "auto" | "concise" | "detailed";
+      }) {
+        setVendorError("");
+        const { profile } = await api<{ profile: BuiltInAccountProfile }>(`/api/${vendor}/reasoning`, {
+          method: "POST",
+          body: JSON.stringify(settings),
+        });
+        setProfile(profile);
+        if (vendor === "openai") {
+          setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
+          setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
+        }
+      },
+    };
+  }
+
+  const openAIHandlers = builtInProviderHandlers("openai", (next) => {
+    setOpenAIProfile(next);
+    setOpenAI(next.connected);
+    setOpenAIReasoningEffort(next.reasoningEffort ?? "");
+    setOpenAIReasoningSummary(next.reasoningSummary ?? "none");
+  }, setOpenAIConnecting, setOpenAIConnectionError);
+  const googleHandlers = builtInProviderHandlers("google", setGoogleProfile, setGoogleConnecting, setGoogleError);
+  const anthropicHandlers = builtInProviderHandlers("anthropic", setAnthropicProfile, setAnthropicConnecting, setAnthropicError);
+  const deepSeekHandlers = builtInProviderHandlers("deepseek", setDeepSeekProfile, () => {}, setDeepSeekError);
+
   function changeSelectedReasoning(effort: string) {
     setReasoningEfforts((current) => {
       const next = { ...current };
@@ -3296,6 +3414,19 @@ function App() {
       if (reasoningSaveTimerRef.current !== null) window.clearTimeout(reasoningSaveTimerRef.current);
       reasoningSaveTimerRef.current = window.setTimeout(() => {
         void saveOpenAIReasoning({ reasoningEffort: effort, reasoningSummary: openAIReasoningSummary })
+          .catch((error) => setStatus(error instanceof Error ? error.message : String(error)));
+      }, 280);
+      return;
+    }
+    if (model.startsWith("google/") || model.startsWith("anthropic/") || model.startsWith("deepseek/")) {
+      const handler = model.startsWith("google/")
+        ? googleHandlers
+        : model.startsWith("anthropic/")
+          ? anthropicHandlers
+          : deepSeekHandlers;
+      if (reasoningSaveTimerRef.current !== null) window.clearTimeout(reasoningSaveTimerRef.current);
+      reasoningSaveTimerRef.current = window.setTimeout(() => {
+        void handler.saveReasoning({ reasoningEffort: effort })
           .catch((error) => setStatus(error instanceof Error ? error.message : String(error)));
       }, 280);
       return;
@@ -3677,10 +3808,19 @@ function App() {
       void listWorkspaceSessionsForPath(nextWorkspace, (validPath) =>
         window.vibeHarness!.listWorkspaceSessions(validPath)).then((items) => {
         if (workspaceSessionSnapshotGateRef.current.isCurrent(nextWorkspace, revision)) {
+          const snapshot = mergeWorkspaceSessionSnapshot(items, clickedSummary);
           setWorkspaceSessions((current) => ({
             ...current,
-            [nextWorkspace]: mergeWorkspaceSessionSnapshot(items, clickedSummary),
+            [nextWorkspace]: snapshot,
           }));
+          // The active workspace renders `sessions`, while inactive workspaces
+          // render their cached `workspaceSessions` entry. The row-click path
+          // opens the selected transcript immediately and loads the rest in the
+          // background, so update both views when that snapshot arrives or the
+          // active workspace remains stuck showing only the clicked row.
+          if (sameWorkspacePath(nextWorkspace, workspaceRef.current)) {
+            setSessions(snapshot);
+          }
         }
       }).catch(() => undefined).finally(() => {
         setLoadingWorkspaceSessions((current) => {
@@ -3874,11 +4014,17 @@ function App() {
     : undefined;
   const configuredReasoningEffort = model.startsWith("openai/")
     ? reasoningEfforts[model] ?? openAIReasoningEffort
-    : customModelProfile && customModelSelection
-      ? reasoningEfforts[model] ?? customModelProfile.models.find((item) => item.id === customModelSelection[2])?.reasoningEffort
-        ?? customModelProfile.reasoningEffort
-        ?? ""
-      : reasoningEfforts[model] ?? "";
+    : model.startsWith("google/")
+      ? reasoningEfforts[model] ?? googleProfile.reasoningEffort ?? ""
+      : model.startsWith("anthropic/")
+        ? reasoningEfforts[model] ?? anthropicProfile.reasoningEffort ?? ""
+        : model.startsWith("deepseek/")
+          ? reasoningEfforts[model] ?? deepSeekProfile.reasoningEffort ?? ""
+          : customModelProfile && customModelSelection
+            ? reasoningEfforts[model] ?? customModelProfile.models.find((item) => item.id === customModelSelection[2])?.reasoningEffort
+              ?? customModelProfile.reasoningEffort
+              ?? ""
+            : reasoningEfforts[model] ?? "";
   const advertisedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
   const selectedReasoningEffort = advertisedReasoningEfforts.some((level) => level.value === configuredReasoningEffort)
     ? configuredReasoningEffort
@@ -5062,12 +5208,51 @@ function App() {
             model={model}
             models={models}
             providers={providers}
-            connected={openAI}
-            openAIReasoningEffort={openAIReasoningEffort}
-            openAIReasoningSummary={openAIReasoningSummary}
-            connecting={openAIConnecting}
-            connectionError={openAIConnectionError}
             modelError={openAIModelError}
+            openAIController={{
+              profile: {
+                ...openAIProfile,
+                connected: openAI,
+                supportsOAuth: true,
+                reasoningEffort: openAIReasoningEffort,
+                reasoningSummary: openAIReasoningSummary,
+              },
+              connecting: openAIConnecting,
+              error: openAIConnectionError,
+              onSignIn: () => login(),
+              onSignOut: openAIHandlers.signOut,
+              onSaveApiKey: openAIHandlers.saveApiKey,
+              onClearApiKey: openAIHandlers.clearApiKey,
+              onSaveReasoning: openAIHandlers.saveReasoning,
+            }}
+            googleController={{
+              profile: googleProfile,
+              connecting: googleConnecting,
+              error: googleError,
+              onSignIn: googleHandlers.signIn,
+              onSignOut: googleHandlers.signOut,
+              onSaveApiKey: googleHandlers.saveApiKey,
+              onClearApiKey: googleHandlers.clearApiKey,
+              onSaveReasoning: googleHandlers.saveReasoning,
+            }}
+            anthropicController={{
+              profile: anthropicProfile,
+              connecting: anthropicConnecting,
+              error: anthropicError,
+              onSignIn: anthropicHandlers.signIn,
+              onSignOut: anthropicHandlers.signOut,
+              onSaveApiKey: anthropicHandlers.saveApiKey,
+              onClearApiKey: anthropicHandlers.clearApiKey,
+              onSaveReasoning: anthropicHandlers.saveReasoning,
+            }}
+            deepSeekController={{
+              profile: deepSeekProfile,
+              connecting: false,
+              error: deepSeekError,
+              onSaveApiKey: deepSeekHandlers.saveApiKey,
+              onClearApiKey: deepSeekHandlers.clearApiKey,
+              onSaveReasoning: deepSeekHandlers.saveReasoning,
+            }}
             theme={theme}
             onTheme={selectTheme}
             wallpaper={wallpaper}
@@ -5075,9 +5260,7 @@ function App() {
             onImportWallpaper={importWallpaper}
             onRemoveWallpaper={removeWallpaper}
             onModel={selectModel}
-            onConnect={() => void login()}
             onRefreshModels={() => void refreshOpenAIModels()}
-            onSaveOpenAIReasoning={saveOpenAIReasoning}
             onSaveProvider={saveProvider}
             onDeleteProvider={deleteProvider}
             onDiscoverProviderModels={discoverProviderModels}

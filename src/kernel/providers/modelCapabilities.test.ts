@@ -89,6 +89,17 @@ test("provides verified model-level fallback capabilities for GPT and DeepSeek s
   expect(knownModelReasoningCapabilities("GPT-5.6-Luna").reasoningEfforts?.map((x) => x.value)).toEqual([
     "none", "low", "medium", "high", "xhigh", "max",
   ]);
+  expect(knownModelReasoningCapabilities("claude-opus-5-6").reasoningEfforts?.map((x) => x.value)).toEqual([
+    "low", "medium", "high", "xhigh", "max",
+  ]);
+  expect(knownModelReasoningCapabilities("claude-haiku-5-5").recommendedReasoningEffort).toBe("low");
+  expect(knownModelReasoningCapabilities("gemini-4-carbon").reasoningEfforts?.map((x) => x.value)).toEqual([
+    "low", "medium", "high", "xhigh",
+  ]);
+  expect(knownModelReasoningCapabilities("gemini-helium").reasoningEfforts?.map((x) => x.value)).toEqual([
+    "minimal", "low", "medium", "high", "xhigh",
+  ]);
+  expect(knownModelReasoningCapabilities("gemini-3.8-flash").recommendedReasoningEffort).toBe("low");
   expect(knownModelReasoningCapabilities("unknown-custom-model")).toEqual({});
 
   // Provider-advertised values still take precedence over known fallbacks.

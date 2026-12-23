@@ -20,7 +20,10 @@ import { LearningView } from "../Learning/module.js";
 import { McpSettingsView } from "./Mcp/mcpSettingsView.js";
 import { SkillsView } from "./Skills/module.js";
 import { ProviderFallbackView } from "./ProviderFallback/module.js";
-import { ConnectionSettings } from "./Connections/module.js";
+import {
+  ConnectionSettings,
+  type BuiltInProviderController,
+} from "./Connections/module.js";
 
 type Model = { id: string; provider: string; displayName: string; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string };
 type ProviderModel = { id: string; displayName?: string; vision?: boolean; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string };
@@ -56,12 +59,11 @@ type SettingsViewProps = {
   model: string;
   models: Model[];
   providers: ProviderProfile[];
-  connected: boolean;
-  openAIReasoningEffort: string;
-  openAIReasoningSummary: "none" | "auto" | "concise" | "detailed";
-  connecting: boolean;
-  connectionError: string;
   modelError: string;
+  openAIController: BuiltInProviderController;
+  googleController: BuiltInProviderController;
+  anthropicController: BuiltInProviderController;
+  deepSeekController: BuiltInProviderController;
   theme: ThemePreference;
   onTheme: (theme: ThemePreference) => void;
   wallpaper: WallpaperSettings | null;
@@ -69,12 +71,7 @@ type SettingsViewProps = {
   onImportWallpaper: (kind: WallpaperKind) => void;
   onRemoveWallpaper: (fileName: string) => void;
   onModel: (model: string) => void;
-  onConnect: () => void;
   onRefreshModels: () => void;
-  onSaveOpenAIReasoning: (settings: {
-    reasoningEffort: string;
-    reasoningSummary: "none" | "auto" | "concise" | "detailed";
-  }) => Promise<void>;
   onWorkspace: () => void;
   onSaveProvider: (input: {
     id?: string;

@@ -1,0 +1,93 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { GoogleProvider } from "./google.js";
+
+const directories: string[] = [];
+const previousCredentialsKey = process.env.VIBEHARNESS_CREDENTIALS_KEY;
+
+afterEach(async () => {
+  if (previousCredentialsKey === undefined) delete process.env.VIBEHARNESS_CREDENTIALS_KEY;
+  else process.env.VIBEHARNESS_CREDENTIALS_KEY = previousCredentialsKey;
+  await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+test("GoogleProvider stores API key, discovers Gemini models, and streams thinkingLevel + tool calls", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "c".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-google-"));
+  directories.push(directory);
+  const credentialsPath = join(directory, "google.enc");
+
+  const capturedRequests: Array<{ url: string; headers: Headers; body?: Record<string, unknown> }> = [];
+  const provider = new GoogleProvider({ credentialsPath }, async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+    capturedRequests.push({ url, headers, ...(body ? { body } : {}) });
+
+    if (url.includes("/models?pageSize=")) {
+      return Response.json({
+        models: [{
+          name: "models/gemini-4-neon",
+          displayName: "Gemini 4 Neon",
+          supportedGenerationMethods: ["generateContent"],
+          inputTokenLimit: 2_000_000,
+          outputTokenLimit: 65_536,
+        }],
+      });
+    }
+
+    const sse = [
+      {
+        candidates: [{
+          content: { parts: [{ text: "Checking...", thought: true }] },
+        }],
+      },
+      {
+        candidates: [{
+          content: {
+            parts: [
+              { text: "Answer." },
+              { functionCall: { name: "read", args: { path: "README.md" } }, thoughtSignature: "sig-1" },
+            ],
+          },
+          finishReason: "STOP",
+        }],
+        usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 6, thoughtsTokenCount: 4, cachedContentTokenCount: 5 },
+      },
+    ].map((item) => `data: ${JSON.stringify(item)}\n\n`).join("");
+    return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const profile = await provider.setApiKey("AIza-test-key");
+  expect(profile).toMatchObject({ connected: true, authMode: "api_key", hasApiKey: true });
+
+  const models = await provider.listModels();
+  expect(models[0]).toMatchObject({
+    id: "gemini-4-neon",
+    displayName: "Gemini 4 Neon",
+    recommendedReasoningEffort: "medium",
+  });
+  expect(models[0]?.reasoningEfforts?.map((x) => x.value)).toEqual(["low", "medium", "high", "xhigh"]);
+
+  const events = [];
+  for await (const event of provider.generate({
+    model: "gemini-4-neon",
+    messages: [{ role: "user", content: "hi" }],
+    metadata: { reasoningEffort: "xhigh" },
+  })) {
+    events.push(event);
+  }
+
+  const genReq = capturedRequests.find((req) => req.url.includes(":streamGenerateContent"));
+  expect(genReq?.headers.get("x-goog-api-key")).toBe("AIza-test-key");
+  expect((genReq?.body?.generationConfig as Record<string, unknown>)?.thinkingConfig).toEqual({
+    thinkingLevel: "XHIGH",
+    includeThoughts: true,
+  });
+  expect(events.some((event) => event.type === "reasoning_delta" && event.text === "Checking...")).toBe(true);
+  expect(events.some((event) => event.type === "text_delta" && event.text === "Answer.")).toBe(true);
+  expect(events.some((event) => event.type === "tool_call" && event.name === "read")).toBe(true);
+  expect(events.some((event) => event.type === "usage" && event.inputTokens === 15 && event.outputTokens === 10 && event.cacheReadTokens === 5)).toBe(true);
+});

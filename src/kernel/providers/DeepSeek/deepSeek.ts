@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import {
   createServiceToken,
   definePlugin,
@@ -18,6 +20,10 @@ import {
   readProviderModelReasoningCapabilities,
   resolveModelReasoningCapabilities,
 } from "../modelCapabilities.js";
+import {
+  EncryptedJsonStore,
+  type BuiltInAccountProfile,
+} from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
@@ -27,12 +33,22 @@ const configSchema = z.object({
   baseUrl: z.string().url().default("https://api.deepseek.com/anthropic"),
   model: z.string().min(1).default("deepseek-flash"),
   supportsVision: z.boolean().optional(),
+  credentialsPath: z.string().min(1).optional(),
 });
 
 type DeepSeekConfig = z.infer<typeof configSchema>;
 
+interface StoredDeepSeekProfile {
+  readonly apiKey?: string;
+  readonly reasoningEffort?: string;
+}
+
 export interface DeepSeekModelProvider extends ModelProvider {
   readonly model: string;
+  getProfile(): Promise<BuiltInAccountProfile>;
+  setApiKey(apiKey: string): Promise<BuiltInAccountProfile>;
+  clearApiKey(): Promise<BuiltInAccountProfile>;
+  updateReasoningSettings(settings: { reasoningEffort: string }): Promise<BuiltInAccountProfile>;
   supportsWebSearch(): boolean;
   searchWeb(query: string, options?: WebSearchOptions): Promise<WebSearchResult>;
 }
@@ -225,6 +241,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   readonly model: string;
   readonly #config: DeepSeekConfig;
   readonly #fetch: DeepSeekFetch;
+  readonly #store: EncryptedJsonStore<StoredDeepSeekProfile>;
   #catalogCache: { readonly expiresAt: number; readonly models: readonly ModelInfo[] } | undefined;
 
   constructor(
@@ -234,13 +251,85 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     this.#config = configSchema.parse(config);
     this.#fetch = fetcher;
     this.model = this.#config.model;
+    const localData = process.env.LOCALAPPDATA ?? resolve(homedir(), ".local", "share");
+    this.#store = new EncryptedJsonStore<StoredDeepSeekProfile>(
+      resolve(this.#config.credentialsPath ?? resolve(localData, "VibeHarness", "deepseek.enc")),
+      "DeepSeek",
+      false,
+    );
+  }
+
+  async getProfile(): Promise<BuiltInAccountProfile> {
+    const stored = await this.#readStoredQuietly();
+    const envKey = this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim();
+    const hasStoredKey = Boolean(stored?.apiKey);
+    const authMode: BuiltInAccountProfile["authMode"] = hasStoredKey
+      ? "api_key"
+      : envKey
+        ? "env"
+        : "none";
+    return {
+      connected: authMode !== "none",
+      authMode,
+      hasApiKey: hasStoredKey || Boolean(envKey),
+      supportsOAuth: false,
+      ...(stored?.reasoningEffort === undefined ? {} : { reasoningEffort: stored.reasoningEffort }),
+    };
+  }
+
+  async setApiKey(apiKey: string): Promise<BuiltInAccountProfile> {
+    const trimmed = apiKey.trim();
+    if (!trimmed) throw new Error("DeepSeek API key must not be empty.");
+    const previous = await this.#readStoredQuietly();
+    await this.#store.write({
+      apiKey: trimmed,
+      ...(previous?.reasoningEffort ? { reasoningEffort: previous.reasoningEffort } : {}),
+    });
+    this.#catalogCache = undefined;
+    return this.getProfile();
+  }
+
+  async clearApiKey(): Promise<BuiltInAccountProfile> {
+    const previous = await this.#readStoredQuietly();
+    if (previous?.reasoningEffort) {
+      await this.#store.write({ reasoningEffort: previous.reasoningEffort });
+    } else {
+      await this.#store.clear();
+    }
+    this.#catalogCache = undefined;
+    return this.getProfile();
+  }
+
+  async updateReasoningSettings(settings: { reasoningEffort: string }): Promise<BuiltInAccountProfile> {
+    const reasoningEffort = settings.reasoningEffort.trim();
+    if (reasoningEffort.length > 50) throw new Error("Reasoning effort must be 50 characters or fewer.");
+    const previous = await this.#readStoredQuietly();
+    await this.#store.write({
+      ...(previous?.apiKey ? { apiKey: previous.apiKey } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+    });
+    return this.getProfile();
+  }
+
+  async #readStoredQuietly(): Promise<StoredDeepSeekProfile | undefined> {
+    try {
+      return await this.#store.read();
+    } catch {
+      return undefined;
+    }
+  }
+
+  async #resolveApiKey(): Promise<string | undefined> {
+    const stored = await this.#readStoredQuietly();
+    return stored?.apiKey ?? this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim();
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
     if (this.#catalogCache && this.#catalogCache.expiresAt > Date.now()) return this.#catalogCache.models;
+    const apiKey = await this.#resolveApiKey();
     let discovered: Awaited<ReturnType<typeof discoverAnthropicMessagesModels>> = [];
     try {
-      discovered = await discoverAnthropicMessagesModels(this.#config.baseUrl, this.#config.apiKey, this.#fetch);
+      discovered = await discoverAnthropicMessagesModels(this.#config.baseUrl, apiKey, this.#fetch);
     } catch {
       // Keep an explicitly configured model selectable when the provider has no catalog endpoint.
     }
@@ -268,12 +357,13 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     return model;
   }
 
-  searchWeb(query: string, options: WebSearchOptions = {}): Promise<WebSearchResult> {
-    return deepSeekWebSearch(this.#config.apiKey, query, options, this.#fetch);
+  async searchWeb(query: string, options: WebSearchOptions = {}): Promise<WebSearchResult> {
+    const apiKey = await this.#resolveApiKey();
+    return deepSeekWebSearch(apiKey, query, options, this.#fetch);
   }
 
   supportsWebSearch(): boolean {
-    return Boolean(this.#config.apiKey);
+    return Boolean(this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim());
   }
 
   async *generate(request: ModelRequest, options: ModelRequestOptions = {}): AsyncIterable<ModelEvent> {
@@ -286,9 +376,11 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
       supportsVision: this.#config.supportsVision ?? isVisionModel(model),
     });
     const system = [request.instructions, ...mapped.system].filter((item): item is string => Boolean(item?.trim()));
+    const stored = await this.#readStoredQuietly();
+    const apiKey = stored?.apiKey ?? this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim();
     const reasoningEffort = typeof request.metadata?.reasoningEffort === "string"
       ? request.metadata.reasoningEffort
-      : undefined;
+      : stored?.reasoningEffort;
     const body = {
       model,
       max_tokens: request.maxOutputTokens ?? 8_192,
@@ -312,7 +404,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
       headers: {
         "content-type": "application/json",
         "anthropic-version": "2023-06-01",
-        ...(this.#config.apiKey ? { "x-api-key": this.#config.apiKey } : {}),
+        ...(apiKey ? { "x-api-key": apiKey } : {}),
       },
       body: JSON.stringify(body),
       ...(options.signal === undefined ? {} : { signal: options.signal }),

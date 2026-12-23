@@ -112,6 +112,26 @@
   gap: 8px;
 }
 
+.mc-connection-apikey {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.mc-connection-apikey input {
+  width: 210px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
 .mc-connection-provider__notice {
   display: flex;
   align-items: center;

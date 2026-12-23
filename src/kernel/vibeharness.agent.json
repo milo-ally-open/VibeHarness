@@ -6,7 +6,9 @@
       "name": "@vibeharness/agent.deepseek",
       "entry": "./providers/module.ts",
       "exportName": "deepSeek",
-      "config": {}
+      "config": {
+        "credentialsPath": "$localData/VibeHarness/deepseek.enc"
+      }
     },
     {
       "name": "@vibeharness/agent.openai-subscription",
@@ -15,6 +17,24 @@
       "config": {
         "appName": "VibeHarness",
         "credentialsPath": "$localData/VibeHarness/openai-subscription.enc"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.anthropic",
+      "entry": "./providers/module.ts",
+      "exportName": "anthropic",
+      "config": {
+        "appName": "VibeHarness",
+        "credentialsPath": "$localData/VibeHarness/anthropic.enc"
+      }
+    },
+    {
+      "name": "@vibeharness/agent.google",
+      "entry": "./providers/module.ts",
+      "exportName": "google",
+      "config": {
+        "appName": "VibeHarness",
+        "credentialsPath": "$localData/VibeHarness/google.enc"
       }
     },
     {

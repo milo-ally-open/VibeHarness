@@ -57,6 +57,19 @@ const KNOWN_REASONING_PROFILES: readonly KnownModelProfile[] = [
 
   // OpenAI o-series reasoning models.
   { match: /^o(?:1|3|4)(?:[-_ ]?(?:mini|pro))?\b/i, values: ["low", "medium", "high"], recommended: "medium" },
+
+  // Anthropic Claude family: adaptive thinking effort tiers.
+  { match: /^claude[-_ ]?(?:fable|opus|sonnet)[-_ ]?5(?:[.-]\d+)?\b/i, values: ["low", "medium", "high", "xhigh", "max"], recommended: "medium" },
+  { match: /^claude[-_ ]?haiku[-_ ]?(?:4|5)(?:[.-]\d+)?\b/i, values: ["low", "medium", "high"], recommended: "low" },
+  { match: /^claude[-_ ]?(?:opus|sonnet)[-_ ]?4(?:[.-]\d+)?\b/i, values: ["low", "medium", "high", "max"], recommended: "medium" },
+
+  // Google Gemini family: Gemini 4 element models, Gemini 3 thinkingLevel, and Gemini 2.5 series.
+  { match: /^gemini[-_ ]?4[-_ ]?(?:hydrogen|neon|carbon|argon)\b/i, values: ["low", "medium", "high", "xhigh"], recommended: "medium" },
+  { match: /^gemini[-_ ]?(?:4[-_ ]?)?helium\b/i, values: ["minimal", "low", "medium", "high", "xhigh"], recommended: "medium" },
+  { match: /^gemini[-_ ]?3(?:\.\d+)?[-_ ]?(?:flash[-_ ]?lite|flash)\b/i, values: ["minimal", "low", "medium", "high"], recommended: "low" },
+  { match: /^gemini[-_ ]?3(?:\.\d+)?/i, values: ["minimal", "low", "medium", "high"], recommended: "medium" },
+  { match: /^gemini[-_ ]?2\.5[-_ ]?(?:flash[-_ ]?lite|flash)\b/i, values: ["low", "medium", "high"], recommended: "low" },
+  { match: /^gemini[-_ ]?2\.5\b/i, values: ["low", "medium", "high"], recommended: "medium" },
 ];
 
 export function formatReasoningEffortLabel(value: string): string {
@@ -64,7 +77,7 @@ export function formatReasoningEffortLabel(value: string): string {
 }
 
 export function knownModelReasoningCapabilities(modelId: string): ProviderModelReasoningCapabilities {
-  const normalized = modelId.trim().replace(/^(?:openai|deepseek)\//i, "");
+  const normalized = modelId.trim().replace(/^(?:openai|deepseek|anthropic|google)\//i, "");
   const profile = KNOWN_REASONING_PROFILES.find((entry) => entry.match.test(normalized));
   if (!profile) return {};
   return {
