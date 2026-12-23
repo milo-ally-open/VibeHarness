@@ -61,9 +61,9 @@ export function ReasoningEventCard({
   return <div className="mc-toolrow mc-toolrow--reasoning" data-status={streaming ? "running" : "ok"}>
     <button className="mc-toolrow__head" type="button" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}>
       <span className="mc-toolrow__icon mc-reasoning-card__icon" aria-hidden="true"><LuSparkles size={14} /></span>
-      <span className="mc-toolrow__label">{streaming ? "思考中" : "思考过程"}</span>
+      <span className="mc-toolrow__label">{translate(streaming ? "toolCard.thinking" : "toolCard.reasoning")}</span>
       {preview && <span className="mc-toolrow__chip" title={preview}><span className="mc-toolrow__chiptext">{preview}</span></span>}
-      <span className="mc-toolrow__meta"><span className="mc-toolrow__note">{streaming ? "生成中" : ""}</span></span>
+      <span className="mc-toolrow__meta"><span className="mc-toolrow__note">{streaming ? translate("toolCard.generating") : ""}</span></span>
       <LuChevronRight className="mc-toolrow__chev" size={13} data-open={open} aria-hidden="true" />
     </button>
     <div className="mc-toolrow__collapse" id={detailId} data-open={open}>
@@ -130,7 +130,7 @@ function renderNumberedOutput(output: string) {
 }
 
 function renderReadMany(output: string, running: boolean) {
-  if (!output) return <p className="tool-card__note">{running ? "等待工具输出…" : "没有可显示的文件内容。"}</p>;
+  if (!output) return <p className="tool-card__note">{running ? translate("toolCard.waitOutput") : translate("toolCard.noFileContent")}</p>;
   return <div className="tool-card__file-previews">
     {parseReadManyOutput(output).map((section, index) => <section
       className="tool-card__file-section"
@@ -178,14 +178,14 @@ function renderGitOutput(action: string, result: string) {
   if (action === "status") {
     const parsed = parseGitStatusOutput(result);
     const groups = [
-      { label: "暂存", entries: parsed.staged },
-      { label: "未暂存", entries: parsed.unstaged },
-      { label: "未跟踪", entries: parsed.untracked },
-      { label: "冲突", entries: parsed.conflicted },
+      { label: translate("toolCard.staged"), entries: parsed.staged },
+      { label: translate("toolCard.unstaged"), entries: parsed.unstaged },
+      { label: translate("toolCard.untracked"), entries: parsed.untracked },
+      { label: translate("toolCard.conflicts"), entries: parsed.conflicted },
     ].filter((group) => group.entries.length > 0);
 
     if (groups.length === 0 && parsed.notes.length === 0) {
-      return <p className="tool-card__note">{parsed.clean ? "工作区干净" : result || "等待工具输出…"}</p>;
+      return <p className="tool-card__note">{parsed.clean ? translate("toolCard.clean") : result || translate("toolCard.waitOutput")}</p>;
     }
 
     return <div className="tool-card__git-status">
@@ -224,15 +224,15 @@ function renderGitOutput(action: string, result: string) {
     </div>;
   }
 
-  return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+  return <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>;
 }
 
 function renderTextDiff(oldText: string, newText: string, label?: string) {
   return <div className="tool-card__edit-preview">
     {label ? <div className="tool-card__label">{label}</div> : null}
     <div className="tool-card__diff">
-      <pre className="tool-card__removed">{oldText || "（空）"}</pre>
-      <pre className="tool-card__added">{newText || "（空）"}</pre>
+      <pre className="tool-card__removed">{oldText || translate("toolCard.empty")}</pre>
+      <pre className="tool-card__added">{newText || translate("toolCard.empty")}</pre>
     </div>
   </div>;
 }
@@ -247,9 +247,9 @@ function renderMultiEdit(input: Record<string, unknown>) {
         {renderTextDiff(
           edit.oldText,
           edit.newText,
-          group.edits.length > 1 ? `编辑 ${index + 1}` : undefined,
+          group.edits.length > 1 ? translate("toolCard.edit", { index: index + 1 }) : undefined,
         )}
-        {edit.replaceAll ? <p className="tool-card__note">替换所有匹配项</p> : null}
+        {edit.replaceAll ? <p className="tool-card__note">{translate("toolCard.replaceAll")}</p> : null}
       </div>)}
     </section>)}
   </div>;
@@ -265,7 +265,7 @@ function renderPatchPreview(input: Record<string, unknown>) {
     >
       <div className="tool-card__file-path">
         <span>{operation.path}</span>
-        <small>{operation.kind === "add" ? "新增" : operation.kind === "delete" ? "删除" : "更新"}</small>
+        <small>{translate(operation.kind === "add" ? "toolCard.add" : operation.kind === "delete" ? "toolCard.delete" : "toolCard.update")}</small>
       </div>
       {operation.kind === "add"
         ? <pre className="tool-card__added">{operation.addedLines.join("\n")}</pre>
@@ -292,13 +292,13 @@ function renderTask(input: Record<string, unknown>, result: string) {
   const laneId = stringValue(input.laneId);
   return <div className="tool-card__task">
     <div className="tool-card__task-meta">
-      <span>{mode === "wait" ? "等待子 Agent" : "委派任务"}</span>
+      <span>{translate(mode === "wait" ? "toolCard.waitChild" : "toolCard.delegate")}</span>
       {role ? <small>{role}</small> : null}
       {laneId ? <small>Lane {laneId}</small> : null}
       {agentId ? <small>{agentId}</small> : null}
     </div>
     {task ? <pre className="tool-card__output">{task}</pre> : null}
-    {result ? <Markdown content={result} /> : <p className="tool-card__note">等待子 Agent 返回结果…</p>}
+    {result ? <Markdown content={result} /> : <p className="tool-card__note">{translate("toolCard.waitChildResult")}</p>}
   </div>;
 }
 
@@ -306,7 +306,7 @@ function renderAskUser(input: Record<string, unknown>, result: string, running: 
   const questions = parseAskQuestions(input);
   const answers = parseAskAnswers(result);
   if (questions.length === 0) {
-    return <pre className="tool-card__output">{result || "等待用户回答…"}</pre>;
+    return <pre className="tool-card__output">{result || translate("toolCard.waitAnswer")}</pre>;
   }
 
   return <div className="tool-card__ask-list">
@@ -326,7 +326,7 @@ function renderAskUser(input: Record<string, unknown>, result: string, running: 
           </div>)}
         </div> : null}
         <div className={`tool-card__ask-answer${answer ? "" : " tool-card__ask-answer--empty"}`}>
-          {answer || (running ? "等待用户回答…" : "未回答")}
+          {answer || translate(running ? "toolCard.waitAnswer" : "toolCard.unanswered")}
         </div>
       </section>;
     })}
@@ -347,14 +347,14 @@ function renderAdmission(input: Record<string, unknown>, result: string, running
       >
         <strong>{lane.id || `Lane ${index + 1}`}</strong>
         {lane.objective ? <p>{lane.objective}</p> : null}
-        {lane.ownedPaths.length > 0 ? <small>路径：{lane.ownedPaths.join("、")}</small> : null}
+        {lane.ownedPaths.length > 0 ? <small>{translate("toolCard.path", { value: lane.ownedPaths.join("、") })}</small> : null}
         {lane.verificationCommands.length > 0
-          ? <small>验证：{lane.verificationCommands.join(" · ")}</small>
+          ? <small>{translate("toolCard.verify", { value: lane.verificationCommands.join(" · ") })}</small>
           : null}
       </section>)}
     </div> : null}
     <p className="tool-card__note">
-      {result || (running ? "正在检查工作流声明…" : "未返回工作流结果。")}
+      {result || translate(running ? "toolCard.checkingWorkflow" : "toolCard.noWorkflowResult")}
     </p>
   </div>;
 }
@@ -371,7 +371,7 @@ function renderPlan(input: Record<string, unknown>, result: string, running: boo
       })
     : [];
   if (steps.length === 0) {
-    return <p className="tool-card__note">{result || (running ? "正在更新计划…" : "没有可显示的步骤。")}</p>;
+    return <p className="tool-card__note">{result || translate(running ? "toolCard.updatingPlan" : "toolCard.noSteps")}</p>;
   }
   const explanation = stringValue(input.explanation).trim();
   return <div className="tool-card__plan">
@@ -388,10 +388,10 @@ function renderPlan(input: Record<string, unknown>, result: string, running: boo
             ? <LuCircleX size={14} aria-hidden="true" />
             : <LuCircle size={14} aria-hidden="true" />}
       <span>{step.title}</span>
-      <small>{step.status === "in_progress" ? "进行中"
-        : step.status === "completed" ? "已完成"
-          : step.status === "cancelled" ? "已取消"
-            : "待处理"}</small>
+      <small>{translate(step.status === "in_progress" ? "toolCard.inProgress"
+        : step.status === "completed" ? "toolCard.completed"
+          : step.status === "cancelled" ? "toolCard.cancelled"
+            : "toolCard.pending")}</small>
     </div>)}
     {explanation ? <p className="tool-card__note">{explanation}</p> : null}
   </div>;
@@ -400,38 +400,38 @@ function renderPlan(input: Record<string, unknown>, result: string, running: boo
 function renderSpec(result: string, running: boolean) {
   const preview = parseSpecOutput(result);
   if (!preview) {
-    return <pre className="tool-card__output">{result || (running ? "正在读取工具规格…" : "没有可显示的工具规格。")}</pre>;
+    return <pre className="tool-card__output">{result || translate(running ? "toolCard.readingSpec" : "toolCard.noSpec")}</pre>;
   }
 
   if (preview.kind === "catalog") {
     return <div className="tool-card__spec">
-      <div className="tool-card__label">可检查工具 · {preview.tools.length}</div>
+      <div className="tool-card__label">{translate("toolCard.inspectableTools", { count: preview.tools.length })}</div>
       <div className="tool-card__spec-tools">
         {preview.tools.map((tool, index) => <div
           className="tool-card__spec-tool"
           key={`${String(tool.name ?? "tool")}-${index}`}
         >
-          <strong>{String(tool.name ?? "未知工具")}</strong>
+          <strong>{String(tool.name ?? translate("toolCard.unknownTool"))}</strong>
           <span>{String(tool.description ?? "")}</span>
           <small>
-            {tool.programmable === true ? "可编程接口已声明" : "不可编程"}
+            {translate(tool.programmable === true ? "toolCard.programDeclared" : "toolCard.notProgrammable")}
             {Array.isArray(record(tool.program).capabilities)
-              ? ` · ${(record(tool.program).capabilities as unknown[]).length} 项能力`
+              ? translate("toolCard.capabilities", { count: (record(tool.program).capabilities as unknown[]).length })
               : ""}
           </small>
         </div>)}
       </div>
       {preview.recentCalls.length > 0 ? (
-        <div className="tool-card__label">最近工具调用 · {preview.recentCalls.length}</div>
+        <div className="tool-card__label">{translate("toolCard.recentCalls", { count: preview.recentCalls.length })}</div>
       ) : null}
       {preview.recentCalls.map((call, index) => <p className="tool-card__note" key={index}>
-        {String(call.toolId ?? "工具")} · {call.succeeded === true ? "成功" : "失败"}
+        {String(call.toolId ?? translate("toolCard.tool"))} · {translate(call.succeeded === true ? "toolCard.success" : "toolCard.failure")}
         {typeof call.summary === "string" ? ` · ${call.summary}` : ""}
       </p>)}
     </div>;
   }
 
-  const name = String(preview.tool.name ?? preview.tool.id ?? "目标工具");
+  const name = String(preview.tool.name ?? preview.tool.id ?? translate("toolCard.targetTool"));
   const capabilities = Array.isArray(preview.program.capabilities)
     ? preview.program.capabilities.filter((item): item is string => typeof item === "string")
     : [];
@@ -441,27 +441,27 @@ function renderSpec(result: string, running: boolean) {
   return <div className="tool-card__spec">
     <div className="tool-card__spec-heading">
       <strong>{name}</strong>
-      <span>{preview.programmable ? "可通过 ToolProgram 编程" : "只读检查"}</span>
+      <span>{translate(preview.programmable ? "toolCard.programmable" : "toolCard.readOnlyCheck")}</span>
     </div>
     <p className="tool-card__note">{String(preview.tool.description ?? "")}</p>
     {capabilities.length > 0 ? <section>
-      <div className="tool-card__label">支持的改进</div>
+      <div className="tool-card__label">{translate("toolCard.supportedImprovements")}</div>
       <div className="tool-card__spec-badges">
         {capabilities.map((capability) => <code key={capability}>{capability}</code>)}
       </div>
     </section> : null}
     {constraints.length > 0 ? <section>
-      <div className="tool-card__label">限制</div>
+      <div className="tool-card__label">{translate("toolCard.limits")}</div>
       {constraints.map((constraint, index) => <p className="tool-card__note" key={index}>{constraint}</p>)}
     </section> : null}
     {preview.state !== undefined ? <section>
-      <div className="tool-card__label">当前状态</div>
+      <div className="tool-card__label">{translate("toolCard.currentStatus")}</div>
       <pre className="tool-card__output">{serialize(preview.state)}</pre>
     </section> : null}
     {preview.observations.length > 0 ? <section>
-      <div className="tool-card__label">近期观察 · {preview.observations.length}</div>
+      <div className="tool-card__label">{translate("toolCard.recentObservations", { count: preview.observations.length })}</div>
       {preview.observations.map((observation, index) => <p className="tool-card__note" key={index}>
-        {String(observation.runId ?? "运行")} · {observation.succeeded === true ? "成功" : "失败"}
+        {String(observation.runId ?? translate("toolCard.running"))} · {translate(observation.succeeded === true ? "toolCard.success" : "toolCard.failure")}
         {typeof observation.summary === "string" ? ` · ${observation.summary}` : ""}
       </p>)}
     </section> : null}
@@ -471,12 +471,12 @@ function renderSpec(result: string, running: boolean) {
 function renderEnhancement(result: string, running: boolean) {
   const preview = parseEnhancementOutput(result);
   if (!preview) {
-    return <pre className="tool-card__output">{result || (running ? "正在验证改进候选…" : "没有可显示的改进结果。")}</pre>;
+    return <pre className="tool-card__output">{result || translate(running ? "toolCard.validatingCandidate" : "toolCard.noImprovement")}</pre>;
   }
   return <div className="tool-card__enhancement">
-    <strong>{preview.committed ? "候选版本已验证并激活" : "候选版本未激活"}</strong>
-    <span>目标工具：{preview.toolId}</span>
-    <small>当前版本：{preview.version}</small>
+    <strong>{translate(preview.committed ? "toolCard.validatedActive" : "toolCard.inactive")}</strong>
+    <span>{translate("toolCard.targetTool")}: {preview.toolId}</span>
+    <small>{translate("toolCard.version")}: {preview.version}</small>
   </div>;
 }
 
@@ -490,15 +490,15 @@ function renderBrowserAction(
     const snapshot = parseBrowserSnapshot(result);
     if (snapshot.nodes.length === 0 && snapshot.notes.length === 0) {
       const content = result || (running
-        ? "正在读取页面结构…"
-        : "没有可显示的页面结构。");
+        ? translate("toolCard.readingPage")
+        : translate("toolCard.noPage"));
       return <pre className="tool-card__output">{content}</pre>;
     }
     return <div className="tool-card__browser">
       <div className="tool-card__browser-page">
         {snapshot.title ? <strong>{snapshot.title}</strong> : null}
         {snapshot.url ? <span>{snapshot.url}</span> : null}
-        {snapshot.viewport ? <small>视口 {snapshot.viewport}</small> : null}
+        {snapshot.viewport ? <small>{translate("toolCard.viewport", { value: snapshot.viewport })}</small> : null}
       </div>
       {snapshot.nodes.length > 0 ? <div className="tool-card__browser-nodes">
         {snapshot.nodes.map((node) => <div className="tool-card__browser-node" key={node.ref}>
@@ -511,7 +511,7 @@ function renderBrowserAction(
                 .join(" · ")}
             </small>
             {node.href ? <span>{node.href}</span> : null}
-            {node.value ? <span>值：{node.value}</span> : null}
+            {node.value ? <span>{translate("toolCard.value", { value: node.value })}</span> : null}
           </div>
         </div>)}
       </div> : null}
@@ -527,10 +527,10 @@ function renderBrowserAction(
         const text = typeof value === "string" ? value : serialize(value);
         const truncatedHtml = key === "html" && text.length > 2_000;
         return <div className="tool-card__browser-param" key={key}>
-          <small>{key === "url" ? "网址" : key === "ref" ? "页面元素" : key === "text" ? "输入文本" : key}</small>
+          <small>{key === "url" ? translate("toolCard.url") : key === "ref" ? translate("toolCard.element") : key === "text" ? translate("toolCard.inputText") : key}</small>
           <pre>{truncatedHtml ? `${text.slice(0, 2_000)}\n…` : text}</pre>
           {truncatedHtml ? <details>
-            <summary>查看完整 HTML（{text.length} 字符）</summary>
+            <summary>{translate("toolCard.fullHtml", { count: text.length })}</summary>
             <pre>{text}</pre>
           </details> : null}
         </div>;
@@ -546,7 +546,7 @@ function renderBrowserAction(
       ? <pre className="tool-card__output">{result}</pre>
       : null}
     {!result && running
-      ? <p className="tool-card__note">等待浏览器返回结果…</p>
+      ? <p className="tool-card__note">{translate("toolCard.waitBrowser")}</p>
       : null}
   </div>;
 }
@@ -558,13 +558,13 @@ function renderStructuredBody(
   running = false,
 ) {
   if (tool === "read" || tool === "read_file") {
-    return renderNumberedOutput(result || "等待工具输出…");
+    return renderNumberedOutput(result || translate("toolCard.waitOutput"));
   }
 
   if (tool === "exec" || tool === "run_command") {
     return (
       <pre className="tool-card__output tool-card__output--terminal">
-        {result || "等待工具输出…"}
+        {result || translate("toolCard.waitOutput")}
       </pre>
     );
   }
@@ -572,16 +572,16 @@ function renderStructuredBody(
   if (tool === "write" || tool === "write_file") {
     const content = stringValue(input.content);
     return <div className="tool-card__section">
-      <div className="tool-card__label">写入内容</div>
-      <pre className="tool-card__output">{content || result || "等待工具输出…"}</pre>
+      <div className="tool-card__label">{translate("toolCard.writeContent")}</div>
+      <pre className="tool-card__output">{content || result || translate("toolCard.waitOutput")}</pre>
       {content && result ? <p className="tool-card__result">{result}</p> : null}
     </div>;
   }
 
   if (tool === "edit" || tool === "edit_file") {
     return <div className="tool-card__diff">
-      <pre className="tool-card__removed">{stringValue(input.oldString) || "（空）"}</pre>
-      <pre className="tool-card__added">{stringValue(input.newString) || "（空）"}</pre>
+      <pre className="tool-card__removed">{stringValue(input.oldString) || translate("toolCard.empty")}</pre>
+      <pre className="tool-card__added">{stringValue(input.newString) || translate("toolCard.empty")}</pre>
       {result ? <p className="tool-card__result">{result}</p> : null}
     </div>;
   }
@@ -611,11 +611,11 @@ function renderStructuredBody(
       : [];
     return <div className="tool-card__video">
       <div className="tool-card__video-meta">
-        <strong>{stringValue(input.path) || "视频文件"}</strong>
-        <span>{mode === "meta" ? "媒体信息" : mode === "storyboard" ? "九宫格分镜" : "指定时间帧"}</span>
+        <strong>{stringValue(input.path) || translate("toolCard.videoFile")}</strong>
+        <span>{translate(mode === "meta" ? "toolCard.mediaInfo" : mode === "storyboard" ? "toolCard.storyboard" : "toolCard.frameAt")}</span>
       </div>
-      {timestamps.length > 0 ? <p className="tool-card__note">时间点：{timestamps.join(" · ")}</p> : null}
-      <pre className="tool-card__output">{result || (running ? "正在分析视频…" : "没有视频分析结果。")}</pre>
+      {timestamps.length > 0 ? <p className="tool-card__note">{translate("toolCard.timestamp", { value: timestamps.join(" · ") })}</p> : null}
+      <pre className="tool-card__output">{result || translate(running ? "toolCard.analyzingVideo" : "toolCard.noVideoResult")}</pre>
     </div>;
   }
 
@@ -626,18 +626,18 @@ function renderStructuredBody(
   if (tool === "delete_file") {
     return <div className="tool-card__file-path">
       <span>{stringValue(input.path)}</span>
-      <small>{result || (running ? "正在删除…" : "已删除")}</small>
+      <small>{result || translate(running ? "toolCard.deleting" : "toolCard.deleted")}</small>
     </div>;
   }
 
   if (tool === "move_file") {
     return <div className="tool-card__move-preview">
       <div className="tool-card__file-path">
-        <span>{stringValue(input.from)}</span><small>原路径</small>
+        <span>{stringValue(input.from)}</span><small>{translate("toolCard.originalPath")}</small>
       </div>
       <div className="tool-card__move-arrow" aria-hidden="true">↓</div>
       <div className="tool-card__file-path">
-        <span>{stringValue(input.to)}</span><small>目标路径</small>
+        <span>{stringValue(input.to)}</span><small>{translate("toolCard.targetPath")}</small>
       </div>
       {result ? <p className="tool-card__note">{result}</p> : null}
     </div>;
@@ -650,7 +650,7 @@ function renderStructuredBody(
         <span>{stringValue(input.name)}</span>
         <span>{stringValue(input.scope)}</span>
       </div>
-      {content ? <Markdown content={content} /> : <p className="tool-card__note">没有可显示的记忆内容。</p>}
+      {content ? <Markdown content={content} /> : <p className="tool-card__note">{translate("toolCard.noMemory")}</p>}
     </div>;
   }
 
@@ -660,14 +660,14 @@ function renderStructuredBody(
         <span>{stringValue(input.name)}</span>
         <span>{stringValue(input.scope)}</span>
       </div>
-      <pre className="tool-card__output">{result || "等待工具输出…"}</pre>
+      <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>
     </div>;
   }
 
   if (tool === "list_dir") {
     const parsed = parseDirectoryOutput(result);
     if (parsed.entries.length === 0) {
-      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+      return <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>;
     }
     return <div className="tool-card__entry-list">
       {parsed.entries.map((entry) => <div
@@ -676,7 +676,7 @@ function renderStructuredBody(
       >
         {entry.kind === "dir" ? <LuFolder size={14} /> : <span className="tool-card__file-icon">F</span>}
         <span>{entry.name}</span>
-        {entry.kind === "dir" ? <small>目录</small> : null}
+        {entry.kind === "dir" ? <small>{translate("toolCard.directory")}</small> : null}
       </div>)}
       {parsed.notes.map((note, index) => <p className="tool-card__note" key={index}>{note}</p>)}
     </div>;
@@ -685,7 +685,7 @@ function renderStructuredBody(
   if (tool === "glob") {
     const parsed = parsePathOutput(result);
     if (parsed.paths.length === 0) {
-      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+      return <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>;
     }
     return <div className="tool-card__entry-list">
       {parsed.paths.map((path) => <div className="tool-card__entry" key={path}>
@@ -702,7 +702,7 @@ function renderStructuredBody(
     const parsed = parseDiagnosticOutput(result);
     if (parsed.diagnostics.length === 0) {
       return <div className="tool-card__diagnostics">
-        <pre className="tool-card__output">{result || "等待工具输出…"}</pre>
+        <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>
       </div>;
     }
 
@@ -740,7 +740,7 @@ function renderStructuredBody(
   if (tool === "web_search") {
     const parsed = parseWebSearchOutput(result);
     if (parsed.results.length === 0) {
-      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+      return <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>;
     }
     return <div className="tool-card__web-results">
       {parsed.results.map((item, index) => <a
@@ -764,7 +764,7 @@ function renderStructuredBody(
   if (tool === "web_fetch") {
     const parsed = parseWebFetchOutput(result);
     if (!parsed.url && !parsed.body) {
-      return <pre className="tool-card__output">{result || "等待工具输出…"}</pre>;
+      return <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>;
     }
     return <div className="tool-card__web-fetch">
       {parsed.url ? <div className="tool-card__fetch-meta">
@@ -772,7 +772,7 @@ function renderStructuredBody(
         {parsed.status ? <span>HTTP {parsed.status}</span> : null}
       </div> : null}
       {parsed.body ? <Markdown content={parsed.body} /> : null}
-      {parsed.truncated ? <p className="tool-card__note">页面内容已截断</p> : null}
+      {parsed.truncated ? <p className="tool-card__note">{translate("toolCard.truncated")}</p> : null}
     </div>;
   }
 
@@ -786,8 +786,8 @@ function renderStructuredBody(
       <span>{key}</span>
       <pre>{serialize(value)}</pre>
     </div>)}
-    <div className="tool-card__label">结果</div>
-    <pre className="tool-card__output">{result || "等待工具输出…"}</pre>
+    <div className="tool-card__label">{translate("toolCard.result")}</div>
+    <pre className="tool-card__output">{result || translate("toolCard.waitOutput")}</pre>
   </div>;
 }
 
@@ -852,7 +852,7 @@ export function ToolEventCard({ event, compact = false }: {
           <span className="mc-toolrow__chiptext">{detail}</span>
         </span> : null}
         <span className="mc-toolrow__meta">
-          <span className="mc-toolrow__note">{running ? "运行中" : failed ? "失败" : "已完成"}</span>
+          <span className="mc-toolrow__note">{translate(running ? "toolCard.running" : failed ? "toolCard.failure" : "toolCard.completed")}</span>
         </span>
         <LuChevronRight size={14} className="mc-toolrow__chev" data-open={open} aria-hidden="true" />
       </button>
@@ -870,17 +870,18 @@ export function ToolEventCard({ event, compact = false }: {
           : "tool-card__image-gallery"}>
           {images.map((image, index) => {
             const caption = tool !== "read_video"
-              ? `工具结果图片 ${index + 1}`
+              ? translate("toolCard.imagePreview", { index: index + 1 })
               : videoMode === "storyboard"
-                ? "3×3 视频分镜"
-                : `帧 ${videoFrames[index]?.index ?? index + 1}${videoFrames[index]?.timestamp
-                  ? ` · ${videoFrames[index]!.timestamp}`
-                  : ""}`;
+                ? translate("toolCard.videoFrames")
+                : translate("toolCard.frame", {
+                  index: videoFrames[index]?.index ?? index + 1,
+                  timestamp: videoFrames[index]?.timestamp ? ` · ${videoFrames[index]!.timestamp}` : "",
+                });
             return <button
               className="tool-card__image-button"
               key={`${event.callId ?? tool}-${index}`}
               type="button"
-              title={`${caption}（点击放大）`}
+              title={translate("toolCard.enlarge", { caption })}
               onClick={() => setZoomImage(image)}
             >
               <img
@@ -903,12 +904,12 @@ export function ToolEventCard({ event, compact = false }: {
           className="tool-card__image-zoom"
           role="dialog"
           aria-modal="true"
-          aria-label="工具图片预览"
+          aria-label={translate("toolCard.previewAlt")}
           onClick={() => setZoomImage(null)}
         >
           <img
             src={`data:${zoomImage.mimeType};base64,${zoomImage.data}`}
-            alt="放大的工具结果图片"
+            alt={translate("toolCard.enlargedAlt")}
           />
         </div>,
         document.body,
@@ -936,7 +937,7 @@ export function ToolPreparationCard({ progress }: {
       <summary>
         <LuLoaderCircle className="tool-event__spinner" size={14} />
         {toolPreparingLabel(progress)}
-        <span>准备中</span>
+        <span>{translate("toolCard.preparing")}</span>
       </summary>
     </div>
   );
