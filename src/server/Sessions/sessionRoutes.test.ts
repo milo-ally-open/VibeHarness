@@ -102,6 +102,16 @@ test("session routes delete a chat and replace the active chat", async () => {
       body: JSON.stringify({ action: "resume" }),
     });
     expect(await resumedGoal.json()).toMatchObject({ goal: { status: "active" } });
+    const clearedGoal = await fetch(`${baseUrl}/api/sessions/${session.id}/goal`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "clear" }),
+    });
+    expect(await clearedGoal.json()).toEqual({});
+    const clearedGoalSession = await fetch(`${baseUrl}/api/sessions/${session.id}`)
+      .then((response) => response.json()) as { session: { mode: string; goal?: unknown } };
+    expect(clearedGoalSession.session).toMatchObject({ mode: "default" });
+    expect(clearedGoalSession.session.goal).toBeUndefined();
     const pendingAsks = await fetch(
       `${baseUrl}/api/ask-user/pending?sessionId=${encodeURIComponent(session.id)}`,
     );

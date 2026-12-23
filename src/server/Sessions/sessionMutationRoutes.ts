@@ -350,6 +350,8 @@ export async function handleSessionMutationRoutes(input: {
         await writePersistentSessionGoal(directory, sessionId, next);
       } else if (body.action === "clear") {
         await writePersistentSessionGoal(directory, sessionId, undefined);
+        await writePersistentSessionMode(directory, sessionId, "default");
+        await ensureSessionModeContext(runtime.get(SessionStoreToken), sessionId, "default");
       } else {
         sendJson(response, 400, { error: "Goal action must be set, edit, pause, resume, or clear." });
         return true;

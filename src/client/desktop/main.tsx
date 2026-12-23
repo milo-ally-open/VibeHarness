@@ -1814,16 +1814,24 @@ function App() {
         ...targetSession,
         goal: result.goal,
         ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}),
+        ...(action === "clear" ? { mode: "default" as const } : {}),
       };
       setSession((current) => current?.id === targetSession.id ? { ...current, ...next } : current);
       setSessions((items) => items.map((item) => item.id === targetSession.id
-        ? { ...item, ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}) }
+        ? { ...item, ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}),
+          ...(action === "clear" ? { mode: "default" as const } : {}) }
         : item));
       if (action === "set" || action === "edit") {
         composerModeRef.current = "goal";
         setComposerMode("goal");
         localStorage.removeItem("vibeharness.pendingComposerMode");
         openGoalPanel();
+      } else if (action === "clear" && sessionIdRef.current === targetSession.id) {
+        composerModeRevisionRef.current += 1;
+        pendingComposerModeRef.current = false;
+        composerModeRef.current = "default";
+        setComposerMode("default");
+        localStorage.removeItem("vibeharness.pendingComposerMode");
       }
       setStatus(action === "clear" ? "已清除会话目标。"
         : action === "pause" ? "目标已暂停。"
