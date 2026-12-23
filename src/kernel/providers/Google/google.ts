@@ -40,11 +40,13 @@ type ExternalOpener = (url: string) => Promise<void> | void;
 const googleAuthorizeEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
 const googleTokenEndpoint = "https://oauth2.googleapis.com/token";
 const googleRevokeEndpoint = "https://oauth2.googleapis.com/revoke";
+const googleCodeAssistBaseUrl = "https://cloudcode-pa.googleapis.com/v1internal";
 const googleDefaultClientId = "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
-const googleScopes = [
+const googleDefaultScopes = [
   "openid",
   "https://www.googleapis.com/auth/userinfo.email",
-  "https://www.googleapis.com/auth/generative-language",
+  "https://www.googleapis.com/auth/userinfo.profile",
+  "https://www.googleapis.com/auth/cloud-platform",
 ].join(" ");
 
 const BUILTIN_GEMINI_MODELS: ReadonlyArray<{
@@ -71,6 +73,7 @@ interface StoredGoogleProfile {
   readonly expiresAt?: number;
   readonly clientId?: string;
   readonly email?: string;
+  readonly projectId?: string;
   readonly reasoningEffort?: string;
 }
 
@@ -459,33 +462,35 @@ export class GoogleProvider implements GoogleModelProvider {
     if (this.#catalogCache && this.#catalogCache.expiresAt > Date.now()) return this.#catalogCache.models;
 
     let models: ModelInfo[] = [];
-    try {
-      const response = await this.#fetch(`${this.#baseUrl}/models?pageSize=100`, {
-        headers: auth.headers,
-      });
-      if (response.ok) {
-        const payload = await response.json() as { models?: Array<Record<string, unknown>> };
-        models = (payload.models ?? []).flatMap((entry) => {
-          if (typeof entry.name !== "string") return [];
-          const id = entry.name.replace(/^models\//u, "");
-          if (!id.toLowerCase().includes("gemini")) return [];
-          const methods = Array.isArray(entry.supportedGenerationMethods) ? entry.supportedGenerationMethods : [];
-          if (methods.length > 0 && !methods.includes("generateContent")) return [];
-          const displayName = typeof entry.displayName === "string" ? entry.displayName : id;
-          return [{
-            id,
-            displayName,
-            provider: this.id,
-            ...(typeof entry.inputTokenLimit === "number" ? { contextWindow: entry.inputTokenLimit } : { contextWindow: 1_000_000 }),
-            ...(typeof entry.outputTokenLimit === "number" ? { maxOutputTokens: entry.outputTokenLimit } : { maxOutputTokens: 65_536 }),
-            supportsTools: true,
-            vision: true,
-            ...resolveModelReasoningCapabilities(id),
-          }];
+    if (auth.kind === "api_key") {
+      try {
+        const response = await this.#fetch(`${this.#baseUrl}/models?pageSize=100`, {
+          headers: auth.headers,
         });
+        if (response.ok) {
+          const payload = await response.json() as { models?: Array<Record<string, unknown>> };
+          models = (payload.models ?? []).flatMap((entry) => {
+            if (typeof entry.name !== "string") return [];
+            const id = entry.name.replace(/^models\//u, "");
+            if (!id.toLowerCase().includes("gemini")) return [];
+            const methods = Array.isArray(entry.supportedGenerationMethods) ? entry.supportedGenerationMethods : [];
+            if (methods.length > 0 && !methods.includes("generateContent")) return [];
+            const displayName = typeof entry.displayName === "string" ? entry.displayName : id;
+            return [{
+              id,
+              displayName,
+              provider: this.id,
+              ...(typeof entry.inputTokenLimit === "number" ? { contextWindow: entry.inputTokenLimit } : { contextWindow: 1_000_000 }),
+              ...(typeof entry.outputTokenLimit === "number" ? { maxOutputTokens: entry.outputTokenLimit } : { maxOutputTokens: 65_536 }),
+              supportsTools: true,
+              vision: true,
+              ...resolveModelReasoningCapabilities(id),
+            }];
+          });
+        }
+      } catch {
+        // Fall back to curated Gemini model catalog when /models is unreachable.
       }
-    } catch {
-      // Fall back to curated Gemini model catalog when /models is unreachable.
     }
 
     if (models.length === 0) {
@@ -525,7 +530,6 @@ export class GoogleProvider implements GoogleModelProvider {
     const auth = await this.#resolveAuth();
     if (!auth) throw new ProviderError("auth", "Connect a Google account or configure a Gemini API key first.");
     const model = request.model ?? BUILTIN_GEMINI_MODELS[0]!.id;
-    const endpoint = `${this.#baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
     const mapped = toGeminiContents(request.messages);
     const systemParts = [
       ...(request.instructions?.trim() ? [{ text: request.instructions }] : []),
@@ -537,7 +541,7 @@ export class GoogleProvider implements GoogleModelProvider {
       : stored?.reasoningEffort;
     const thinkingConfig = buildThinkingConfig(model, reasoningEffort);
 
-    const body: Record<string, unknown> = {
+    const innerRequest: Record<string, unknown> = {
       contents: mapped.contents,
       ...(systemParts.length ? { systemInstruction: { parts: systemParts } } : {}),
       ...(request.tools?.length ? {
@@ -554,6 +558,20 @@ export class GoogleProvider implements GoogleModelProvider {
         ...(thinkingConfig ? { thinkingConfig } : {}),
       },
     };
+
+    const useCodeAssist = auth.kind === "oauth"
+      && !process.env.VIBEHARNESS_GOOGLE_SCOPES?.includes("generative-language");
+    const projectId = useCodeAssist ? await this.#resolveCodeAssistProject(auth.headers, stored) : undefined;
+    const endpoint = useCodeAssist
+      ? `${googleCodeAssistBaseUrl}:streamGenerateContent?alt=sse`
+      : `${this.#baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const body: Record<string, unknown> = useCodeAssist
+      ? {
+          model,
+          ...(projectId ? { project: projectId } : {}),
+          request: innerRequest,
+        }
+      : innerRequest;
 
     const response = await this.#fetch(endpoint, {
       method: "POST",
@@ -576,14 +594,16 @@ export class GoogleProvider implements GoogleModelProvider {
 
     for await (const event of readSseEvents(response.body, {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
-      isProgress: (candidate) => Array.isArray(candidate.candidates),
+      isProgress: (candidate) => Array.isArray(candidate.candidates)
+        || (isRecord(candidate.response) && Array.isArray(candidate.response.candidates)),
     })) {
       if (isRecord(event.error) && typeof event.error.message === "string") {
         throw providerError(400, event.error.message);
       }
-      const usage = parseUsage(event.usageMetadata);
+      const payload = isRecord(event.response) ? event.response : event;
+      const usage = parseUsage(payload.usageMetadata);
       if (usage) lastUsage = usage;
-      const candidates = Array.isArray(event.candidates) ? event.candidates : [];
+      const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
       const first = isRecord(candidates[0]) ? candidates[0] : undefined;
       if (!first) continue;
       if (typeof first.finishReason === "string") finishReason = first.finishReason;
@@ -623,16 +643,45 @@ export class GoogleProvider implements GoogleModelProvider {
     };
   }
 
-  async #resolveAuth(): Promise<{ headers: Record<string, string> } | undefined> {
+  async #resolveCodeAssistProject(
+    headers: Record<string, string>,
+    stored: StoredGoogleProfile | undefined,
+  ): Promise<string | undefined> {
+    const envProject = process.env.GOOGLE_CLOUD_PROJECT?.trim() || process.env.GOOGLE_CLOUD_PROJECT_ID?.trim();
+    if (envProject) return envProject;
+    if (stored?.projectId) return stored.projectId;
+    try {
+      const response = await this.#fetch(`${googleCodeAssistBaseUrl}:loadCodeAssist`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({
+          metadata: { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" },
+        }),
+      });
+      if (!response.ok) return undefined;
+      const payload = await response.json() as { cloudaicompanionProject?: unknown };
+      if (typeof payload.cloudaicompanionProject === "string" && payload.cloudaicompanionProject) {
+        if (stored) {
+          await this.#store.write({ ...stored, projectId: payload.cloudaicompanionProject }).catch(() => undefined);
+        }
+        return payload.cloudaicompanionProject;
+      }
+    } catch {
+      // Optional companion project discovery; proceed without overriding.
+    }
+    return undefined;
+  }
+
+  async #resolveAuth(): Promise<{ kind: "oauth" | "api_key"; headers: Record<string, string> } | undefined> {
     const stored = await this.#store.read();
     if (stored?.authMode === "oauth" && stored.accessToken) {
       const active = stored.expiresAt && stored.expiresAt <= Date.now() + 60_000 && stored.refreshToken
         ? await this.#refreshOAuth(stored)
         : stored;
-      return { headers: { authorization: `Bearer ${active.accessToken!}` } };
+      return { kind: "oauth", headers: { authorization: `Bearer ${active.accessToken!}` } };
     }
     const apiKey = stored?.apiKey ?? envGoogleApiKey();
-    if (apiKey) return { headers: { "x-goog-api-key": apiKey } };
+    if (apiKey) return { kind: "api_key", headers: { "x-goog-api-key": apiKey } };
     return undefined;
   }
 
@@ -687,12 +736,13 @@ export class GoogleProvider implements GoogleModelProvider {
       },
     });
     const redirectUri = `http://127.0.0.1:${server.port}/auth/callback`;
+    const scopes = process.env.VIBEHARNESS_GOOGLE_SCOPES?.trim() || googleDefaultScopes;
     const authorization = new URL(googleAuthorizeEndpoint);
     authorization.search = new URLSearchParams({
       response_type: "code",
       client_id: this.#clientId,
       redirect_uri: redirectUri,
-      scope: googleScopes,
+      scope: scopes,
       state: options.state,
       code_challenge: options.challenge,
       code_challenge_method: "S256",
