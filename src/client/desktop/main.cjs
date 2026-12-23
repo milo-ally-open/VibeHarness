@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { homedir } = require("node:os");
-const { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
+const { cp, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
@@ -55,6 +55,67 @@ const startingWorkspaceServers = new Map();
 const browserHost = createBrowserHostController({
   getWorkspaceRoot: () => workspaceRoot,
 });
+
+async function probeWritableDirectory(directory) {
+  await mkdir(directory, { recursive: true });
+  const probe = path.join(directory, `.vibeharness-write-${process.pid}-${randomUUID()}.tmp`);
+  try {
+    await writeFile(probe, "ok", { flag: "wx" });
+  } finally {
+    await unlink(probe).catch(() => undefined);
+  }
+}
+
+async function copyDirectoryWithoutOverwriting(source, destination, options = {}) {
+  try {
+    await cp(source, destination, {
+      recursive: true,
+      force: false,
+      errorOnExist: false,
+      filter: (sourcePath) => !/(?:^|[\\/])(?:Cache|Code Cache|GPUCache|DawnGraphiteCache)(?:[\\/]|$)/i.test(sourcePath),
+      ...options,
+    });
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      console.warn(`Could not copy existing VibeHarness data from '${source}': ${error.message}`);
+    }
+  }
+}
+
+async function prepareWritableDataDirectories() {
+  const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
+  const originalDataRoot = process.env.XDG_DATA_HOME
+    || process.env.LOCALAPPDATA
+    || path.join(homedir(), ".local", "share");
+  const fallbackRoot = path.join(root, ".vibeharness-cache", "data");
+  try {
+    await probeWritableDirectory(path.join(originalDataRoot, "VibeHarness"));
+  } catch (error) {
+    await probeWritableDirectory(fallbackRoot);
+    process.env.XDG_DATA_HOME = fallbackRoot;
+    const legacyLocalData = path.join(
+      process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
+      "VibeHarness",
+    );
+    await copyDirectoryWithoutOverwriting(legacyLocalData, path.join(fallbackRoot, "VibeHarness"));
+    console.warn(`AppData is not writable (${error.message}); using '${fallbackRoot}' for VibeHarness data.`);
+  }
+
+  const previousUserData = app.getPath("userData");
+  try {
+    await probeWritableDirectory(previousUserData);
+  } catch (error) {
+    const fallbackUserData = path.join(root, ".vibeharness-cache", "desktop-data");
+    await probeWritableDirectory(fallbackUserData);
+    app.setPath("userData", fallbackUserData);
+    await copyDirectoryWithoutOverwriting(previousUserData, fallbackUserData);
+    await copyDirectoryWithoutOverwriting(
+      path.join(app.getPath("appData"), "Electron"),
+      fallbackUserData,
+    );
+    console.warn(`Electron user data is not writable (${error.message}); using '${fallbackUserData}'.`);
+  }
+}
 
 function workspaceKey(value) {
   const normalized = path.normalize(path.resolve(value));
@@ -1094,6 +1155,7 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   app.setName("VibeHarness");
+  await prepareWritableDataDirectories();
   terminalSessions = createTerminalSessions({
     emit: (event, payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(`vibeharness:terminal-${event}`, payload);

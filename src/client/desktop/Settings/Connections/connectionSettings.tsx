@@ -36,6 +36,7 @@ export type BuiltInProviderController = {
 
 type ConnectionSettingsProps = {
   models: Model[];
+  modelError: string;
   model: string;
   onModel: (model: string) => void;
   openAIController: BuiltInProviderController;
@@ -352,6 +353,9 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
         <h2>{translate("models.connectionTitle")}</h2>
         <p>{translate("models.connectionDescription")}</p>
       </header>
+      {props.modelError && <p className="checkpoint-error mc-connection-error">
+        {translate("models.connectionError", { name: "OpenAI", error: props.modelError })}
+      </p>}
       <div className="mc-connection-list">
         <BuiltInProviderAccordion
           id="openai"
