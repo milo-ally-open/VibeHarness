@@ -584,7 +584,10 @@ export class GoogleProvider implements GoogleModelProvider {
     });
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw providerError(response.status, `Google Gemini request failed (${response.status}): ${detail.slice(0, 1_000)}`);
+      throw providerError(
+        response.status,
+        `Google Gemini request failed (${response.status}, model=${model}, project=${projectId ?? "none"}): ${detail.slice(0, 1_000)}`,
+      );
     }
     if (!response.body) throw new ProviderError("network", "Google Gemini returned no event stream.");
 
@@ -650,26 +653,91 @@ export class GoogleProvider implements GoogleModelProvider {
     const envProject = process.env.GOOGLE_CLOUD_PROJECT?.trim() || process.env.GOOGLE_CLOUD_PROJECT_ID?.trim();
     if (envProject) return envProject;
     if (stored?.projectId) return stored.projectId;
-    try {
-      const response = await this.#fetch(`${googleCodeAssistBaseUrl}:loadCodeAssist`, {
+    const metadata = { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" };
+    const extractProjectId = (value: unknown): string | undefined => {
+      if (typeof value === "string" && value.trim()) return value.trim();
+      if (isRecord(value) && typeof value.id === "string" && value.id.trim()) return value.id.trim();
+      return undefined;
+    };
+    const response = await this.#fetch(`${googleCodeAssistBaseUrl}:loadCodeAssist`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...headers },
+      body: JSON.stringify({ metadata }),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw providerError(response.status, `Google Code Assist loadCodeAssist failed (${response.status}): ${detail.slice(0, 600)}`);
+    }
+    const payload = await response.json() as {
+      cloudaicompanionProject?: unknown;
+      currentTier?: { id?: unknown };
+      allowedTiers?: Array<{ id?: unknown; isDefault?: unknown }>;
+      ineligibleTiers?: Array<{ reasonCode?: unknown; reasonMessage?: unknown; tierId?: unknown }>;
+    };
+    let projectId = extractProjectId(payload.cloudaicompanionProject);
+    let onboardSummary: unknown;
+    if (!projectId) {
+      const tiers = Array.isArray(payload.allowedTiers) ? payload.allowedTiers : [];
+      const defaultTier = tiers.find((tier) => tier.isDefault === true && typeof tier.id === "string")
+        ?? tiers.find((tier) => tier.id === "free-tier")
+        ?? tiers.find((tier) => typeof tier.id === "string");
+      const tierId = typeof defaultTier?.id === "string"
+        ? defaultTier.id
+        : typeof payload.currentTier?.id === "string"
+          ? payload.currentTier.id
+          : "free-tier";
+      const onboardResponse = await this.#fetch(`${googleCodeAssistBaseUrl}:onboardUser`, {
         method: "POST",
         headers: { "content-type": "application/json", ...headers },
-        body: JSON.stringify({
-          metadata: { ideType: "IDE_UNSPECIFIED", platform: "PLATFORM_UNSPECIFIED", pluginType: "GEMINI" },
-        }),
+        body: JSON.stringify({ tierId, metadata }),
       });
-      if (!response.ok) return undefined;
-      const payload = await response.json() as { cloudaicompanionProject?: unknown };
-      if (typeof payload.cloudaicompanionProject === "string" && payload.cloudaicompanionProject) {
-        if (stored) {
-          await this.#store.write({ ...stored, projectId: payload.cloudaicompanionProject }).catch(() => undefined);
-        }
-        return payload.cloudaicompanionProject;
+      if (!onboardResponse.ok) {
+        const detail = await onboardResponse.text().catch(() => "");
+        throw providerError(onboardResponse.status, `Google Code Assist onboardUser (${tierId}) failed (${onboardResponse.status}): ${detail.slice(0, 600)}`);
       }
-    } catch {
-      // Optional companion project discovery; proceed without overriding.
+      let operation = await onboardResponse.json() as {
+        name?: unknown;
+        done?: unknown;
+        error?: unknown;
+        response?: { cloudaicompanionProject?: unknown };
+      };
+      for (let attempt = 0; attempt < 12 && operation.done !== true && typeof operation.name === "string"; attempt += 1) {
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 1_000));
+        const pollResponse = await this.#fetch(`${googleCodeAssistBaseUrl}/${operation.name.replace(/^\/+/u, "")}`, {
+          headers,
+        });
+        if (!pollResponse.ok) break;
+        operation = await pollResponse.json() as typeof operation;
+      }
+      onboardSummary = operation;
+      if (operation.error) {
+        throw providerError(403, `Google Code Assist onboardUser (${tierId}) error: ${JSON.stringify(operation.error).slice(0, 600)}`);
+      }
+      projectId = extractProjectId(operation.response?.cloudaicompanionProject);
     }
-    return undefined;
+    if (projectId) {
+      const latest = await this.#store.read().catch(() => stored);
+      if (latest) {
+        await this.#store.write({ ...latest, projectId }).catch(() => undefined);
+      }
+      return projectId;
+    }
+    const unsupportedClient = Array.isArray(payload.ineligibleTiers)
+      && payload.ineligibleTiers.some((tier) => tier.reasonCode === "UNSUPPORTED_CLIENT");
+    if (unsupportedClient) {
+      throw providerError(
+        403,
+        "Google 已停止旧版 Gemini CLI OAuth 客户端的个人免费版访问。请前往「设置 → 连接 → Google (Gemini)」点击「获取 API Key」（https://aistudio.google.com/apikey）填入 AIza... 密钥即可使用，或为企业版 Code Assist 配置 GOOGLE_CLOUD_PROJECT。",
+      );
+    }
+    throw providerError(
+      403,
+      `Google Code Assist did not return a projectId. loadCodeAssist=${JSON.stringify({
+        currentTier: payload.currentTier,
+        allowedTiers: payload.allowedTiers,
+        ineligibleTiers: payload.ineligibleTiers,
+      }).slice(0, 500)} onboardUser=${JSON.stringify(onboardSummary).slice(0, 400)}`,
+    );
   }
 
   async #resolveAuth(): Promise<{ kind: "oauth" | "api_key"; headers: Record<string, string> } | undefined> {

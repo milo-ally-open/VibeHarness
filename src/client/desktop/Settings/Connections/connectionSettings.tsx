@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LuChevronDown } from "react-icons/lu";
+import { LuChevronDown, LuExternalLink, LuKeyRound, LuLogIn, LuLogOut, LuRefreshCw, LuSave, LuTrash2 } from "react-icons/lu";
 import { CustomSelect } from "../customSelect";
 import "./connections.css";
 
@@ -35,6 +35,8 @@ export type BuiltInProviderController = {
 
 type ConnectionSettingsProps = {
   models: Model[];
+  model: string;
+  onModel: (model: string) => void;
   openAIController: BuiltInProviderController;
   googleController: BuiltInProviderController;
   anthropicController: BuiltInProviderController;
@@ -97,9 +99,13 @@ function BuiltInProviderAccordion({
   oauthConnectedDesc,
   oauthDisconnectedDesc,
   apiKeyPlaceholder,
+  apiKeyHelpUrl,
+  apiKeyHelpLabel,
   envVarName,
   controller,
   models,
+  selectedModel,
+  onModel,
   effortOptions,
   supportsReasoningSummary = false,
   defaultOpen = false,
@@ -112,9 +118,13 @@ function BuiltInProviderAccordion({
   oauthConnectedDesc?: string;
   oauthDisconnectedDesc?: string;
   apiKeyPlaceholder: string;
+  apiKeyHelpUrl?: string;
+  apiKeyHelpLabel?: string;
   envVarName: string;
   controller: BuiltInProviderController;
   models: Model[];
+  selectedModel: string;
+  onModel: (model: string) => void;
   effortOptions: ReadonlyArray<readonly [string, string]>;
   supportsReasoningSummary?: boolean;
   defaultOpen?: boolean;
@@ -176,14 +186,14 @@ function BuiltInProviderAccordion({
           disabled={connecting || busy}
           onClick={() => void runAction(controller.onSignIn!)}
         >
-          {connecting ? "正在连接…" : profile.authMode === "oauth" ? "重新登录" : "OAuth 登录"}
+          {connecting ? "正在连接…" : <><LuLogIn size={14} />{profile.authMode === "oauth" ? "重新登录" : "OAuth 登录"}</>}
         </button>
         {profile.authMode === "oauth" && controller.onSignOut && <button
           className="mc-settings__button"
           disabled={connecting || busy}
           onClick={() => void runAction(controller.onSignOut!)}
         >
-          断开
+          <><LuLogOut size={14} />断开</>
         </button>}
       </div>
     </div>}
@@ -213,36 +223,64 @@ function BuiltInProviderAccordion({
             setApiKeyDraft("");
           })}
         >
-          保存 Key
+          <><LuKeyRound size={14} />保存 Key</>
         </button>
+        {apiKeyHelpUrl && <a
+          className="mc-settings__button mc-connection-apikey__link"
+          href={apiKeyHelpUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <LuExternalLink size={13} />{apiKeyHelpLabel ?? "获取 API Key"}
+        </a>}
         {profile.authMode === "api_key" && <button
           className="mc-settings__button"
           disabled={busy}
           onClick={() => void runAction(controller.onClearApiKey)}
         >
-          清除
+          <><LuTrash2 size={14} />清除</>
         </button>}
       </div>
     </div>
 
-    <div className="mc-settings__row">
-      <div>
-        <strong>可用模型</strong>
-        <span>{profile.connected
-          ? `当前已加载 ${models.length} 个 ${name} 模型。`
-          : hasOAuth
-            ? `完成 OAuth 登录或保存 API Key 后自动加载模型。`
-            : `保存 API Key 或配置环境变量 ${envVarName} 后自动加载模型。`}</span>
-      </div>
-      <div className="mc-settings__actions">
-        <button
-          className="mc-settings__button"
-          disabled={!profile.connected || connecting || busy}
-          onClick={onRefreshModels}
-        >
-          刷新模型
-        </button>
-      </div>
+    <div className="mc-settings__row mc-connection-models-row">
+      <details className="mc-connection-models">
+        <summary>
+          <span>
+            <strong>模型列表</strong>
+            <small>{models.length > 0
+              ? `${models.length} 个 ${name} 模型`
+              : profile.connected
+                ? "尚未发现模型，尝试刷新列表"
+                : "连接后加载该供应商的模型"}</small>
+          </span>
+          <LuChevronDown size={16} aria-hidden="true" />
+        </summary>
+        {models.length > 0 ? <div className="mc-connection-models__list">
+          {models.map((model) => <button
+            key={model.id}
+            type="button"
+            className="mc-connection-models__item"
+            data-active={selectedModel === model.id}
+            aria-pressed={selectedModel === model.id}
+            onClick={() => onModel(model.id)}
+          >
+            <span>{model.displayName}</span>
+            {selectedModel === model.id && <span className="mc-connection-models__active">当前</span>}
+          </button>)}
+        </div> : <p className="mc-connection-models__empty">{profile.connected
+          ? "暂时没有可显示的模型。"
+          : "请先完成供应商连接，再刷新模型列表。"}</p>}
+        <div className="mc-connection-models__footer">
+          <span>按供应商分别展示，点击模型即可设为当前模型。</span>
+          <button
+            type="button"
+            className="mc-settings__button"
+            disabled={!profile.connected || connecting || busy}
+            onClick={onRefreshModels}
+          ><><LuRefreshCw size={14} />刷新</></button>
+        </div>
+      </details>
     </div>
 
     {profile.connected && <div className="mc-settings__row">
@@ -283,7 +321,7 @@ function BuiltInProviderAccordion({
             ...(supportsReasoningSummary ? { reasoningSummary: summaryDraft } : {}),
           }))}
         >
-          {busy ? "保存中…" : "保存"}
+          {busy ? "保存中…" : <><LuSave size={14} />保存</>}
         </button>
       </div>
     </div>}
@@ -302,6 +340,8 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
   const anthropicModels = props.models.filter((model) => model.provider === "anthropic");
   const deepSeekModels = props.models.filter((model) => model.provider === "deepseek");
 
+  const modelProps = { selectedModel: props.model, onModel: props.onModel };
+
   return <div className="mc-settings__inner">
     <section className="mc-settings__section">
       <header>
@@ -317,9 +357,12 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           oauthConnectedDesc="已通过 ChatGPT 账户 OAuth 授权访问 OpenAI 模型"
           oauthDisconnectedDesc="使用 ChatGPT 账户 OAuth 授权，或下方直接配置 OpenAI API Key"
           apiKeyPlaceholder="输入 sk-... API Key"
+          apiKeyHelpUrl="https://platform.openai.com/api-keys"
+          apiKeyHelpLabel="获取 Key"
           envVarName="OPENAI_API_KEY"
           controller={props.openAIController}
           models={openAIModels}
+          {...modelProps}
           effortOptions={[["none", "关闭"], ["minimal", "最小"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "极高"], ["max", "最大"]]}
           supportsReasoningSummary
           defaultOpen
@@ -332,11 +375,14 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           summary="Gemini 系列 · 支持 Google OAuth 登录与 Gemini API Key"
           oauthTitle="Google 账户授权"
           oauthConnectedDesc="已通过 Google 账户 OAuth 授权访问 Gemini 模型"
-          oauthDisconnectedDesc="通过 Google 账户 OAuth 授权，或下方直接配置 Gemini API Key"
+          oauthDisconnectedDesc="个人 Google 账号建议点击下方「获取 API Key」直接使用；企业或 Code Assist 订阅账号可使用 OAuth 登录。"
           apiKeyPlaceholder="输入 AIza... API Key"
+          apiKeyHelpUrl="https://aistudio.google.com/apikey"
+          apiKeyHelpLabel="获取 API Key"
           envVarName="GEMINI_API_KEY"
           controller={props.googleController}
           models={googleModels}
+          {...modelProps}
           effortOptions={[["minimal", "最小"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "极高"]]}
           onRefreshModels={props.onRefreshModels}
         />
@@ -349,9 +395,12 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           oauthConnectedDesc="已通过 Claude 账户 OAuth 授权访问 Claude 模型"
           oauthDisconnectedDesc="通过 Claude 账户 OAuth 授权，或下方直接配置 Anthropic API Key"
           apiKeyPlaceholder="输入 sk-ant-... API Key"
+          apiKeyHelpUrl="https://console.anthropic.com/settings/keys"
+          apiKeyHelpLabel="获取 Key"
           envVarName="ANTHROPIC_API_KEY"
           controller={props.anthropicController}
           models={anthropicModels}
+          {...modelProps}
           effortOptions={[["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "极高"], ["max", "最大"]]}
           onRefreshModels={props.onRefreshModels}
         />
@@ -361,9 +410,12 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           name="DeepSeek"
           summary="DeepSeek 系列 · 使用官方 API Key 接入（不支持 OAuth）"
           apiKeyPlaceholder="输入 sk-... API Key"
+          apiKeyHelpUrl="https://platform.deepseek.com/api_keys"
+          apiKeyHelpLabel="获取 Key"
           envVarName="DEEPSEEK_API_KEY"
           controller={props.deepSeekController}
           models={deepSeekModels}
+          {...modelProps}
           effortOptions={[["low", "低"], ["high", "高"], ["max", "最大"]]}
           onRefreshModels={props.onRefreshModels}
         />
