@@ -15,7 +15,7 @@ export type ToolActivityTimelineItem =
     readonly event: ToolLifecycleEvent;
   };
 
-/** Group adjacent reasoning and tool events like the reference chat timeline. */
+/** Keep one run's thoughts and tool calls in a single activity summary. */
 export function groupToolActivityEvents(
   events: readonly ToolLifecycleEvent[],
 ): ToolActivityTimelineItem[] {
@@ -36,20 +36,20 @@ export function groupToolActivityEvents(
     // Iteration markers are runtime bookkeeping. Rendering one as a standalone
     // row inserted large timeline gaps between adjacent tool batches.
     if (event.type === "iteration") continue;
-    if (event.type === "assistant_reasoning_stream"
-      || event.type === "tool_start"
-      || event.type === "tool_result"
-      || event.type === "plan_updated"
-      || event.type === "steer_message") {
-      activity.push(event);
+    // Assistant text is rendered as the final reply by ChatTimeline. Keep it
+    // outside the collapsible activity block, but do not let auxiliary runtime
+    // events (retry, permission, completion, and similar markers) split the
+    // thought/tool summary into separate blocks.
+    if (event.type === "assistant_stream" || event.type === "text_delta") {
+      flush();
+      items.push({
+        kind: "event",
+        key: `event:${String(event.callId ?? event.type)}:${items.length}`,
+        event,
+      });
       continue;
     }
-    flush();
-    items.push({
-      kind: "event",
-      key: `event:${String(event.callId ?? event.type)}:${items.length}`,
-      event,
-    });
+    activity.push(event);
   }
 
   flush();
