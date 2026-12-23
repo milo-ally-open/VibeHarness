@@ -330,6 +330,11 @@ export class GoogleProvider implements GoogleModelProvider {
   }
 
   async signIn(): Promise<GoogleAccountProfile> {
+    if (this.#clientId === googleDefaultClientId && !this.#clientSecret) {
+      throw new Error(
+        "Google 已停止旧版内置 OAuth 客户端的个人免费版访问。请点击下方「获取 API Key」（https://aistudio.google.com/apikey）申请 AIza... 密钥并保存；企业/自建 OAuth 请配置 VIBEHARNESS_GOOGLE_CLIENT_ID 与 VIBEHARNESS_GOOGLE_CLIENT_SECRET。",
+      );
+    }
     const previous = await this.#store.read();
     const state = base64Url(randomBytes(32));
     const verifier = base64Url(randomBytes(48));
