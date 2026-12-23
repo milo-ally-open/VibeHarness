@@ -70,6 +70,38 @@ test("session routes delete a chat and replace the active chat", async () => {
     expect(visibleSession.session.messages.some((message) =>
       message.content.includes("Runtime context: [mode]"),
     )).toBe(false);
+    const goalCreated = await fetch(`${baseUrl}/api/sessions/${session.id}/goal`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "set", objective: "Implement and verify the feature." }),
+    });
+    expect(goalCreated.status).toBe(200);
+    expect(await goalCreated.json()).toMatchObject({
+      goal: {
+        objective: "Implement and verify the feature.",
+        status: "active",
+      },
+    });
+    const goalSession = await fetch(`${baseUrl}/api/sessions/${session.id}`)
+      .then((response) => response.json()) as {
+        session: { mode: string; goal?: { objective: string; status: string } };
+      };
+    expect(goalSession.session).toMatchObject({
+      mode: "goal",
+      goal: { objective: "Implement and verify the feature.", status: "active" },
+    });
+    const pausedGoal = await fetch(`${baseUrl}/api/sessions/${session.id}/goal`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "pause" }),
+    });
+    expect(await pausedGoal.json()).toMatchObject({ goal: { status: "paused" } });
+    const resumedGoal = await fetch(`${baseUrl}/api/sessions/${session.id}/goal`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "resume" }),
+    });
+    expect(await resumedGoal.json()).toMatchObject({ goal: { status: "active" } });
     const pendingAsks = await fetch(
       `${baseUrl}/api/ask-user/pending?sessionId=${encodeURIComponent(session.id)}`,
     );

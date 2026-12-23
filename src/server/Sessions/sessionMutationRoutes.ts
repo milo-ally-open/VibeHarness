@@ -14,7 +14,9 @@ import {
   ensureSessionModeContext,
   isSessionModeContextNote,
   readPersistentSessionModel,
+  readPersistentSessionGoal,
   writePersistentSessionMode,
+  writePersistentSessionGoal,
   readPersistentSessionTitle,
   readPersistentSessionTraceId,
   digestMessages,
@@ -280,6 +282,79 @@ export async function handleSessionMutationRoutes(input: {
       await writePersistentSessionMode(runtime.get(SessionDirectoryToken), sessionId, body.mode);
       await ensureSessionModeContext(runtime.get(SessionStoreToken), sessionId, body.mode);
       sendJson(response, 200, { mode: body.mode });
+    } finally {
+      mutatingSessions.delete(sessionId);
+    }
+    return true;
+  }
+
+  const goalMatch = /^\/api\/sessions\/([^/]+)\/goal$/.exec(pathname);
+  if (method === "PUT" && goalMatch) {
+    const sessionId = decodeURIComponent(goalMatch[1]!);
+    if (mutatingSessions.has(sessionId) || activeRuns.has(sessionId)) {
+      sendJson(response, 409, { error: "Stop the active run before changing its goal." });
+      return true;
+    }
+    mutatingSessions.add(sessionId);
+    try {
+      const session = await runtime.get(SessionStoreToken).get(sessionId);
+      if (!session) {
+        sendJson(response, 404, { error: "Session not found." });
+        return true;
+      }
+      const body = await readJson(request) as {
+        action?: unknown;
+        objective?: unknown;
+        stopReason?: unknown;
+      };
+      const directory = runtime.get(SessionDirectoryToken);
+      const current = await readPersistentSessionGoal(directory, sessionId);
+      const now = new Date().toISOString();
+      if (body.action === "set" || body.action === "edit") {
+        if (typeof body.objective !== "string"
+          || !body.objective.trim()
+          || body.objective.trim().length > 4_000) {
+          sendJson(response, 400, { error: "A goal between 1 and 4,000 characters is required." });
+          return true;
+        }
+        const objective = body.objective.trim();
+        const sameObjective = current?.objective === objective;
+        await writePersistentSessionGoal(directory, sessionId, {
+          objective,
+          status: "active",
+          updatedAt: now,
+          ...(sameObjective && current?.evidence ? { evidence: current.evidence } : {}),
+          ...(sameObjective && current?.progress ? { progress: current.progress } : {}),
+        });
+        await writePersistentSessionMode(directory, sessionId, "goal");
+        await ensureSessionModeContext(runtime.get(SessionStoreToken), sessionId, "goal");
+      } else if (body.action === "pause" || body.action === "resume") {
+        if (!current) {
+          sendJson(response, 409, { error: "There is no goal to pause or resume." });
+          return true;
+        }
+        const next = body.action === "pause"
+          ? {
+            ...current,
+            status: "paused" as const,
+            updatedAt: now,
+            stopReason: typeof body.stopReason === "string"
+              ? body.stopReason.trim().slice(0, 2_000)
+              : "Paused by the user.",
+          }
+          : (({ stopReason: _stopReason, ...rest }) => ({
+            ...rest,
+            status: "active" as const,
+            updatedAt: now,
+          }))(current);
+        await writePersistentSessionGoal(directory, sessionId, next);
+      } else if (body.action === "clear") {
+        await writePersistentSessionGoal(directory, sessionId, undefined);
+      } else {
+        sendJson(response, 400, { error: "Goal action must be set, edit, pause, resume, or clear." });
+        return true;
+      }
+      sendJson(response, 200, { goal: await readPersistentSessionGoal(directory, sessionId) });
     } finally {
       mutatingSessions.delete(sessionId);
     }

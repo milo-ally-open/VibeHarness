@@ -59,3 +59,23 @@ test("keeps the child goal contract separate from the root admit workflow", asyn
   expect(note?.content).toContain("assigned goal autonomously");
   expect(note?.content).not.toContain("Start by calling admit");
 });
+
+test("refreshes goal instructions when the durable goal changes", async () => {
+  const sessions = memorySessions();
+  const initial = {
+    objective: "Migrate the API and verify it.",
+    status: "active" as const,
+    updatedAt: "2026-12-23T00:00:00.000Z",
+  };
+  await ensureSessionModeContext(sessions, "goal-session", "goal", false, initial);
+  await ensureSessionModeContext(sessions, "goal-session", "goal", false, initial);
+  await ensureSessionModeContext(sessions, "goal-session", "goal", false, {
+    ...initial,
+    progress: "API migrated; verification remains.",
+    updatedAt: "2026-12-23T00:01:00.000Z",
+  });
+  const session = await sessions.get("goal-session");
+  expect(session?.messages).toHaveLength(2);
+  expect(session?.messages[0]?.content).toContain(initial.objective);
+  expect(session?.messages[1]?.content).toContain("API migrated; verification remains.");
+});

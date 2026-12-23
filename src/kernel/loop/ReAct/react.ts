@@ -36,6 +36,7 @@ import { estimateRequestBreakdown, scaleContextBreakdown } from "../../context/S
 import {
   appendPersistentSessionUsage,
   createSessionUsageAnchor,
+  readPersistentSessionGoal,
   readPersistentSessionModel,
   type ContextTokenBreakdown,
 } from "../../context/Sessions/sessions.js";
@@ -627,11 +628,15 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ? await workflowService.get(input.sessionId)
           : undefined;
         const isSubagentSession = workflowService?.isSubagentSession(input.sessionId) ?? false;
+        const durableGoal = input.sessionMode === "goal"
+          ? await readPersistentSessionGoal(context.get(SessionDirectoryToken), input.sessionId)
+          : undefined;
         await ensureSessionModeContext(
           runtime.sessions,
           input.sessionId,
           input.sessionMode ?? "default",
           isSubagentSession,
+          durableGoal,
         );
         session = await runtime.sessions.getOrCreate(input.sessionId);
         const workflowInstructions = workflowService
@@ -655,6 +660,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           : new Set(availableTools
               .map((tool) => tool.definition.name)
               .filter((name) => name === "task" || name === "admit" || name === "update_plan"
+                || (input.sessionMode === "goal" && name === "update_goal")
                 || (rootAgentTools.has(name) && (subagentTools === undefined || subagentTools.has(name)))));
         const planAllowedToolNames = input.sessionMode === "plan"
           ? new Set(availableTools.filter((tool) =>
@@ -815,6 +821,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             if (graphToolAllowlist
               && call.name !== "task"
               && call.name !== "admit"
+              && !(input.sessionMode === "goal" && call.name === "update_goal")
               && !graphToolAllowlist.has(call.name)) {
               return {
                 content: `Tool '${call.name}' is excluded by the workflow root Agent tool policy.`,

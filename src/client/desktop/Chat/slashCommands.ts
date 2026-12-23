@@ -8,6 +8,30 @@ export type SlashCommandSuggestion = {
 
 export type ComposerMode = "default" | "plan" | "goal";
 
+export type GoalSlashCommand =
+  | { readonly action: "open" }
+  | { readonly action: "set"; readonly objective: string }
+  | { readonly action: "edit"; readonly objective?: string }
+  | { readonly action: "pause" | "resume" | "clear" };
+
+export function parseGoalSlashCommand(text: string): GoalSlashCommand | null {
+  const match = /^\/goal(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const rest = match[1]?.trim() ?? "";
+  if (!rest) return { action: "open" };
+  if (rest === "pause" || rest === "resume" || rest === "clear") return { action: rest };
+  if (rest === "edit") return { action: "edit" };
+  if (rest.startsWith("edit ")) {
+    const objective = rest.slice("edit ".length).trim();
+    return objective ? { action: "edit", objective } : { action: "edit" };
+  }
+  if (rest.startsWith("set ")) {
+    const objective = rest.slice("set ".length).trim();
+    return objective ? { action: "set", objective } : { action: "open" };
+  }
+  return { action: "set", objective: rest };
+}
+
 export const MODE_SLASH_COMMANDS: readonly SlashCommandSuggestion[] = [
   {
     name: "plan",

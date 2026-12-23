@@ -16,6 +16,7 @@ import {
   readPersistentSessionTitle,
   readPersistentSessionModel,
   readPersistentSessionMode,
+  readPersistentSessionGoal,
   readPersistentSessionTraceId,
   readPersistentSessionUsage,
   searchPersistentSessions,
@@ -24,6 +25,7 @@ import {
   writePersistentSessionTitleIfMissing,
   writePersistentSessionModel,
   writePersistentSessionMode,
+  writePersistentSessionGoal,
   writePersistentSessionTraceId,
   writePersistentWorkflowProfile,
   persistentSessions,
@@ -480,6 +482,38 @@ test("persists a validated session mode independently from model and title metad
   expect(await readPersistentSessionMode(directory, "session-b")).toBe("goal");
   await writePersistentSessionMode(directory, "session-a", "default");
   expect(await readPersistentSessionMode(directory, "session-a")).toBe("default");
+});
+
+test("persists validated goal state with lifecycle, evidence, and progress", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-goal-"));
+  temporaryDirectories.push(directory);
+  const updatedAt = new Date().toISOString();
+  const goal = {
+    objective: "Finish the migration and verify it.",
+    status: "active" as const,
+    progress: "The migration is implemented.",
+    evidence: ["src/migration.ts", "bun test src/migration.test.ts"],
+    updatedAt,
+  };
+
+  expect(await readPersistentSessionGoal(directory, "goal-session")).toBeUndefined();
+  await writePersistentSessionGoal(directory, "goal-session", goal);
+  expect(await readPersistentSessionGoal(directory, "goal-session")).toEqual(goal);
+  await writePersistentSessionGoal(directory, "goal-session", {
+    ...goal,
+    status: "paused",
+    stopReason: "Waiting for user input.",
+  });
+  expect(await readPersistentSessionGoal(directory, "goal-session")).toMatchObject({
+    status: "paused",
+    stopReason: "Waiting for user input.",
+  });
+  await writePersistentSessionGoal(directory, "goal-session", undefined);
+  expect(await readPersistentSessionGoal(directory, "goal-session")).toBeUndefined();
+  await expect(writePersistentSessionGoal(directory, "goal-session", {
+    ...goal,
+    objective: " ",
+  })).rejects.toThrow(/valid session goal/i);
 });
 
 test("searches saved message history and returns safe excerpts with message positions", async () => {

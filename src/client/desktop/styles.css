@@ -200,14 +200,16 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 @keyframes tool-event-spin { to { transform: rotate(360deg); } }
 .event-note, .error-event { margin: 8px 0; color: var(--fg-subtlest); font-size: var(--fs-xs); }
 .error-event { color: var(--danger); }
-.approval-stack { width: min(calc(100% - 40px), var(--content-max)); flex: none; margin: 0 auto; }
-.approval-card { padding: 14px; border: 1px solid color-mix(in srgb, var(--warning) 44%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--warning) 8%, var(--bg-panel)); box-shadow: var(--shadow-md); }
-.approval-title { display: flex; align-items: center; gap: 8px; color: var(--warning); font-size: var(--fs-sm); }
-.approval-diff { max-height: 360px !important; white-space: pre !important; overflow-wrap: normal !important; }
+.approval-stack { display: grid; width: min(calc(100% - 40px), var(--content-max)); flex: none; gap: 10px; margin: 0 auto; }
+.approval-card { padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: var(--shadow-sm); }
+.approval-title { display: flex; align-items: center; gap: 9px; color: var(--fg); font-size: var(--fs-sm); }
+.approval-title > svg { flex: none; color: var(--warning); }
+.approval-title strong { font-weight: 600; }
+.approval-diff { max-height: 300px !important; margin-top: 12px !important; padding: 12px 14px !important; border: 1px solid var(--border) !important; border-radius: var(--radius-md) !important; background: var(--bg) !important; color: var(--fg-subtle) !important; white-space: pre !important; overflow-wrap: normal !important; }
 .approval-diff__added { color: var(--success); }
 .approval-diff__removed { color: var(--danger); }
 .approval-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
-.approval-risk { display: grid; gap: 4px; margin-top: 10px; color: var(--warning); font-size: var(--fs-xs); }
+.approval-risk { display: grid; gap: 4px; margin-top: 10px; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--warning) 24%, var(--border)); border-radius: var(--radius-md); background: var(--warning-surface); color: var(--warning); font-size: var(--fs-xs); }
 .approval-risk span { color: var(--fg-subtle); line-height: 1.5; }
 .approval-error { margin-top: 10px; color: var(--danger); font-size: var(--fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
 .mc-approval-rules { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }

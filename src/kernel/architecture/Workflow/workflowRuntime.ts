@@ -317,9 +317,9 @@ export class WorkflowRuntime {
     }
 
     if (tier === "T1") {
-      if (input.lanes !== undefined) {
-        return { ok: false, error: "T1 uses one implicit lane; provide lanes only for T2." };
-      }
+      // Models commonly include an empty or generic `lanes` field even after
+      // choosing T1. T1 has one runtime-owned lane, so this irrelevant field
+      // must not turn a valid admission into a retry loop.
       this.run = {
         tier,
         taskShape,
@@ -329,7 +329,7 @@ export class WorkflowRuntime {
       return {
         ok: true,
         report: this.withTierInstructions(
-          `Workflow admitted (T1, one lane): ${taskShape}\nGates: ${sequence.map((step) => step.id).join(" → ")}`,
+          `Workflow admitted (T1, one lane): ${taskShape}${input.lanes === undefined ? "" : "\nT1 uses one implicit lane; the supplied lanes were ignored."}\nGates: ${sequence.map((step) => step.id).join(" → ")}`,
           tier,
         ),
       };

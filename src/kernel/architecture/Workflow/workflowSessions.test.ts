@@ -114,6 +114,7 @@ test("mutating tools stay locked until admit records a valid task shape", async 
   const result = await runtime.get(ToolCatalogToken).execute("admit", {
     tier: "T1",
     taskShape: "Implement a bounded feature and validate it.",
+    lanes: [{ malformed: "T1 does not consume explicit lanes." }],
   }, {
     runId: "run-1",
     sessionId: "session-1",
@@ -121,6 +122,7 @@ test("mutating tools stay locked until admit records a valid task shape", async 
 
   expect(result.isError).toBeUndefined();
   expect(result.content).toContain("Workflow admitted (T1, one lane)");
+  expect(result.content).toContain("supplied lanes were ignored");
   expect(workflow.needsAdmission).toBe(false);
   expect(await service.beforeToolCall("session-1", "write")).toBeUndefined();
   await runtime.dispose();

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { LuCircle, LuCircleCheck, LuCircleX, LuListChecks, LuLoaderCircle } from "react-icons/lu";
 import type { ToolLifecycleEvent } from "../Chat/toolEvents.js";
 import "./planProgressPanel.css";
@@ -108,5 +109,33 @@ export function PlanProgressPanel({
       })}
     </ol>
     {progress.explanation && <p className="plan-progress__note">{progress.explanation}</p>}
+  </section>;
+}
+
+export function PlanReviewPanel({
+  plan,
+  planContent,
+  progress,
+  busy = false,
+  onImplement,
+}: {
+  readonly plan?: string;
+  readonly planContent?: ReactNode;
+  readonly progress: PlanProgress | null;
+  readonly busy?: boolean;
+  readonly onImplement?: () => void;
+}) {
+  return <section className="plan-review">
+    <header className="plan-review__header">
+      <div><LuListChecks size={17} aria-hidden="true" /><strong>计划审阅</strong></div>
+      {plan && <button type="button" disabled={busy || !onImplement} onClick={onImplement}>接受并实施</button>}
+    </header>
+    {plan ? <div className="plan-review__content">{planContent}</div>
+      : <div className="plan-review__empty">
+        <LuListChecks size={22} aria-hidden="true" />
+        <strong>当前没有待审阅的计划</strong>
+        <span>在聊天框输入 <code>/plan</code> 和任务描述后，计划会显示在这里。接受后将新建执行会话，原计划对话会保留。</span>
+      </div>}
+    {progress && <div className="plan-review__progress"><PlanProgressPanel progress={progress} /></div>}
   </section>;
 }

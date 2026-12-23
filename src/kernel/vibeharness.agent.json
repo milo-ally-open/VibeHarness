@@ -211,6 +211,11 @@
       "exportName": "updatePlanTool"
     },
     {
+      "name": "@vibeharness/agent.update-goal-tool",
+      "entry": "./tools/UpdateGoalTool/updateGoalTool.ts",
+      "exportName": "updateGoalTool"
+    },
+    {
       "name": "@vibeharness/agent.ask-user",
       "entry": "./tools/module.ts",
       "exportName": "askUser"

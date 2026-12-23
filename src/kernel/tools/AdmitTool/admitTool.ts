@@ -16,11 +16,23 @@ const laneSchema = z.object({
   dependsOn: z.array(z.string().trim().min(1).max(41)).optional(),
 });
 
-const inputSchema = z.object({
-  tier: z.enum(["T0", "T1", "T2"]),
-  taskShape: z.string().trim().min(1).max(2_000),
-  lanes: z.array(laneSchema).optional(),
-});
+const inputSchema = z.discriminatedUnion("tier", [
+  z.object({
+    tier: z.literal("T0"),
+    taskShape: z.string().trim().min(1).max(2_000),
+    lanes: z.unknown().optional(),
+  }).strict(),
+  z.object({
+    tier: z.literal("T1"),
+    taskShape: z.string().trim().min(1).max(2_000),
+    lanes: z.unknown().optional(),
+  }).strict(),
+  z.object({
+    tier: z.literal("T2"),
+    taskShape: z.string().trim().min(1).max(2_000),
+    lanes: z.array(laneSchema).min(1),
+  }).strict(),
+]);
 
 export const admitTool = definePlugin({
   name: "@vibeharness/agent.admit-tool",
@@ -47,7 +59,7 @@ export const admitTool = definePlugin({
       description: [
         "Classify a task before using any mutating or delegation tool.",
         "Choose T0 for trivial work, T1 for one governed lane, or T2 for independent lanes.",
-        "T2 requires explicit lane ids and non-overlapping owned paths.",
+        "Omit lanes for T0 and T1. T1 always uses one implicit lane; if lanes are supplied with T1 they are ignored. T2 requires explicit lane ids and non-overlapping owned paths.",
       ].join(" "),
       inputSchema,
       readOnly: false,
@@ -55,7 +67,7 @@ export const admitTool = definePlugin({
       maxOutputBytes: 8_000,
     },
     execute: async (input, execution) => {
-      if ((input.lanes?.length ?? 0) > laneCountProgram.value()) {
+      if (input.tier === "T2" && (input.lanes?.length ?? 0) > laneCountProgram.value()) {
         return {
           content: `Admission rejected: at most ${laneCountProgram.value()} lanes are allowed.`,
           isError: true,
@@ -64,7 +76,7 @@ export const admitTool = definePlugin({
       const result = await workflows.admit(execution.sessionId, {
         tier: input.tier,
         taskShape: input.taskShape,
-        ...(input.lanes === undefined ? {} : {
+        ...(input.tier === "T2" ? {
           lanes: input.lanes.map((lane) => ({
             id: lane.id,
             objective: lane.objective,
@@ -74,7 +86,7 @@ export const admitTool = definePlugin({
               : { verificationCommands: lane.verificationCommands }),
             ...(lane.dependsOn === undefined ? {} : { dependsOn: lane.dependsOn }),
           })),
-        }),
+        } : input.lanes === undefined ? {} : { lanes: [] }),
       });
       return result.ok
         ? { content: result.report }

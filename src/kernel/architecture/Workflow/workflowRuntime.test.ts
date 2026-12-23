@@ -29,7 +29,18 @@ test("admits T0/T1 workflows and rejects malformed tiers and lane modes", () => 
   const workflow = new WorkflowRuntime(createWorkflowSeed());
   expect(workflow.admit({ tier: "T9", taskShape: "task" }).ok).toBe(false);
   expect(workflow.admit({ tier: "T1", taskShape: "  " }).ok).toBe(false);
-  expect(workflow.admit({ tier: "T1", taskShape: "change", lanes: [] }).ok).toBe(false);
+
+  const t1WithModelGeneratedLanes = workflow.admit({
+    tier: "T1",
+    taskShape: "Change the requested files.",
+    lanes: [{ id: "generic", objective: "Implement the request." }],
+  });
+  expect(t1WithModelGeneratedLanes.ok).toBe(true);
+  if (t1WithModelGeneratedLanes.ok) {
+    expect(t1WithModelGeneratedLanes.report).toContain("supplied lanes were ignored");
+  }
+  expect(workflow.state?.lanes.map((lane) => lane.id)).toEqual([MAIN_WORKFLOW_LANE_ID]);
+  workflow.reset();
 
   const t0 = workflow.admit({ tier: "T0", taskShape: "Explain a type." });
   expect(t0.ok).toBe(true);

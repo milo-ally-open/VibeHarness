@@ -13,6 +13,7 @@ import {
   readPartialResponse,
   readPersistentSessionModel,
   readPersistentSessionMode,
+  readPersistentSessionGoal,
   readPersistentSessionTitle,
   readPersistentSessionTraceId,
   readQueuedPrompts,
@@ -219,6 +220,7 @@ export async function handleSessionReadRoutes(input: {
     const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
     const selectedModel = await readPersistentSessionModel(sessionsDirectory, sessionId);
     const mode = await readPersistentSessionMode(sessionsDirectory, sessionId);
+    const goal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
     const usage = await summarizePersistentSessionUsage(
       sessionsDirectory,
       sessionId,
@@ -234,6 +236,7 @@ export async function handleSessionReadRoutes(input: {
         title: await readPersistentSessionTitle(sessionsDirectory, sessionId),
         model: selectedModel,
         mode,
+        goal,
         traceId: await readPersistentSessionTraceId(sessionsDirectory, sessionId),
         turns,
         compactions,

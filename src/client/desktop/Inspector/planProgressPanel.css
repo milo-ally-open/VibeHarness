@@ -16,3 +16,15 @@
 .plan-progress__steps li > small { color: var(--fg-subtle); font-size: var(--fs-xs); white-space: nowrap; }
 .plan-progress__note { margin: 12px 0 0; color: var(--fg-subtle); font-size: var(--fs-xs); line-height: 1.6; }
 @keyframes plan-progress-spin { to { transform: rotate(360deg); } }
+.plan-review { display: flex; flex-direction: column; min-height: 0; height: 100%; color: var(--fg); }
+.plan-review__header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--panel, var(--bg)); }
+.plan-review__header > div { display: flex; align-items: center; gap: 8px; }
+.plan-review__header button { padding: 7px 10px; border: 0; border-radius: 8px; background: var(--accent, #5e91df); color: #fff; font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.plan-review__header button:disabled { opacity: .5; cursor: default; }
+.plan-review__content { min-height: 0; overflow: auto; padding: 14px 16px; font-size: var(--fs-sm); line-height: 1.65; }
+.plan-review__content > :first-child { margin-top: 0; }
+.plan-review__empty { display: grid; flex: 1; align-content: center; justify-items: center; gap: 9px; padding: 24px; color: var(--fg-subtle); text-align: center; }
+.plan-review__empty strong { color: var(--fg); font-size: var(--fs-sm); }
+.plan-review__empty span { max-width: 300px; font-size: var(--fs-xs); line-height: 1.65; }
+.plan-review__progress { border-top: 1px solid var(--border); max-height: 38%; overflow: auto; }
+.plan-review__progress .plan-progress { height: auto; }

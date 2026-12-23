@@ -13,6 +13,7 @@ import {
   parseSkillReferencePrompt,
   MODE_SLASH_COMMANDS,
   parseModeSlashCommand,
+  parseGoalSlashCommand,
   resolveComposerModeAfterSessionLoad,
   visibleComposerMode,
   toggleComposerMode,
@@ -55,6 +56,22 @@ test("built-in plan and goal slash commands match the native mode command behavi
     modeRevisionAtLoadStart: 2,
     currentModeRevision: 2,
   })).toEqual({ mode: "goal", persistToLoadedSession: false });
+});
+
+test("parses goal lifecycle commands without turning them into agent task text", () => {
+  expect(parseGoalSlashCommand("/goal")).toEqual({ action: "open" });
+  expect(parseGoalSlashCommand("/goal Set up the new release and verify it")).toEqual({
+    action: "set",
+    objective: "Set up the new release and verify it",
+  });
+  expect(parseGoalSlashCommand("/goal edit Replace the migration objective")).toEqual({
+    action: "edit",
+    objective: "Replace the migration objective",
+  });
+  expect(parseGoalSlashCommand("/goal pause")).toEqual({ action: "pause" });
+  expect(parseGoalSlashCommand("/goal resume")).toEqual({ action: "resume" });
+  expect(parseGoalSlashCommand("/goal clear")).toEqual({ action: "clear" });
+  expect(parseGoalSlashCommand("Explain /goal to me")).toBeNull();
 });
 
 test("slash completion only activates for a command token at the start of the draft", () => {

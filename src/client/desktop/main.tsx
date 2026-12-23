@@ -99,6 +99,7 @@ import {
   modeChangesActiveRun,
   moveSlashCommandIndex,
   parseModeSlashCommand,
+  parseGoalSlashCommand,
   toggleComposerMode,
   visibleComposerMode,
   resolveComposerModeAfterSessionLoad,
@@ -121,7 +122,7 @@ import {
 import { WorkspacePanel, listWorkspaceSessionsForPath } from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
-import { InspectorHome, latestPlanProgress, PlanProgressPanel } from "./Inspector/module.js";
+import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
 import { latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { ModelSelector } from "./Models/module.js";
 import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
@@ -165,6 +166,7 @@ type Session = {
   preview?: string;
   model?: string;
   mode?: "default" | "plan" | "goal";
+  goal?: SessionGoal;
   traceId?: string;
   usage?: {
     inputTokens: number;
@@ -650,7 +652,8 @@ function App() {
   subagentRunsRef.current = subagentRuns;
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan">("session");
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan" | "goal">("session");
+  const [goalEditSignal, setGoalEditSignal] = useState(0);
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
   const [subagentDraft, setSubagentDraft] = useState("");
@@ -1761,18 +1764,72 @@ function App() {
     void persistComposerMode(toggleComposerMode(composerModeRef.current, requested), undefined, true);
   }
 
-  function openLatestPlanReply() {
+  function openGoalPanel() {
+    setInspector(true);
+    setInspectorTab("goal");
+  }
+
+  async function changeGoal(
+    action: GoalAction,
+    objective?: string,
+    target: Session | undefined = session ?? undefined,
+  ): Promise<Session | undefined> {
+    const targetSession = target ?? await createSession(workspace);
+    if (!targetSession) return undefined;
+    try {
+      const result = await api<{ goal?: SessionGoal }>(
+        `/api/sessions/${encodeURIComponent(targetSession.id)}/goal`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ action, ...(objective === undefined ? {} : { objective }) }),
+        },
+        sessionWorkspaceRef.current.get(targetSession.id) ?? workspace,
+      );
+      const next: Session = {
+        ...targetSession,
+        goal: result.goal,
+        ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}),
+      };
+      setSession((current) => current?.id === targetSession.id ? { ...current, ...next } : current);
+      setSessions((items) => items.map((item) => item.id === targetSession.id
+        ? { ...item, ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}) }
+        : item));
+      if (action === "set" || action === "edit") {
+        composerModeRef.current = "goal";
+        setComposerMode("goal");
+        localStorage.removeItem("vibeharness.pendingComposerMode");
+        openGoalPanel();
+      }
+      setStatus(action === "clear" ? "已清除会话目标。"
+        : action === "pause" ? "目标已暂停。"
+          : action === "resume" ? "目标已恢复。"
+            : "目标已保存。");
+      return next;
+    } catch (error) {
+      setStatus(`目标更新失败：${error instanceof Error ? error.message : String(error)}`);
+      return undefined;
+    }
+  }
+
+  async function implementLatestPlan() {
     const messages = session?.messages ?? [];
-    const messageIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
-    if (messageIndex < 0) return;
-    setInspector(false);
-    // Let the conversation reclaim the inspector width before calculating the
-    // target position, so the plan itself is visible after navigation.
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
-      streamRef.current?.querySelector<HTMLElement>(
-        `[data-message-index="${messageIndex}"]`,
-      )?.scrollIntoView({ block: "center", behavior: "smooth" });
-    }));
+    const planIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
+    const plan = planIndex < 0 ? undefined : messages[planIndex]?.content.trim();
+    if (!session || !plan) {
+      setStatus("没有可交接的计划回复。");
+      return;
+    }
+    const request = [...messages.slice(0, planIndex)].reverse()
+      .find((message) => message.role === "user")?.content.trim();
+    const executionSession = await createSession(sessionWorkspaceRef.current.get(session.id) ?? workspace);
+    if (!executionSession) return;
+    const content = [
+      "Implement the approved plan below. Preserve the original request and constraints, verify each acceptance criterion, and report concrete evidence.",
+      request ? `Original request:\n${request}` : "Original request: See the approved plan.",
+      `Approved plan:\n${plan}`,
+    ].join("\n\n");
+    setStatus("已创建执行会话，正在交接完整计划…");
+    await send({ content, mode: "default", session: executionSession });
   }
 
   async function compactSessionContext() {
@@ -2459,6 +2516,7 @@ function App() {
       // active even when stale session metadata already says this mode; the
       // bare typed `/plan` or `/goal` command remains a toggle.
       void persistComposerMode(command.mode, undefined, true);
+      if (command.mode === "goal") openGoalPanel();
       setSelectedSlashCommand(null);
       setSelectedSlashSkills([]);
       setDraft("");
@@ -2544,10 +2602,57 @@ function App() {
     }
   }
 
-  async function send(override?: { readonly content: string; readonly mode: ComposerMode }) {
+  async function send(override?: {
+    readonly content: string;
+    readonly mode: ComposerMode;
+    readonly session?: Session;
+    readonly images?: readonly { readonly mimeType: string; readonly data: string }[];
+    readonly preserveComposerDraft?: boolean;
+  }) {
     if (override) {
       composerModeRef.current = override.mode;
       setComposerMode(override.mode);
+    }
+    const typedGoalCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0
+      ? parseGoalSlashCommand(draft)
+      : null;
+    if (typedGoalCommand) {
+      setDraft("");
+      setDraftQueueId(null);
+      setMentionQuery(null);
+      if (typedGoalCommand.action === "open") {
+        openGoalPanel();
+        return;
+      }
+      if (typedGoalCommand.action === "set" || typedGoalCommand.action === "edit") {
+        if (typedGoalCommand.objective) {
+          let target = session ?? await createSession(workspace);
+          if (!target) return;
+          target = await changeGoal(typedGoalCommand.action, typedGoalCommand.objective, target) ?? target;
+          if (typedGoalCommand.action === "set") {
+            await send({ content: typedGoalCommand.objective, mode: "goal", session: target });
+          }
+        } else {
+          openGoalPanel();
+          setGoalEditSignal((value) => value + 1);
+        }
+        return;
+      }
+      const target = session;
+      if (!target) {
+        setStatus("当前会话还没有目标。请先使用 /goal 加上目标描述。");
+        openGoalPanel();
+        return;
+      }
+      const updated = await changeGoal(typedGoalCommand.action, undefined, target);
+      if (typedGoalCommand.action === "resume" && updated?.goal) {
+        await send({
+          content: "Resume the durable goal and continue working toward its original objective. Verify the remaining acceptance criteria and update the goal with concrete evidence.",
+          mode: "goal",
+          session: updated,
+        });
+      }
+      return;
     }
     const typedModeCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0
       ? parseModeSlashCommand(draft)
@@ -2582,12 +2687,13 @@ function App() {
     const submittedSlashSkills = selectedSlashSkills;
     const submittedMentionQuery = mentionQuery;
     const queuedPromptId = draftQueueId;
-    if ((!text && composerImages.length === 0)
-      || (selectedSlashSkills.length > 0 && !draft.trim())) return;
+    const sentImages = override?.images ?? submittedImages;
+    if ((!text && sentImages.length === 0)
+      || (!override && selectedSlashSkills.length > 0 && !draft.trim())) return;
     // The centered welcome composer is a usable new-chat entry point. Create
     // its backing session on first send, and reuse it for a simultaneous
     // explicit New Chat action instead of silently dropping the message.
-    const targetSession = session ?? await createSession(workspace);
+    let targetSession = override?.session ?? session ?? await createSession(workspace);
     if (!targetSession) return;
     if (busy) {
       if (modeForSend === "plan") {
@@ -2619,11 +2725,12 @@ function App() {
         setSelectedSlashSkills([]);
         setDraftQueueId(null);
         setMentionQuery(null);
-        setSession((current) => current?.id !== targetSession.id ? current : {
+        const queuedSessionId = targetSession.id;
+        setSession((current) => current?.id !== queuedSessionId ? current : {
           ...current,
           queuedPrompts: (current.queuedPrompts ?? []).filter((item) => item.id !== result.queueId),
         });
-        updateSessionRun(targetSession.id, (current) => ({
+        updateSessionRun(queuedSessionId, (current) => ({
           ...current,
           events: [...current.events.filter((event) => event.type !== "steer_message"
             || event.queueId !== result.queueId), {
@@ -2640,12 +2747,26 @@ function App() {
       }
       return;
     }
+    if (modeForSend === "goal") {
+      if (targetSession.goal?.status === "paused") {
+        setStatus("当前目标已暂停；请先使用 /goal resume，或切换回普通模式发送其他消息。");
+        return;
+      }
+      if (!targetSession.goal || targetSession.goal.status === "complete") {
+        const next = await changeGoal("set", text, targetSession);
+        if (!next) return;
+        targetSession = next;
+      } else if (targetSession.goal.status === "blocked") {
+        const next = await changeGoal("resume", undefined, targetSession);
+        if (next) targetSession = next;
+      }
+    }
     if (!await persistComposerMode(modeForSend, targetSession, true)) return;
     const sentSessionId = targetSession.id;
     const sentWorkspace = sessionWorkspaceRef.current.get(sentSessionId) ?? workspace;
-    const sentImages = submittedImages;
     const initialMessageCount = targetSession.messages?.length ?? 0;
     const clearSubmittedInput = () => {
+      if (override?.preserveComposerDraft) return;
       if (composerDraftRevisionRef.current === submittedDraftRevision) {
         setDraft((current) => current === submittedDraft ? "" : current);
       }
@@ -2727,6 +2848,15 @@ function App() {
           setWorkspaceSessions((current) => ({ ...current, [sentWorkspace]: summaries }));
         }).catch(() => undefined);
       }
+      void api<{ session: Session }>(
+        `/api/sessions/${encodeURIComponent(sentSessionId)}`,
+        {},
+        sentWorkspace,
+      ).then((result) => {
+        setSession((current) => current?.id === sentSessionId
+          ? { ...current, ...result.session }
+          : current);
+      }).catch(() => undefined);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setSessionRunStatus(sentSessionId, message);
@@ -3578,6 +3708,11 @@ function App() {
     [busy, events, persistedToolEvents, session?.messages],
   );
   const planProgress = useMemo(() => latestPlanProgress(chatEvents), [chatEvents]);
+  const planReplyIndex = useMemo(
+    () => latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []),
+    [session?.messages, session?.turns],
+  );
+  const planReply = planReplyIndex >= 0 ? session?.messages?.[planReplyIndex]?.content : undefined;
   const openedSubagentEvents = useMemo(
     () => openedSubagentSession
       ? buildPersistedTrajectoryRows(openedSubagentSession.messages ?? [], openedSubagentSession.turns ?? [])
@@ -4923,17 +5058,28 @@ function App() {
                 aria-selected={inspectorTab === "plan"}
                 onClick={() => setInspectorTab("plan")}
               >计划</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={inspectorTab === "goal"}
+                onClick={() => setInspectorTab("goal")}
+              >目标</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "plan" ? <PlanProgressPanel
+          {inspectorTab === "plan" ? <PlanReviewPanel
+            plan={planReply}
+            planContent={planReply ? <Markdown content={planReply} /> : undefined}
             progress={planProgress}
-            mode={composerMode}
-            onOpenPlanReply={latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []) >= 0
-              ? openLatestPlanReply
-              : undefined}
+            busy={busy || contextCompacting}
+            onImplement={planReply ? () => void implementLatestPlan() : undefined}
+          /> : inspectorTab === "goal" ? <GoalPanel
+            goal={session?.goal}
+            busy={busy || contextCompacting}
+            editSignal={goalEditSignal}
+            onAction={(action, objective) => { void changeGoal(action, objective); }}
           /> : inspectorTab === "workspace" ? <WorkspacePanel workspacePath={workspace} /> : inspectorTab === "subagents" ? (
             openedSubagentSession ? <section className="subagent-session-view">
               <header className="subagent-session-view__head">

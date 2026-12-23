@@ -508,6 +508,19 @@ export interface PersistentSessionMetadata {
   readonly model?: string;
   readonly traceId?: string;
   readonly mode?: "default" | "plan" | "goal";
+  readonly goal?: PersistentSessionGoal | undefined;
+}
+
+export type PersistentSessionGoalStatus = "active" | "paused" | "blocked" | "complete";
+
+/** Durable goal state belongs to a conversation, alongside its selected mode. */
+export interface PersistentSessionGoal {
+  readonly objective: string;
+  readonly status: PersistentSessionGoalStatus;
+  readonly progress?: string;
+  readonly evidence?: readonly string[];
+  readonly stopReason?: string;
+  readonly updatedAt: string;
 }
 
 export interface PersistentSessionUsage {
@@ -887,7 +900,9 @@ async function readSessionMetadataPath(path: string): Promise<PersistentSessionM
       model?: unknown;
       traceId?: unknown;
       mode?: unknown;
+      goal?: unknown;
     };
+    const goal = restorePersistentSessionGoal(record.goal);
     return {
       ...(typeof record.title === "string" && record.title.trim()
         ? { title: record.title.trim() }
@@ -904,11 +919,34 @@ async function readSessionMetadataPath(path: string): Promise<PersistentSessionM
       ...(record.mode === "plan" || record.mode === "goal"
         ? { mode: record.mode }
         : {}),
+      ...(goal === undefined ? {} : { goal }),
     };
   } catch (error) {
     if (isMissingFile(error)) return {};
     throw error;
   }
+}
+
+function restorePersistentSessionGoal(value: unknown): PersistentSessionGoal | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Partial<PersistentSessionGoal>;
+  if (typeof record.objective !== "string" || !record.objective.trim() || record.objective.length > 4_000
+    || (record.status !== "active" && record.status !== "paused"
+      && record.status !== "blocked" && record.status !== "complete")
+    || typeof record.updatedAt !== "string" || !Number.isFinite(Date.parse(record.updatedAt))) return undefined;
+  if (record.progress !== undefined && (typeof record.progress !== "string" || record.progress.length > 8_000)) return undefined;
+  if (record.stopReason !== undefined && (typeof record.stopReason !== "string" || record.stopReason.length > 2_000)) return undefined;
+  if (record.evidence !== undefined
+    && (!Array.isArray(record.evidence) || record.evidence.length > 100
+      || record.evidence.some((item) => typeof item !== "string" || item.length > 2_000))) return undefined;
+  return {
+    objective: record.objective.trim(),
+    status: record.status,
+    updatedAt: record.updatedAt,
+    ...(record.progress === undefined ? {} : { progress: record.progress }),
+    ...(record.evidence === undefined ? {} : { evidence: record.evidence }),
+    ...(record.stopReason === undefined ? {} : { stopReason: record.stopReason }),
+  };
 }
 
 async function updateSessionMetadata(
@@ -1122,6 +1160,24 @@ export async function writePersistentSessionMode(
   await updateSessionMetadata(directory, sessionId, { mode });
 }
 
+export async function readPersistentSessionGoal(
+  directory: string,
+  sessionId: string,
+): Promise<PersistentSessionGoal | undefined> {
+  return (await readSessionMetadataPath(sessionMetadataPath(directory, sessionId))).goal;
+}
+
+export async function writePersistentSessionGoal(
+  directory: string,
+  sessionId: string,
+  goal: PersistentSessionGoal | undefined,
+): Promise<void> {
+  if (goal !== undefined && !restorePersistentSessionGoal(goal)) {
+    throw new Error("A valid session goal is required.");
+  }
+  await updateSessionMetadata(directory, sessionId, { goal });
+}
+
 export async function readPersistentSessionTraceId(
   directory: string,
   sessionId: string,
@@ -1196,6 +1252,9 @@ export async function branchPersistentSession(
   if (workflowProfile) await writePersistentWorkflowProfile(root, branch.id, workflowProfile);
   const model = await readPersistentSessionModel(root, source.id);
   if (model) await writePersistentSessionModel(root, branch.id, model);
+  await writePersistentSessionMode(root, branch.id, await readPersistentSessionMode(root, source.id));
+  const goal = await readPersistentSessionGoal(root, source.id);
+  if (goal) await writePersistentSessionGoal(root, branch.id, goal);
   await writePersistentSessionTraceId(
     root,
     branch.id,
