@@ -10,10 +10,11 @@ type ConversionState =
   | { readonly status: "ready"; readonly bytes: Uint8Array; readonly losses: readonly { readonly severity: string; readonly feature: string; readonly detail: string; readonly where?: string }[] }
   | { readonly status: "error"; readonly message: string };
 
-export function WorkspaceLegacyWordEditor({ bytes, path, onSave }: {
+export function WorkspaceLegacyWordEditor({ bytes, path, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
   readonly path: string;
   readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
+  readonly onPendingChange: (pending: boolean) => void;
 }) {
   const [conversion, setConversion] = useState<ConversionState>({ status: "loading" });
 
@@ -45,7 +46,7 @@ export function WorkspaceLegacyWordEditor({ bytes, path, onSave }: {
       </details>}
     </div>
     <Suspense fallback={<div className="workspace-editor__loading">正在加载 Word 编辑器…</div>}>
-      <WordEditor bytes={conversion.bytes} onSave={onSave} />
+      <WordEditor bytes={conversion.bytes} onSave={onSave} onPendingChange={onPendingChange} />
     </Suspense>
   </div>;
 }

@@ -3,10 +3,11 @@ import { SpreadsheetEditor, type EditorHandle } from "@christophervr/xlsx-react-
 import { csvToTsv, tsvToCsv } from "./workspaceSpreadsheetFormat.js";
 import { convertXlsbToXlsx } from "./workspaceXlsbConversion.js";
 
-export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
+export function WorkspaceSpreadsheetEditor({ bytes, path, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
   readonly path: string;
   readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
+  readonly onPendingChange: (pending: boolean) => void;
 }) {
   const viewerRef = useRef<EditorHandle>(null);
   const timerRef = useRef<number | null>(null);
@@ -43,6 +44,8 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
       setSaveError(cause instanceof Error ? cause.message : String(cause));
     }
   }, [onSave, outputFormat]);
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
   const schedule = useCallback(() => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
@@ -50,7 +53,10 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
       void persist();
     }, 900);
   }, [persist]);
-  useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current); }, []);
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (dirtyRef.current) void persistRef.current();
+  }, []);
   if (conversionError) return <div className="workspace-editor__format-notice" role="alert"><strong>无法打开 XLSB 工作簿</strong><p>{conversionError}</p></div>;
   if (!editorBytes) return <div className="workspace-editor__loading">正在将 XLSB 转换为可编辑工作簿…</div>;
   return <div className="workspace-spreadsheet-editor">
@@ -66,6 +72,7 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave }: {
       onWorkbookChange={() => { if (dirtyRef.current) schedule(); }}
       onDirtyChange={(dirty) => {
         dirtyRef.current = dirty;
+        onPendingChange(dirty);
         if (dirty) schedule();
       }}
       onError={(error) => console.error("Spreadsheet editor failed", error)}

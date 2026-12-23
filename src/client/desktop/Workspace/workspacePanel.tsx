@@ -125,7 +125,7 @@ type WorkspaceEditorTab = WorkspaceFile & {
   readonly binaryRevision?: string;
   readonly mime?: string;
   readonly savedContent: string;
-  readonly status: "saved" | "dirty" | "saving" | "error";
+  readonly status: "saved" | "editing" | "dirty" | "saving" | "error";
   readonly revision: number;
   readonly error?: string;
 };
@@ -203,6 +203,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
   const locallySavedPathsRef = useRef(new Set<string>());
+  const discardedBinaryRevisionsRef = useRef(new Map<string, string>());
   const saveTimersRef = useRef(new Map<string, number>());
   const savesInFlightRef = useRef(new Map<string, Promise<boolean>>());
   const openingPathsRef = useRef(new Set<string>());
@@ -216,6 +217,19 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       const next = current.map((tab) => tab.path === path ? update(tab) : tab);
       tabsRef.current = next;
       return next;
+    });
+  }
+
+  function setBinaryEditorPending(path: string, pending: boolean) {
+    // A remounted editor can legitimately start editing the same on-disk
+    // revision after the user discarded an earlier editor instance. Keep the
+    // discard marker until that new edit is explicit; delayed callbacks from
+    // the discarded instance must remain ignored.
+    if (pending) discardedBinaryRevisionsRef.current.delete(path);
+    updateTab(path, (current) => {
+      if (pending && (current.status === "saved" || current.status === "error")) return { ...current, status: "editing", error: undefined };
+      if (!pending && current.status === "editing") return { ...current, status: "saved" };
+      return current;
     });
   }
 
@@ -434,6 +448,14 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     }
   }
 
+  async function discardBinaryEditsAndReload(path: string) {
+    const tab = tabsRef.current.find((item) => item.path === path);
+    if (tab?.binaryRevision) discardedBinaryRevisionsRef.current.set(path, tab.binaryRevision);
+    setBinaryEditorPending(path, false);
+    setEditorRetry((current) => current + 1);
+    await reloadFile(path);
+  }
+
   async function closeTab(path: string) {
     let targetPath = path;
     const followConvertedPath = () => {
@@ -441,6 +463,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       targetPath = convertedWorkspaceBinaryPath(path) ?? targetPath;
     };
     let tab = tabsRef.current.find((item) => item.path === path);
+    if (tab?.status === "editing") return;
     if (tab?.status === "dirty") {
       if (!await saveFile(targetPath)) return;
       followConvertedPath();
@@ -453,6 +476,9 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     tab = tabsRef.current.find((item) => item.path === targetPath);
     if (tab?.status === "dirty" && !await saveFile(targetPath)) return;
     if (tab?.status === "error" && !window.confirm(`无法保存 ${targetPath}。仍要关闭并丢弃未保存的修改吗？`)) return;
+    if (tab?.binaryRevision) {
+      discardedBinaryRevisionsRef.current.set(targetPath, tab.binaryRevision);
+    }
     const current = tabsRef.current;
     const index = current.findIndex((item) => item.path === targetPath);
     const next = current.filter((item) => item.path !== targetPath);
@@ -474,11 +500,17 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   }
 
   async function editBinaryFile(path: string, bytes: Uint8Array, sourceRevision: string | undefined): Promise<void> {
+    if (sourceRevision !== undefined && discardedBinaryRevisionsRef.current.get(path) === sourceRevision) return;
     // Office editors can finish a debounced save after a workspace watcher has
     // already replaced their bytes with a newer Agent-authored revision. Never
     // let that stale instance turn its old model into a write request.
     const current = tabsRef.current.find((tab) => tab.path === path);
-    if (!current || sourceRevision === undefined || current.binaryRevision !== sourceRevision) return;
+    if (!current) throw new Error("文件标签已关闭，无法保存编辑内容。");
+    if (sourceRevision === undefined || current.binaryRevision !== sourceRevision) {
+      const message = "文件在编辑期间已被工作区中的其他写入修改。请重新载入文件查看最新版本。";
+      updateTab(path, (tab) => ({ ...tab, status: "error", error: message }));
+      throw new Error(message);
+    }
     updateTab(path, (current) => ({
       ...current,
       binaryContent: bytes,
@@ -486,7 +518,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       revision: current.revision + 1,
       error: undefined,
     }));
-    await saveFile(path);
+    if (!await saveFile(path)) throw new Error(tabsRef.current.find((tab) => tab.path === path)?.error ?? "文件自动保存失败。");
   }
 
   useEffect(() => {
@@ -689,21 +721,21 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           <button type="button" role="tab" aria-selected={activePath === tab.path} title={tab.path} onClick={() => setActivePath(tab.path)}>
             <WorkspaceFileIcon path={tab.path} /><span>{tab.path.split("/").at(-1)}</span>{tab.status === "dirty" && <i aria-label="未保存" />}
           </button>
-          <button type="button" className="workspace-editor__close" aria-label={`关闭 ${tab.path}`} title="关闭" onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
+          <button type="button" className="workspace-editor__close" aria-label={`关闭 ${tab.path}`} title={tab.status === "editing" ? "等待自动保存完成后再关闭" : "关闭"} disabled={tab.status === "editing"} onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
         </div>)}
       </div>}
       {activeTab ? <>
         <div className="workspace-editor__toolbar">
           <span title={activeTab.path}>{activeTab.path}</span>
           <span className={`workspace-editor__save-state is-${activeTab.status}`}>
-            {activeTab.status === "dirty" ? "未保存" : activeTab.status === "saving" ? "正在保存…" : activeTab.status === "error" ? "保存失败" : "已自动保存"}
+            {activeTab.status === "editing" ? "编辑中…" : activeTab.status === "dirty" ? "未保存" : activeTab.status === "saving" ? "正在保存…" : activeTab.status === "error" ? "保存失败" : "已自动保存"}
           </span>
           <button type="button" title="立即保存" aria-label="立即保存" disabled={activeTab.status !== "dirty"} onClick={() => void saveFile(activeTab.path)}><LuSave size={13} /></button>
         </div>
         {activeTab.error && <div className="workspace-editor__error" role="alert">
           <span>{activeTab.error}</span>
-          <button type="button" onClick={() => void reloadFile(activeTab.path)}>重新载入文件</button>
-          <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>
+          <button type="button" onClick={() => activeKind && isBinaryWorkspaceKind(activeKind) ? void discardBinaryEditsAndReload(activeTab.path) : void reloadFile(activeTab.path)}>重新载入文件</button>
+          {!activeTab.error.includes("文件在编辑期间已被工作区中的其他写入修改") && <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>重试保存</button>}
         </div>}
         <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-office" ? " is-office" : ""}`}>
           <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
@@ -713,12 +745,14 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               path={activeTab.path}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
+              onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
           </Suspense> : activeKind === "word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Word 编辑器…</div>}>
             <WordEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
+              onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
           </Suspense> : activeKind === "slides" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载演示文稿编辑器…</div>}>
             <SlidesEditor
@@ -727,6 +761,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               workspacePath={workspacePath}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
+              onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
           </Suspense> : activeKind === "legacy-word" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 DOC 转换器…</div>}>
             <LegacyWordEditor
@@ -734,6 +769,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               bytes={activeTab.binaryContent}
               path={activeTab.path}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
+              onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
           </Suspense> : activeKind === "legacy-office" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Office 格式适配器…</div>}>
             <ExtendedOfficeEditor
@@ -741,6 +777,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
               bytes={activeTab.binaryContent}
               path={activeTab.path}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
+              onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
           </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">正在加载 Markdown 编辑器…</div>}>
             <WorkspaceMarkdown

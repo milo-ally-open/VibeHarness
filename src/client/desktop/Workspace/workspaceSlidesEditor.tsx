@@ -14,11 +14,12 @@ const translatePptx: PptxTranslate = (key, params) => {
   return value;
 };
 
-export function WorkspaceSlidesEditor({ bytes, path, workspacePath, onSave }: {
+export function WorkspaceSlidesEditor({ bytes, path, workspacePath, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
   readonly path: string;
   readonly workspacePath: string;
   readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
+  readonly onPendingChange: (pending: boolean) => void;
 }) {
   const timerRef = useRef<number | null>(null);
   const pendingRef = useRef<Uint8Array | null>(null);
@@ -32,23 +33,28 @@ export function WorkspaceSlidesEditor({ bytes, path, workspacePath, onSave }: {
     pendingRef.current = null;
     try {
       await onSave(new Uint8Array(pending));
+      onPendingChange(false);
       setError(null);
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : String(saveError));
     }
-  }, [onSave]);
+  }, [onSave, onPendingChange]);
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
 
   const schedule = useCallback((content: Uint8Array) => {
+    onPendingChange(true);
     pendingRef.current = content;
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       void flush();
     }, 900);
-  }, [flush]);
+  }, [flush, onPendingChange]);
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (pendingRef.current && dirtyRef.current) void flushRef.current();
   }, []);
 
   return <div className="workspace-slides-editor" data-office-theme="dark">
@@ -61,7 +67,15 @@ export function WorkspaceSlidesEditor({ bytes, path, workspacePath, onSave }: {
         filePath={`${workspacePath.replace(/[\\/]+$/, "")}/${path.replace(/^[\\/]+/, "")}`}
         canEdit
         defaultThemeKey="vermilionDark"
-        onDirtyChange={(dirty) => { dirtyRef.current = dirty; }}
+        onDirtyChange={(dirty) => {
+          dirtyRef.current = dirty;
+          onPendingChange(dirty);
+          if (!dirty && timerRef.current !== null) {
+            window.clearTimeout(timerRef.current);
+            timerRef.current = null;
+            pendingRef.current = null;
+          }
+        }}
         onContentChange={schedule}
         onError={setError}
       />

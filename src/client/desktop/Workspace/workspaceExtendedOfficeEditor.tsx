@@ -13,10 +13,11 @@ async function loadPdfJs() {
   return pdfjs;
 }
 
-export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
+export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
   readonly path: string;
   readonly onSave: (bytes: Uint8Array) => void | Promise<void>;
+  readonly onPendingChange: (pending: boolean) => void;
 }) {
   const controller = useMemo(() => createViewerController(), []);
   const timerRef = useRef<number | null>(null);
@@ -53,9 +54,12 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
       }
     }
   }, [controller]);
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (dirtyRef.current && !readOnly) void persistRef.current();
   }, []);
 
   return <div className="workspace-extended-office-editor">
@@ -76,6 +80,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
       allowDownload={false}
       onDirtyChange={(dirty) => {
         dirtyRef.current = dirty;
+        onPendingChange(dirty);
         if (timerRef.current !== null) window.clearTimeout(timerRef.current);
         if (!dirty) return;
         timerRef.current = window.setTimeout(() => {
@@ -85,6 +90,7 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave }: {
       }}
       onSave={async (file) => {
         await onSave(new Uint8Array(await file.arrayBuffer()));
+        onPendingChange(false);
         setError(null);
       }}
       onError={(cause) => setError(cause.message)}
