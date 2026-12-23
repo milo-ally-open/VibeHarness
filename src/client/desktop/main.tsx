@@ -119,7 +119,12 @@ import {
   type TrajectoryMessage,
   type TrajectoryTurn,
 } from "./Chat/trajectoryRows.js";
-import { WorkspacePanel, listWorkspaceSessionsForPath } from "./Workspace/module.js";
+import {
+  createWorkspaceSessionSnapshotGate,
+  WorkspacePanel,
+  listWorkspaceSessionsForPath,
+  workspaceSessionList,
+} from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
@@ -557,6 +562,7 @@ function WorkspaceDisclosure({
 
 function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
+  const workspaceSessionSnapshotGateRef = useRef(createWorkspaceSessionSnapshotGate());
   const [session, setSession] = useState<Session | null>(null);
   const [workflowProfile, setWorkflowProfile] = useState<WorkflowProfileId>("standard");
   const [workflowNodeId, setWorkflowNodeId] = useState<string | null>(null);
@@ -1388,9 +1394,12 @@ function App() {
         void refreshSessionsRef.current(undefined, path);
       } else if (window.vibeHarness) {
         const desktop = window.vibeHarness;
+        const revision = workspaceSessionSnapshotGateRef.current.begin(path);
         void listWorkspaceSessionsForPath(path, (workspacePath) =>
           desktop.listWorkspaceSessions(workspacePath)).then((items) => {
-          setWorkspaceSessions((current) => ({ ...current, [path]: items }));
+          if (workspaceSessionSnapshotGateRef.current.isCurrent(path, revision)) {
+            setWorkspaceSessions((current) => ({ ...current, [path]: items }));
+          }
         }).catch(() => undefined);
       }
     });
@@ -1574,15 +1583,19 @@ function App() {
 
   async function refreshSessions(selectId?: string, workspacePath = workspace) {
     const modeRevisionAtLoadStart = composerModeRevisionRef.current;
+    const revision = workspaceSessionSnapshotGateRef.current.begin(workspacePath);
     try {
       const result = await api<{ sessions: Session[] }>("/api/sessions", {}, workspacePath);
+      if (!workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, revision)) return;
       for (const item of result.sessions) sessionWorkspaceRef.current.set(item.id, workspacePath);
       if (!sameWorkspacePath(workspacePath, workspaceRef.current)) {
         if (window.vibeHarness) {
           const desktop = window.vibeHarness;
           void listWorkspaceSessionsForPath(workspacePath, (validPath) =>
             desktop.listWorkspaceSessions(validPath)).then((items) => {
-            setWorkspaceSessions((current) => ({ ...current, [workspacePath]: items }));
+            if (workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, revision)) {
+              setWorkspaceSessions((current) => ({ ...current, [workspacePath]: items }));
+            }
           }).catch(() => undefined);
         }
         return;
@@ -2274,26 +2287,39 @@ function App() {
   }
 
   async function branchSession(source: Session) {
+    const selectionAtStart = sessionSelectionSequenceRef.current;
     try {
+      const sourceWorkspace = sessionWorkspaceRef.current.get(source.id) ?? workspace;
       const result = await api<{ session: Session }>(
         `/api/sessions/${encodeURIComponent(source.id)}/branch`,
         { method: "POST", body: "{}" },
-        sessionWorkspaceRef.current.get(source.id) ?? workspace,
+        sourceWorkspace,
       );
-      sessionWorkspaceRef.current.set(result.session.id, sessionWorkspaceRef.current.get(source.id) ?? workspace);
-      sessionIdRef.current = result.session.id;
-      setSessions((items) => [
-        result.session,
-        ...items.filter((item) => item.id !== result.session.id),
-      ]);
-      setSession(result.session);
-      composerModeRef.current = result.session.mode ?? "default";
-      setComposerMode(composerModeRef.current);
-      sessionModelRef.current = result.session.model ?? null;
-      setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
-      localStorage.setItem("vibeharness.session", result.session.id);
+      sessionWorkspaceRef.current.set(result.session.id, sourceWorkspace);
+      workspaceSessionSnapshotGateRef.current.begin(sourceWorkspace);
+      if (sameWorkspacePath(sourceWorkspace, workspaceRef.current)) {
+        setSessions((items) => [
+          result.session,
+          ...items.filter((item) => item.id !== result.session.id),
+        ]);
+      }
+      setWorkspaceSessions((current) => {
+        const existing = current[sourceWorkspace];
+        if (!existing) return current;
+        return {
+          ...current,
+          [sourceWorkspace]: [result.session, ...existing.filter((item) => item.id !== result.session.id)],
+        };
+      });
       updateSessionRun(result.session.id, () => EMPTY_SESSION_RUN);
-      setStatus("已从当前对话创建分支");
+      // Creating a branch is asynchronous. If the user opened another session
+      // while it was being created, keep that newer selection instead of
+      // stealing focus back to the branch when the request completes.
+      if (selectionAtStart === sessionSelectionSequenceRef.current
+        && sameWorkspacePath(sourceWorkspace, workspaceRef.current)) {
+        await selectSession(result.session.id, sourceWorkspace);
+        if (sessionIdRef.current === result.session.id) setStatus("已从当前对话创建分支");
+      }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -2851,9 +2877,12 @@ function App() {
         void refreshSessions(sessionIdRef.current ?? undefined, sentWorkspace);
       } else if (window.vibeHarness) {
         const desktop = window.vibeHarness;
+        const revision = workspaceSessionSnapshotGateRef.current.begin(sentWorkspace);
         void listWorkspaceSessionsForPath(sentWorkspace, (workspacePath) =>
           desktop.listWorkspaceSessions(workspacePath)).then((summaries) => {
-          setWorkspaceSessions((current) => ({ ...current, [sentWorkspace]: summaries }));
+          if (workspaceSessionSnapshotGateRef.current.isCurrent(sentWorkspace, revision)) {
+            setWorkspaceSessions((current) => ({ ...current, [sentWorkspace]: summaries }));
+          }
         }).catch(() => undefined);
       }
       void api<{ session: Session }>(
@@ -3521,14 +3550,19 @@ function App() {
     if (!window.vibeHarness || Object.hasOwn(workspaceSessions, path)
       || loadingWorkspaceSessions.has(path)) return;
     const desktop = window.vibeHarness;
+    const revision = workspaceSessionSnapshotGateRef.current.begin(path);
     setLoadingWorkspaceSessions((current) => new Set(current).add(path));
     try {
       const items = await listWorkspaceSessionsForPath(path, (workspacePath) =>
         desktop.listWorkspaceSessions(workspacePath));
-      setWorkspaceSessions((current) => ({ ...current, [path]: items }));
+      if (workspaceSessionSnapshotGateRef.current.isCurrent(path, revision)) {
+        setWorkspaceSessions((current) => ({ ...current, [path]: items }));
+      }
     } catch (error) {
-      setWorkspaceSessions((current) => ({ ...current, [path]: [] }));
-      setStatus(`无法读取工作区对话：${error instanceof Error ? error.message : String(error)}`);
+      if (workspaceSessionSnapshotGateRef.current.isCurrent(path, revision)) {
+        setWorkspaceSessions((current) => ({ ...current, [path]: [] }));
+        setStatus(`无法读取工作区对话：${error instanceof Error ? error.message : String(error)}`);
+      }
     } finally {
       setLoadingWorkspaceSessions((current) => {
         const next = new Set(current);
@@ -3599,9 +3633,12 @@ function App() {
       // the detail request; refresh the lightweight sidebar summaries in the
       // background while the selected chat opens.
       setLoadingWorkspaceSessions((current) => new Set(current).add(nextWorkspace));
+      const revision = workspaceSessionSnapshotGateRef.current.begin(nextWorkspace);
       void listWorkspaceSessionsForPath(nextWorkspace, (validPath) =>
         window.vibeHarness!.listWorkspaceSessions(validPath)).then((items) => {
-        setWorkspaceSessions((current) => ({ ...current, [nextWorkspace]: items }));
+        if (workspaceSessionSnapshotGateRef.current.isCurrent(nextWorkspace, revision)) {
+          setWorkspaceSessions((current) => ({ ...current, [nextWorkspace]: items }));
+        }
       }).catch(() => undefined).finally(() => {
         setLoadingWorkspaceSessions((current) => {
           const next = new Set(current);
@@ -3897,9 +3934,11 @@ function App() {
                     // directly and loads the sidebar summaries in the background.
                     // Until that list arrives, the active workspace's cleared
                     // `sessions` array is not evidence that the workspace is empty.
-                    const groupedSessions = active && sessions.length > 0
-                      ? sessions
-                      : workspaceSessions[path] ?? [];
+                    // The active list is authoritative even while empty/loading.
+                    // Falling back to a cached inactive-workspace snapshot here
+                    // can render stale rows which vanish as soon as selection
+                    // reconciliation finishes.
+                    const groupedSessions = workspaceSessionList(active, sessions, workspaceSessions[path]);
                     return <div className="mc-convpanel__group">
                     <div
                       className="mc-convpanel__grouprow"

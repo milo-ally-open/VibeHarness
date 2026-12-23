@@ -1,2 +1,6 @@
 export { WorkspacePanel } from "./workspacePanel.js";
-export { listWorkspaceSessionsForPath } from "./workspaceSessions.js";
+export {
+  createWorkspaceSessionSnapshotGate,
+  listWorkspaceSessionsForPath,
+  workspaceSessionList,
+} from "./workspaceSessions.js";
