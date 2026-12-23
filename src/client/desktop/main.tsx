@@ -4057,25 +4057,28 @@ function App() {
     <header className={`mc-titlebar${window.vibeHarness ? " is-electron" : ""}`}>
       <div className="mc-titlebar__brand"><span className="mc-titlebar__wordmark wordmark">VibeHarness</span></div>
       <div className="mc-titlebar__plugins">
-        {!openAI && <button className="mc-pill" onClick={login}>连接 OpenAI</button>}
+        {!openAI && <button className="mc-pill" onClick={login}>{translate("title.connectOpenAI")}</button>}
       </div>
       {window.vibeHarness && <div className="mc-titlebar__controls">
-        <button className="mc-winbtn" title="最小化" aria-label="最小化" onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
-        <button className="mc-winbtn" title={maximized ? "还原" : "最大化"} aria-label={maximized ? "还原" : "最大化"} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}>{maximized ? <LuCopy size={12} /> : <LuSquare size={12} />}</button>
-        <button className="mc-winbtn mc-winbtn--close" title="关闭" aria-label="关闭" onClick={() => window.vibeHarness?.controlWindow("close")}><LuX size={15} /></button>
+        <button className="mc-winbtn" title={translate("window.minimize")} aria-label={translate("window.minimize")} onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
+        <button className="mc-winbtn" title={translate(maximized ? "window.restore" : "window.maximize")} aria-label={translate(maximized ? "window.restore" : "window.maximize")} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}>{maximized ? <LuCopy size={12} /> : <LuSquare size={12} />}</button>
+        <button className="mc-winbtn mc-winbtn--close" title={translate("window.close")} aria-label={translate("window.close")} onClick={() => window.vibeHarness?.controlWindow("close")}><LuX size={15} /></button>
       </div>}
     </header>
     <div className="mc-body">
       <nav className="mc-rail" aria-label="主导航">
-        {navItems.map(([id, Icon, label]) => <button key={id} className="mc-rail__btn" data-active={view === id} title={label} aria-label={label} onClick={() => setView(id)}><Icon size={18} /></button>)}
-        <div className="mc-rail__foot"><button className="mc-rail__btn" title="帮助" aria-label="帮助"><LuCircleHelp size={18} /></button></div>
+        {navItems.map(([id, Icon, labelKey]) => {
+          const label = translate(labelKey);
+          return <button key={id} className="mc-rail__btn" data-active={view === id} title={label} aria-label={label} onClick={() => setView(id)}><Icon size={18} /></button>;
+        })}
+        <div className="mc-rail__foot"><button className="mc-rail__btn" title={translate("nav.help")} aria-label={translate("nav.help")}><LuCircleHelp size={18} /></button></div>
       </nav>
       <div
         className="mc-columns"
         ref={columnsRef}
         style={{ "--list-w": `${listWidth}px`, "--inspector-w": `${inspectorWidth}px` } as React.CSSProperties}
       >
-        <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
+        {view !== "git" && <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
           {view === "architecture" ? <ArchitectureNavigation
             sessionId={session?.id}
             profile={workflowProfile}
@@ -4352,8 +4355,8 @@ function App() {
               }
             }}
           />
-        </aside>
-        <main className="mc-panel mc-panel--content">
+        </aside>}
+        <main className={`mc-panel mc-panel--content${empty ? " mc-panel--content-empty" : ""}`}>
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
               <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{sessionTitle(session)}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
