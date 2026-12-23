@@ -631,6 +631,11 @@ function App() {
   }
   const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
   const [draftQueueId, setDraftQueueId] = useState<string | null>(null);
+  const [reviewedPlanDraft, setReviewedPlanDraft] = useState<{
+    readonly sessionId: string;
+    readonly sourcePlan: string;
+    readonly content: string;
+  } | null>(null);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -1858,10 +1863,11 @@ function App() {
     });
   }
 
-  async function implementLatestPlan() {
+  async function implementLatestPlan(reviewedPlan?: string) {
     const messages = session?.messages ?? [];
     const planIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
-    const plan = planIndex < 0 ? undefined : messages[planIndex]?.content.trim();
+    const sourcePlan = planIndex < 0 ? undefined : messages[planIndex]?.content.trim();
+    const plan = reviewedPlan?.trim() || sourcePlan;
     if (!session || !plan) {
       setStatus("没有可交接的计划回复。");
       return;
@@ -3811,6 +3817,11 @@ function App() {
     [session?.messages, session?.turns],
   );
   const planReply = planReplyIndex >= 0 ? session?.messages?.[planReplyIndex]?.content : undefined;
+  const reviewedPlan = session && planReply
+    && reviewedPlanDraft?.sessionId === session.id
+    && reviewedPlanDraft.sourcePlan === planReply
+    ? reviewedPlanDraft.content
+    : planReply;
   const openedSubagentEvents = useMemo(
     () => openedSubagentSession
       ? buildPersistedTrajectoryRows(openedSubagentSession.messages ?? [], openedSubagentSession.turns ?? [])
@@ -5174,11 +5185,16 @@ function App() {
           {inspectorTab === "terminal" ? <TerminalPanel workspace={workspace} />
             : inspectorTab === "sidechat" ? <SideChatPanel workspace={workspace} />
             : inspectorTab === "plan" ? <PlanReviewPanel
-            plan={planReply}
-            planContent={planReply ? <Markdown content={planReply} /> : undefined}
+            plan={reviewedPlan}
+            renderPlanContent={(content) => <Markdown content={content} />}
             progress={planProgress}
             busy={busy || contextCompacting}
-            onImplement={planReply ? () => void implementLatestPlan() : undefined}
+            onPlanChange={planReply && session ? (content) => setReviewedPlanDraft({
+              sessionId: session.id,
+              sourcePlan: planReply,
+              content,
+            }) : undefined}
+            onImplement={planReply ? (content) => void implementLatestPlan(content) : undefined}
           /> : inspectorTab === "goal" ? <GoalPanel
             goal={session?.goal}
             busy={busy || contextCompacting}

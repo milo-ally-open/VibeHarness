@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { LuCircle, LuCircleCheck, LuCircleX, LuListChecks, LuLoaderCircle } from "react-icons/lu";
 import type { ToolLifecycleEvent } from "../Chat/toolEvents.js";
 import "./planProgressPanel.css";
@@ -115,22 +116,53 @@ export function PlanProgressPanel({
 export function PlanReviewPanel({
   plan,
   planContent,
+  renderPlanContent,
   progress,
   busy = false,
+  onPlanChange,
   onImplement,
 }: {
   readonly plan?: string;
   readonly planContent?: ReactNode;
+  readonly renderPlanContent?: (plan: string) => ReactNode;
   readonly progress: PlanProgress | null;
   readonly busy?: boolean;
-  readonly onImplement?: () => void;
+  readonly onPlanChange?: (plan: string) => void;
+  readonly onImplement?: (plan: string) => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(plan ?? "");
+  useEffect(() => {
+    setDraft(plan ?? "");
+    setEditing(false);
+  }, [plan]);
+
   return <section className="plan-review">
     <header className="plan-review__header">
       <div><LuListChecks size={17} aria-hidden="true" /><strong>计划审阅</strong></div>
-      {plan && <button type="button" disabled={busy || !onImplement} onClick={onImplement}>接受并实施</button>}
+      {plan && <div className="plan-review__actions">
+        {editing ? <>
+          <button type="button" className="plan-review__secondary" disabled={busy} onClick={() => {
+            setDraft(plan);
+            setEditing(false);
+          }}>取消</button>
+          <button type="button" disabled={busy || !draft.trim()} onClick={() => {
+            const reviewed = draft.trim();
+            setDraft(reviewed);
+            setEditing(false);
+            onPlanChange?.(reviewed);
+          }}>保存计划</button>
+        </> : <>
+          <button type="button" className="plan-review__secondary" disabled={busy || !onPlanChange} onClick={() => setEditing(true)}>修改计划</button>
+          <button type="button" disabled={busy || !onImplement || !plan.trim()} onClick={() => onImplement?.(plan)}>接受并实施</button>
+        </>}
+      </div>}
     </header>
-    {plan ? <div className="plan-review__content">{planContent}</div>
+    {plan ? editing ? <div className="plan-review__editor">
+        <label htmlFor="plan-review-draft">编辑计划内容</label>
+        <textarea id="plan-review-draft" value={draft} disabled={busy} onChange={(event) => setDraft(event.currentTarget.value)} />
+        <span>保存后，实施会话将使用你审阅后的版本。</span>
+      </div> : <div className="plan-review__content">{renderPlanContent ? renderPlanContent(plan) : planContent}</div>
       : <div className="plan-review__empty">
         <LuListChecks size={22} aria-hidden="true" />
         <strong>当前没有待审阅的计划</strong>

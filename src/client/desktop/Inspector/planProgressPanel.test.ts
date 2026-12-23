@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { latestPlanProgress } from "./planProgressPanel.js";
-import { PlanProgressPanel } from "./planProgressPanel.js";
+import { PlanProgressPanel, PlanReviewPanel } from "./planProgressPanel.js";
 
 test("uses the latest successful update_plan checklist and ignores failed updates", () => {
   const progress = latestPlanProgress([
@@ -82,4 +82,18 @@ test("plan mode never replaces the final-reply link with an older goal checklist
   expect(markup).toContain("计划已在聊天回复中");
   expect(markup).toContain("定位最终回复");
   expect(markup).not.toContain("Old goal step");
+});
+
+test("plan review exposes editing and hands the reviewed plan to execution", () => {
+  const reviewMarkup = renderToStaticMarkup(createElement(PlanReviewPanel, {
+    plan: "# Reviewed plan\n\n- Keep the original session intact.",
+    progress: null,
+    renderPlanContent: (plan) => createElement("article", null, plan),
+    onPlanChange: () => undefined,
+    onImplement: () => undefined,
+  }));
+  expect(reviewMarkup).toContain("修改计划");
+  expect(reviewMarkup).toContain("接受并实施");
+  expect(reviewMarkup).toContain("Reviewed plan");
+  expect(reviewMarkup).toContain("Keep the original session intact.");
 });
