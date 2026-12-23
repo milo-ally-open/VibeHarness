@@ -22,7 +22,8 @@ import { SkillsView } from "./Skills/module.js";
 import { ProviderFallbackView } from "./ProviderFallback/module.js";
 import { ConnectionSettings } from "./Connections/module.js";
 
-type Model = { id: string; provider: string; displayName: string };
+type Model = { id: string; provider: string; displayName: string; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string };
+type ProviderModel = { id: string; displayName?: string; vision?: boolean; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string };
 type ProviderProfile = {
   id: string;
   name: string;
@@ -30,7 +31,7 @@ type ProviderProfile = {
   apiFormat: "openai-responses" | "anthropic-messages";
   reasoningEffort?: string;
   reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-  models: Array<{ id: string; displayName?: string; vision?: boolean }>;
+  models: ProviderModel[];
   hasApiKey: boolean;
 };
 
@@ -83,14 +84,14 @@ type SettingsViewProps = {
     apiKey?: string;
     reasoningEffort?: string;
     reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-    models: Array<{ id: string; displayName?: string; vision?: boolean }>;
+    models: ProviderModel[];
   }) => Promise<void>;
   onDeleteProvider: (id: string) => Promise<void>;
   onDiscoverProviderModels: (
     baseUrl: string,
     apiKey: string,
     apiFormat: "openai-responses" | "anthropic-messages",
-  ) => Promise<{ models: Array<{ id: string; displayName?: string }> }>;
+  ) => Promise<{ models: ProviderModel[] }>;
   approvalRules: readonly ApprovalRule[];
   approvalRulesLoading: boolean;
   approvalRulesError: string;
@@ -478,6 +479,7 @@ function ProviderEditor({
   const [visionModelIds, setVisionModelIds] = useState(
     profile?.models.filter((model) => model.vision).map((model) => model.id).join("\n") ?? "",
   );
+  const [discoveredModels, setDiscoveredModels] = useState(new Map<string, ProviderModel>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -486,6 +488,7 @@ function ProviderEditor({
     setError("");
     try {
       const result = await onDiscover(baseUrl, apiKey, apiFormat);
+      setDiscoveredModels(new Map(result.models.map((model) => [model.id, model])));
       setModelIds(result.models.map((model) => model.id).join("\n"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -513,6 +516,7 @@ function ProviderEditor({
         reasoningSummary,
         models: models.map((id) => ({
           ...existingModels.get(id),
+          ...discoveredModels.get(id),
           id,
           vision: visionModels.has(id),
         })),

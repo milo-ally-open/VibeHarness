@@ -1,4 +1,5 @@
 export { Markdown } from "./markdown.js";
+export { ComposerFrame, type ComposerFrameProps } from "./composerFrame.js";
 export { ToolEventCard, ToolPreparationCard } from "./toolEventCard.js";
 export { flattenSessionSearchRows } from "./sessionSearchRows.js";
 export {

@@ -14,6 +14,7 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { deepSeekWebSearch } from "./deepSeekSearch.js";
+import { readProviderModelReasoningCapabilities } from "../modelCapabilities.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
@@ -39,7 +40,12 @@ export async function discoverAnthropicMessagesModels(
   baseUrl: string,
   apiKey?: string,
   fetcher: DeepSeekFetch = fetch,
-): Promise<Array<{ id: string; displayName?: string }>> {
+): Promise<Array<{
+  id: string;
+  displayName?: string;
+  reasoningEfforts?: Array<{ value: string; label?: string | undefined }>;
+  recommendedReasoningEffort?: string;
+}>> {
   const base = baseUrl.replace(/\/+$/, "").replace(/\/v1\/messages$/u, "").replace(/\/v1$/u, "");
   const response = await fetcher(`${base}/v1/models`, {
     headers: {
@@ -51,10 +57,16 @@ export async function discoverAnthropicMessagesModels(
     const detail = (await response.text()).slice(0, 500);
     throw new ProviderError("invalid_request", `Model discovery failed (${response.status}): ${detail}`);
   }
-  const payload = await response.json() as { data?: Array<{ id?: string; display_name?: string }> };
-  return (payload.data ?? []).flatMap((model) => typeof model.id === "string"
-    ? [{ id: model.id, ...(model.display_name === undefined ? {} : { displayName: model.display_name }) }]
-    : []);
+  const payload = await response.json() as { data?: Array<Record<string, unknown>> };
+  return (payload.data ?? []).flatMap((model) => {
+    if (typeof model.id !== "string") return [];
+    const capabilities = readProviderModelReasoningCapabilities(model);
+    return [{
+      id: model.id,
+      ...(typeof model.display_name === "string" ? { displayName: model.display_name } : {}),
+      ...capabilities,
+    }];
+  });
 }
 
 export const DeepSeekModelToken: ServiceToken<DeepSeekModelProvider> = createServiceToken(
@@ -207,6 +219,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   readonly model: string;
   readonly #config: DeepSeekConfig;
   readonly #fetch: DeepSeekFetch;
+  #catalogCache: { readonly expiresAt: number; readonly models: readonly ModelInfo[] } | undefined;
 
   constructor(
     config: DeepSeekConfig | z.input<typeof configSchema>,
@@ -218,22 +231,35 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
-    return [{
-      id: this.model,
-      displayName: this.model,
+    if (this.#catalogCache && this.#catalogCache.expiresAt > Date.now()) return this.#catalogCache.models;
+    let discovered: Awaited<ReturnType<typeof discoverAnthropicMessagesModels>> = [];
+    try {
+      discovered = await discoverAnthropicMessagesModels(this.#config.baseUrl, this.#config.apiKey, this.#fetch);
+    } catch {
+      // Keep an explicitly configured model selectable when the provider has no catalog endpoint.
+    }
+    const entries = [...discovered];
+    if (!entries.some((entry) => entry.id === this.model)) entries.push({ id: this.model });
+    const models = entries.map((entry) => ({
+      id: entry.id,
+      displayName: entry.displayName ?? entry.id,
       provider: this.id,
-      contextWindow: 128_000,
-      maxOutputTokens: 8_192,
-      vision: this.#config.supportsVision ?? isVisionModel(this.model),
+      ...(entry.id === this.model ? { contextWindow: 128_000, maxOutputTokens: 8_192 } : {}),
+      ...(entry.id === this.model ? { vision: this.#config.supportsVision ?? isVisionModel(entry.id) } : {}),
       supportsTools: true,
-    }];
+      ...(entry.reasoningEfforts === undefined ? {} : { reasoningEfforts: entry.reasoningEfforts }),
+      ...(entry.recommendedReasoningEffort === undefined
+        ? {}
+        : { recommendedReasoningEffort: entry.recommendedReasoningEffort }),
+    }));
+    this.#catalogCache = { expiresAt: Date.now() + 60_000, models };
+    return models;
   }
 
   async resolveModel(modelId: string): Promise<ModelInfo> {
-    if (modelId !== this.model) {
-      throw new ProviderError("invalid_request", `Model '${modelId}' is not configured for DeepSeek Messages.`);
-    }
-    return (await this.listModels())[0]!;
+    const model = (await this.listModels()).find((entry) => entry.id === modelId);
+    if (!model) throw new ProviderError("invalid_request", `Model '${modelId}' is not available for DeepSeek Messages.`);
+    return model;
   }
 
   searchWeb(query: string, options: WebSearchOptions = {}): Promise<WebSearchResult> {

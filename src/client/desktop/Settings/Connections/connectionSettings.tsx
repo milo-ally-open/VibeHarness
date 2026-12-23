@@ -13,7 +13,7 @@ type ProviderProfile = {
   name: string;
   baseUrl: string;
   apiFormat: "openai-responses" | "anthropic-messages";
-  models: Array<{ id: string; displayName?: string; vision?: boolean }>;
+  models: Array<{ id: string; displayName?: string; vision?: boolean; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }>;
   hasApiKey: boolean;
 };
 

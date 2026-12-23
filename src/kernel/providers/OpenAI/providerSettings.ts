@@ -16,6 +16,11 @@ const modelSchema = z.object({
   maxOutputTokens: z.number().int().positive().max(10_000_000).optional(),
   vision: z.boolean().optional(),
   reasoningEffort: z.string().trim().min(1).max(50).optional(),
+  reasoningEfforts: z.array(z.object({
+    value: z.string().trim().min(1).max(50),
+    label: z.string().trim().min(1).max(80).optional(),
+  }).strict()).min(1).max(32).optional(),
+  recommendedReasoningEffort: z.string().trim().min(1).max(50).optional(),
   reasoningSummary: z.enum(["none", "auto", "concise", "detailed"]).optional(),
   enabled: z.boolean().default(true),
 });

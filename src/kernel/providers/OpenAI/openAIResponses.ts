@@ -15,6 +15,7 @@ import {
 import type { ConfiguredProvider } from "./providerSettings.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
+import { readProviderModelReasoningCapabilities } from "../modelCapabilities.js";
 
 export type ResponsesFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -35,7 +36,12 @@ export async function discoverOpenAIResponsesModels(
   baseUrl: string,
   apiKey?: string,
   fetcher: ResponsesFetch = fetch,
-): Promise<Array<{ id: string; displayName?: string }>> {
+): Promise<Array<{
+  id: string;
+  displayName?: string;
+  reasoningEfforts?: Array<{ value: string; label?: string | undefined }>;
+  recommendedReasoningEffort?: string;
+}>> {
   const endpoint = responsesUrl(baseUrl).replace(/\/responses$/, "/models");
   const response = await fetcher(endpoint, {
     headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
@@ -44,9 +50,13 @@ export async function discoverOpenAIResponsesModels(
     const detail = (await response.text()).slice(0, 500);
     throw new ProviderError("invalid_request", `Model discovery failed (${response.status}): ${detail}`);
   }
-  const payload = await response.json() as { data?: Array<{ id?: string; name?: string }> };
+  const payload = await response.json() as { data?: Array<Record<string, unknown>> };
   return (payload.data ?? []).flatMap((model) => typeof model.id === "string"
-    ? [{ id: model.id, ...(model.name === undefined ? {} : { displayName: model.name }) }]
+    ? [{
+      id: model.id,
+      ...(typeof model.name === "string" ? { displayName: model.name } : {}),
+      ...readProviderModelReasoningCapabilities(model),
+    }]
     : []);
 }
 
@@ -138,6 +148,10 @@ function modelInfo(provider: ConfiguredProvider, modelId: string): ModelInfo {
       ? {}
       : { maxOutputTokens: model.maxOutputTokens }),
     ...(model.vision === undefined ? {} : { vision: model.vision }),
+    ...(model.reasoningEfforts === undefined ? {} : { reasoningEfforts: model.reasoningEfforts }),
+    ...(model.recommendedReasoningEffort === undefined
+      ? {}
+      : { recommendedReasoningEffort: model.recommendedReasoningEffort }),
     supportsTools: true,
   };
 }

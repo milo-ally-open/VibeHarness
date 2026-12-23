@@ -57,6 +57,29 @@
 .side-tool-chat__message.is-user { align-self: flex-end; }
 .side-tool-chat__message small { display: block; margin-bottom: 4px; color: var(--fg-subtlest); }
 .side-tool-chat__empty { color: var(--fg-subtle); font-size: var(--fs-sm); }
-.side-tool-chat form { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
-.side-tool-chat textarea { resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); color: var(--fg); padding: 9px; font: inherit; }
-.side-tool-chat form button { align-self: flex-end; }
+.side-tool-chat__composerwrap { padding: 8px 12px 14px; }
+.side-tool-chat__composer { width: 100%; }
+.side-tool-chat__composer .mc-composer__context {
+  z-index: auto;
+  margin: 0;
+  padding: 10px 18px 0;
+  border-radius: 0;
+  background: transparent;
+}
+.side-tool-chat__composer .mc-composer__projpill,
+.side-tool-chat__composer .mc-composer__projpill:hover {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+.side-tool-chat__composer .mc-composer__input { min-height: 72px; }
+.side-tool-chat__composer .mc-composer__bar { padding-top: 8px; }
+.side-tool-chat__composer .mc-composer__right { gap: 7px; }
+.side-tool-chat__composer .mc-model-trigger { max-width: min(260px, 40vw); }
+@media (max-width: 560px) {
+  .side-tool-chat__composerwrap { padding: 8px; }
+  .side-tool-chat__composer .mc-composer__bar { grid-template-columns: auto minmax(0, 1fr); }
+  .side-tool-chat__composer .mc-composer__access { width: 34px; padding: 0; justify-content: center; }
+  .side-tool-chat__composer .mc-composer__pilllabel { display: none; }
+}

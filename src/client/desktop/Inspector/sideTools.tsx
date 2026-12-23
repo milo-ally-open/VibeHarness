@@ -1,8 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
+import { LuArrowUp, LuFolder, LuShield } from "react-icons/lu";
+import { ComposerFrame } from "../Chat/module.js";
+import { ModelSelector, type SelectableModel } from "../Models/module.js";
 import "@xterm/xterm/css/xterm.css";
 import "./sideTools.css";
+
+function defaultEffortFor(entry: SelectableModel | undefined): string {
+  if (!entry) return "";
+  const levels = entry.reasoningEfforts ?? [];
+  if (levels.length === 0) return "";
+  try {
+    const saved = JSON.parse(localStorage.getItem("vibeharness.reasoningEfforts") ?? "{}") as Record<string, unknown>;
+    const preferred = saved[entry.id];
+    if (typeof preferred === "string" && levels.some((level) => level.value === preferred)) return preferred;
+  } catch { /* ignore malformed saved preferences */ }
+  return entry.recommendedReasoningEffort ?? levels[0]?.value ?? "";
+}
 
 type SideMessage = { role: string; content: unknown; createdAt?: string };
 type SideSession = { id: string; messages?: SideMessage[] };
@@ -83,6 +98,9 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [models, setModels] = useState<SelectableModel[]>([]);
+  const [model, setModel] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState("");
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -112,10 +130,26 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
     return () => { cancelled = true; };
   }, [workspace]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void request<{ models: SelectableModel[] }>("/api/models", undefined, workspace)
+      .then(({ models: available }) => {
+        if (cancelled) return;
+        setModels(available);
+        const preferred = localStorage.getItem("vibeharness.model");
+        const active = available.find((entry) => entry.id === preferred) ?? available[0];
+        if (active) {
+          setModel(active.id);
+          setReasoningEffort(defaultEffortFor(active));
+        }
+      })
+      .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof Error ? reason.message : String(reason)); });
+    return () => { cancelled = true; };
+  }, [workspace]);
+
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [session?.messages, busy]);
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
+  async function send() {
     const message = draft.trim();
     if (!message || !session || busy) return;
     setBusy(true);
@@ -125,7 +159,7 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
       const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/run`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-vibeharness-workspace": workspace },
-        body: JSON.stringify({ message, permissionMode: "read-only", sessionMode: "default" }),
+        body: JSON.stringify({ message, permissionMode: "read-only", sessionMode: "default", model, reasoningEffort }),
       });
       if (!response.ok || !response.body) throw new Error((await response.text()) || `HTTP ${response.status}`);
       const reader = response.body.getReader();
@@ -148,9 +182,51 @@ export function SideChatPanel({ workspace }: { workspace: string }) {
       {busy && <p className="side-tool-chat__empty">Agent 正在回复…</p>}
     </div>
     {error && <div className="side-tool-error" role="alert">{error}</div>}
-    <form onSubmit={(event) => void send(event)}>
-      <textarea value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="向 Agent 发送侧边消息…" rows={3} disabled={!session || busy} />
-      <button type="submit" disabled={!session || busy || !draft.trim()}>{busy ? "发送中…" : "发送"}</button>
-    </form>
+    <div className="mc-composerwrap side-tool-chat__composerwrap">
+      <ComposerFrame className="side-tool-chat__composer" disabled={!session || busy}>
+        <div className="mc-composer__context" aria-label="侧边聊天工作区">
+          <span className="mc-composer__projpill"><span className="mc-composer__projicon" aria-hidden="true"><LuFolder size={15} /></span><span className="mc-composer__projname mc-truncate">{workspace.split(/[\\/]/).at(-1) || workspace}</span></span>
+        </div>
+        <textarea
+          className="mc-composer__input"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              void send();
+            }
+          }}
+          placeholder="描述你想完成的任务…"
+          rows={3}
+          disabled={!session || busy}
+        />
+        <div className="mc-composer__bar">
+          <div className="mc-composer__left"><span className="mc-composer__access" data-mode="read-only" title="侧边聊天使用只读工具权限"><LuShield size={15} /><span className="mc-composer__pilllabel">只读</span></span></div>
+          <div className="mc-composer__right">
+            <ModelSelector
+              models={models}
+              selectedId={model}
+              reasoningEffort={reasoningEffort}
+              onSelect={(next) => {
+                setModel(next);
+                setReasoningEffort(defaultEffortFor(models.find((entry) => entry.id === next)));
+              }}
+              onReasoningEffortChange={setReasoningEffort}
+              onManage={() => {}}
+              showManage={false}
+            />
+            <button
+              className="mc-sendbtn"
+              type="button"
+              aria-label={busy ? "正在发送" : "发送"}
+              title={busy ? "正在发送" : "发送"}
+              disabled={!session || busy || !draft.trim()}
+              onClick={() => void send()}
+            ><LuArrowUp size={17} /></button>
+          </div>
+        </div>
+      </ComposerFrame>
+    </div>
   </section>;
 }

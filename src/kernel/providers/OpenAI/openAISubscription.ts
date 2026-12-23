@@ -22,6 +22,7 @@ import { toResponsesInput } from "./openAIResponses.js";
 import { openAIWebSearch } from "./openAIWebSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
+import { readProviderModelReasoningCapabilities } from "../modelCapabilities.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 
 const configSchema = z.object({
@@ -126,7 +127,7 @@ interface JwtClaims {
 }
 
 interface ModelCatalogPayload {
-  readonly models?: readonly { readonly slug?: string; readonly display_name?: string; readonly visibility?: string }[];
+  readonly models?: readonly Record<string, unknown>[];
 }
 
 function base64Url(value: Uint8Array): string {
@@ -332,12 +333,16 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     const payload = await this.#readApiResponse<ModelCatalogPayload>(response);
     return (payload.models ?? [])
       .filter((model) => model.visibility === "list" && typeof model.slug === "string")
-      .map((model) => ({
+      .map((model) => {
+        const capabilities = readProviderModelReasoningCapabilities(model);
+        return {
         id: model.slug as string,
-        displayName: model.display_name ?? model.slug as string,
+        displayName: typeof model.display_name === "string" ? model.display_name : model.slug as string,
         provider: this.id,
         vision: true,
-      }));
+        ...capabilities,
+      };
+      });
   }
 
   async resolveModel(modelId: string): Promise<ModelInfo> {

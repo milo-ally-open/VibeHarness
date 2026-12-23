@@ -58,6 +58,7 @@ import {
   type WorkflowProfileId,
 } from "./Workflow/module.js";
 import {
+  ComposerFrame,
   Markdown,
   flattenSessionSearchRows,
   ChatTimeline,
@@ -132,7 +133,6 @@ import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type Goa
 import { SideChatPanel, TerminalPanel } from "./Inspector/sideTools.js";
 import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { ModelSelector } from "./Models/module.js";
-import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
 import { AskUserCard, type AskUserCardRequest } from "./Renderer/module.js";
 import type {
@@ -338,6 +338,8 @@ type Model = {
   provider: string;
   displayName: string;
   contextWindow?: number;
+  reasoningEfforts?: Array<{ value: string; label?: string }>;
+  recommendedReasoningEffort?: string;
 };
 type RunMetrics = {
   usage: {
@@ -384,7 +386,7 @@ type ProviderProfile = {
   apiFormat: "openai-responses" | "anthropic-messages";
   reasoningEffort?: string;
   reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-  models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed" }>;
+  models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed"; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }>;
   hasApiKey: boolean;
 };
 type Approval = {
@@ -419,26 +421,6 @@ function ApprovalDiff({ content }: { readonly content: string }) {
 
 type AskUserRequest = AskUserCardRequest & { readonly runId: string; readonly workspacePath?: string };
 type AgentEvent = Record<string, unknown> & { type?: string };
-type ComposerFrameProps = {
-  readonly children: React.ReactNode;
-  readonly className?: string;
-  readonly disabled?: boolean;
-  readonly ask?: boolean;
-  readonly onDragOver?: React.DragEventHandler<HTMLDivElement>;
-  readonly onDrop?: React.DragEventHandler<HTMLDivElement>;
-};
-
-function ComposerFrame({ children, className, disabled, ask, onDragOver, onDrop }: ComposerFrameProps) {
-  return <div className="mc-composer-host">
-    <div
-      className={className ? `mc-composer ${className}` : "mc-composer"}
-      data-disabled={disabled ? "true" : undefined}
-      data-ask={ask ? "true" : undefined}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-    >{children}</div>
-  </div>;
-}
 
 type SessionRunView = SessionRunState<AgentEvent, ToolProgressSummary, RunMetrics>;
 const EMPTY_SESSION_RUN: SessionRunView = {
@@ -2454,7 +2436,7 @@ function App() {
     apiKey?: string;
     reasoningEffort?: string;
     reasoningSummary?: "none" | "auto" | "concise" | "detailed";
-    models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed" }>;
+    models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed"; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }>;
   }) {
     await api("/api/providers", {
       method: "POST",
@@ -2469,7 +2451,7 @@ function App() {
   }
 
   async function discoverProviderModels(baseUrl: string, apiKey: string, apiFormat: "openai-responses" | "anthropic-messages") {
-    return api<{ models: Array<{ id: string; displayName?: string }> }>(
+    return api<{ models: Array<{ id: string; displayName?: string; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }> }>(
       "/api/providers/discover",
       { method: "POST", body: JSON.stringify({ baseUrl, apiKey, apiFormat }) },
     );
@@ -3337,7 +3319,9 @@ function App() {
           id: profile.id,
           name: profile.name,
           baseUrl: profile.baseUrl,
+          apiFormat: profile.apiFormat,
           ...(profile.reasoningEffort ? { reasoningEffort: profile.reasoningEffort } : {}),
+          ...(profile.reasoningSummary ? { reasoningSummary: profile.reasoningSummary } : {}),
           models: nextModels,
         }),
       }).then(() => loadProviders())
@@ -3895,9 +3879,10 @@ function App() {
         ?? customModelProfile.reasoningEffort
         ?? ""
       : reasoningEfforts[model] ?? "";
-  const selectedReasoningEffort = reasoningLevelsFor(model).some((level) => level.value === configuredReasoningEffort)
+  const advertisedReasoningEfforts = selectedModel?.reasoningEfforts ?? [];
+  const selectedReasoningEffort = advertisedReasoningEfforts.some((level) => level.value === configuredReasoningEffort)
     ? configuredReasoningEffort
-    : recommendedReasoningEffortFor(model);
+    : selectedModel?.recommendedReasoningEffort ?? advertisedReasoningEfforts[0]?.value ?? "";
   const openedSubagentSettings = openedSubagentSession
     ? subagentSettings[openedSubagentSession.id] ?? {}
     : {};

@@ -46,6 +46,16 @@ export interface ModelInfo {
   readonly supportsTools?: boolean;
   readonly vision?: boolean;
   readonly reasoning?: boolean;
+  /** Provider-advertised reasoning levels for this model. Omit when the provider does not expose them. */
+  readonly reasoningEfforts?: readonly ReasoningEffortOption[];
+  /** Provider-recommended default reasoning level, when advertised. */
+  readonly recommendedReasoningEffort?: string;
+}
+
+/** A reasoning level advertised for one specific provider model. */
+export interface ReasoningEffortOption {
+  readonly value: string;
+  readonly label?: string | undefined;
 }
 
 export interface ModelToolSpec {
