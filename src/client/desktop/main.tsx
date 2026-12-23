@@ -1620,22 +1620,29 @@ function App() {
 
   async function refreshSessions(selectId?: string, workspacePath = workspace) {
     const modeRevisionAtLoadStart = composerModeRevisionRef.current;
-    const revision = workspaceSessionSnapshotGateRef.current.begin(workspacePath);
-    if (workspacePath) {
-      setLoadingWorkspaceSessions((current) => new Set(current).add(workspacePath));
+    const requestedWorkspace = workspacePath || workspaceRef.current;
+    const revision = workspaceSessionSnapshotGateRef.current.begin(requestedWorkspace);
+    if (requestedWorkspace) {
+      setLoadingWorkspaceSessions((current) => new Set(current).add(requestedWorkspace));
     }
     try {
-      const result = await api<{ sessions: Session[] }>("/api/sessions", {}, workspacePath);
-      if (!workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, revision)) return;
-      for (const item of result.sessions) sessionWorkspaceRef.current.set(item.id, workspacePath);
-      setWorkspaceSessions((current) => ({ ...current, [workspacePath]: result.sessions }));
-      if (!sameWorkspacePath(workspacePath, workspaceRef.current)) {
+      const result = await api<{ sessions: Session[] }>("/api/sessions", {}, requestedWorkspace);
+      const effectiveWorkspace = requestedWorkspace || workspaceRef.current;
+      if (!workspaceSessionSnapshotGateRef.current.isCurrent(requestedWorkspace, revision)) return;
+      for (const item of result.sessions) {
+        if (effectiveWorkspace) sessionWorkspaceRef.current.set(item.id, effectiveWorkspace);
+      }
+      if (effectiveWorkspace) {
+        setWorkspaceSessions((current) => ({ ...current, [effectiveWorkspace]: result.sessions }));
+      }
+      const isCurrentWorkspace = !requestedWorkspace || sameWorkspacePath(requestedWorkspace, workspaceRef.current);
+      if (!isCurrentWorkspace) {
         if (window.vibeHarness) {
           const desktop = window.vibeHarness;
-          void listWorkspaceSessionsForPath(workspacePath, (validPath) =>
+          void listWorkspaceSessionsForPath(requestedWorkspace, (validPath) =>
             desktop.listWorkspaceSessions(validPath)).then((items) => {
-            if (workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, revision)) {
-              setWorkspaceSessions((current) => ({ ...current, [workspacePath]: items }));
+            if (workspaceSessionSnapshotGateRef.current.isCurrent(requestedWorkspace, revision)) {
+              setWorkspaceSessions((current) => ({ ...current, [requestedWorkspace]: items }));
             }
           }).catch(() => undefined);
         }
@@ -1672,11 +1679,11 @@ function App() {
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
-      if (workspacePath) {
+      if (requestedWorkspace) {
         setLoadingWorkspaceSessions((current) => {
-          if (!current.has(workspacePath)) return current;
+          if (!current.has(requestedWorkspace)) return current;
           const next = new Set(current);
-          next.delete(workspacePath);
+          next.delete(requestedWorkspace);
           return next;
         });
       }
