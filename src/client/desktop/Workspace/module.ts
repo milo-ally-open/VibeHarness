@@ -3,4 +3,5 @@ export {
   createWorkspaceSessionSnapshotGate,
   listWorkspaceSessionsForPath,
   workspaceSessionList,
+  mergeWorkspaceSessionSnapshot,
 } from "./workspaceSessions.js";

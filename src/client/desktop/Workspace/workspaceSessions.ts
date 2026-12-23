@@ -16,6 +16,15 @@ export function workspaceSessionList<T>(
   return isActiveWorkspace ? activeSessions : cachedSessions ?? [];
 }
 
+/** Keep the session the user just clicked visible while a workspace snapshot catches up. */
+export function mergeWorkspaceSessionSnapshot<T extends { readonly id: string }>(
+  snapshot: readonly T[],
+  selected: T | undefined,
+): T[] {
+  if (!selected || snapshot.some((item) => item.id === selected.id)) return [...snapshot];
+  return [selected, ...snapshot];
+}
+
 /** Ignore older sidebar reads that finish after a newer refresh or session creation. */
 export function createWorkspaceSessionSnapshotGate() {
   const revisions = new Map<string, number>();

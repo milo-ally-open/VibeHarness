@@ -22,6 +22,7 @@ const {
   removeWallpaper,
   writeWallpaperSettings,
 } = require("./Background/wallpaper.cjs");
+const { createTerminalSessions } = require("./Inspector/terminalSessions.cjs");
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "vibe-media",
@@ -41,6 +42,7 @@ let workspaceGateway;
 let workspaceGatewayUrl;
 let rendererUrl;
 let workspaceRoot;
+let terminalSessions;
 let workspaceRegistryPath;
 let workspaceNamesPath;
 let registeredWorkspaces = [];
@@ -723,6 +725,29 @@ async function activateWorkspace(event, workspacePath) {
 }
 
 function exposeWindowControls() {
+  const terminalSenderIsTrusted = (event) => event.sender === mainWindow?.webContents;
+  ipcMain.handle("vibeharness:terminal-create", (event, options = {}) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Only the VibeHarness window can open a terminal.");
+    const cwd = typeof options.cwd === "string" ? path.resolve(options.cwd) : workspaceRoot;
+    const allowed = registeredWorkspaces.some((root) => {
+      const relative = path.relative(path.resolve(root), cwd);
+      return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+    });
+    if (!allowed) throw new Error("终端只能在已添加的工作区目录中启动。");
+    return terminalSessions.create({ cwd, cols: options.cols, rows: options.rows });
+  });
+  ipcMain.handle("vibeharness:terminal-write", (event, id, data) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Only the VibeHarness window can write to a terminal.");
+    terminalSessions.write(id, data);
+  });
+  ipcMain.handle("vibeharness:terminal-resize", (event, id, cols, rows) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Only the VibeHarness window can resize a terminal.");
+    terminalSessions.resize(id, cols, rows);
+  });
+  ipcMain.handle("vibeharness:terminal-kill", (event, id) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Only the VibeHarness window can close a terminal.");
+    return terminalSessions.kill(id);
+  });
   ipcMain.handle("vibeharness:notify-agent-run-ended", (event, payload) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can create Agent notifications.");
@@ -1050,6 +1075,11 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   app.setName("VibeHarness");
+  terminalSessions = createTerminalSessions({
+    emit: (event, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(`vibeharness:terminal-${event}`, payload);
+    },
+  });
   exposeWindowControls();
   try {
     registerWallpaperProtocol({ protocol, directory: wallpaperDirectory() });
@@ -1081,6 +1111,7 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", () => {
+  terminalSessions?.close();
   for (const server of workspaceServers.values()) {
     if (server.child.exitCode === null) server.child.kill();
   }

@@ -3,6 +3,7 @@ import {
   createWorkspaceSessionSnapshotGate,
   listWorkspaceSessionsForPath,
   workspaceSessionList,
+  mergeWorkspaceSessionSnapshot,
 } from "./workspaceSessions.js";
 
 test("does not forward an empty workspace path to Electron", async () => {
@@ -42,4 +43,13 @@ test("does not show stale cached sessions for an active workspace while its list
   const cached = [{ id: "old-workspace-session" }];
   expect(workspaceSessionList(true, [], cached)).toEqual([]);
   expect(workspaceSessionList(false, [], cached)).toEqual(cached);
+});
+
+test("keeps the clicked branch session visible when a stale workspace snapshot omits it", () => {
+  const clicked = { id: "branch-session", title: "branch" };
+  expect(mergeWorkspaceSessionSnapshot([{ id: "older" }], clicked)).toEqual([
+    clicked,
+    { id: "older" },
+  ]);
+  expect(mergeWorkspaceSessionSnapshot([clicked], clicked)).toEqual([clicked]);
 });

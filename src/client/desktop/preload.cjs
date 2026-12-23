@@ -2,11 +2,19 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const listeners = new Set();
 const notificationListeners = new Set();
+const terminalDataListeners = new Set();
+const terminalExitListeners = new Set();
 ipcRenderer.on("vibeharness:window-state", (_event, maximized) => {
   for (const listener of listeners) listener(Boolean(maximized));
 });
 ipcRenderer.on("vibeharness:focus-session", (_event, target) => {
   for (const listener of notificationListeners) listener(target);
+});
+ipcRenderer.on("vibeharness:terminal-data", (_event, payload) => {
+  for (const listener of terminalDataListeners) listener(payload);
+});
+ipcRenderer.on("vibeharness:terminal-exit", (_event, payload) => {
+  for (const listener of terminalExitListeners) listener(payload);
 });
 
 contextBridge.exposeInMainWorld("vibeHarness", {
@@ -83,5 +91,19 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   onWindowStateChange(listener) {
     listeners.add(listener);
     return () => listeners.delete(listener);
+  },
+  terminal: {
+    create(options) { return ipcRenderer.invoke("vibeharness:terminal-create", options); },
+    write(id, data) { return ipcRenderer.invoke("vibeharness:terminal-write", id, data); },
+    resize(id, cols, rows) { return ipcRenderer.invoke("vibeharness:terminal-resize", id, cols, rows); },
+    kill(id) { return ipcRenderer.invoke("vibeharness:terminal-kill", id); },
+    onData(listener) {
+      terminalDataListeners.add(listener);
+      return () => terminalDataListeners.delete(listener);
+    },
+    onExit(listener) {
+      terminalExitListeners.add(listener);
+      return () => terminalExitListeners.delete(listener);
+    },
   },
 });

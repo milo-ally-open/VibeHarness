@@ -82,6 +82,14 @@ declare global {
         content: string,
       ): Promise<{ cancelled: boolean; filePath?: string }>;
       onWindowStateChange(listener: (maximized: boolean) => void): () => void;
+      terminal: {
+        create(options: { cwd: string; cols: number; rows: number }): Promise<{ id: string; cwd: string }>;
+        write(id: string, data: string): Promise<void>;
+        resize(id: string, cols: number, rows: number): Promise<void>;
+        kill(id: string): Promise<boolean>;
+        onData(listener: (payload: { id: string; data: string }) => void): () => void;
+        onExit(listener: (payload: { id: string; exitCode: number }) => void): () => void;
+      };
     };
   }
 }

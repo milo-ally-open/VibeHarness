@@ -25,6 +25,8 @@ type InspectorHomeProps = {
   readonly onOpenSearch: () => void;
   readonly onOpenReview: () => void;
   readonly onOpenSubagents: () => void;
+  readonly onOpenSideChat: () => void;
+  readonly onOpenTerminal: () => void;
 };
 
 function formatDuration(value: number | null): string {
@@ -67,6 +69,8 @@ export function InspectorHome(props: InspectorHomeProps) {
         onOpenSearch={props.onOpenSearch}
         onOpenReview={props.onOpenReview}
         onOpenSubagents={props.onOpenSubagents}
+        onOpenSideChat={props.onOpenSideChat}
+        onOpenTerminal={props.onOpenTerminal}
       />
 
       <section className="inspector-home__session" aria-label="会话信息">

@@ -124,10 +124,12 @@ import {
   WorkspacePanel,
   listWorkspaceSessionsForPath,
   workspaceSessionList,
+  mergeWorkspaceSessionSnapshot,
 } from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
+import { SideChatPanel, TerminalPanel } from "./Inspector/sideTools.js";
 import { latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { ModelSelector } from "./Models/module.js";
 import { reasoningLevelsFor, recommendedReasoningEffortFor } from "./Models/reasoningLevels.js";
@@ -658,7 +660,7 @@ function App() {
   subagentRunsRef.current = subagentRuns;
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan" | "goal">("session");
+  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan" | "goal" | "sidechat" | "terminal">("session");
   const [goalEditSignal, setGoalEditSignal] = useState(0);
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
@@ -1498,6 +1500,16 @@ function App() {
         event.preventDefault();
         setSearchQuery("");
         setSearchOpen(true);
+      }
+      if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        setInspector(true);
+        setInspectorTab("sidechat");
+      }
+      if ((event.ctrlKey || event.metaKey) && (event.code === "Backquote" || event.key === "`")) {
+        event.preventDefault();
+        setInspector(true);
+        setInspectorTab("terminal");
       }
       if (event.key === "Escape") {
         setSearchOpen(false);
@@ -3631,9 +3643,11 @@ function App() {
     setStatus("正在打开工作区…");
   }
 
-  async function openWorkspaceSession(path: string, sessionId: string) {
+  async function openWorkspaceSession(path: string, sessionId: string, clickedSummary?: Session) {
     if (sameWorkspacePath(path, workspace) && sessionId === session?.id) return;
     if (sameWorkspacePath(path, workspace)) {
+      workspaceSessionSnapshotGateRef.current.begin(path);
+      if (clickedSummary) setSessions((items) => mergeWorkspaceSessionSnapshot(items, clickedSummary));
       await selectSession(sessionId, path);
       return;
     }
@@ -3648,6 +3662,12 @@ function App() {
       if (result.workspaces) setWorkspaces(result.workspaces);
       const nextWorkspace = result.workspace ?? path;
       enterWorkspaceView(nextWorkspace);
+      if (clickedSummary) {
+        setWorkspaceSessions((current) => ({
+          ...current,
+          [nextWorkspace]: mergeWorkspaceSessionSnapshot(current[nextWorkspace] ?? [], clickedSummary),
+        }));
+      }
       void loadModels();
       void loadProviders();
       // The clicked row already identifies the target session. Fetch that
@@ -3659,7 +3679,10 @@ function App() {
       void listWorkspaceSessionsForPath(nextWorkspace, (validPath) =>
         window.vibeHarness!.listWorkspaceSessions(validPath)).then((items) => {
         if (workspaceSessionSnapshotGateRef.current.isCurrent(nextWorkspace, revision)) {
-          setWorkspaceSessions((current) => ({ ...current, [nextWorkspace]: items }));
+          setWorkspaceSessions((current) => ({
+            ...current,
+            [nextWorkspace]: mergeWorkspaceSessionSnapshot(items, clickedSummary),
+          }));
         }
       }).catch(() => undefined).finally(() => {
         setLoadingWorkspaceSessions((current) => {
@@ -4086,7 +4109,7 @@ function App() {
                               onFocus={() => {
                                 if (!active) void window.vibeHarness?.prewarmWorkspace(path);
                               }}
-                              onClick={() => void openWorkspaceSession(path, item.id)}
+                              onClick={() => void openWorkspaceSession(path, item.id, item)}
                             >
                               {sessionRuns[item.id]?.busy && <span
                                 className="mc-convpanel__statusdot"
@@ -5133,12 +5156,16 @@ function App() {
                 aria-selected={inspectorTab === "goal"}
                 onClick={() => setInspectorTab("goal")}
               >目标</button>
+              <button type="button" role="tab" aria-selected={inspectorTab === "sidechat"} onClick={() => setInspectorTab("sidechat")}>侧聊</button>
+              <button type="button" role="tab" aria-selected={inspectorTab === "terminal"} onClick={() => setInspectorTab("terminal")}>终端</button>
             </div>
             <button className="icon-btn" title="关闭检查器" onClick={() => setInspector(false)}>
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "plan" ? <PlanReviewPanel
+          {inspectorTab === "terminal" ? <TerminalPanel workspace={workspace} />
+            : inspectorTab === "sidechat" ? <SideChatPanel workspace={workspace} />
+            : inspectorTab === "plan" ? <PlanReviewPanel
             plan={planReply}
             planContent={planReply ? <Markdown content={planReply} /> : undefined}
             progress={planProgress}
@@ -5369,6 +5396,8 @@ function App() {
             onOpenSearch={openSearch}
             onOpenReview={() => setView("git")}
             onOpenSubagents={() => setInspectorTab("subagents")}
+            onOpenSideChat={() => { setInspectorTab("sidechat"); setInspector(true); }}
+            onOpenTerminal={() => { setInspectorTab("terminal"); setInspector(true); }}
           />}
           </aside>
         </>}

@@ -18,13 +18,15 @@ type InspectorToolsProps = {
   onOpenSearch: () => void;
   onOpenReview: () => void;
   onOpenSubagents: () => void;
+  onOpenSideChat: () => void;
+  onOpenTerminal: () => void;
 };
 
 const tools = [
   { id: "workspace", label: "文件", shortcut: "Ctrl+P", icon: LuFile },
   { id: "search", label: "对话检索", shortcut: "Ctrl+K", icon: LuSearch },
-  { id: "sidechat", label: "侧边聊天", shortcut: "Ctrl+Alt+S", icon: LuMessageSquare, unavailable: true },
-  { id: "terminal", label: "终端", shortcut: "Ctrl+`", icon: LuTerminal, unavailable: true },
+  { id: "sidechat", label: "侧边聊天", shortcut: "Ctrl+Alt+S", icon: LuMessageSquare },
+  { id: "terminal", label: "终端", shortcut: "Ctrl+`", icon: LuTerminal },
   { id: "review", label: "审阅", icon: LuListChecks },
   { id: "subagents", label: "子 Agent", icon: LuUsers },
 ] as const;
@@ -37,6 +39,8 @@ export function InspectorTools(props: InspectorToolsProps) {
     search: props.onOpenSearch,
     review: props.onOpenReview,
     subagents: props.onOpenSubagents,
+    sidechat: props.onOpenSideChat,
+    terminal: props.onOpenTerminal,
   };
 
   useEffect(() => {
@@ -67,15 +71,11 @@ export function InspectorTools(props: InspectorToolsProps) {
             <button
               className="inspector-tools__card"
               type="button"
-              disabled={"unavailable" in tool && tool.unavailable}
               onClick={() => {
                 if (tool.id in actions) {
                   actions[tool.id as keyof typeof actions]();
                 }
               }}
-              title={"unavailable" in tool && tool.unavailable
-                ? "该入口尚未移植到 VibeHarness"
-                : undefined}
             >
               <tool.icon size={14} aria-hidden="true" />
               <span>{tool.label}</span>
