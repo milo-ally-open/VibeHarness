@@ -64,7 +64,7 @@ export function startApprovalSmokeProvider() {
         { type: "response.completed", response: {} },
       ] : [
         { type: "response.output_text.delta", delta: prompt.includes("SMOKE_MEDIA")
-          ? `[打开付款二维码](${url.origin}/qr.png)\n\n[打开付款二维码](${url.origin}/payment)\n\n[商品图片](${url.origin}/product.png)`
+          ? `[打开付款二维码](${url.origin}/qr.png)\n\n[打开付款二维码](${url.origin}/payment)\n\n[商品图片](${url.origin}/product.png)\n\n[Original Link · preview image](${url.origin}/product.png)\n\n[![Original Link](${url.origin}/product.png)](${url.origin}/product.png)`
           : "Smoke test complete." },
         { type: "response.completed", response: {} },
       ];

@@ -387,6 +387,20 @@ try {
       return !prevented && document.querySelectorAll('.mc-inline-media').length === 2;
     })()`);
     if (!ordinaryLink) throw new Error("An ordinary image link was promoted into the chat.");
+    const sourceLinks = await desktop.evaluate<boolean>(`(() => {
+      const root = [...document.querySelectorAll('.mc-markdown')].find(e => e.textContent.includes('Original Link · preview image'));
+      if (!root || root.querySelectorAll('.mc-inline-media').length !== 2) return false;
+      const links = [...root.querySelectorAll('a')].filter(a => /Original Link|打开原链接/i.test(a.textContent));
+      if (links.length !== 2 || root.querySelector('a img')) return false;
+      for (const link of links) {
+        let prevented = true;
+        window.addEventListener('click', e => { prevented = e.defaultPrevented; e.preventDefault(); }, { once: true });
+        link.click();
+        if (prevented || document.querySelector('.mc-media-preview[role="dialog"]')) return false;
+      }
+      return root.querySelectorAll('.mc-inline-media').length === 2;
+    })()`);
+    if (!sourceLinks) throw new Error("Original links triggered a media preview.");
     console.log("Electron inline QR previews and enlargement passed.");
     await sendPrompt("SMOKE_WAIT");
     await waitFor(`document.body.innerText.includes('Smoke test waiting for input')`, true);

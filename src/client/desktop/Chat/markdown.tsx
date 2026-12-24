@@ -15,7 +15,7 @@ import yaml from "highlight.js/lib/languages/yaml";
 import { marked } from "marked";
 import { splitMarkdownBlocks, splitStreamingMarkdown } from "./streamingMarkdown.js";
 import { translate, useLocale } from "../I18n/i18n.js";
-import { classifyMediaLink, isMediaPreviewLabel, safeImageSource, type MediaLink } from "./mediaLinks.js";
+import { classifyMediaLink, isMediaPreviewLabel, isOriginalLinkLabel, safeImageSource, type MediaLink } from "./mediaLinks.js";
 import { InlineMediaPreview, MediaPreview } from "./mediaPreview.js";
 
 const languages = {
@@ -48,6 +48,14 @@ function renderMarkdown(source: string): string {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     const label = link.textContent ?? "";
+    if (isOriginalLinkLabel(label) || isOriginalLinkLabel(link.getAttribute("aria-label") ?? "")
+      || [...link.querySelectorAll("img")].some((image) => isOriginalLinkLabel(image.alt))) {
+      // A linked thumbnail is navigation to its source. Keep it as a link.
+      const imageLabel = link.querySelector("img")?.alt;
+      for (const image of link.querySelectorAll("img")) image.replaceWith(document.createTextNode(""));
+      if (!link.textContent?.trim()) link.textContent = imageLabel || translate("media.openOriginal");
+      continue;
+    }
     const media = isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
     if (media) {
       const preview = document.createElement("span");
@@ -61,6 +69,12 @@ function renderMarkdown(source: string): string {
   for (const image of document.querySelectorAll("img[src]")) {
     const src = safeImageSource(image.getAttribute("src") ?? "");
     const label = image.getAttribute("alt") ?? "";
+    const parentLink = image.closest("a");
+    if (parentLink) {
+      // Linked images are source navigation. Do not load their thumbnails into chat.
+      image.replaceWith(document.createTextNode(label || translate("media.openOriginal")));
+      continue;
+    }
     if (/^https?:/i.test(src ?? "") && !isMediaPreviewLabel(label)) {
       const existingLink = image.closest("a");
       const replacement = document.createElement(existingLink ? "span" : "a");
@@ -195,6 +209,7 @@ export function Markdown({
     const link = target.closest<HTMLAnchorElement>("a[href]");
     if (link) {
       const label = link.textContent ?? "";
+      if (isOriginalLinkLabel(label) || isOriginalLinkLabel(link.getAttribute("aria-label") ?? "")) return;
       const preview = isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
       if (preview && (preview.kind === "image" || preview.kind === "qr")) {
         event.preventDefault();

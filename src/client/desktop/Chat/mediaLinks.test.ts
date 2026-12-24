@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { classifyMediaLink, safeImageSource, toolOutputMediaLinks } from "./mediaLinks.js";
+import { classifyMediaLink, isMediaPreviewLabel, safeImageSource, toolOutputMediaLinks } from "./mediaLinks.js";
+
+test("original links never become media previews, including media URLs", () => {
+  for (const label of ["Original Link", "Open original link", "Original Link · preview image", "打开原始链接", "原始链接 二维码"]) {
+    expect(isMediaPreviewLabel(label)).toBe(false);
+    expect(classifyMediaLink("https://example.com/product.png", label)).toBeUndefined();
+    expect(classifyMediaLink("https://example.com/payment", label)).toBeUndefined();
+  }
+});
 
 test("previews image and QR links while leaving ordinary links alone", () => {
   expect(classifyMediaLink("https://example.com/pay.png?token=x", "付款")).toEqual({
