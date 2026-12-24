@@ -392,10 +392,6 @@ function renderPlan(input: Record<string, unknown>, result: string, running: boo
             ? <LuCircleX size={14} aria-hidden="true" />
             : <LuCircle size={14} aria-hidden="true" />}
       <span>{step.title}</span>
-      <small>{translate(step.status === "in_progress" ? "toolCard.inProgress"
-        : step.status === "completed" ? "toolCard.completed"
-          : step.status === "cancelled" ? "toolCard.cancelled"
-            : "toolCard.pending")}</small>
     </div>)}
     {explanation ? <p className="tool-card__note">{explanation}</p> : null}
   </div>;

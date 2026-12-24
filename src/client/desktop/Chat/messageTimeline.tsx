@@ -32,7 +32,8 @@ export function ChatTimeline({
   )?.callId;
 
   return <div className="mc-stream__list" aria-busy={running}>
-    {turns.map((turn) => {
+    {turns.map((turn, turnIndex) => {
+      const turnRunning = running && turnIndex === turns.length - 1;
       const nodes: ReactNode[] = [];
       const deferredAssistantContent: ReactNode[] = [];
       let activity: ToolLifecycleEvent[] = [];
@@ -55,6 +56,7 @@ export function ChatTimeline({
               key={item.key}
               events={item.events}
               planCallId={typeof latestPlanCallId === "string" ? latestPlanCallId : undefined}
+              running={turnRunning}
               renderEvent={(event) => event.type === "steer_message"
                 ? <div className="mc-steer-message">
                   <UserMessage

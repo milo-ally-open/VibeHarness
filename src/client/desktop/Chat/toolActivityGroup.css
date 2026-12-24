@@ -115,25 +115,55 @@
   50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent, #70a7ff) 5%, transparent); }
 }
 
-.mc-toolactivity__plan {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+.mc-taskcard {
+  display: grid;
+  gap: 8px;
   min-width: 0;
-  padding: 4px 0 4px 8px;
-  color: var(--fg-muted, #999);
-  font-size: 12px;
+  margin-bottom: 6px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--border, #333) 82%, transparent);
+  border-radius: var(--radius-lg, 12px);
+  background: color-mix(in srgb, var(--surface, #161616) 76%, transparent);
 }
 
-.mc-toolactivity__plan > svg { flex: 0 0 auto; color: var(--accent, #70a7ff); }
-.mc-toolactivity__plan strong { color: var(--fg-muted, #aaa); font-weight: 500; }
-.mc-toolactivity__plan-step {
+.mc-taskcard__step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
   min-width: 0;
-  overflow: hidden;
   color: var(--fg, #eee);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--fs-body, 14px);
+  line-height: 1.45;
+}
+
+.mc-taskcard__step > svg {
+  color: var(--fg-muted, #888);
+}
+
+.mc-taskcard__step[data-status="completed"] > svg {
+  color: var(--success, #55c98b);
+}
+
+.mc-taskcard__step[data-status="in_progress"] > svg {
+  color: var(--accent, #70a7ff);
+}
+
+.mc-taskcard__step[data-status="in_progress"][data-paused="true"] > svg {
+  color: var(--fg-subtle, #bbb);
+}
+
+.mc-taskcard__step[data-status="cancelled"] > svg {
+  color: var(--danger, #ff776f);
+}
+
+.mc-taskcard__step[data-status="pending"] .mc-taskcard__title {
+  color: var(--fg-subtle, #bbb);
+}
+
+.mc-taskcard__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (prefers-reduced-motion: reduce) {

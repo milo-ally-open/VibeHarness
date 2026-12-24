@@ -23,7 +23,7 @@ test("automatically folds a finished activity unless the user changed its state"
   expect(automaticActivityOpenState(-1, true)).toBeUndefined();
 });
 
-test("keeps plan progress in the activity timeline", () => {
+test("renders plan steps as a standalone card outside the tool list", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
     events={[{
       type: "tool_start",
@@ -34,13 +34,37 @@ test("keeps plan progress in the activity timeline", () => {
       type: "plan_updated",
       callId: "plan-1",
       steps: [{ title: "Inspect", status: "completed" }, { title: "Fix", status: "in_progress" }],
+    }, {
+      type: "tool_result",
+      callId: "read-1",
+      tool: "read",
+      result: "content",
     }]}
     planCallId="plan-1"
-    renderEvent={() => null}
+    renderEvent={(event) => <span>{String(event.tool ?? event.type)}</span>}
   />);
 
-  expect(markup).toContain("1/2");
+  expect(markup).toContain("mc-taskcard");
+  expect(markup).toContain("Inspect");
   expect(markup).toContain("Fix");
+  expect(markup).toContain("1/2 步骤");
+  expect(markup).toContain('data-paused="true"');
+  expect(markup).not.toContain("mc-toolrow__spin");
+  expect(markup).not.toContain("进行中");
+  expect(markup).not.toContain("update_plan");
+
+  const liveMarkup = renderToStaticMarkup(<ToolActivityGroup
+    events={[{
+      type: "plan_updated",
+      callId: "plan-1",
+      steps: [{ title: "Inspect", status: "completed" }, { title: "Fix", status: "in_progress" }],
+    }]}
+    planCallId="plan-1"
+    running
+    renderEvent={() => null}
+  />);
+  expect(liveMarkup).toContain("mc-toolrow__spin");
+  expect(liveMarkup).not.toContain('data-paused="true"');
 });
 
 test("marks only the current action while keeping thought and tool details expandable", () => {

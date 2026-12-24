@@ -162,8 +162,8 @@
 
 .tool-card__plan-step {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: start;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
   gap: 7px;
   min-width: 0;
   color: var(--fg, #eee);

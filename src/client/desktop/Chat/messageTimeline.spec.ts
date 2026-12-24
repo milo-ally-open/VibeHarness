@@ -181,14 +181,16 @@ test("keeps plan state in the same ordered activity group before the final reply
   }));
 
   expect((markup.match(/class="mc-toolactivity"/g) ?? [])).toHaveLength(1);
-  const thought = markup.indexOf("Breaking this into steps.");
-  const tool = markup.indexOf("update_plan");
-  const progress = markup.indexOf("1/2 项完成");
+  const taskCard = markup.indexOf("mc-taskcard");
+  const inspectStep = markup.indexOf("Inspect");
+  const migrateStep = markup.indexOf("Migrate");
+  const summary = markup.indexOf("1/2 步骤");
   const reply = markup.indexOf("The migration plan is ready.");
-  expect(thought).toBeGreaterThanOrEqual(0);
-  expect(tool).toBeGreaterThan(thought);
-  expect(progress).toBeGreaterThan(tool);
-  expect(reply).toBeGreaterThan(progress);
+  expect(taskCard).toBeGreaterThanOrEqual(0);
+  expect(inspectStep).toBeGreaterThan(taskCard);
+  expect(migrateStep).toBeGreaterThan(inspectStep);
+  expect(summary).toBeGreaterThan(migrateStep);
+  expect(reply).toBeGreaterThan(summary);
   expect(markup.match(/The migration plan is ready\./g)).toHaveLength(1);
 });
 
