@@ -43,6 +43,17 @@ export async function smokeMarketplace(desktop: DesktopEvaluator) {
 
     await click(button(".mc-plugin-nav__item", "技能"));
     await wait(`Boolean(document.querySelector('.mc-market-card'))`);
+    const scrollResult = await desktop.evaluate<boolean>(`(() => {
+      const cards = [...document.querySelectorAll('.mc-market-card')];
+      const last = cards.at(-1);
+      if (!last) return false;
+      last.scrollIntoView({ block: 'center' });
+      const bounds = last.getBoundingClientRect();
+      const visible = bounds.bottom > 0 && bounds.top < window.innerHeight;
+      cards[0].scrollIntoView({ block: 'start' });
+      return visible;
+    })()`);
+    if (!scrollResult) throw new Error("The marketplace skill list could not scroll to its last item.");
     const install = `.mc-market-card button`;
     const firstInstall = `[...document.querySelectorAll(${JSON.stringify(install)})].find(x => x.textContent.trim() === '安装' && !x.disabled)`;
     await click(firstInstall);
@@ -64,6 +75,13 @@ export async function smokeMarketplace(desktop: DesktopEvaluator) {
     await wait(`Boolean(${cardButton("启用")})`);
     await click(cardButton("启用"));
     await wait(`Boolean(${cardButton("停用")})`);
+    await click(`[...(${card}).querySelectorAll('button')].find(x => x.textContent.trim() === '移除')`);
+    await wait(`Boolean(document.querySelector('.git-confirm-dialog[role="alertdialog"] .btn-danger'))`);
+    await click(`document.querySelector('.git-confirm-dialog .btn-quiet')`);
+    await wait(`!document.querySelector('.git-confirm-dialog') && Boolean(${card})`);
+    await click(`[...(${card}).querySelectorAll('button')].find(x => x.textContent.trim() === '移除')`);
+    await click(`document.querySelector('.git-confirm-dialog .btn-danger')`);
+    await wait(`!(${card})`);
     console.log("Electron marketplace plugin, skill and MCP lifecycle passed.");
   } finally {
     mcp.stop(true);

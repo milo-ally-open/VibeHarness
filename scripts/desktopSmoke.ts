@@ -163,7 +163,7 @@ try {
   }
   desktop = await startDesktop();
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
-  if (!oauthFixture && !process.argv.includes("--media")) {
+  if (!oauthFixture && !process.argv.includes("--media") && !process.argv.includes("--marketplace")) {
   await waitFor(rowCount, 0);
   await click(newChat);
   await waitFor(rowCount, 1);
