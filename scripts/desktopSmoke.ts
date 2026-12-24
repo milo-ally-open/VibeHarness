@@ -16,8 +16,8 @@ const profile = await mkdtemp(join(root, ".vibeharness-cache", "desktop-smoke-")
 for (const name of ["workspace", "tmp", "data", "home"]) await mkdir(join(profile, name));
 if (process.argv.includes("--sidebar")) {
   await mkdir(join(profile, "other-workspace"));
-  await mkdir(join(profile, "userData"));
-  await writeFile(join(profile, "userData", "workspaces.json"), JSON.stringify([
+  await mkdir(join(profile, "data", "desktop"), { recursive: true });
+  await writeFile(join(profile, "data", "desktop", "workspaces.json"), JSON.stringify([
     join(profile, "workspace"), join(profile, "other-workspace"),
   ]));
 }
@@ -34,6 +34,8 @@ const port = await new Promise<number>((resolvePort, reject) => {
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   VIBEHARNESS_SMOKE_ROOT: profile,
+  VIBEHARNESS_HOME: join(profile, "data"),
+  VIBEHARNESS_SKIP_LEGACY_MIGRATION: "1",
   VIBEHARNESS_SMOKE_PORT: String(port),
   VIBEHARNESS_PROJECT_ROOT: root,
   VIBEHARNESS_WORKSPACE_ROOT: join(profile, "workspace"),
@@ -101,6 +103,7 @@ async function startDesktop(): Promise<Desktop> {
       pending.clear();
     });
     const evaluate = async <T>(expression: string): Promise<T> => {
+      if (socket.readyState !== WebSocket.OPEN) throw new Error("Electron debugger is not open.");
       const id = ++sequence;
       const result = await new Promise<{ result: { value: T }; exceptionDetails?: unknown }>((resolveResult, reject) => {
         pending.set(id, { resolve: (value) => resolveResult(value as { result: { value: T } }), reject });
@@ -112,7 +115,10 @@ async function startDesktop(): Promise<Desktop> {
     return {
       child, socket, evaluate,
       async close() {
-        await evaluate(`window.vibeHarness.controlWindow("close")`).catch(() => undefined);
+        await Promise.race([
+          evaluate(`window.vibeHarness.controlWindow("close")`).catch(() => undefined),
+          Bun.sleep(2_000),
+        ]);
         for (let i = 0; i < 40 && child.exitCode === null; i++) await Bun.sleep(250);
         socket.close();
         if (child.exitCode === null) child.kill();
@@ -199,6 +205,11 @@ try {
   }
   if (process.argv.includes("--composer")) await smokeComposer(desktop);
   if (process.argv.includes("--sidebar")) {
+    await click('button[aria-label="折叠工作区 workspace"]');
+    const collapsed = `Boolean(document.querySelector('.mc-convpanel__collapse[data-open="false"][inert]'))`;
+    await waitFor(collapsed, true);
+    await click('button[aria-label="展开工作区 workspace"]');
+    await waitFor(`Boolean(document.querySelector('button[aria-label="折叠工作区 workspace"]'))`, true);
     await click('button[aria-label="在 other-workspace 新建对话"]');
     const otherGroup = '.mc-convpanel__group:has(button[title$="other-workspace"])';
     await waitFor(`Boolean(document.querySelector('${otherGroup} .mc-convpanel__item[data-active="true"]'))`, true);

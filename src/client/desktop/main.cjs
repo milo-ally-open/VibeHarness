@@ -117,34 +117,38 @@ async function prepareWritableDataDirectories() {
   process.env.VIBEHARNESS_HOME = vibeHarnessHomeLayout.home;
   applicationDataRoot = vibeHarnessHomeLayout.dataRoot;
 
-  const legacyLocalData = path.join(
-    process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
-    "VibeHarness",
-  );
-  const legacyCacheData = path.join(root, ".vibeharness-cache", "data", "VibeHarness");
-  const migrationMarker = path.join(vibeHarnessHomeLayout.home, ".legacy-vibeharness-home-migration-v1.json");
-  const migration = await migrateLegacyDataOnce(
-    legacyLocalData,
-    vibeHarnessHomeLayout.vibeHarnessDataDir,
-    migrationMarker,
-  );
-  if (migration.reason === "destination-already-populated") {
-    console.info("Keeping existing VIBEHARNESS_HOME data; legacy migration will not re-add removed sessions.");
-  } else {
-    await copyDirectoryWithoutOverwriting(legacyCacheData, vibeHarnessHomeLayout.vibeHarnessDataDir);
+  if (process.env.VIBEHARNESS_SKIP_LEGACY_MIGRATION !== "1") {
+    const legacyLocalData = path.join(
+      process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
+      "VibeHarness",
+    );
+    const legacyCacheData = path.join(root, ".vibeharness-cache", "data", "VibeHarness");
+    const migrationMarker = path.join(vibeHarnessHomeLayout.home, ".legacy-vibeharness-home-migration-v1.json");
+    const migration = await migrateLegacyDataOnce(
+      legacyLocalData,
+      vibeHarnessHomeLayout.vibeHarnessDataDir,
+      migrationMarker,
+    );
+    if (migration.reason === "destination-already-populated") {
+      console.info("Keeping existing VIBEHARNESS_HOME data; legacy migration will not re-add removed sessions.");
+    } else {
+      await copyDirectoryWithoutOverwriting(legacyCacheData, vibeHarnessHomeLayout.vibeHarnessDataDir);
+    }
   }
 
   app.setPath("userData", vibeHarnessHomeLayout.userDataDir);
   userDataFallbackActive = vibeHarnessHomeLayout.source !== "install-dir" && vibeHarnessHomeLayout.source !== "env";
-  await copyDirectoryWithoutOverwriting(
-    path.join(root, ".vibeharness-cache", "desktop-data"),
-    vibeHarnessHomeLayout.userDataDir,
-  );
-  await copyDirectoryWithoutOverwriting(previousUserData, vibeHarnessHomeLayout.userDataDir);
-  await copyDirectoryWithoutOverwriting(
-    path.join(app.getPath("appData"), "Electron"),
-    vibeHarnessHomeLayout.userDataDir,
-  );
+  if (process.env.VIBEHARNESS_SKIP_LEGACY_MIGRATION !== "1") {
+    await copyDirectoryWithoutOverwriting(
+      path.join(root, ".vibeharness-cache", "desktop-data"),
+      vibeHarnessHomeLayout.userDataDir,
+    );
+    await copyDirectoryWithoutOverwriting(previousUserData, vibeHarnessHomeLayout.userDataDir);
+    await copyDirectoryWithoutOverwriting(
+      path.join(app.getPath("appData"), "Electron"),
+      vibeHarnessHomeLayout.userDataDir,
+    );
+  }
   console.info(`Using VIBEHARNESS_HOME (${vibeHarnessHomeLayout.source}): '${vibeHarnessHomeLayout.home}'.`);
 }
 

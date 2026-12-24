@@ -4635,11 +4635,11 @@ function App() {
                         <span className="mc-truncate">
                           {workspaceNames[path] ?? workspaceName(path)}
                         </span>
-                        {(loadingWorkspaceSessions.has(path) || (active && !Object.hasOwn(workspaceSessions, path) && groupedSessions.length === 0))
+                        {collapsed && ((loadingWorkspaceSessions.has(path) || (active && !Object.hasOwn(workspaceSessions, path) && groupedSessions.length === 0))
                           ? <span className="mc-convpanel__groupcount" aria-label={translate("main.loadingChats")}><LuLoaderCircle size={11} className="mc-plugin-view__spin" /></span>
-                          : (Object.hasOwn(workspaceSessions, path) || groupedSessions.length > 0)
+                          : groupedSessions.length > 0
                             ? <span className="mc-convpanel__groupcount">{groupedSessions.length}</span>
-                            : null}
+                            : null)}
                       </button>
                       <span className="mc-convpanel__groupactions">
                         <button
@@ -4716,9 +4716,9 @@ function App() {
                         </div>
                       )}
                     </div>
-                    {!collapsed ? <div className="mc-convpanel__collapse" data-open={!collapsed}>
+                    <div className="mc-convpanel__collapse" data-open={!collapsed} aria-hidden={collapsed} inert={collapsed || undefined}>
                       <div className="mc-convpanel__collapse-inner">
-                        <ul className="mc-convpanel__items">
+                        {groupedSessions.length > 0 && <ul className="mc-convpanel__items">
                           {groupedSessions.map((item) => <li className="mc-convpanel__itemrow" key={item.id}>
                             <button
                               className="mc-convpanel__item"
@@ -4783,26 +4783,18 @@ function App() {
                               <LuTrash2 size={13} />
                             </button>
                           </li>)}
-                        </ul>
+                        </ul>}
+                        {!active && loadingWorkspaceSessions.has(path)
+                          ? <div className="mc-convpanel__nochats">{translate("main.loadingChats")}</div> : null}
+                        {!active && !loadingWorkspaceSessions.has(path) && Object.hasOwn(workspaceSessions, path)
+                          && workspaceSessions[path]?.length === 0
+                          ? <div className="mc-convpanel__nochats">{translate("main.noChats")}</div> : null}
+                        {active && groupedSessions.length === 0 && (loadingWorkspaceSessions.has(path) || !Object.hasOwn(workspaceSessions, path))
+                          ? <div className="mc-convpanel__nochats"><LuLoaderCircle size={12} className="mc-plugin-view__spin" /> {translate("main.loadingChats")}</div> : null}
+                        {active && groupedSessions.length === 0 && !loadingWorkspaceSessions.has(path) && Object.hasOwn(workspaceSessions, path)
+                          ? <div className="mc-convpanel__nochats">{translate("main.noChats")}</div> : null}
                       </div>
-                    </div> : null}
-                    {!collapsed && !active && loadingWorkspaceSessions.has(path)
-                      ? <div className="mc-convpanel__nochats">{translate("main.loadingChats")}</div>
-                      : null}
-                    {!collapsed && !active && !loadingWorkspaceSessions.has(path)
-                      && Object.hasOwn(workspaceSessions, path)
-                      && workspaceSessions[path]?.length === 0
-                      ? <div className="mc-convpanel__nochats">{translate("main.noChats")}</div>
-                      : null}
-                    {!collapsed && active && groupedSessions.length === 0
-                      && (loadingWorkspaceSessions.has(path) || !Object.hasOwn(workspaceSessions, path))
-                      ? <div className="mc-convpanel__nochats"><LuLoaderCircle size={12} className="mc-plugin-view__spin" /> {translate("main.loadingChats")}</div>
-                      : null}
-                    {!collapsed && active && groupedSessions.length === 0
-                      && !loadingWorkspaceSessions.has(path)
-                      && Object.hasOwn(workspaceSessions, path)
-                      ? <div className="mc-convpanel__nochats">{translate("main.noChats")}</div>
-                      : null}
+                    </div>
                     </div>;
                   }}
                 </WorkspaceDisclosure>
