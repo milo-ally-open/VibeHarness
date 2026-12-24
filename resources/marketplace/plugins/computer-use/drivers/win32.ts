@@ -328,7 +328,7 @@ export function createWin32Driver(): DesktopDriver {
         const y = Math.round(options.y);
         const { normX, normY } = toVirtualNormalized(x, y);
         sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
-        sleepSync(35);
+        sleepSync(50);
 
         switch (options.action) {
           case "move":
@@ -338,9 +338,9 @@ export function createWin32Driver(): DesktopDriver {
           case "middle_click": {
             const btn = options.action === "right_click" ? "right" : options.action === "middle_click" ? "middle" : "left";
             const { down, up } = buttonFlags(btn);
-            sentEvents += sendMouseInput(down | absFlags, normX, normY);
-            sleepSync(25);
-            sentEvents += sendMouseInput(up | absFlags, normX, normY);
+            sentEvents += sendMouseInput(down);
+            sleepSync(30);
+            sentEvents += sendMouseInput(up);
             break;
           }
           case "double_click": {
@@ -349,51 +349,53 @@ export function createWin32Driver(): DesktopDriver {
             if ((underCls === "Progman" || underCls === "WorkerW")
               && preFb.foregroundWindow?.handle !== preFb.windowUnderCursor?.handle) {
               focusDesktopSync();
-              sleepSync(35);
+              sleepSync(40);
+              sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
+              sleepSync(25);
             }
             const { down, up } = buttonFlags("left");
             clickIntervalMs = 80;
-            sentEvents += sendMouseInput(down | absFlags, normX, normY);
-            sleepSync(25);
-            sentEvents += sendMouseInput(up | absFlags, normX, normY);
+            sentEvents += sendMouseInput(down);
+            sleepSync(30);
+            sentEvents += sendMouseInput(up);
             sleepSync(clickIntervalMs);
-            sentEvents += sendMouseInput(down | absFlags, normX, normY);
-            sleepSync(25);
-            sentEvents += sendMouseInput(up | absFlags, normX, normY);
+            sentEvents += sendMouseInput(down);
+            sleepSync(30);
+            sentEvents += sendMouseInput(up);
             break;
           }
           case "triple_click": {
             const { down, up } = buttonFlags("left");
             for (let i = 0; i < 3; i += 1) {
-              if (i > 0) sleepSync(60);
-              sentEvents += sendMouseInput(down | absFlags, normX, normY);
-              sleepSync(20);
-              sentEvents += sendMouseInput(up | absFlags, normX, normY);
+              if (i > 0) sleepSync(65);
+              sentEvents += sendMouseInput(down);
+              sleepSync(25);
+              sentEvents += sendMouseInput(up);
             }
             break;
           }
           case "mouse_down":
-            sentEvents += sendMouseInput(buttonFlags(options.button).down | absFlags, normX, normY);
+            sentEvents += sendMouseInput(buttonFlags(options.button).down);
             break;
           case "mouse_up":
-            sentEvents += sendMouseInput(buttonFlags(options.button).up | absFlags, normX, normY);
+            sentEvents += sendMouseInput(buttonFlags(options.button).up);
             break;
           case "drag": {
             const toX = Math.round(options.toX ?? x);
             const toY = Math.round(options.toY ?? y);
             const toNorm = toVirtualNormalized(toX, toY);
-            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTDOWN | absFlags, normX, normY);
-            sleepSync(55);
+            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTDOWN);
+            sleepSync(60);
             sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY);
-            sleepSync(55);
-            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTUP | absFlags, toNorm.normX, toNorm.normY);
+            sleepSync(60);
+            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTUP);
             break;
           }
           case "scroll": {
             const dy = Math.round(options.deltaY ?? 0);
             const dx = Math.round(options.deltaX ?? 0);
-            if (dy !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_WHEEL | absFlags, normX, normY, dy);
-            if (dx !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_HWHEEL | absFlags, normX, normY, dx);
+            if (dy !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy);
+            if (dx !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx);
             break;
           }
         }
@@ -402,7 +404,7 @@ export function createWin32Driver(): DesktopDriver {
           sendKeyState(modifiers[i], true);
         }
       }
-      sleepSync(100);
+      sleepSync(150);
       const feedback = {
         ...readFeedbackSync(),
         sentEvents,
