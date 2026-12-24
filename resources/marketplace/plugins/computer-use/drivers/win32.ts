@@ -54,6 +54,7 @@ const user32 = dlopen("user32.dll", {
   GetWindowRect: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.bool },
   FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
   FindWindowExW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
+  MapVirtualKeyW: { args: [FFIType.u32, FFIType.u32], returns: FFIType.u32 },
 });
 
 const dwmapi = dlopen("dwmapi.dll", {
@@ -192,13 +193,18 @@ function sendKeyInput(vk: number, scan: number, flags: number): void {
   view.setUint16(8, vk, true);
   view.setUint16(10, scan, true);
   view.setUint32(12, flags, true);
-  user32.symbols.SendInput(1, ptr(buf), 40);
+  const sent = user32.symbols.SendInput(1, ptr(buf), 40);
+  if (sent === 0) {
+    const err = kernel32.symbols.GetLastError();
+    throw new Error(`Win32 keyboard SendInput failed (sent=0, GetLastError=${err}).`);
+  }
 }
 
 function sendKeyState(name: string, keyUp: boolean): void {
   const { vk, ext } = resolveVk(name);
+  const scan = user32.symbols.MapVirtualKeyW(vk, 0);
   const flags = (ext ? KEYEVENTF_EXTENDEDKEY : 0) | (keyUp ? KEYEVENTF_KEYUP : 0);
-  sendKeyInput(vk, 0, flags);
+  sendKeyInput(vk, scan, flags);
 }
 
 function buttonFlags(button?: string): { down: number; up: number } {
