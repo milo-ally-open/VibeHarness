@@ -282,7 +282,11 @@ try {
     await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('staged'))`, true);
     await desktop.evaluate(`document.querySelectorAll('.vh-git-group .git-file')[1].click(); true`);
     await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('working'))`, true);
-    console.log("Electron staged and working-tree diffs passed.");
+    await click('.git-tabs button:nth-child(2)');
+    await waitFor(`Boolean(document.querySelector('.git-history__open'))`, true);
+    await click('.git-history__open');
+    await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('original'))`, true);
+    console.log("Electron staged, working-tree and commit diffs passed.");
   }
   if (process.argv.includes("--workflow")) {
     await click('button[aria-label="Agent 架构"]');

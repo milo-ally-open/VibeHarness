@@ -10,6 +10,18 @@
   font-weight: 500;
   color: var(--fg-subtle);
 }
+.git-history__open {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+}
+.git-history__open:hover { background: var(--surface-hover); }
 .vh-git-diff__row {
   display: flex;
   min-width: max-content;

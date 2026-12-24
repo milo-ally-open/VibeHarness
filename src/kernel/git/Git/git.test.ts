@@ -9,6 +9,7 @@ import {
   createGitBranch,
   discardGitPaths,
   getGitDiff,
+  getGitCommitDetail,
   getStagedCommitContext,
   getGitStatus,
   GitUnavailableError,
@@ -66,6 +67,16 @@ test("Git status and diff stay scoped to changed workspace files", async () => {
   });
   expect(await getGitDiff(repository, "tracked.txt")).toContain("+after");
   await expect(getGitDiff(repository, "../outside.txt")).rejects.toBeInstanceOf(GitUnavailableError);
+});
+
+test("Git commit details return the selected commit patch and reject options", async () => {
+  const [commit] = await listGitCommits(repository);
+  const detail = await getGitCommitDetail(repository, commit!.hash);
+  expect(detail.commit.hash).toBe(commit!.hash);
+  expect(detail.commit.subject).toBe("initial");
+  expect(detail.patch).toContain("+before");
+  expect(detail.patch).not.toContain("+after");
+  await expect(getGitCommitDetail(repository, "--all")).rejects.toThrow("full Git commit ID");
 });
 
 test("Git staging and unstaging stay scoped to validated workspace paths", async () => {

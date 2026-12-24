@@ -782,6 +782,9 @@ function App() {
   const [gitError, setGitError] = useState("");
   const [gitLoading, setGitLoading] = useState(false);
   const [gitCommits, setGitCommits] = useState<GitCommit[]>([]);
+  const [gitCommitDetail, setGitCommitDetail] = useState<{ commit: GitCommit; body: string; patch: string } | null>(null);
+  const [gitCommitHash, setGitCommitHash] = useState("");
+  const gitCommitRequest = useRef(0);
   const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
   const [gitTab, setGitTab] = useState<"changes" | "history">("changes");
   const [commitMessage, setCommitMessage] = useState("");
@@ -3915,6 +3918,21 @@ function App() {
     }
   }
 
+  async function loadGitCommit(hash: string) {
+    const request = ++gitCommitRequest.current;
+    setGitCommitHash(hash);
+    setGitCommitDetail(null);
+    setGitError("");
+    try {
+      const detail = await api<{ commit: GitCommit; body: string; patch: string }>(
+        `/api/git/commit-detail?hash=${encodeURIComponent(hash)}`,
+      );
+      if (request === gitCommitRequest.current) setGitCommitDetail(detail);
+    } catch (error) {
+      if (request === gitCommitRequest.current) setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function updateGitStage(filePath: string, staged: boolean) {
     try {
       await api(`/api/git/${staged ? "stage" : "unstage"}`, {
@@ -5567,10 +5585,24 @@ function App() {
                   if (name?.trim()) void changeGitBranch("create", name);
                 }}>{translate("main.newBranch")}</button>
               </div>
-              {gitTab === "history" ? <div className="git-history">
+              {gitTab === "history" ? gitCommitHash ? <section className="git-diff">
+                <button className="btn-quiet" onClick={() => {
+                  ++gitCommitRequest.current;
+                  setGitCommitHash("");
+                  setGitCommitDetail(null);
+                }}>← {translate("main.history")}</button>
+                {gitCommitDetail ? <>
+                  <h2>{gitCommitDetail.commit.subject}</h2>
+                  <p className="muted-note">{gitCommitDetail.commit.shortHash} · {gitCommitDetail.commit.author}</p>
+                  {gitCommitDetail.body && <pre>{gitCommitDetail.body}</pre>}
+                  {gitCommitDetail.patch && <GitDiffView patch={gitCommitDetail.patch} />}
+                </> : <p className="muted-note">…</p>}
+              </section> : <div className="git-history">
                 {gitCommits.length === 0 ? <p className="muted-note">{translate("main.noCommits")}</p> : gitCommits.map((commit) => <article className="git-history__item" key={commit.hash}>
                   <code>{commit.shortHash}</code>
-                  <div><strong>{commit.subject}</strong><small>{commit.author} · {formatDate(new Date(commit.timestamp * 1000), { dateStyle: "short", timeStyle: "short" })}</small></div>
+                  <button className="git-history__open" onClick={() => void loadGitCommit(commit.hash)}>
+                    <strong>{commit.subject}</strong><small>{commit.author} · {formatDate(new Date(commit.timestamp * 1000), { dateStyle: "short", timeStyle: "short" })}</small>
+                  </button>
                 </article>)}
               </div> : <>
                 <section className="git-commitbox">

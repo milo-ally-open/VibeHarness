@@ -29,6 +29,12 @@ export type GitCommit = {
   readonly subject: string;
 };
 
+export type GitCommitDetail = {
+  readonly commit: GitCommit;
+  readonly body: string;
+  readonly patch: string;
+};
+
 export type StagedCommitContext = {
   readonly recentSubjects: readonly string[];
   readonly statText: string;
@@ -189,6 +195,19 @@ export async function listGitCommits(workspace: string, limit = 30): Promise<Git
     const [hash = "", shortHash = "", author = "", timestamp = "0", subject = ""] = line.split("\0");
     return { hash, shortHash, author, timestamp: Number(timestamp), subject };
   });
+}
+
+/** Read a committed patch using a full object ID from the workspace history. */
+export async function getGitCommitDetail(workspace: string, hash: string): Promise<GitCommitDetail> {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(hash)) {
+    throw new TypeError("A full Git commit ID is required.");
+  }
+  const root = await resolveGitRoot(workspace);
+  const metadata = await runGit(root, ["show", "--no-patch", "--format=%H%x00%h%x00%an%x00%at%x00%s%x00%b", hash, "--"]);
+  const [id = "", shortHash = "", author = "", timestamp = "0", subject = "", body = ""] = metadata.stdout.split("\0");
+  if (id.toLowerCase() !== hash.toLowerCase()) throw new GitUnavailableError("The requested object is not a commit.");
+  const patch = await runGit(root, ["show", "--format=", "--first-parent", "--no-ext-diff", "--no-textconv", hash, "--"]);
+  return { commit: { hash: id, shortHash, author, timestamp: Number(timestamp), subject }, body: body.trim(), patch: patch.stdout };
 }
 
 export async function getStagedCommitContext(workspace: string): Promise<StagedCommitContext> {

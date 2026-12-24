@@ -6,6 +6,7 @@ import {
   discardGitPaths,
   generateCommitMessage,
   getGitDiff,
+  getGitCommitDetail,
   getGitStatus,
   getStagedCommitContext,
   GitUnavailableError,
@@ -61,6 +62,15 @@ export async function handleGitRoutes(input: {
     sendJson(response, 200, {
       diff: await getGitDiff(workspaceRoot, filePath, staged),
     });
+    return true;
+  }
+  if (request.method === "GET" && pathname === "/api/git/commit-detail") {
+    const hash = searchParams.get("hash") ?? "";
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(hash)) {
+      sendJson(response, 400, { error: "A full Git commit ID is required." });
+      return true;
+    }
+    sendJson(response, 200, await getGitCommitDetail(workspaceRoot, hash));
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/stage") {
