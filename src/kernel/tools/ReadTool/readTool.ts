@@ -18,7 +18,11 @@ import { recordRead } from "../../context/ReadState/readState.js";
 import { readPdfText } from "../../context/Pdf/pdf.js";
 import { estimateTextTokens } from "../../context/Window/tokenBudget.js";
 import { sliceLinesForModel, type SourceLine } from "../../workspace/Files/lineSlice.js";
-import { BrowserHostToken, type BrowserHostClient } from "../BrowserTool/browserHost.js";
+import {
+  BrowserHostToken,
+  createBrowserHostFromEnv,
+  type BrowserHostClient,
+} from "../BrowserTool/browserHost.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
 
 const configSchema = z.object({
@@ -302,7 +306,7 @@ export const read = definePlugin({
     : undefined;
   const browserHost = context.has(BrowserHostToken)
     ? context.get(BrowserHostToken)
-    : undefined;
+    : createBrowserHostFromEnv();
   const visionCache = new Map<string, boolean>();
   const lineLimitProgram = createNumericToolProgram({
     toolId: "read",

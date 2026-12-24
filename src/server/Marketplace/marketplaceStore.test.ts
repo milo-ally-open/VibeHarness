@@ -154,11 +154,11 @@ test("bundled catalog plugins are installable and load cleanly in VibeHarness Ex
     markerDirectory: join(root, "markers"),
   });
   const { entries } = await store.list();
-  expect(entries.length).toBe(186);
-  expect(entries.filter((entry) => entry.type === "skill")).toHaveLength(168);
+  expect(entries.length).toBe(189);
+  expect(entries.filter((entry) => entry.type === "skill")).toHaveLength(169);
   expect(entries.filter((entry) => entry.type === "mcp")).toHaveLength(10);
   const plugins = entries.filter((entry) => entry.type === "plugin");
-  expect(plugins).toHaveLength(8);
+  expect(plugins).toHaveLength(10);
   expect(plugins.every((entry) => entry.installable && entry.entryKind === "dir")).toBe(true);
 
   for (const plugin of plugins) {
@@ -176,7 +176,7 @@ test("bundled catalog plugins are installable and load cleanly in VibeHarness Ex
     await harness.extensions.discover();
     const discovered = harness.extensions.list();
     expect(discovered.errors).toEqual([]);
-    expect(discovered.extensions).toHaveLength(8);
+    expect(discovered.extensions).toHaveLength(10);
     for (const plugin of plugins) {
       const activated = await harness.extensions.setEnabled(plugin.id, true);
       expect(activated.state).toBe("active");

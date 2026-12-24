@@ -19,6 +19,8 @@ const manifestSchema = z.object({
     "commands",
     "storage",
     "lifecycle-hooks",
+    "browser",
+    "computer-use",
   ]))
     .min(1)
     .refine((permissions) => new Set(permissions).size === permissions.length),

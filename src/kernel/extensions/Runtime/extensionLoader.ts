@@ -27,6 +27,8 @@ import {
   createExtensionStorage,
   type ExtensionStorage,
 } from "../Storage/extensionStorage.js";
+import { createBrowserHostFromEnv } from "../../tools/BrowserTool/browserHost.js";
+import { createComputerHostFromEnv } from "../../tools/ComputerTool/computerHost.js";
 
 export async function createExtensionPlugin(
   extension: DiscoveredExtension,
@@ -167,6 +169,14 @@ export async function createExtensionPlugin(
         get: (key) => requireExtensionStorage(storage, extension).get(key),
         set: (key, value) => requireExtensionStorage(storage, extension).set(key, value),
         delete: (key) => requireExtensionStorage(storage, extension).delete(key),
+      },
+      get browserHost() {
+        requirePermission(extension, "browser");
+        return createBrowserHostFromEnv();
+      },
+      get computerHost() {
+        requirePermission(extension, "computer-use");
+        return createComputerHostFromEnv();
       },
     };
 

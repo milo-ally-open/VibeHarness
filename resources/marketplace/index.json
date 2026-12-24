@@ -2869,6 +2869,57 @@
       "requiresEnv": [
         "LUCKIN_MCP_TOKEN"
       ]
+    },
+    {
+      "id": "browser-use",
+      "type": "plugin",
+      "name": "Browser Use 浏览器自动化",
+      "description": "官方浏览器自动化插件：提供 browser_navigate / browser_snapshot / browser_click / browser_type / browser_screenshot 等工具，驱动内置浏览器与 Agent 专属鼠标。",
+      "category": "效率提升",
+      "source": "builtin",
+      "tags": [
+        "browser-use",
+        "automation",
+        "official"
+      ],
+      "version": "1.0.0",
+      "entry": "plugins/browser-use",
+      "entryKind": "dir",
+      "icon": "icons/control-browser.svg"
+    },
+    {
+      "id": "computer-use",
+      "type": "plugin",
+      "name": "Computer Use 桌面控制",
+      "description": "官方跨平台桌面控制插件：提供 computer_screenshot / computer_mouse / computer_keyboard / computer_windows 工具，支持 Windows/macOS/Linux 桌面操作与 Agent 专属鼠标。",
+      "category": "效率提升",
+      "source": "builtin",
+      "tags": [
+        "computer-use",
+        "desktop",
+        "automation",
+        "official"
+      ],
+      "version": "1.0.0",
+      "entry": "plugins/computer-use",
+      "entryKind": "dir",
+      "icon": "icons/computer-use.svg"
+    },
+    {
+      "id": "computer-use",
+      "type": "skill",
+      "name": "桌面控制 (Computer Use)",
+      "description": "跨平台桌面截屏、鼠标移动/点击/拖拽/滚轮、Unicode 文本与快捷键输入、窗口枚举与聚焦指南。",
+      "category": "效率提升",
+      "source": "builtin",
+      "tags": [
+        "computer-use",
+        "desktop"
+      ],
+      "version": "1.0.0",
+      "entry": "skills/computer-use",
+      "entryKind": "dir",
+      "icon": "icons/computer-use.svg"
     }
   ]
 }

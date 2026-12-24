@@ -1,0 +1,8 @@
+{
+  "id": "computer-use",
+  "name": "Computer Use 桌面控制",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["tools", "computer-use"],
+  "main": "index.ts"
+}

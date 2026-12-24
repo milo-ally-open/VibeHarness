@@ -5,8 +5,18 @@ import type {
   ToolResult,
 } from "@vibeharness/tool";
 
+import type { BrowserHostClient } from "../../tools/BrowserTool/browserHost.js";
+import type { ComputerHostClient } from "../../tools/ComputerTool/computerHost.js";
+
 export type ExtensionSource = "user" | "workspace" | "builtin";
-export type ExtensionPermission = "tools" | "tool-hooks" | "commands" | "storage" | "lifecycle-hooks";
+export type ExtensionPermission =
+  | "tools"
+  | "tool-hooks"
+  | "commands"
+  | "storage"
+  | "lifecycle-hooks"
+  | "browser"
+  | "computer-use";
 export type ExtensionTurnEndEvent = {
   readonly hook: "turn_end";
   readonly sessionId: string;
@@ -71,6 +81,8 @@ export type ExtensionToolApi = {
     warn(...values: unknown[]): void;
     error(...values: unknown[]): void;
   };
+  readonly browserHost?: BrowserHostClient | undefined;
+  readonly computerHost?: ComputerHostClient | undefined;
 };
 
 export type ExtensionFactory = (
