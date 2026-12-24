@@ -3,16 +3,11 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ToolCatalogToken,
   createRuntime,
-  createToolCatalog,
 } from "@vibeharness/sdk";
-import { admitTool } from "../../tools/AdmitTool/admitTool.js";
 import { persistentSessions } from "../../context/Sessions/sessions.js";
 import { WorkflowSessionToken, workflowSessions } from "./workflowSessions.js";
 import { createWorkflowSeed, saveWorkflowDocument } from "./workflowDocument.js";
-import { enhance } from "../../tools/EnhanceTool/enhanceTool.js";
-import { spec } from "../../tools/SpecTool/specTool.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -23,7 +18,7 @@ afterEach(async () => {
 });
 
 test("T2 lane controls have no hidden six-lane cap", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vibeharness-workflow-admit-program-"));
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-workflow-lanes-"));
   temporaryDirectories.push(root);
   const workspace = join(root, "workspace");
   await mkdir(workspace);
@@ -36,58 +31,23 @@ test("T2 lane controls have no hidden six-lane cap", async () => {
   }, workspace, "standard");
   const runtime = await createRuntime({
     plugins: [
-      { plugin: createToolCatalog({ name: "workflow-admit-program.catalog", version: "1" }) },
       { plugin: workflowSessions, config: { workspaceRoot: workspace } },
-      { plugin: admitTool },
-      { plugin: spec },
-      { plugin: enhance },
     ],
   });
 
   try {
     const service = runtime.get(WorkflowSessionToken);
-    await service.selectProfile("parent-session", "standard");
-    const catalog = runtime.get(ToolCatalogToken);
-    const context = { runId: "admit-program", sessionId: "admit-program" };
-    const enhanced = await catalog.execute("enhance", {
-      tool: "admit",
-      change: { operation: "set_max_lanes", value: 1 },
-    }, context, "meta");
-    const inspected = await catalog.execute("spec", { tool: "admit" }, context, "meta");
-    const rejected = await catalog.execute("admit", {
-      tier: "T2",
-      taskShape: "Split into independent lanes.",
-      lanes: [
-        { id: "first", objective: "First lane." },
-        { id: "second", objective: "Second lane." },
-      ],
-    }, context);
-
-    expect(enhanced.isError).not.toBe(true);
-    expect(JSON.parse(inspected.content)).toMatchObject({
-      programmable: true,
-      state: { maxLanes: 1 },
-    });
-    expect(rejected.isError).toBe(true);
-    expect(rejected.content).toContain("at most 1 lanes");
-    expect((await runtime.get(WorkflowSessionToken).get(context.sessionId)).needsAdmission).toBe(true);
-
-    const raised = await catalog.execute("enhance", {
-      tool: "admit",
-      change: { operation: "set_max_lanes", value: 7 },
-    }, context, "meta");
-    const sevenLanes = await catalog.execute("admit", {
+    const sevenLanes = await service.admit("lanes-session", {
       tier: "T2",
       taskShape: "Split into seven independent lanes.",
       lanes: Array.from({ length: 7 }, (_, index) => ({
         id: `lane-${index + 1}`,
         objective: `Complete independent lane ${index + 1}.`,
       })),
-    }, context);
-    expect(raised.isError).not.toBe(true);
-    expect(sevenLanes.isError).not.toBe(true);
-    expect(sevenLanes.content).toContain("Workflow admitted (T2, 7 lanes)");
-    expect((await runtime.get(WorkflowSessionToken).get(context.sessionId)).needsAdmission).toBe(false);
+    });
+    expect(sevenLanes.ok).toBe(true);
+    expect(sevenLanes.report).toContain("Workflow admitted (T2, 7 lanes)");
+    expect((await service.get("lanes-session")).needsAdmission).toBe(false);
   } finally {
     await runtime.dispose();
   }
@@ -101,7 +61,6 @@ test("mutating tools are never locked behind admit and context auto-activates hu
 
   const runtime = await createRuntime({
     plugins: [
-      { plugin: createToolCatalog({ name: "workflow-session-test.catalog", version: "1" }) },
       { plugin: workflowSessions, config: { workspaceRoot: workspace } },
     ],
   });
@@ -128,27 +87,22 @@ test("T2 admission rejects overlapping lane ownership", async () => {
   await mkdir(workspace);
   const runtime = await createRuntime({
     plugins: [
-      { plugin: createToolCatalog({ name: "workflow-session-t2.catalog", version: "1" }) },
       { plugin: workflowSessions, config: { workspaceRoot: workspace } },
-      { plugin: admitTool },
     ],
   });
 
   await runtime.get(WorkflowSessionToken).selectProfile("session-2", "standard");
-  const result = await runtime.get(ToolCatalogToken).execute("admit", {
+  const result = await runtime.get(WorkflowSessionToken).admit("session-2", {
     tier: "T2",
     taskShape: "Split the task across independent lanes.",
     lanes: [
       { id: "left", objective: "Own the module", ownedPaths: ["src/module"] },
       { id: "right", objective: "Own its tests", ownedPaths: ["src/module/test"] },
     ],
-  }, {
-    runId: "run-2",
-    sessionId: "session-2",
   });
 
-  expect(result.isError).toBe(true);
-  expect(result.content).toContain("overlap");
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain("overlap");
   expect((await runtime.get(WorkflowSessionToken).get("session-2")).needsAdmission).toBe(true);
   await runtime.dispose();
 });

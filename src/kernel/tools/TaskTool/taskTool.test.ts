@@ -10,7 +10,6 @@ import {
   definePlugin,
   type SubagentRunner,
 } from "@vibeharness/sdk";
-import { admitTool } from "../AdmitTool/admitTool.js";
 import { taskTool } from "./taskTool.js";
 import {
   WorkflowSessionToken,
@@ -114,7 +113,6 @@ test("task tool applies a gate from the child's host-verified result", async () 
       { plugin: createToolCatalog({ name: "task-tool-gate-test.catalog", version: "1" }) },
       { plugin: workflowSessions, config: { workspaceRoot: workspace } },
       { plugin: subagent },
-      { plugin: admitTool },
       { plugin: taskTool },
       { plugin: spec },
       { plugin: enhance },
@@ -129,10 +127,10 @@ test("task tool applies a gate from the child's host-verified result", async () 
       toolCallId: "delegate-review-1",
       model: "deepseek/deepseek-chat",
     };
-    await catalog.execute("admit", {
+    await runtime.get(WorkflowSessionToken).admit(context.sessionId, {
       tier: "T1",
       taskShape: "Implement and independently verify a feature.",
-    }, context);
+    });
     const result = await catalog.execute("task", {
       task: "Implement the feature.",
       role: "implementer",
