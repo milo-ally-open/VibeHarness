@@ -109,7 +109,7 @@ export function ModelSelector({
               >
                 <ProviderMark provider={item.provider} list />
                 <span className="mc-model-popover__itemname">{item.displayName}</span>
-                {item.id === selectedId && <LuCheck size={15} />}
+                {item.id === selectedId && <LuCheck className="mc-model-popover__check" size={15} />}
               </button>)}
             </section>)}
             {models.length === 0 && <p className="mc-model-popover__empty">{translate("model.none")}</p>}
@@ -131,24 +131,34 @@ export function ModelSelector({
             <span className="mc-model-popover__model">{selected?.displayName ?? translate("model.select")}<LuChevronRight size={13} /></span>
           </button>
           <div className="mc-reasoning-control">
-            <div className="mc-reasoning-control__heading"><span>{translate("model.intensity")}</span><span>{index + 1}<i>/</i>{levels.length}</span></div>
-            <div className="mc-reasoning-slider" style={{ "--reasoning-progress": `${index / Math.max(1, levels.length - 1) * 100}%` } as CSSProperties}>
+            <div className="mc-reasoning-slider" style={{ "--reasoning-ratio": levels.length > 1 ? index / (levels.length - 1) : 1 } as CSSProperties}>
               <div className="mc-reasoning-slider__rail" aria-hidden="true">
-                <div className="mc-reasoning-slider__liquid" />
-                {levels.map((level, levelIndex) => <span
-                  className="mc-reasoning-slider__tick"
-                  data-active={levelIndex <= index}
-                  key={`${level.value}-${levelIndex}`}
-                  style={{ left: `${levelIndex / Math.max(1, levels.length - 1) * 100}%` }}
-                />)}
+                <div className="mc-reasoning-slider__fill" />
+                {levels.map((level, levelIndex) => {
+                  const ratio = levels.length > 1 ? levelIndex / (levels.length - 1) : 0.5;
+                  return <span
+                    className="mc-reasoning-slider__tick"
+                    data-active={levelIndex <= index}
+                    data-current={levelIndex === index}
+                    key={`${level.value}-${levelIndex}`}
+                    style={{ "--tick-ratio": ratio } as CSSProperties}
+                  />;
+                })}
                 <span className="mc-reasoning-slider__thumb" />
               </div>
               <input type="range" min={0} max={levels.length - 1} step={1} value={index} aria-label={translate("model.intensity")}
                 onChange={(event) => onReasoningEffortChange(levels[Number(event.target.value)]?.value ?? "")} />
             </div>
-            <div className="mc-reasoning-control__labels" aria-hidden="true">
-              <span>{levels[0]?.label ?? levels[0]?.value}</span>
-              <span>{levels.at(-1)?.label ?? levels.at(-1)?.value}</span>
+            <div className="mc-reasoning-control__steps" role="group" aria-label={translate("model.intensity")}>
+              {levels.map((level, levelIndex) => <button
+                key={`${level.value}-step-${levelIndex}`}
+                type="button"
+                className="mc-reasoning-control__step"
+                data-active={levelIndex === index}
+                onClick={() => onReasoningEffortChange(level.value)}
+              >
+                {level.label ?? level.value}
+              </button>)}
             </div>
           </div>
         </>}
