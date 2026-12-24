@@ -865,6 +865,10 @@ export function ToolEventCard({ event, compact = false }: {
             <pre className="tool-card__output tool-card__output--error">{result}</pre>
           </>
           : renderStructuredBody(tool, input, result, running)}
+        </div> : null}
+        </div>
+      </div>
+      {images.length > 0 ? <div className="mc-toolrow__body tool-card__body">
         {images.length > 0 ? <div className={tool === "read_video"
           ? "tool-card__image-gallery tool-card__image-gallery--video"
           : "tool-card__image-gallery"}>
@@ -896,9 +900,7 @@ export function ToolEventCard({ event, compact = false }: {
             </button>;
           })}
         </div> : null}
-        </div> : null}
-        </div>
-      </div>
+      </div> : null}
       {zoomImage ? createPortal(
         <div
           className="tool-card__image-zoom"

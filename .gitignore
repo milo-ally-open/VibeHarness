@@ -10,3 +10,5 @@ src/**/.vibeharness-runtime-*.json
 .references
 /.meowcode/
 /.vibeharness/
+.codex/gui-verify/
+.codex/*.log

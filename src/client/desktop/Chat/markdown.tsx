@@ -1,4 +1,5 @@
-import { useMemo, type MouseEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/core";
 import bash from "highlight.js/lib/languages/bash";
@@ -14,6 +15,8 @@ import yaml from "highlight.js/lib/languages/yaml";
 import { marked } from "marked";
 import { splitMarkdownBlocks, splitStreamingMarkdown } from "./streamingMarkdown.js";
 import { translate, useLocale } from "../I18n/i18n.js";
+import { classifyMediaLink, isMediaPreviewLabel, safeImageSource, type MediaLink } from "./mediaLinks.js";
+import { InlineMediaPreview, MediaPreview } from "./mediaPreview.js";
 
 const languages = {
   bash,
@@ -44,6 +47,24 @@ function renderMarkdown(source: string): string {
   for (const link of document.querySelectorAll("a")) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    const label = link.textContent ?? "";
+    const media = isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
+    if (media) {
+      const preview = document.createElement("span");
+      preview.dataset.mediaPreview = media.kind;
+      preview.dataset.mediaUrl = media.url;
+      link.after(preview);
+    }
+  }
+
+  // Explicit Markdown embeds can contain audio and video as well as images.
+  for (const image of document.querySelectorAll("img[src]")) {
+    const media = classifyMediaLink(image.getAttribute("src") ?? "", "");
+    if (!media || (media.kind !== "audio" && media.kind !== "video")) continue;
+    const preview = document.createElement("span");
+    preview.dataset.mediaPreview = media.kind;
+    preview.dataset.mediaUrl = media.url;
+    image.replaceWith(preview);
   }
 
   for (const code of document.querySelectorAll("pre > code")) {
@@ -115,6 +136,10 @@ export function Markdown({
   readonly streaming?: boolean;
 }) {
   const locale = useLocale();
+  const [media, setMedia] = useState<MediaLink>();
+  const closeMedia = useCallback(() => setMedia(undefined), []);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [previews, setPreviews] = useState<{ element: HTMLElement; media: MediaLink }[]>([]);
   const parts = useMemo(
     () => streaming ? splitStreamingMarkdown(content) : undefined,
     [content, streaming],
@@ -137,10 +162,40 @@ export function Markdown({
     () => streaming ? "" : renderMarkdown(content),
     [content, streaming, locale],
   );
+  useLayoutEffect(() => {
+    const elements = rootRef.current?.querySelectorAll<HTMLElement>("[data-media-preview][data-media-url]") ?? [];
+    setPreviews([...elements].flatMap((element) => {
+      const kind = element.dataset.mediaPreview;
+      const url = safeImageSource(element.dataset.mediaUrl ?? "");
+      return url && (kind === "image" || kind === "qr" || kind === "audio" || kind === "video")
+        ? [{ element, media: { kind, url } }] : [];
+    }));
+  }, [html, stableBlocks, tailHtml]);
+  const inlinePreviews = previews.map(({ element, media: item }, index) =>
+    createPortal(<InlineMediaPreview media={item} onEnlarge={setMedia} />, element, `${index}:${item.url}`));
 
   async function copyCode(event: MouseEvent<HTMLDivElement>) {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
+
+    const link = target.closest<HTMLAnchorElement>("a[href]");
+    if (link) {
+      const label = link.textContent ?? "";
+      const preview = isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
+      if (preview && (preview.kind === "image" || preview.kind === "qr")) {
+        event.preventDefault();
+        setMedia(preview);
+        return;
+      }
+    }
+    if (target instanceof HTMLImageElement && !target.closest("a")) {
+      const src = safeImageSource(target.getAttribute("src") ?? "");
+      if (src) {
+        event.preventDefault();
+        setMedia({ url: src, kind: "image" });
+        return;
+      }
+    }
 
     const button = target.closest<HTMLButtonElement>("[data-copy-code]");
     if (!button) return;
@@ -160,7 +215,7 @@ export function Markdown({
   }
 
   if (streaming) {
-    return <div className="mc-markdown" onClick={(event) => void copyCode(event)}>
+    return <><div ref={rootRef} className="mc-markdown" onClick={(event) => void copyCode(event)}>
       {stableBlocks.map((block, index) => <div
         className="mc-markdown__block"
         key={index}
@@ -170,12 +225,13 @@ export function Markdown({
         className="mc-markdown__block"
         dangerouslySetInnerHTML={{ __html: tailHtml }}
       /> : null}
-    </div>;
+    </div>{inlinePreviews}{media && <MediaPreview key={media.url} media={media} onClose={closeMedia} />}</>;
   }
 
-  return <div
+  return <><div
+    ref={rootRef}
     className="mc-markdown"
     onClick={(event) => void copyCode(event)}
     dangerouslySetInnerHTML={{ __html: html }}
-  />;
+  />{inlinePreviews}{media && <MediaPreview key={media.url} media={media} onClose={closeMedia} />}</>;
 }
