@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { openExternal } from "../../platform/module.js";
 import { resolveModelReasoningCapabilities } from "../modelCapabilities.js";
+import { fetchWithOAuthRecovery, isRevokedOAuthGrant, OAuthGrantRevokedError } from "../oauthRefresh.js";
 import {
   EncryptedJsonStore,
   type BuiltInAccountProfile,
@@ -584,7 +585,7 @@ export class GoogleProvider implements GoogleModelProvider {
         }
       : innerRequest;
 
-    const response = await this.#fetch(endpoint, {
+    const response = await this.#fetchAuthorized(endpoint, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -670,7 +671,7 @@ export class GoogleProvider implements GoogleModelProvider {
       if (isRecord(value) && typeof value.id === "string" && value.id.trim()) return value.id.trim();
       return undefined;
     };
-    const response = await this.#fetch(`${googleCodeAssistBaseUrl}:loadCodeAssist`, {
+    const response = await this.#fetchAuthorized(`${googleCodeAssistBaseUrl}:loadCodeAssist`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify({ metadata }),
@@ -697,7 +698,7 @@ export class GoogleProvider implements GoogleModelProvider {
         : typeof payload.currentTier?.id === "string"
           ? payload.currentTier.id
           : "free-tier";
-      const onboardResponse = await this.#fetch(`${googleCodeAssistBaseUrl}:onboardUser`, {
+      const onboardResponse = await this.#fetchAuthorized(`${googleCodeAssistBaseUrl}:onboardUser`, {
         method: "POST",
         headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify({ tierId, metadata }),
@@ -714,7 +715,7 @@ export class GoogleProvider implements GoogleModelProvider {
       };
       for (let attempt = 0; attempt < 12 && operation.done !== true && typeof operation.name === "string"; attempt += 1) {
         await new Promise((resolveDelay) => setTimeout(resolveDelay, 1_000));
-        const pollResponse = await this.#fetch(`${googleCodeAssistBaseUrl}/${operation.name.replace(/^\/+/u, "")}`, {
+        const pollResponse = await this.#fetchAuthorized(`${googleCodeAssistBaseUrl}/${operation.name.replace(/^\/+/u, "")}`, {
           headers,
         });
         if (!pollResponse.ok) break;
@@ -751,6 +752,16 @@ export class GoogleProvider implements GoogleModelProvider {
     );
   }
 
+  async #fetchAuthorized(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+    return fetchWithOAuthRecovery(this.#fetch, input, init, async (rejected) => {
+      const current = await this.#store.read();
+      if (current?.authMode !== "oauth" || !current.accessToken) return undefined;
+      if (current.accessToken !== rejected) return current.accessToken;
+      if (!current.refreshToken) return undefined;
+      return (await this.#refreshOAuth(current)).accessToken;
+    });
+  }
+
   async #resolveAuth(): Promise<{ kind: "oauth" | "api_key"; headers: Record<string, string> } | undefined> {
     const stored = await this.#store.read();
     if (stored?.authMode === "oauth" && stored.accessToken) {
@@ -777,12 +788,29 @@ export class GoogleProvider implements GoogleModelProvider {
             ...(this.#clientSecret ? { client_secret: this.#clientSecret } : {}),
           }),
         });
+        if (await isRevokedOAuthGrant(response)) {
+          const current = await this.#store.read();
+          if (current?.authMode === "oauth" && (current.refreshToken !== profile.refreshToken || current.accessToken !== profile.accessToken)) return current;
+          if (current?.authMode === "oauth" && current.refreshToken === profile.refreshToken) {
+            await this.#store.write({
+              authMode: "api_key",
+              ...(current.apiKey === undefined ? {} : { apiKey: current.apiKey }),
+              ...(current.reasoningEffort === undefined ? {} : { reasoningEffort: current.reasoningEffort }),
+              ...(current.clientId === undefined ? {} : { clientId: current.clientId }),
+            });
+            this.#catalogCache = undefined;
+          }
+          throw new OAuthGrantRevokedError("The saved Google grant is expired or revoked. Sign in again to reconnect.");
+        }
         if (!response.ok) throw new Error(`Google token refresh failed (${response.status}).`);
         const tokens = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
         if (!tokens.access_token) throw new Error("Google refresh response omitted access_token.");
         const nextRefresh = tokens.refresh_token ?? profile.refreshToken;
+        const current = await this.#store.read();
+        if (current?.authMode !== "oauth") throw new Error("Google was disconnected during token refresh.");
+        if (current.refreshToken !== profile.refreshToken || current.accessToken !== profile.accessToken) return current;
         const updated: StoredGoogleProfile = {
-          ...profile,
+          ...current,
           accessToken: tokens.access_token,
           ...(nextRefresh === undefined ? {} : { refreshToken: nextRefresh }),
           expiresAt: Date.now() + (tokens.expires_in ?? 3_600) * 1_000,
