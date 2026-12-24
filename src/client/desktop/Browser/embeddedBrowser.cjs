@@ -1,6 +1,26 @@
-const { WebContentsView } = require("electron");
+const { WebContentsView, session } = require("electron");
 
-function normalizeBrowserAddress(raw) {
+const PERSISTENT_PARTITION = "persist:vibeharness-embedded-browser";
+const EPHEMERAL_PARTITION = "vibeharness-embedded-browser-ephemeral";
+const DESKTOP_CHROME_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+function searchUrlForEngine(query, engine) {
+  const encoded = encodeURIComponent(query);
+  switch (engine) {
+    case "bing":
+      return `https://www.bing.com/search?q=${encoded}`;
+    case "duckduckgo":
+      return `https://duckduckgo.com/?q=${encoded}`;
+    case "baidu":
+      return `https://www.baidu.com/s?wd=${encoded}`;
+    case "google":
+    default:
+      return `https://www.google.com/search?q=${encoded}`;
+  }
+}
+
+function normalizeBrowserAddress(raw, searchEngine = "google") {
   const trimmed = String(raw || "").trim();
   if (!trimmed) return "";
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
@@ -15,12 +35,14 @@ function normalizeBrowserAddress(raw) {
       return `https://${trimmed}`;
     }
   }
-  return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+  return searchUrlForEngine(trimmed, searchEngine);
 }
 
-function createEmbeddedBrowserController({ getWindow, openExternal }) {
+function createEmbeddedBrowserController({ getWindow, openExternal, getSettings }) {
   let view = null;
+  let activePartition = PERSISTENT_PARTITION;
   let attachedWindow = null;
+  let defaultUserAgent = "";
   let visible = false;
   let bounds = { x: 0, y: 0, width: 0, height: 0 };
   let state = {
@@ -31,6 +53,27 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     canGoForward: false,
     error: "",
   };
+
+  function readSettings() {
+    if (typeof getSettings === "function") {
+      try {
+        return getSettings() || {};
+      } catch {
+        // Ignore settings read errors
+      }
+    }
+    return {};
+  }
+
+  function targetPartition() {
+    return readSettings().persistCookiesAndStorage === false
+      ? EPHEMERAL_PARTITION
+      : PERSISTENT_PARTITION;
+  }
+
+  function getBrowserSession() {
+    return session.fromPartition(targetPartition());
+  }
 
   function emitState() {
     const win = getWindow();
@@ -54,22 +97,49 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     emitState();
   }
 
+  function applyUserAgentToWebContents(wc) {
+    if (!wc || wc.isDestroyed()) return;
+    if (!defaultUserAgent) {
+      defaultUserAgent = wc.getUserAgent();
+    }
+    const mode = readSettings().userAgentMode;
+    wc.setUserAgent(mode === "desktop_chrome" ? DESKTOP_CHROME_UA : defaultUserAgent);
+  }
+
+  function disposeViewOnly() {
+    if (!view) return;
+    try {
+      attachedWindow?.contentView?.removeChildView(view);
+    } catch {}
+    try {
+      if (!view.webContents.isDestroyed()) view.webContents.close();
+    } catch {}
+    view = null;
+    attachedWindow = null;
+  }
+
   function ensureView() {
     const win = getWindow();
     if (!win || win.isDestroyed()) return null;
+    const desiredPartition = targetPartition();
+    if (view && activePartition !== desiredPartition) {
+      disposeViewOnly();
+    }
     if (!view || view.webContents.isDestroyed()) {
+      activePartition = desiredPartition;
       view = new WebContentsView({
         webPreferences: {
           backgroundThrottling: false,
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
-          partition: "persist:vibeharness-embedded-browser",
+          partition: desiredPartition,
         },
       });
       const wc = view.webContents;
+      applyUserAgentToWebContents(wc);
       wc.setWindowOpenHandler(({ url }) => {
-        if (/^https?:\/\//i.test(url)) {
+        if (!readSettings().blockPopups && /^https?:\/\//i.test(url)) {
           void navigate(url);
         }
         return { action: "deny" };
@@ -131,10 +201,11 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
   }
 
   async function navigate(raw) {
-    const target = normalizeBrowserAddress(raw);
+    const target = normalizeBrowserAddress(raw, readSettings().searchEngine || "google");
     if (!target) return { ...state };
     const instance = ensureView();
     if (!instance) return { ...state };
+    applyUserAgentToWebContents(instance.webContents);
     state = { ...state, url: target, error: "" };
     syncBounds();
     emitState();
@@ -143,6 +214,16 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     } catch {}
     updateFromWebContents();
     return { ...state };
+  }
+
+  async function openInEmbedded(raw) {
+    revealForAgent();
+    return navigate(raw);
+  }
+
+  async function home() {
+    const homeUrl = readSettings().homeUrl || "https://www.google.com";
+    return navigate(homeUrl);
   }
 
   function setBounds(next) {
@@ -202,27 +283,80 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
   }
 
   function openInExternal(raw) {
-    const target = normalizeBrowserAddress(raw || state.url);
+    const target = normalizeBrowserAddress(
+      raw || state.url,
+      readSettings().searchEngine || "google",
+    );
     if (target && /^https?:\/\//i.test(target)) {
       void openExternal(target);
     }
   }
 
-  function dispose() {
-    if (view) {
-      try {
-        attachedWindow?.contentView?.removeChildView(view);
-      } catch {}
-      try {
-        if (!view.webContents.isDestroyed()) view.webContents.close();
-      } catch {}
-      view = null;
-      attachedWindow = null;
+  async function listCookies(filter) {
+    const ses = getBrowserSession();
+    const cookies = await ses.cookies.get(filter || {});
+    const domainCounts = new Map();
+    for (const cookie of cookies) {
+      const domain = String(cookie.domain || "").replace(/^\./, "") || "(unknown)";
+      domainCounts.set(domain, (domainCounts.get(domain) || 0) + 1);
     }
+    const domains = [...domainCounts.entries()]
+      .map(([domain, count]) => ({ domain, count }))
+      .sort((a, b) => b.count - a.count || a.domain.localeCompare(b.domain));
+    return {
+      count: cookies.length,
+      domains,
+    };
+  }
+
+  async function clearCookies(domain) {
+    const ses = getBrowserSession();
+    if (typeof domain === "string" && domain.trim()) {
+      const normalized = domain.trim().replace(/^\./, "").toLowerCase();
+      const cookies = await ses.cookies.get({});
+      await Promise.all(
+        cookies
+          .filter((cookie) => String(cookie.domain || "").replace(/^\./, "").toLowerCase() === normalized)
+          .map((cookie) => {
+            const scheme = cookie.secure ? "https" : "http";
+            const host = String(cookie.domain || "").replace(/^\./, "");
+            const cookiePath = cookie.path || "/";
+            return ses.cookies.remove(`${scheme}://${host}${cookiePath}`, cookie.name).catch(() => undefined);
+          }),
+      );
+    } else {
+      await ses.clearStorageData({ storages: ["cookies"] });
+    }
+    return listCookies();
+  }
+
+  async function clearStorage() {
+    const ses = getBrowserSession();
+    await ses.clearStorageData();
+    await ses.clearCache();
+    return listCookies();
+  }
+
+  function applySettingsChange() {
+    if (view && !view.webContents.isDestroyed()) {
+      if (activePartition !== targetPartition()) {
+        const currentUrl = state.url;
+        disposeViewOnly();
+        if (currentUrl) void navigate(currentUrl);
+      } else {
+        applyUserAgentToWebContents(view.webContents);
+      }
+    }
+  }
+
+  function dispose() {
+    disposeViewOnly();
   }
 
   return {
     navigate,
+    openInEmbedded,
+    home,
     setBounds,
     back,
     forward,
@@ -231,6 +365,10 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     getAgentWebContents,
     revealForAgent,
     openInExternal,
+    listCookies,
+    clearCookies,
+    clearStorage,
+    applySettingsChange,
     dispose,
   };
 }

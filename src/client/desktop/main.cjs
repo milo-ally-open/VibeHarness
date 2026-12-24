@@ -8,6 +8,7 @@ const net = require("node:net");
 const path = require("node:path");
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
 const { createEmbeddedBrowserController } = require("./Browser/embeddedBrowser.cjs");
+const { createBrowserSettingsStore } = require("./Browser/browserSettingsStore.cjs");
 const {
   createTrustedAgentEnvironment,
   ensureCredentialsKey,
@@ -56,15 +57,24 @@ const agentHostToken = randomBytes(32).toString("base64url");
 // or terminate tool calls that are still running in the previous workspace.
 const workspaceServers = new Map();
 const startingWorkspaceServers = new Map();
+const browserSettingsStore = createBrowserSettingsStore({
+  getFilePath: () => path.join(app.getPath("userData"), "browser-settings.json"),
+});
 const embeddedBrowser = createEmbeddedBrowserController({
   getWindow: () => mainWindow,
   openExternal: (targetUrl) => shell.openExternal(targetUrl),
+  getSettings: () => browserSettingsStore.getSettings(),
 });
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
   getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
   onAgentBrowserActivity: () => embeddedBrowser.revealForAgent(),
+  openOAuthInEmbedded: async (targetUrl) => {
+    if (!browserSettingsStore.getSettings().useEmbeddedBrowserForOAuth) return false;
+    await embeddedBrowser.openInEmbedded(targetUrl);
+    return true;
+  },
   getOAuthBrowserLaunchConfig: () => {
     if (!userDataFallbackActive) return undefined;
     const profileDirectory = path.join(app.getPath("userData"), "oauth-browser-profile-v5");
@@ -909,6 +919,36 @@ function exposeWindowControls() {
     if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
     return embeddedBrowser.openInExternal(url);
   });
+  ipcMain.handle("vibeharness:browser-open-embedded", (event, url) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.openInEmbedded(url);
+  });
+  ipcMain.handle("vibeharness:browser-home", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.home();
+  });
+  ipcMain.handle("vibeharness:browser-get-settings", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return browserSettingsStore.getSettings();
+  });
+  ipcMain.handle("vibeharness:browser-update-settings", (event, patch) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    const next = browserSettingsStore.updateSettings(patch);
+    embeddedBrowser.applySettingsChange();
+    return next;
+  });
+  ipcMain.handle("vibeharness:browser-list-cookies", (event, filter) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.listCookies(filter);
+  });
+  ipcMain.handle("vibeharness:browser-clear-cookies", (event, domain) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.clearCookies(domain);
+  });
+  ipcMain.handle("vibeharness:browser-clear-storage", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.clearStorage();
+  });
   ipcMain.handle("vibeharness:notify-agent-run-ended", (event, payload) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can create Agent notifications.");
@@ -1224,7 +1264,11 @@ async function createWindow() {
         return { action: "allow" };
       }
       if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-        void shell.openExternal(parsed.toString());
+        if (browserSettingsStore.getSettings().openLinksInEmbeddedBrowser) {
+          void embeddedBrowser.openInEmbedded(parsed.toString());
+        } else {
+          void shell.openExternal(parsed.toString());
+        }
       }
     } catch {
       // Ignore invalid URLs.
@@ -1238,7 +1282,11 @@ async function createWindow() {
       if (parsed.origin !== appOrigin) {
         event.preventDefault();
         if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-          void shell.openExternal(parsed.toString());
+          if (browserSettingsStore.getSettings().openLinksInEmbeddedBrowser) {
+            void embeddedBrowser.openInEmbedded(parsed.toString());
+          } else {
+            void shell.openExternal(parsed.toString());
+          }
         }
       }
     } catch {

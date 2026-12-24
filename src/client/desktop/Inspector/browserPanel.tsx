@@ -4,11 +4,13 @@ import {
   LuArrowRight,
   LuExternalLink,
   LuGlobe,
+  LuHouse,
   LuRefreshCw,
   LuSearch,
+  LuSettings,
   LuX,
 } from "react-icons/lu";
-import { normalizeBrowserAddress } from "../Browser/browserAddress.js";
+import { normalizeBrowserAddress, type BrowserSearchEngine } from "../Browser/browserAddress.js";
 import "./browserPanel.css";
 
 type EmbeddedBrowserState = {
@@ -32,16 +34,26 @@ const EMPTY_STATE: EmbeddedBrowserState = {
 export function BrowserPanel({
   pendingNavigation,
   suspended = false,
+  onOpenSettings,
 }: {
   readonly pendingNavigation?: { readonly id: number; readonly url: string } | null;
   readonly suspended?: boolean;
+  readonly onOpenSettings?: () => void;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const lastNavIdRef = useRef<number>(0);
   const [browserState, setBrowserState] = useState<EmbeddedBrowserState>(EMPTY_STATE);
   const [addressDraft, setAddressDraft] = useState("");
+  const [searchEngine, setSearchEngine] = useState<BrowserSearchEngine>("google");
   const desktopBrowser = window.vibeHarness?.browser;
+
+  useEffect(() => {
+    if (!desktopBrowser?.getSettings) return;
+    void desktopBrowser.getSettings().then((settings) => {
+      if (settings?.searchEngine) setSearchEngine(settings.searchEngine);
+    }).catch(() => undefined);
+  }, [desktopBrowser]);
 
   useEffect(() => {
     if (!browserState.url && !pendingNavigation) {
@@ -64,7 +76,7 @@ export function BrowserPanel({
   useEffect(() => {
     if (!pendingNavigation || pendingNavigation.id === lastNavIdRef.current) return;
     lastNavIdRef.current = pendingNavigation.id;
-    const normalized = normalizeBrowserAddress(pendingNavigation.url);
+    const normalized = normalizeBrowserAddress(pendingNavigation.url, searchEngine);
     if (!normalized) return;
     setAddressDraft(normalized);
     if (desktopBrowser) {
@@ -108,7 +120,7 @@ export function BrowserPanel({
 
   function submitAddress(event: React.FormEvent) {
     event.preventDefault();
-    const target = normalizeBrowserAddress(addressDraft);
+    const target = normalizeBrowserAddress(addressDraft, searchEngine);
     if (!target) return;
     setAddressDraft(target);
     if (desktopBrowser) {
@@ -156,6 +168,15 @@ export function BrowserPanel({
           >
             {browserState.loading ? <LuX size={14} /> : <LuRefreshCw size={14} />}
           </button>
+          <button
+            type="button"
+            className="mc-browser__btn"
+            aria-label="主页"
+            title="主页"
+            onClick={() => void desktopBrowser?.home?.()}
+          >
+            <LuHouse size={14} />
+          </button>
         </div>
 
         <form className="mc-browser__form" onSubmit={submitAddress}>
@@ -184,6 +205,17 @@ export function BrowserPanel({
         >
           <LuExternalLink size={14} />
         </button>
+        {onOpenSettings && (
+          <button
+            type="button"
+            className="mc-browser__btn"
+            aria-label="浏览器设置"
+            title="浏览器设置"
+            onClick={onOpenSettings}
+          >
+            <LuSettings size={14} />
+          </button>
+        )}
       </div>
 
       {browserState.error && (

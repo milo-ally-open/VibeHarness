@@ -4,6 +4,7 @@ import {
   LuBoxes,
   LuCheck,
   LuFolder,
+  LuGlobe,
   LuInfo,
   LuPalette,
   LuShieldCheck,
@@ -21,15 +22,17 @@ import {
   ConnectionSettings,
   type BuiltInProviderController,
 } from "./Connections/module.js";
+import { BrowserSettingsView } from "./Browser/browserSettings.js";
 
 type Model = { id: string; provider: string; displayName: string; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string };
-export type SettingsSection = "general" | "appearance" | "models" | "approvals" | "learning" | "about";
+export type SettingsSection = "general" | "appearance" | "models" | "browser" | "approvals" | "learning" | "about";
 export type ThemePreference = "system" | "light" | "dark";
 
 const sections = [
   ["general", LuSettings, "settings.general"],
   ["appearance", LuPalette, "settings.appearance"],
   ["models", LuBoxes, "settings.models"],
+  ["browser", LuGlobe, "浏览器"],
   ["approvals", LuShieldCheck, "settings.approvals"],
   ["learning", LuSparkles, "settings.learning"],
   ["about", LuInfo, "settings.about"],
@@ -60,6 +63,7 @@ type SettingsViewProps = {
   approvalRulesError: string;
   onRemoveApprovalRule: (id: string) => Promise<void>;
   onClearApprovalRules: () => Promise<void>;
+  onOpenBrowser?: (url?: string) => void;
   sessionId?: string;
 };
 
@@ -79,7 +83,7 @@ export function SettingsNavigation({
           onClick={() => onSection(id)}
         >
           <Icon size={15} />
-          {translate(label)}
+          {label.includes(".") ? translate(label as never) : label}
         </button>
       </li>)}
     </ul>
@@ -94,6 +98,7 @@ export function SettingsContent(props: SettingsViewProps) {
     {section === "models" && <>
       <ConnectionSettings {...props} />
     </>}
+    {section === "browser" && <BrowserSettingsView onOpenBrowser={props.onOpenBrowser} />}
     {section === "approvals" && <ApprovalSettings {...props} />}
     {section === "learning" && <LearningView sessionId={props.sessionId} />}
     {section === "about" && <AboutSettings />}

@@ -99,6 +99,15 @@ declare global {
           canGoForward: boolean;
           error: string;
         }>;
+        openEmbedded?(url: string): Promise<{
+          url: string;
+          title: string;
+          loading: boolean;
+          canGoBack: boolean;
+          canGoForward: boolean;
+          error: string;
+        }>;
+        home?(): Promise<unknown>;
         back(): Promise<unknown>;
         forward(): Promise<unknown>;
         reload(): Promise<unknown>;
@@ -112,6 +121,36 @@ declare global {
           error: string;
         }>;
         openExternal(url?: string): Promise<void>;
+        getSettings?(): Promise<{
+          openLinksInEmbeddedBrowser: boolean;
+          useEmbeddedBrowserForOAuth: boolean;
+          persistCookiesAndStorage: boolean;
+          searchEngine: "google" | "bing" | "duckduckgo" | "baidu";
+          homeUrl: string;
+          userAgentMode: "default" | "desktop_chrome";
+          blockPopups: boolean;
+        }>;
+        updateSettings?(patch: Record<string, unknown>): Promise<{
+          openLinksInEmbeddedBrowser: boolean;
+          useEmbeddedBrowserForOAuth: boolean;
+          persistCookiesAndStorage: boolean;
+          searchEngine: "google" | "bing" | "duckduckgo" | "baidu";
+          homeUrl: string;
+          userAgentMode: "default" | "desktop_chrome";
+          blockPopups: boolean;
+        }>;
+        listCookies?(filter?: Record<string, unknown>): Promise<{
+          count: number;
+          domains: Array<{ domain: string; count: number }>;
+        }>;
+        clearCookies?(domain?: string): Promise<{
+          count: number;
+          domains: Array<{ domain: string; count: number }>;
+        }>;
+        clearStorage?(): Promise<{
+          count: number;
+          domains: Array<{ domain: string; count: number }>;
+        }>;
         onStateChange(listener: (state: {
           url: string;
           title: string;

@@ -893,8 +893,13 @@ function createBrowserHostController(options = {}) {
                 return;
               }
               console.info("OAuth browser handoff received by the desktop host.");
-              await openExternal(target);
-              console.info("OAuth URL handed to the Windows browser handler.");
+              if (typeof options.openOAuthInEmbedded === "function"
+                && await options.openOAuthInEmbedded(target)) {
+                console.info("OAuth URL opened inside the embedded VibeHarness browser.");
+              } else {
+                await openExternal(target);
+                console.info("OAuth URL handed to the Windows browser handler.");
+              }
               respond(200, { ok: true });
             } catch (error) {
               console.error("OAuth browser handoff failed in the desktop host:", error);

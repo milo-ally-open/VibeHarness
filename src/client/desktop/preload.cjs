@@ -116,12 +116,19 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   },
   browser: {
     navigate(url) { return ipcRenderer.invoke("vibeharness:browser-navigate", url); },
+    openEmbedded(url) { return ipcRenderer.invoke("vibeharness:browser-open-embedded", url); },
+    home() { return ipcRenderer.invoke("vibeharness:browser-home"); },
     back() { return ipcRenderer.invoke("vibeharness:browser-back"); },
     forward() { return ipcRenderer.invoke("vibeharness:browser-forward"); },
     reload() { return ipcRenderer.invoke("vibeharness:browser-reload"); },
     setBounds(bounds) { return ipcRenderer.invoke("vibeharness:browser-set-bounds", bounds); },
     getState() { return ipcRenderer.invoke("vibeharness:browser-get-state"); },
     openExternal(url) { return ipcRenderer.invoke("vibeharness:browser-open-external", url); },
+    getSettings() { return ipcRenderer.invoke("vibeharness:browser-get-settings"); },
+    updateSettings(patch) { return ipcRenderer.invoke("vibeharness:browser-update-settings", patch); },
+    listCookies(filter) { return ipcRenderer.invoke("vibeharness:browser-list-cookies", filter); },
+    clearCookies(domain) { return ipcRenderer.invoke("vibeharness:browser-clear-cookies", domain); },
+    clearStorage() { return ipcRenderer.invoke("vibeharness:browser-clear-storage"); },
     onStateChange(listener) {
       browserStateListeners.add(listener);
       return () => browserStateListeners.delete(listener);

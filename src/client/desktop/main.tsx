@@ -681,6 +681,42 @@ function App() {
       unsubscribe?.();
     };
   }, []);
+  useEffect(() => {
+    const handleAnchorClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || anchor.hasAttribute("download")) return;
+      const rawHref = anchor.getAttribute("href") || "";
+      if (!/^https?:\/\//i.test(rawHref)) return;
+      try {
+        const parsed = new URL(anchor.href);
+        if (parsed.origin === window.location.origin) return;
+      } catch {
+        return;
+      }
+      event.preventDefault();
+      const browserBridge = window.vibeHarness?.browser;
+      if (browserBridge?.getSettings) {
+        void browserBridge.getSettings().then((settings) => {
+          if (settings.openLinksInEmbeddedBrowser) {
+            openBrowserTab(anchor.href);
+          } else {
+            void browserBridge.openExternal(anchor.href);
+          }
+        }).catch(() => {
+          openBrowserTab(anchor.href);
+        });
+        return;
+      }
+      openBrowserTab(anchor.href);
+    };
+    document.addEventListener("click", handleAnchorClick);
+    return () => document.removeEventListener("click", handleAnchorClick);
+  }, []);
   function closeInspectorTab(tab: InspectorTabId) {
     setOpenInspectorTabs((current) => {
       const remaining = current.filter((item) => item !== tab);
@@ -5683,6 +5719,10 @@ function App() {
           </section> : view === "settings" ? <SettingsContent
             section={settingsSection}
             onSection={setSettingsSection}
+            onOpenBrowser={(url) => {
+              setView("chat");
+              openBrowserTab(url);
+            }}
             workspace={workspace}
             model={model}
             models={models}
@@ -5849,6 +5889,10 @@ function App() {
             : inspectorTab === "browser" ? <BrowserPanel
               pendingNavigation={browserPendingNav}
               suspended={!inspector || view !== "chat" || searchOpen || quickOpenOpen}
+              onOpenSettings={() => {
+                setSettingsSection("browser");
+                setView("settings");
+              }}
             />
             : inspectorTab === "sidechat" ? <SideChatPanel workspace={workspace} />
             : inspectorTab === "plan" ? <PlanReviewPanel
