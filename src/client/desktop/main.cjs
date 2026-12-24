@@ -105,11 +105,12 @@ async function probeWritableDirectory(directory) {
 
 async function prepareWritableDataDirectories() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
+  const installRoot = app.isPackaged ? path.dirname(process.execPath) : root;
   const previousUserData = app.getPath("userData");
   vibeHarnessHomeLayout = await resolveVibeHarnessHome({
     env: process.env,
     homeDir: homedir(),
-    projectRoot: root,
+    installRoot,
     probeWritable: probeWritableDirectory,
   });
   process.env.VIBEHARNESS_HOME = vibeHarnessHomeLayout.home;
@@ -133,7 +134,7 @@ async function prepareWritableDataDirectories() {
   }
 
   app.setPath("userData", vibeHarnessHomeLayout.userDataDir);
-  userDataFallbackActive = vibeHarnessHomeLayout.source === "workspace-fallback";
+  userDataFallbackActive = vibeHarnessHomeLayout.source !== "install-dir" && vibeHarnessHomeLayout.source !== "env";
   await copyDirectoryWithoutOverwriting(
     path.join(root, ".vibeharness-cache", "desktop-data"),
     vibeHarnessHomeLayout.userDataDir,

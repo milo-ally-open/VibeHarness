@@ -23,43 +23,51 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-test("resolveVibeHarnessHome prefers explicit VIBEHARNESS_HOME and creates subdirectories", async () => {
+test("resolveVibeHarnessHome defaults to installRoot/.vibeharness/home and prefers explicit VIBEHARNESS_HOME", async () => {
   const root = await mkdtemp(join(tmpdir(), "vh-home-env-"));
   dirs.push(root);
-  const explicit = join(root, "custom-home");
+  const installRoot = join(root, "install");
 
-  const resolved = await resolveVibeHarnessHome({
+  const defaultResolved = await resolveVibeHarnessHome({
+    env: {},
+    homeDir: join(root, "user-home"),
+    installRoot,
+  });
+  expect(defaultResolved.source).toBe("install-dir");
+  expect(defaultResolved.home).toBe(join(installRoot, ".vibeharness", "home"));
+
+  const explicit = join(root, "custom-home");
+  const explicitResolved = await resolveVibeHarnessHome({
     env: { VIBEHARNESS_HOME: explicit },
     homeDir: join(root, "user-home"),
-    projectRoot: join(root, "project"),
+    installRoot,
   });
-
-  expect(resolved.source).toBe("env");
-  expect(resolved.home).toBe(explicit);
-  expect(resolved.dataRoot).toBe(join(explicit, "data"));
-  expect(resolved.vibeHarnessDataDir).toBe(join(explicit, "data", "VibeHarness"));
-  expect(resolved.userDataDir).toBe(join(explicit, "desktop"));
-  expect(resolved.tempDir).toBe(join(explicit, "tmp"));
-  expect(resolved.cacheDir).toBe(join(explicit, "cache"));
+  expect(explicitResolved.source).toBe("env");
+  expect(explicitResolved.home).toBe(explicit);
+  expect(explicitResolved.dataRoot).toBe(join(explicit, "data"));
+  expect(explicitResolved.vibeHarnessDataDir).toBe(join(explicit, "data", "VibeHarness"));
+  expect(explicitResolved.userDataDir).toBe(join(explicit, "desktop"));
+  expect(explicitResolved.tempDir).toBe(join(explicit, "tmp"));
+  expect(explicitResolved.cacheDir).toBe(join(explicit, "cache"));
 });
 
-test("resolveVibeHarnessHome falls back to workspace cache when ~/.vibeharness is not writable", async () => {
+test("resolveVibeHarnessHome falls back to ~/.vibeharness when installRoot is read-only", async () => {
   const root = await mkdtemp(join(tmpdir(), "vh-home-fallback-"));
   dirs.push(root);
-  const homeDir = join(root, "readonly-home");
-  const projectRoot = join(root, "project");
+  const homeDir = join(root, "user-home");
+  const installRoot = join(root, "readonly-install");
 
   const resolved = await resolveVibeHarnessHome({
     env: {},
     homeDir,
-    projectRoot,
+    installRoot,
     probeWritable: async (dir: string) => {
-      if (dir.startsWith(homeDir)) {
-        throw new Error("EPERM: read-only home");
+      if (dir.startsWith(installRoot)) {
+        throw new Error("EACCES: read-only install dir");
       }
     },
   });
 
-  expect(resolved.source).toBe("workspace-fallback");
-  expect(resolved.home).toBe(join(projectRoot, ".vibeharness-cache", "home"));
+  expect(resolved.source).toBe("home-fallback");
+  expect(resolved.home).toBe(join(homeDir, ".vibeharness"));
 });

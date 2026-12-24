@@ -17,16 +17,16 @@ async function defaultProbeWritable(directory) {
 }
 
 /**
- * Resolve a single writable VIBEHARNESS_HOME root (analogous to CODEX_HOME).
+ * Resolve a single writable VIBEHARNESS_HOME root.
  * Order:
  * 1. Explicit env.VIBEHARNESS_HOME (if writable)
- * 2. ~/.vibeharness (if writable)
- * 3. <projectRoot>/.vibeharness-cache/home (guaranteed workspace-local fallback)
+ * 2. Portable install/project directory: <installRoot>/.vibeharness/home (keeps C: drive clean)
+ * 3. User home fallback: ~/.vibeharness (if install dir is read-only)
  */
 async function resolveVibeHarnessHome(options = {}) {
   const env = options.env || process.env;
   const homeDir = options.homeDir || os.homedir();
-  const projectRoot = path.resolve(options.projectRoot || process.cwd());
+  const installRoot = path.resolve(options.installRoot || options.projectRoot || process.cwd());
   const probeWritable = options.probeWritable || defaultProbeWritable;
 
   const explicit = typeof env.VIBEHARNESS_HOME === "string" && env.VIBEHARNESS_HOME.trim()
@@ -35,8 +35,8 @@ async function resolveVibeHarnessHome(options = {}) {
 
   const candidates = [
     ...(explicit ? [{ root: explicit, source: "env" }] : []),
-    { root: path.join(homeDir, ".vibeharness"), source: "home" },
-    { root: path.join(projectRoot, ".vibeharness-cache", "home"), source: "workspace-fallback" },
+    { root: path.join(installRoot, ".vibeharness", "home"), source: "install-dir" },
+    { root: path.join(homeDir, ".vibeharness"), source: "home-fallback" },
   ];
 
   let chosen = candidates[candidates.length - 1];
