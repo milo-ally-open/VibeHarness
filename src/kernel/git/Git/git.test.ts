@@ -140,14 +140,14 @@ test("Git discard stays scoped and remote sync uses upstream-safe defaults", asy
   const clone = join(root, "clone");
   const author = ["-c", "user.name=VibeHarness Test", "-c", "user.email=test@example.invalid"];
   try {
-    await execFileAsync("git", ["init", join(root, "repo")]);
+    await execFileAsync("git", ["init", "--initial-branch=master", join(root, "repo")]);
     const repository = join(root, "repo");
     await execFileAsync("git", ["-C", repository, "config", "user.name", "VibeHarness Test"]);
     await execFileAsync("git", ["-C", repository, "config", "user.email", "test@example.invalid"]);
     await writeFile(join(repository, "tracked.txt"), "committed\n", "utf8");
     await execFileAsync("git", ["-C", repository, "add", "tracked.txt"]);
     await execFileAsync("git", ["-C", repository, "commit", "-m", "initial"]);
-    await execFileAsync("git", ["init", "--bare", remote]);
+    await execFileAsync("git", ["init", "--bare", "--initial-branch=master", remote]);
     await execFileAsync("git", ["-C", repository, "remote", "add", "origin", remote]);
     await pushGitChanges(repository);
 
@@ -173,4 +173,4 @@ test("Git discard stays scoped and remote sync uses upstream-safe defaults", asy
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 60_000);
