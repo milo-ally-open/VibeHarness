@@ -5,6 +5,14 @@ const path = require("node:path");
 
 const root = process.env.VIBEHARNESS_SMOKE_ROOT;
 if (!root) throw new Error("VIBEHARNESS_SMOKE_ROOT is required.");
+if (path.resolve(process.env.VIBEHARNESS_HOME || "") !== path.join(root, "data")) {
+  throw new Error("Desktop smoke requires an isolated VIBEHARNESS_HOME.");
+}
+// Never import real legacy data into a test profile. Keep this override in the
+// test entry point so production migration behavior remains unchanged.
+const migration = require("../../src/client/desktop/Workspace/dataMigration.cjs");
+migration.migrateLegacyDataOnce = async () => ({ migrated: false, reason: "already-migrated" });
+migration.copyDirectoryWithoutOverwriting = async () => true;
 // A smoke test must never launch the user's external browser.
 shell.openExternal = async () => undefined;
 for (const name of ["appData", "userData"]) {
