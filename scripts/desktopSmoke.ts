@@ -43,11 +43,11 @@ const env: NodeJS.ProcessEnv = {
   VIBEHARNESS_DEV_MODE: "0",
   VIBEHARNESS_GOOGLE_CLIENT_ID: "smoke-google-client",
   VIBEHARNESS_GOOGLE_CLIENT_SECRET: "smoke-google-secret",
-  XDG_DATA_HOME: join(profile, "data"),
+  XDG_DATA_HOME: join(profile, "data", "data"),
   USERPROFILE: join(profile, "home"),
   HOME: join(profile, "home"),
-  VIBEHARNESS_CONFIG_DIR: join(profile, "data"),
-  LOCALAPPDATA: join(profile, "data"),
+  VIBEHARNESS_CONFIG_DIR: join(profile, "data", "data"),
+  LOCALAPPDATA: join(profile, "data", "data"),
   TEMP: join(profile, "tmp"),
   TMP: join(profile, "tmp"),
   TMPDIR: join(profile, "tmp"),
@@ -149,7 +149,7 @@ try {
   const rowCount = `document.querySelectorAll('.mc-convpanel__itemrow').length`;
   const newChat = 'button[aria-label*="新建对话"]';
   if (process.argv.includes("--providers")) {
-    oauthFixture = await startOAuthSmokeFixture(join(profile, "data"));
+    oauthFixture = await startOAuthSmokeFixture(join(profile, "data", "data"));
     env.VIBEHARNESS_SMOKE_OAUTH_URL = oauthFixture.url.origin;
     env.VIBEHARNESS_CREDENTIALS_KEY = oauthFixture.key;
   }
@@ -481,6 +481,11 @@ try {
     }
     console.log("Electron tool media remains unrendered.");
     if (process.argv.includes("--inspector")) {
+      const opened = await desktop.evaluate<boolean>(`(() => {
+        const tab = [...document.querySelectorAll('[role="tab"]')].find(e => e.textContent.includes('起始页'));
+        if (!tab) return false; tab.click(); return true;
+      })()`);
+      if (!opened) throw new Error("Inspector home tab is unavailable.");
       await waitFor(`Boolean(document.querySelector('.inspector-speed__chart[width]:has(circle)'))`, true);
     }
     await sendPrompt("SMOKE_MEDIA");
