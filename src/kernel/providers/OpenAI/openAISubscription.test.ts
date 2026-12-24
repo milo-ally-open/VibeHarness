@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createCipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -514,4 +514,69 @@ test("clears revoked OAuth credentials and keeps the account disconnected after 
   await expect(provider.listModels()).rejects.toThrow("expired or revoked. Sign in again");
   expect(requests).toEqual(["https://auth.openai.com/api/accounts/oauth/token"]);
   expect(await provider.getProfile()).toBeUndefined();
+});
+
+test("reconnects a revoked grant through loopback, verifies identity and reloads models", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "8".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-reconnect-"));
+  directories.push(directory);
+  const credentialsPath = join(directory, "openai.enc");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.VIBEHARNESS_CREDENTIALS_KEY, "hex"), iv);
+  const profile = {
+    issuer: "https://auth.openai.com", subject: "saved-account", clientId: "saved-client",
+    accessToken: "expired", refreshToken: "revoked", expiresAt: 0,
+    scopes: ["chatgpt.tokens.use.direct"], hostId: "urn:uuid:saved-host",
+  };
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(profile)), cipher.final()]);
+  await writeFile(credentialsPath, [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString("base64url")).join("."));
+  await writeFile(`${credentialsPath}.host-id`, profile.hostId);
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key" };
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  let authorization: URL | undefined;
+  const requests: string[] = [];
+  const provider = new ChatGPTPlanProvider("VibeHarness", credentialsPath, async (input, init) => {
+    const url = String(input);
+    requests.push(url);
+    if (url.endsWith("/oauth/token")) {
+      const body = new URLSearchParams(String(init?.body));
+      if (body.get("grant_type") === "refresh_token") {
+        return Response.json({ error: { code: "invalid_grant" } }, { status: 400 });
+      }
+      expect(body.get("client_id")).toBe(profile.clientId);
+      expect(body.get("code")).toBe("new-code");
+      expect(body.get("code_verifier")).toBeTruthy();
+      const payload = encode({
+        iss: profile.issuer, sub: profile.subject, aud: profile.clientId,
+        nonce: authorization?.searchParams.get("nonce"), exp: Math.floor(Date.now() / 1000) + 3600,
+      });
+      const unsigned = `${encode({ alg: "RS256", kid: "test-key" })}.${payload}`;
+      const signature = sign("RSA-SHA256", Buffer.from(unsigned), privateKey).toString("base64url");
+      return Response.json({
+        access_token: "new-access", refresh_token: "new-refresh", expires_in: 3600,
+        scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+        id_token: `${unsigned}.${signature}`,
+      });
+    }
+    if (url.endsWith("/jwks.json")) return Response.json({ keys: [jwk] });
+    if (url.endsWith("/models")) {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer new-access");
+      return Response.json({ models: [{ slug: "gpt-test", visibility: "list" }] });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  }, async (url) => {
+    authorization = new URL(url);
+    const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+    callback.search = new URLSearchParams({
+      code: "new-code", state: authorization.searchParams.get("state")!, client_id: profile.clientId,
+    }).toString();
+    expect((await fetch(callback)).status).toBe(200);
+  });
+  await expect(provider.listModels()).rejects.toThrow("expired or revoked");
+  expect(await provider.getProfile()).toBeUndefined();
+  expect(await provider.signIn()).toMatchObject({ connected: true, subject: profile.subject });
+  expect(await provider.listModels()).toMatchObject([{ id: "gpt-test" }]);
+  expect(authorization?.searchParams.get("code_challenge_method")).toBe("S256");
+  expect(requests.filter((url) => url.endsWith("/oauth/token"))).toHaveLength(2);
 });

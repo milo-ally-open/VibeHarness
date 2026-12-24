@@ -2662,6 +2662,16 @@ function App() {
           availableModels = [...merged.values()];
         } catch (error) {
           setOpenAIModelError(error instanceof Error ? error.message : String(error));
+          // A failed refresh can revoke the saved grant. Reconcile the visible
+          // connection state with the server before offering another action.
+          try {
+            const { profile } = await api<{ profile?: BuiltInAccountProfile }>("/api/openai/profile");
+            const next = profile ?? EMPTY_BUILT_IN_PROFILE;
+            setOpenAIProfile(next);
+            setOpenAI(next.connected);
+          } catch {
+            // Preserve the last known state when the profile endpoint is unreachable.
+          }
         }
       }
       setModels(availableModels);
@@ -3594,10 +3604,11 @@ function App() {
     setOpenAIConnectionError("");
     setStatus("正在打开 OpenAI 登录…");
     try {
-      const { profile } = await api<{ profile: {
+      const { profile } = await api<{ profile: BuiltInAccountProfile & {
         reasoningEffort?: string;
         reasoningSummary?: "none" | "auto" | "concise" | "detailed";
       } }>("/api/openai/sign-in", { method: "POST", body: "{}" });
+      setOpenAIProfile(profile);
       setOpenAI(true);
       setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
       setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
@@ -3651,7 +3662,7 @@ function App() {
             setOpenAIReasoningEffort(profile.reasoningEffort ?? "");
             setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
           }
-          await loadModels(true);
+          await loadModels(vendor === "openai" || openAI);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           setVendorError(message);
@@ -3666,7 +3677,7 @@ function App() {
         const next = result.profile ?? EMPTY_BUILT_IN_PROFILE;
         setProfile(next);
         if (vendor === "openai") setOpenAI(next.connected);
-        await loadModels(true);
+        await loadModels(vendor === "openai" ? next.connected : openAI);
       },
       async saveApiKey(apiKey: string) {
         setVendorError("");
@@ -3676,14 +3687,14 @@ function App() {
         });
         setProfile(profile);
         if (vendor === "openai") setOpenAI(profile.connected);
-        await loadModels(true);
+        await loadModels(vendor === "openai" ? profile.connected : openAI);
       },
       async clearApiKey() {
         setVendorError("");
         const { profile } = await api<{ profile: BuiltInAccountProfile }>(`/api/${vendor}/api-key`, { method: "DELETE" });
         setProfile(profile);
         if (vendor === "openai") setOpenAI(profile.connected);
-        await loadModels(true);
+        await loadModels(vendor === "openai" ? profile.connected : openAI);
       },
       async saveReasoning(settings: {
         reasoningEffort: string;

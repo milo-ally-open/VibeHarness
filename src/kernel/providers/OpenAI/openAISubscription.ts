@@ -319,12 +319,12 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     const profile = await this.#store.read();
     if (!profile) return;
     if (profile.refreshToken && profile.clientId) {
-      const discoveryResponse = await fetch("https://auth.openai.com/.well-known/openid-configuration");
+      const discoveryResponse = await this.#fetch("https://auth.openai.com/.well-known/openid-configuration");
       if (!discoveryResponse.ok) throw new Error(`Could not discover the ChatGPT revocation endpoint (${discoveryResponse.status}).`);
       const discovery = await discoveryResponse.json() as { revocation_endpoint?: string };
       if (!discovery.revocation_endpoint) throw new Error("ChatGPT did not publish a revocation endpoint.");
       const body = new URLSearchParams({ token: profile.refreshToken, token_type_hint: "refresh_token", client_id: profile.clientId });
-      const response = await fetch(discovery.revocation_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+      const response = await this.#fetch(discovery.revocation_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
       if (!response.ok) throw new Error(`ChatGPT session revocation failed (${response.status}); local credentials were retained.`);
     }
     if (profile.apiKey) {
@@ -820,7 +820,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     const header = decodeJwtPart<JwtHeader>(parts[0] ?? "");
     const claims = decodeJwtPart<JwtClaims>(parts[1] ?? "");
     if (header.alg !== "RS256" || !header.kid) throw new Error("ChatGPT ID token uses an unsupported signing key.");
-    const jwksResponse = await fetch("https://auth.openai.com/.well-known/jwks.json");
+    const jwksResponse = await this.#fetch("https://auth.openai.com/.well-known/jwks.json");
     if (!jwksResponse.ok) throw new Error(`Could not load OpenAI signing keys (${jwksResponse.status}).`);
     const jwks = await jwksResponse.json() as { keys?: JsonWebKey[] };
     const jwk = jwks.keys?.find((key) => (key as JsonWebKey & { kid?: string }).kid === header.kid);
