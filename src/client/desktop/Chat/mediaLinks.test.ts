@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { classifyMediaLink, isMediaPreviewLabel, safeImageSource, toolOutputMediaLinks } from "./mediaLinks.js";
+import { classifyMediaLink, isMediaPreviewLabel, preferredQrUrls, safeImageSource } from "./mediaLinks.js";
 
 test("original links never become media previews, including media URLs", () => {
   for (const label of ["Original Link", "Open original link", "Original Link · preview image", "打开原始链接", "原始链接 二维码"]) {
@@ -21,14 +21,11 @@ test("previews image and QR links while leaving ordinary links alone", () => {
   expect(classifyMediaLink("https://user:pass@example.com/", "QR code")).toBeUndefined();
 });
 
-test("tool output exposes named QR resources without promoting ordinary media links", () => {
-  expect(toolOutputMediaLinks('qrCodeUrl: "https://example.com/pay"\nvideo: https://example.com/v.mp4\ndocs: https://example.com/docs'))
-    .toEqual([{ url: "https://example.com/pay", kind: "qr" }]);
-  expect(toolOutputMediaLinks("product image: https://example.com/product.png")).toEqual([]);
-  expect(toolOutputMediaLinks('preview_audio_url: "https://example.com/audio"\n预览视频：https://example.com/video\n商品图片：https://example.com/product.png'))
-    .toEqual([{ url: "https://example.com/audio", kind: "audio" }, { url: "https://example.com/video", kind: "video" }]);
-  expect(toolOutputMediaLinks("二维码 https://example.com/pay 商品图片 https://example.com/product.png"))
-    .toEqual([{ url: "https://example.com/pay", kind: "qr" }]);
+test("a reply prefers the QR image over duplicate payment links", () => {
+  expect([...preferredQrUrls("[打开支付二维码](https://example.com/pay)\n\n![二维码](https://example.com/qr.png)")])
+    .toEqual(["https://example.com/qr.png"]);
+  expect([...preferredQrUrls("[订单一二维码](https://example.com/1) [订单二二维码](https://example.com/2)")])
+    .toEqual(["https://example.com/1", "https://example.com/2"]);
 });
 
 test("image previews reject executable and unsupported data URLs", () => {

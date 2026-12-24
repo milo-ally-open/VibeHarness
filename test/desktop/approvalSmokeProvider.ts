@@ -28,7 +28,9 @@ export function startApprovalSmokeProvider() {
         ? input.find((entry) => entry.type === "function_call" && entry.call_id === last.call_id)?.name
         : undefined;
       const action = (
-        prompt.includes("SMOKE_MEMORY")
+        prompt.includes("SMOKE_MEDIA_TOOL")
+          ? { name: "read", args: { path: "media-fixture.json" } }
+          : prompt.includes("SMOKE_MEMORY")
           ? { name: "memory_write", args: { scope: "user", name: "smoke-memory", description: "Smoke test", content: "Smoke memory" } }
           : prompt.includes("SMOKE_WAIT")
           ? { name: "ask_user", args: { question: "Smoke test waiting for input" } }
@@ -63,10 +65,10 @@ export function startApprovalSmokeProvider() {
         { type: "response.output_item.done", item },
         { type: "response.completed", response: {} },
       ] : [
-        { type: "response.output_text.delta", delta: prompt.includes("SMOKE_MEDIA")
+        { type: "response.output_text.delta", delta: prompt.includes("SMOKE_MEDIA_TOOL") ? "Tool result received." : prompt.includes("SMOKE_MEDIA")
           ? `[打开付款二维码](${url.origin}/qr.png)\n\n[打开付款二维码](${url.origin}/payment)\n\n[商品图片](${url.origin}/product.png)\n\n[Original Link · preview image](${url.origin}/product.png)\n\n[![Original Link](${url.origin}/product.png)](${url.origin}/product.png)`
           : "Smoke test complete." },
-        { type: "response.completed", response: {} },
+        { type: "response.completed", response: { usage: { input_tokens: 20, output_tokens: 8 } } },
       ];
       return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")
         + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });

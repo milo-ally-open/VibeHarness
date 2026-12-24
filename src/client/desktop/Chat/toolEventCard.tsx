@@ -1,5 +1,4 @@
-import { useEffect, useId, useState } from "react";
-import { createPortal } from "react-dom";
+import { useId, useState } from "react";
 import {
   LuCircle,
   LuCircleCheck,
@@ -30,7 +29,6 @@ import {
   parsePathOutput,
   parsePatchPreview,
   parseReadManyOutput,
-  parseVideoFrameLabels,
   parseSpecOutput,
   parseWebFetchOutput,
   parseWebSearchOutput,
@@ -46,7 +44,6 @@ type ToolEvent = Record<string, unknown> & {
   readonly isError?: boolean;
 };
 
-type ToolImage = { readonly mimeType: string; readonly data: string };
 
 export function ReasoningEventCard({
   text,
@@ -302,7 +299,7 @@ function renderTask(input: Record<string, unknown>, result: string) {
       {agentId ? <small>{agentId}</small> : null}
     </div>
     {task ? <pre className="tool-card__output">{task}</pre> : null}
-    {result ? <Markdown content={result} /> : <p className="tool-card__note">{translate("toolCard.waitChildResult")}</p>}
+    {result ? <Markdown content={result} mediaPreviews={false} /> : <p className="tool-card__note">{translate("toolCard.waitChildResult")}</p>}
   </div>;
 }
 
@@ -650,7 +647,7 @@ function renderStructuredBody(
         <span>{stringValue(input.name)}</span>
         <span>{stringValue(input.scope)}</span>
       </div>
-      {content ? <Markdown content={content} /> : <p className="tool-card__note">{translate("toolCard.noMemory")}</p>}
+      {content ? <Markdown content={content} mediaPreviews={false} /> : <p className="tool-card__note">{translate("toolCard.noMemory")}</p>}
     </div>;
   }
 
@@ -771,7 +768,7 @@ function renderStructuredBody(
         <a href={parsed.url} rel="noreferrer" target="_blank">{parsed.url}</a>
         {parsed.status ? <span>HTTP {parsed.status}</span> : null}
       </div> : null}
-      {parsed.body ? <Markdown content={parsed.body} /> : null}
+      {parsed.body ? <Markdown content={parsed.body} mediaPreviews={false} /> : null}
       {parsed.truncated ? <p className="tool-card__note">{translate("toolCard.truncated")}</p> : null}
     </div>;
   }
@@ -800,30 +797,8 @@ export function ToolEventCard({ event, compact = false }: {
   const running = event.type === "tool_start";
   const failed = !running && event.isError === true;
   const result = stringValue(event.result);
-  const images = Array.isArray(event.images)
-    ? event.images.filter((value): value is ToolImage => {
-        const item = record(value);
-        return typeof item.mimeType === "string"
-          && /^image\/(png|jpeg|webp|gif)$/.test(item.mimeType)
-          && typeof item.data === "string";
-      })
-    : [];
-  const videoMode = stringValue(input.mode);
-  const videoFrames = tool === "read_video"
-    ? parseVideoFrameLabels(result).filter((frame) => !frame.failed)
-    : [];
-  const [zoomImage, setZoomImage] = useState<ToolImage | null>(null);
   const [open, setOpen] = useState(false);
   const detailId = useId();
-
-  useEffect(() => {
-    if (!zoomImage) return;
-    const closeOnEscape = (keyboardEvent: KeyboardEvent) => {
-      if (keyboardEvent.key === "Escape") setZoomImage(null);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [zoomImage]);
 
   const operation = label(tool, {});
   const detail = label(tool, input).replace(`${operation} · `, "");
@@ -868,54 +843,6 @@ export function ToolEventCard({ event, compact = false }: {
         </div> : null}
         </div>
       </div>
-      {images.length > 0 ? <div className="mc-toolrow__body tool-card__body">
-        {images.length > 0 ? <div className={tool === "read_video"
-          ? "tool-card__image-gallery tool-card__image-gallery--video"
-          : "tool-card__image-gallery"}>
-          {images.map((image, index) => {
-            const caption = tool !== "read_video"
-              ? translate("toolCard.imagePreview", { index: index + 1 })
-              : videoMode === "storyboard"
-                ? translate("toolCard.videoFrames")
-                : translate("toolCard.frame", {
-                  index: videoFrames[index]?.index ?? index + 1,
-                  timestamp: videoFrames[index]?.timestamp ? ` · ${videoFrames[index]!.timestamp}` : "",
-                });
-            return <button
-              className="tool-card__image-button"
-              key={`${event.callId ?? tool}-${index}`}
-              type="button"
-              title={translate("toolCard.enlarge", { caption })}
-              onClick={() => setZoomImage(image)}
-            >
-              <img
-                className="tool-card__image"
-                src={`data:${image.mimeType};base64,${image.data}`}
-                alt={caption}
-                loading="lazy"
-              />
-              {tool === "read_video" && videoMode !== "storyboard"
-                ? <small>{caption}</small>
-                : null}
-            </button>;
-          })}
-        </div> : null}
-      </div> : null}
-      {zoomImage ? createPortal(
-        <div
-          className="tool-card__image-zoom"
-          role="dialog"
-          aria-modal="true"
-          aria-label={translate("toolCard.previewAlt")}
-          onClick={() => setZoomImage(null)}
-        >
-          <img
-            src={`data:${zoomImage.mimeType};base64,${zoomImage.data}`}
-            alt={translate("toolCard.enlargedAlt")}
-          />
-        </div>,
-        document.body,
-      ) : null}
     </div>
   );
 }

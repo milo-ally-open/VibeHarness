@@ -163,7 +163,7 @@ try {
   }
   desktop = await startDesktop();
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
-  if (!oauthFixture) {
+  if (!oauthFixture && !process.argv.includes("--media")) {
   await waitFor(rowCount, 0);
   await click(newChat);
   await waitFor(rowCount, 1);
@@ -171,12 +171,14 @@ try {
   await waitFor(rowCount, 2);
   const activeIndex = `Array.from(document.querySelectorAll('.mc-convpanel__item')).findIndex(b => b.getAttribute('data-active') === 'true')`;
   const previousIndex = await desktop.evaluate<number>(activeIndex);
+  await waitFor(`Boolean(document.querySelector('.mc-convpanel__itemrow .mc-convpanel__item[data-active="false"]'))`, true);
   await click('.mc-convpanel__itemrow .mc-convpanel__item[data-active="false"]');
   await waitFor(activeIndex, previousIndex === 0 ? 1 : 0);
   await desktop.close();
   desktop = await startDesktop();
   await waitFor(rowCount, 2);
   if (!await desktop.evaluate<boolean>(`Boolean(document.querySelector('.mc-convpanel__item[data-active="true"]'))`)) {
+    await waitFor(`Boolean(document.querySelector('.mc-convpanel__itemrow .mc-convpanel__item'))`, true);
     await click('.mc-convpanel__itemrow .mc-convpanel__item');
     await waitFor(`Boolean(document.querySelector('.mc-convpanel__item[data-active="true"]'))`, true);
   }
@@ -303,8 +305,39 @@ try {
       document.querySelector('.mc-workflow-canvas').dispatchEvent(new KeyboardEvent('keydown', {key:'z', ctrlKey:true, bubbles:true})); true`);
     await waitFor(nodes, before);
     console.log("Electron workflow editing, undo, redo and keyboard shortcuts passed.");
+    await desktop.evaluate(`(() => {
+      const original = window.fetch.bind(window);
+      window.__workflowExpected = null;
+      window.__workflowHeld = false;
+      window.fetch = async (...args) => {
+        const response = await original(...args);
+        if (String(args[0]).includes('/api/workflow?profile=minimal')) {
+          window.__workflowHeld = true;
+          await new Promise(resolve => { window.__releaseWorkflow = resolve; });
+        }
+        return response;
+      };
+      window.__restoreWorkflowFetch = () => { window.fetch = original; window.__releaseWorkflow?.(); };
+      return original('/api/workflow?profile=complex').then(r => r.json()).then(r => {
+        window.__workflowExpected = r.document.nodes.map(n => n.id).sort().join(',');
+        return true;
+      });
+    })()`);
+    const selectProfile = (id: string) => `(() => {
+      const b = [...document.querySelectorAll('.mc-arch__roleitem')].find(e => e.textContent.includes('${id}'));
+      if (!b) return false; b.click(); return true;
+    })()`;
+    if (!await desktop.evaluate<boolean>(selectProfile("minimal"))) throw new Error("Missing minimal profile.");
+    await waitFor(`window.__workflowHeld === true`, true);
+    if (!await desktop.evaluate<boolean>(selectProfile("complex"))) throw new Error("Missing complex profile.");
+    const correctGraph = `[...document.querySelectorAll('[data-node-id]')].map(n => n.dataset.nodeId).sort().join(',') === window.__workflowExpected`;
+    await waitFor(correctGraph, true);
+    await desktop.evaluate(`window.__restoreWorkflowFetch(); true`);
+    await Bun.sleep(500);
+    await waitFor(correctGraph, true);
+    console.log("Electron stale workflow responses were ignored after switching profiles.");
   }
-  if (process.argv.includes("--approvals")) {
+  if (process.argv.includes("--approvals") || process.argv.includes("--media")) {
     fixture = startApprovalSmokeProvider();
     const provider = { id: "smoke", name: "Smoke", baseUrl: fixture.url.toString(), models: [{ id: "smoke-model" }] };
     const status = await desktop.evaluate<number>(`fetch('/api/providers', { method: 'POST', headers: {'Content-Type':'application/json'}, body: ${JSON.stringify(JSON.stringify(provider))} }).then(r => r.status)`);
@@ -321,6 +354,8 @@ try {
       await waitFor(`Boolean(document.querySelector('button[aria-label="发送"]:not(:disabled)'))`, true);
       await click('button[aria-label="发送"]');
     };
+    if (process.argv.includes("--approvals")) {
+    if (process.argv.includes("--approvals")) {
     await sendPrompt("SMOKE_WRITE_PARENT");
     await waitFor(`Boolean(document.querySelector('[role="alertdialog"]'))`, true);
     await click('.mc-approval-dialog .btn-primary');
@@ -390,8 +425,20 @@ try {
     await setParentPermission("ask");
     await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "ask");
     console.log("Electron child permission inheritance, override and reset passed.");
+    }
+    }
+    await writeFile(join(profile, "workspace", "media-fixture.json"), JSON.stringify({
+      payOrderQrCodeUrl: `${fixture.url.origin}/qr.png`,
+    }));
+    await sendPrompt("SMOKE_MEDIA_TOOL");
+    await waitFor(`document.body.innerText.includes('Tool result received.')`, true);
+    await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
+    if (await desktop.evaluate<boolean>(`Boolean(document.querySelector('.mc-inline-media, .mc-toolactivity__items img'))`)) {
+      throw new Error("Tool output media was rendered automatically.");
+    }
+    console.log("Electron tool media remains unrendered.");
     await sendPrompt("SMOKE_MEDIA");
-    await waitFor(`document.querySelectorAll('.mc-inline-media__image img').length >= 2`, true);
+    await waitFor(`document.querySelectorAll('.mc-inline-media__image img').length === 1`, true);
     await waitFor(`[...document.querySelectorAll('.mc-inline-media__image img')].every(i => i.complete && i.naturalWidth > 0)`, true);
     await click('.mc-inline-media__image');
     await waitFor(`Boolean(document.querySelector('.mc-media-preview[role="dialog"]'))`, true);
@@ -409,29 +456,31 @@ try {
     await waitFor(`!document.querySelector('.mc-media-preview[role="dialog"]')`, true);
     const ordinaryLink = await desktop.evaluate<boolean>(`(() => {
       const link = [...document.querySelectorAll('.mc-markdown a')].find(a => a.textContent === '商品图片');
-      if (!link || document.querySelectorAll('.mc-inline-media').length !== 2) return false;
+      if (!link || document.querySelectorAll('.mc-inline-media').length !== 1) return false;
       let prevented = true;
       const inspect = e => { prevented = e.defaultPrevented; e.preventDefault(); };
       window.addEventListener('click', inspect, { once: true });
       link.click();
-      return !prevented && document.querySelectorAll('.mc-inline-media').length === 2;
+      return !document.querySelector('.mc-media-preview[role="dialog"]') && document.querySelectorAll('.mc-inline-media').length === 1;
     })()`);
     if (!ordinaryLink) throw new Error("An ordinary image link was promoted into the chat.");
     const sourceLinks = await desktop.evaluate<boolean>(`(() => {
       const root = [...document.querySelectorAll('.mc-markdown')].find(e => e.textContent.includes('Original Link · preview image'));
-      if (!root || root.querySelectorAll('.mc-inline-media').length !== 2) return false;
+      if (!root || root.querySelectorAll('.mc-inline-media').length !== 1) return false;
       const links = [...root.querySelectorAll('a')].filter(a => /Original Link|打开原链接/i.test(a.textContent));
       if (links.length !== 2 || root.querySelector('a img')) return false;
       for (const link of links) {
         let prevented = true;
         window.addEventListener('click', e => { prevented = e.defaultPrevented; e.preventDefault(); }, { once: true });
         link.click();
-        if (prevented || document.querySelector('.mc-media-preview[role="dialog"]')) return false;
+        if (document.querySelector('.mc-media-preview[role="dialog"]')) return false;
       }
-      return root.querySelectorAll('.mc-inline-media').length === 2;
+      return root.querySelectorAll('.mc-inline-media').length === 1;
     })()`);
     if (!sourceLinks) throw new Error("Original links triggered a media preview.");
     console.log("Electron inline QR previews and enlargement passed.");
+    if (process.argv.includes("--approvals")) {
+    if (process.argv.includes("--approvals")) {
     await sendPrompt("SMOKE_WAIT");
     await waitFor(`document.body.innerText.includes('Smoke test waiting for input')`, true);
     const stopStarted = Date.now();
@@ -453,6 +502,8 @@ try {
     }
     console.log("Electron user-memory atomic write and index passed in an isolated home.");
     console.log("Electron parent and child permission dialogs and approved writes passed.");
+    }
+    }
   }
   passed = true;
 } catch (error) {

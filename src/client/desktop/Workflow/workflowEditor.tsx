@@ -143,6 +143,7 @@ export function WorkflowEditor({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  const operationVersion = useRef(0);
   const canvasRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const ghostEdgesRef = useRef<SVGGElement>(null);
@@ -185,21 +186,24 @@ export function WorkflowEditor({
   }, []);
 
   const load = useCallback(async (nextProfile: WorkflowProfileId) => {
+    const version = ++operationVersion.current;
     setBusy(true);
     try {
       const result = await request<{ document: WorkflowDocument }>(`/api/workflow?profile=${nextProfile}`);
+      if (version !== operationVersion.current) return;
       dispatchHistory({ type: "load", value: result.document });
       const rootAgent = result.document.nodes.find((node) => node.type === "agent");
       setSelected(rootAgent ? [rootAgent.id] : []);
       setConnectFrom(null);
       onSelectNode?.(rootAgent?.id ?? null);
-      requestAnimationFrame(() => fitToNodes(result.document.nodes));
+      requestAnimationFrame(() => { if (version === operationVersion.current) fitToNodes(result.document.nodes); });
       setError("");
       setStatus("");
     } catch (cause) {
+      if (version !== operationVersion.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusy(false);
+      if (version === operationVersion.current) setBusy(false);
     }
   }, [fitToNodes, onSelectNode]);
 
@@ -208,7 +212,10 @@ export function WorkflowEditor({
     setSelected(selectedNodeId ? [selectedNodeId] : []);
   }, [selectedNodeId]);
 
-  useEffect(() => { void load(profile); }, [load, profile]);
+  useEffect(() => {
+    void load(profile);
+    return () => { ++operationVersion.current; };
+  }, [load, profile]);
 
   useEffect(() => {
     let current = true;
@@ -441,6 +448,7 @@ export function WorkflowEditor({
 
   const save = async () => {
     if (!document) return;
+    const version = ++operationVersion.current;
     setBusy(true);
     try {
       const result = await request<{
@@ -451,6 +459,7 @@ export function WorkflowEditor({
         method: "PUT",
         body: JSON.stringify(document),
       });
+      if (version !== operationVersion.current) return;
       dispatchHistory({ type: "saved", value: result.document });
       setError("");
       const deferred = result.deferredSessions ?? 0;
@@ -461,32 +470,36 @@ export function WorkflowEditor({
         ...(deferred > 0 ? [translate("workflow.deferred", { count: deferred })] : []),
       ].join(" · "));
     } catch (cause) {
+      if (version !== operationVersion.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       setStatus("");
     } finally {
-      setBusy(false);
+      if (version === operationVersion.current) setBusy(false);
     }
   };
 
   const resetToSeed = async () => {
     if (profile.startsWith("custom-")) return;
+    const version = ++operationVersion.current;
     setBusy(true);
     try {
       const result = await request<{ document: WorkflowDocument }>(
         `/api/workflow?profile=${encodeURIComponent(profile)}&seed=true`,
       );
+      if (version !== operationVersion.current) return;
       setDocument(result.document);
       setSelected([]);
       setConnectFrom(null);
       onSelectNode?.(null);
-      requestAnimationFrame(() => fitToNodes(result.document.nodes));
+      requestAnimationFrame(() => { if (version === operationVersion.current) fitToNodes(result.document.nodes); });
       setError("");
       setStatus(translate("workflow.resetDone"));
     } catch (cause) {
+      if (version !== operationVersion.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
       setStatus("");
     } finally {
-      setBusy(false);
+      if (version === operationVersion.current) setBusy(false);
     }
   };
 
@@ -848,6 +861,7 @@ export function WorkflowEditor({
             return <div
               key={node.id}
               className="mc-workflow-node"
+              data-node-id={node.id}
               data-type={node.type}
               data-selected={selected.includes(node.id)}
               data-connecting={connectFrom === node.id}

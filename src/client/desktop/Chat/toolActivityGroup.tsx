@@ -9,7 +9,6 @@ import {
   LuSparkles,
 } from "react-icons/lu";
 import type { ToolLifecycleEvent } from "./toolEvents.js";
-import { ToolResultMedia } from "./toolResultMedia.js";
 import { translate } from "../I18n/i18n.js";
 import "./toolActivityGroup.css";
 
@@ -240,7 +239,6 @@ export function ToolActivityGroup({
           </div>)}
         </div> : null}
       </div>
-      <ToolResultMedia events={visibleEvents} />
     </> : null}
   </section>;
 }

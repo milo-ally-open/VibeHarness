@@ -15,7 +15,7 @@ import yaml from "highlight.js/lib/languages/yaml";
 import { marked } from "marked";
 import { splitMarkdownBlocks, splitStreamingMarkdown } from "./streamingMarkdown.js";
 import { translate, useLocale } from "../I18n/i18n.js";
-import { classifyMediaLink, isMediaPreviewLabel, isOriginalLinkLabel, safeImageSource, type MediaLink } from "./mediaLinks.js";
+import { classifyMediaLink, isMediaPreviewLabel, isOriginalLinkLabel, isQrLabel, preferredQrUrls, safeImageSource, type MediaLink } from "./mediaLinks.js";
 import { InlineMediaPreview, MediaPreview } from "./mediaPreview.js";
 
 const languages = {
@@ -35,7 +35,7 @@ for (const [name, language] of Object.entries(languages)) {
   hljs.registerLanguage(name, language);
 }
 
-function renderMarkdown(source: string): string {
+function renderMarkdown(source: string, mediaPreviews = true): string {
   const parsed = marked.parse(source, {
     async: false,
     breaks: false,
@@ -43,6 +43,30 @@ function renderMarkdown(source: string): string {
   });
   const safeHtml = DOMPurify.sanitize(parsed);
   const document = new DOMParser().parseFromString(safeHtml, "text/html");
+  if (!mediaPreviews) {
+    for (const media of document.querySelectorAll("audio, video, source, svg, iframe")) media.remove();
+    for (const image of document.querySelectorAll<HTMLImageElement>("img")) {
+      const url = safeImageSource(image.getAttribute("src") ?? "");
+      const link = document.createElement(url && /^https?:/i.test(url) && !image.closest("a") ? "a" : "span");
+      link.textContent = image.alt || translate("media.openOriginal");
+      if (link instanceof HTMLAnchorElement && url) {
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      image.replaceWith(link);
+    }
+  }
+  const preferredQr = preferredQrUrls(source);
+  const renderedQr = new Set<string>();
+
+  // An embedded QR image takes precedence over a link to the same payment.
+  for (const image of document.querySelectorAll<HTMLImageElement>("img[alt][src]")) {
+    if (!isQrLabel(image.alt) || image.closest("a")) continue;
+    const url = image.getAttribute("src") ?? "";
+    if (!preferredQr.has(url) || renderedQr.has(url)) image.remove();
+    else renderedQr.add(url);
+  }
 
   for (const link of document.querySelectorAll("a")) {
     link.target = "_blank";
@@ -56,8 +80,13 @@ function renderMarkdown(source: string): string {
       if (!link.textContent?.trim()) link.textContent = imageLabel || translate("media.openOriginal");
       continue;
     }
-    const media = isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
+    const media = mediaPreviews && isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
     if (media) {
+      const rawUrl = link.getAttribute("href") ?? "";
+      if (isQrLabel(label)) {
+        if (!preferredQr.has(rawUrl) || renderedQr.has(rawUrl)) continue;
+        renderedQr.add(rawUrl);
+      }
       const preview = document.createElement("span");
       preview.dataset.mediaPreview = media.kind;
       preview.dataset.mediaUrl = media.url;
@@ -159,9 +188,11 @@ function escapeHtml(value: string): string {
 export function Markdown({
   content,
   streaming = false,
+  mediaPreviews = true,
 }: {
   readonly content: string;
   readonly streaming?: boolean;
+  readonly mediaPreviews?: boolean;
 }) {
   const locale = useLocale();
   const [media, setMedia] = useState<MediaLink>();
@@ -169,7 +200,7 @@ export function Markdown({
   const rootRef = useRef<HTMLDivElement>(null);
   const [previews, setPreviews] = useState<{ element: HTMLElement; media: MediaLink }[]>([]);
   const parts = useMemo(
-    () => streaming ? splitStreamingMarkdown(content) : undefined,
+    () => streaming && preferredQrUrls(content).size === 0 ? splitStreamingMarkdown(content) : undefined,
     [content, streaming],
   );
   const stableBlocks = useMemo(
@@ -187,8 +218,8 @@ export function Markdown({
     return parts.tail ? renderMarkdown(parts.tail) : "";
   }, [parts, locale]);
   const html = useMemo(
-    () => streaming ? "" : renderMarkdown(content),
-    [content, streaming, locale],
+    () => streaming && parts ? "" : renderMarkdown(content, mediaPreviews),
+    [content, streaming, parts, locale, mediaPreviews],
   );
   useLayoutEffect(() => {
     const elements = rootRef.current?.querySelectorAll<HTMLElement>("[data-media-preview][data-media-url]") ?? [];
@@ -210,14 +241,14 @@ export function Markdown({
     if (link) {
       const label = link.textContent ?? "";
       if (isOriginalLinkLabel(label) || isOriginalLinkLabel(link.getAttribute("aria-label") ?? "")) return;
-      const preview = isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
+      const preview = mediaPreviews && isMediaPreviewLabel(label) ? classifyMediaLink(link.getAttribute("href") ?? "", label) : undefined;
       if (preview && (preview.kind === "image" || preview.kind === "qr")) {
         event.preventDefault();
         setMedia(preview);
         return;
       }
     }
-    if (target instanceof HTMLImageElement && !target.closest("a")) {
+    if (mediaPreviews && target instanceof HTMLImageElement && !target.closest("a")) {
       const src = safeImageSource(target.getAttribute("src") ?? "");
       if (src) {
         event.preventDefault();
@@ -243,7 +274,7 @@ export function Markdown({
     }
   }
 
-  if (streaming) {
+  if (streaming && parts) {
     return <><div ref={rootRef} className="mc-markdown" onClick={(event) => void copyCode(event)}>
       {stableBlocks.map((block, index) => <div
         className="mc-markdown__block"
