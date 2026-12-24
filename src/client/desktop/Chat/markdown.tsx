@@ -57,9 +57,23 @@ function renderMarkdown(source: string): string {
     }
   }
 
-  // Explicit Markdown embeds can contain audio and video as well as images.
+  // Remote product thumbnails and other incidental embeds stay as links.
   for (const image of document.querySelectorAll("img[src]")) {
-    const media = classifyMediaLink(image.getAttribute("src") ?? "", "");
+    const src = safeImageSource(image.getAttribute("src") ?? "");
+    const label = image.getAttribute("alt") ?? "";
+    if (/^https?:/i.test(src ?? "") && !isMediaPreviewLabel(label)) {
+      const existingLink = image.closest("a");
+      const replacement = document.createElement(existingLink ? "span" : "a");
+      replacement.textContent = label || translate("media.openOriginal");
+      if (replacement instanceof HTMLAnchorElement && src) {
+        replacement.href = src;
+        replacement.target = "_blank";
+        replacement.rel = "noopener noreferrer";
+      }
+      image.replaceWith(replacement);
+      continue;
+    }
+    const media = classifyMediaLink(src ?? "", label);
     if (!media || (media.kind !== "audio" && media.kind !== "video")) continue;
     const preview = document.createElement("span");
     preview.dataset.mediaPreview = media.kind;
