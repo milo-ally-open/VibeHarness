@@ -24,7 +24,7 @@ function createComputerHostController(options = {}) {
         dispose() {},
       }
     : createPlatformDriver(platform, {
-        ...(typeof options.getTempDir === "function" ? { get tempDir() { return options.getTempDir(); } } : {}),
+        ...(typeof options.getTempDir === "function" ? { getTempDir: options.getTempDir } : {}),
         ...(typeof options.tempDir === "string" ? { tempDir: options.tempDir } : {}),
       });
 

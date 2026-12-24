@@ -812,6 +812,7 @@ function App() {
   const [maximized, setMaximized] = useState(false);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState("");
+  const [gitDiffLoading, setGitDiffLoading] = useState(false);
   const [gitFile, setGitFile] = useState("");
   const [gitFileStaged, setGitFileStaged] = useState(false);
   const gitDiffRequest = useRef(0);
@@ -3939,20 +3940,28 @@ function App() {
   }, [workspace]);
 
   async function loadGitDiff(filePath: string, staged = false) {
+    const sameSelection = gitSelection.current.path === filePath && gitSelection.current.staged === staged;
     const request = ++gitDiffRequest.current;
     gitSelection.current = { path: filePath, staged };
     setGitFile(filePath);
     setGitFileStaged(staged);
     setGitError("");
-    setGitDiff("");
+    if (!sameSelection) {
+      setGitDiff("");
+      setGitDiffLoading(true);
+    }
     try {
       const result = await api<{ diff: string }>(
         `/api/git/diff?path=${encodeURIComponent(filePath)}&staged=${staged}`,
       );
-      if (request === gitDiffRequest.current) setGitDiff(result.diff);
+      if (request === gitDiffRequest.current) {
+        setGitDiff(result.diff);
+        setGitDiffLoading(false);
+      }
     } catch (error) {
       if (request !== gitDiffRequest.current) return;
       setGitDiff("");
+      setGitDiffLoading(false);
       setGitError(error instanceof Error ? error.message : String(error));
     }
   }
@@ -5674,7 +5683,9 @@ function App() {
                   <section className="git-diff">
                     <h2>{gitFile || translate("main.diffPreview")}</h2>
                     {gitDiff ? <GitDiffView patch={gitDiff} /> : <p className="muted-note">{gitFile
-                      ? "此文件暂无可显示的文本差异（可能是二进制文件）。"
+                      ? gitDiffLoading
+                        ? "正在加载差异…"
+                        : "此文件暂无可显示的文本差异（可能是二进制文件）。"
                       : "选择一个更改文件以查看差异。"}</p>}
                   </section>
                 </div>

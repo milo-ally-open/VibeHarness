@@ -247,6 +247,10 @@ function createWindowsDriver(options = {}) {
   const pending = new Map();
 
   function writableTempDir() {
+    if (typeof options.getTempDir === "function") {
+      const resolved = options.getTempDir();
+      if (resolved) return resolved;
+    }
     return options.tempDir || path.join(os.tmpdir(), "vibeharness-computer-use");
   }
 

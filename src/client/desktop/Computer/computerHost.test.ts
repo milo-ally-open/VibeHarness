@@ -119,3 +119,22 @@ test("computerHost uses logical coordinates on macOS and Linux drivers", async (
     macController.stop();
   }
 });
+
+test("computerHost defers getTempDir evaluation until the platform driver runs", () => {
+  let calls = 0;
+  let activeTempDir = "C:\\before-ready\\tmp\\computer-use";
+  const controller = createComputerHostController({
+    disableOverlay: true,
+    platform: "win32",
+    getTempDir: () => {
+      calls += 1;
+      return activeTempDir;
+    },
+  });
+  try {
+    expect(calls).toBe(0);
+    activeTempDir = "E:\\workspace\\VibeHarness\\.vibeharness\\home\\tmp\\computer-use";
+  } finally {
+    controller.stop();
+  }
+});
