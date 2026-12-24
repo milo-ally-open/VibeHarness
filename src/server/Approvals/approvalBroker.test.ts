@@ -2,6 +2,25 @@ import { describe, expect, it } from "bun:test";
 import { ApprovalBroker, type ApprovalRequestEvent } from "./approvalBroker.js";
 
 describe("ApprovalBroker subagent routing", () => {
+  it("routes nested child approvals to the root conversation and preserves the source", async () => {
+    const broker = new ApprovalBroker(1_000);
+    const unlinkParent = broker.linkSession("child", "root");
+    const unlinkChild = broker.linkSession("grandchild", "child");
+    let event: ApprovalRequestEvent | undefined;
+    broker.subscribe((request) => { event = request; });
+    const decision = broker.request({
+      tool: "write",
+      arguments: { path: "report.txt" },
+      context: { runId: "nested-run", sessionId: "grandchild" },
+    });
+    expect(event).toMatchObject({ sessionId: "root", sourceSessionId: "grandchild" });
+    expect(await broker.resolve(event!.approvalId, true)).toBe(true);
+    expect(await decision).toBe(true);
+    unlinkChild();
+    unlinkParent();
+    broker.close();
+  });
+
   it("routes child tool approvals back to the owning parent session", async () => {
     const broker = new ApprovalBroker(1_000);
     const unlink = broker.linkSession("subagent-child", "parent-session");

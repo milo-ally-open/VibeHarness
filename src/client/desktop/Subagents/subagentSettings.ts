@@ -1,8 +1,9 @@
 export type SubagentPermissionMode = "read-only" | "ask" | "auto" | "full";
 
-/** Child Agents ask before mutations unless a child-specific override is set. */
+/** Child Agents inherit their parent's permission unless explicitly overridden. */
 export function resolveSubagentPermissionMode(
   override: SubagentPermissionMode | undefined,
+  parent: SubagentPermissionMode,
 ): SubagentPermissionMode {
-  return override ?? "ask";
+  return override ?? parent;
 }

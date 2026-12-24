@@ -17,7 +17,7 @@ export type SessionMode = "default" | "plan" | "goal";
 export function createHostApprovalHandler(options: {
   readonly broker: ApprovalBroker;
   readonly workspaceRoot: string;
-  readonly permissionModeForSession: (sessionId: string) => PermissionMode;
+  readonly permissionModeForSession: (sessionId: string) => PermissionMode | Promise<PermissionMode>;
   readonly sessionModeForSession?: (sessionId: string) => SessionMode | Promise<SessionMode>;
 }): (request: ToolApprovalRequest) => Promise<boolean> {
   return async (request) => {
@@ -26,7 +26,7 @@ export function createHostApprovalHandler(options: {
       // approval broker in plan mode is a mutation and must remain blocked.
       return false;
     }
-    const mode = options.permissionModeForSession(request.context.sessionId);
+    const mode = await options.permissionModeForSession(request.context.sessionId);
     if (mode === "full") return true;
     if (mode === "read-only") {
       // Read-only remains the default. A user can explicitly authorize this

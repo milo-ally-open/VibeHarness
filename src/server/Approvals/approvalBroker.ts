@@ -69,7 +69,7 @@ export class ApprovalBroker {
         approvalId,
         runId: input.context.runId,
         sourceSessionId: input.context.sessionId,
-        sessionId: this.#sessionAliases.get(input.context.sessionId) ?? input.context.sessionId,
+        sessionId: this.rootSessionId(input.context.sessionId),
         tool: input.tool,
         arguments: input.arguments,
         ...(preview === undefined ? {} : { preview }),
@@ -108,6 +108,18 @@ export class ApprovalBroker {
         this.#sessionAliases.delete(childSessionId);
       }
     };
+  }
+
+  private rootSessionId(sessionId: string): string {
+    const visited = new Set<string>();
+    let current = sessionId;
+    while (!visited.has(current)) {
+      visited.add(current);
+      const parent = this.#sessionAliases.get(current);
+      if (!parent || visited.has(parent)) break;
+      current = parent;
+    }
+    return current;
   }
 
   async resolve(

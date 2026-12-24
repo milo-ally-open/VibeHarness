@@ -38,6 +38,18 @@ test("ask-mode approval reaches the SSE client and an approved decision releases
   const controller = new AbortController();
   try {
     const baseUrl = `http://127.0.0.1:${server.port}`;
+    const invalidMode = await fetch(`${baseUrl}/api/sessions/unknown/child-permission`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ permissionMode: "invalid" }),
+    });
+    expect(invalidMode.status).toBe(400);
+    const unknownChild = await fetch(`${baseUrl}/api/sessions/unknown/child-permission`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ permissionMode: "ask" }),
+    });
+    expect(unknownChild.status).toBe(404);
     const stream = await fetch(`${baseUrl}/api/events`, { signal: controller.signal });
     expect(stream.status).toBe(200);
     const reader = stream.body!.getReader();

@@ -1,4 +1,6 @@
 import { LuCheck, LuShieldAlert } from "react-icons/lu";
+import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { translate } from "../I18n/i18n.js";
 import type { CommandRisk } from "@vibeharness/agent";
 
@@ -32,13 +34,33 @@ export function ApprovalDialog({
   const isChildRequest = Boolean(approval.sourceSessionId
     && approval.sessionId
     && approval.sourceSessionId !== approval.sessionId);
-  return <div className="mc-sesssearch-backdrop mc-approval-dialog-backdrop" role="presentation">
+  const dialogRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    dialogRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, [approval.approvalId]);
+  const dialog = <div className="mc-sesssearch-backdrop mc-approval-dialog-backdrop" role="presentation">
     <section
+      ref={dialogRef}
       className="mc-dialog mc-approval-dialog"
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="mc-approval-dialog-title"
       aria-describedby="mc-approval-dialog-description"
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const buttons = [...(dialogRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+        const first = buttons[0];
+        const last = buttons[buttons.length - 1];
+        if (event.shiftKey && document.activeElement === first && last) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last && first) {
+          event.preventDefault();
+          first.focus();
+        }
+      }}
     >
       <div className="approval-title">
         <LuShieldAlert size={18} />
@@ -72,6 +94,8 @@ export function ApprovalDialog({
       </div>
     </section>
   </div>;
+  // Server-side rendering and static tests have no document to mount into.
+  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }
 
 function ApprovalDiff({ content }: { readonly content: string }) {
