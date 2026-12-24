@@ -228,13 +228,113 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .btn-quiet, .btn-primary { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface); color: var(--fg-subtle); font-size: var(--fs-xs); }
 .btn-quiet:hover { color: var(--fg); background: var(--surface-hover); }
 .btn-primary { border-color: var(--brand); background: var(--brand); color: var(--bg); }
-.inspector-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
-.inspector-tabs { display: flex; min-width: 0; flex: 1; align-items: stretch; gap: 2px; overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: -12px -12px 10px;
+  padding: 6px 8px 0;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 76%, transparent);
+}
+.inspector-tabs {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
 .inspector-tabs::-webkit-scrollbar { display: none; }
-.inspector-tabs button { position: relative; flex: none; min-height: 34px; padding: 0 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; background: transparent; color: var(--fg-subtle); font-size: var(--fs-xs); white-space: nowrap; transition: background-color .18s ease, color .18s ease; }
-.inspector-tabs button[aria-selected="true"] { margin-bottom: -1px; border-color: var(--border); background: var(--bg-panel); color: var(--fg); }
-.inspector-tabs button:hover { background: var(--surface-hover); color: var(--fg); }
-.inspector-tabs__count { margin-left: 5px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.inspector-tab {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: 170px;
+  height: 32px;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+}
+.inspector-tab:hover {
+  background: color-mix(in srgb, var(--surface-hover) 68%, transparent);
+  color: var(--fg);
+}
+.inspector-tab[data-active="true"] {
+  border-color: var(--border);
+  background: var(--bg-panel);
+  color: var(--fg);
+}
+.inspector-tab__icon {
+  flex: none;
+  opacity: .8;
+}
+.inspector-tab__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inspector-tabs__count {
+  flex: none;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.inspector-tab__close {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg-subtlest);
+  opacity: 0;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, opacity .14s ease;
+}
+.inspector-tab:hover .inspector-tab__close,
+.inspector-tab[data-active="true"] .inspector-tab__close,
+.inspector-tab__close:focus-visible {
+  opacity: 1;
+}
+.inspector-tab__close:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.inspector-tab__add {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 3px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease;
+}
+.inspector-tab__add:hover {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
 .inspector-session-content { flex: 1; min-height: 0; overflow: auto; }
 .inspector-eyebrow { color: var(--fg-subtlest); font-size: 9px; letter-spacing: .12em; }
 .inspector-head h2 { margin: 3px 0 0; font-size: 17px; font-weight: 500; }

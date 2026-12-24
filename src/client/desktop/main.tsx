@@ -24,6 +24,7 @@ import {
   LuPaperclip,
   LuListChecks,
   LuTarget,
+  LuMessageSquare,
   LuPuzzle,
   LuLoaderCircle,
   LuMinus,
@@ -37,7 +38,9 @@ import {
   LuSparkles,
   LuSquarePen,
   LuSquare,
+  LuTerminal,
   LuTrash2,
+  LuUsers,
   LuWorkflow,
   LuX,
 } from "react-icons/lu";
@@ -650,7 +653,28 @@ function App() {
   subagentRunsRef.current = subagentRuns;
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
-  const [inspectorTab, setInspectorTab] = useState<"session" | "workspace" | "subagents" | "plan" | "goal" | "sidechat" | "terminal">("session");
+  type InspectorTabId = "session" | "workspace" | "subagents" | "plan" | "goal" | "sidechat" | "terminal";
+  const [openInspectorTabs, setOpenInspectorTabs] = useState<InspectorTabId[]>(["session"]);
+  const [inspectorTab, setInspectorTabState] = useState<InspectorTabId>("session");
+  function setInspectorTab(tab: InspectorTabId) {
+    setOpenInspectorTabs((current) => (current.includes(tab) ? current : [...current, tab]));
+    setInspectorTabState(tab);
+  }
+  function closeInspectorTab(tab: InspectorTabId) {
+    setOpenInspectorTabs((current) => {
+      const remaining = current.filter((item) => item !== tab);
+      if (remaining.length === 0) {
+        setInspectorTabState("session");
+        return ["session"];
+      }
+      if (inspectorTab === tab) {
+        const closedIndex = current.indexOf(tab);
+        const fallback = remaining[Math.min(closedIndex, remaining.length - 1)] ?? remaining[0]!;
+        setInspectorTabState(fallback);
+      }
+      return remaining;
+    });
+  }
   const [goalEditSignal, setGoalEditSignal] = useState(0);
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
@@ -2064,7 +2088,7 @@ function App() {
       if (running) {
         await api(`/api/sessions/${encodeURIComponent(sessionId)}/child-permission`, {
           method: "PUT",
-          body: JSON.stringify({ permissionMode: resolveSubagentPermissionMode(mode) }),
+          body: JSON.stringify({ permissionMode: mode ?? "inherit" }),
         }, sessionWorkspaceRef.current.get(sessionId) ?? workspace);
       }
       updateSubagentSettings(sessionId, { permissionMode: mode });
@@ -2073,6 +2097,21 @@ function App() {
       setSubagentComposerError(`无法更新子 Agent 权限：${error instanceof Error ? error.message : String(error)}`);
     } finally {
       subagentPermissionUpdatingRef.current = false;
+    }
+  }
+
+  async function changeParentPermission(mode: PermissionMode) {
+    setPermissionMenuOpen(false);
+    const id = sessionIdRef.current;
+    try {
+      if (id) {
+        await api(`/api/sessions/${encodeURIComponent(id)}/permission`, {
+          method: "PUT", body: JSON.stringify({ permissionMode: mode }),
+        }, sessionWorkspaceRef.current.get(id) ?? workspace);
+      }
+      setPermissionMode(mode);
+    } catch (error) {
+      setStatus(`无法更新父 Agent 权限：${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -2252,7 +2291,7 @@ function App() {
           message: sentText,
           ...(subagentEffectiveModel ? { model: subagentEffectiveModel } : {}),
           ...(subagentEffectiveReasoning ? { reasoningEffort: subagentEffectiveReasoning } : {}),
-          permissionMode: modeForSend === "plan" ? "read-only" : subagentEffectivePermission,
+          permissionMode: modeForSend === "plan" ? "read-only" : subagentSettings[child.id]?.permissionMode ?? "inherit",
           sessionMode: modeForSend,
         }),
       }, childWorkspace);
@@ -2387,7 +2426,7 @@ function App() {
         message,
         ...(effectiveModel ? { model: effectiveModel } : {}),
         ...(effectiveReasoning ? { reasoningEffort: effectiveReasoning } : {}),
-        permissionMode: resolveSubagentPermissionMode(settings.permissionMode),
+        permissionMode: settings.permissionMode ?? "inherit",
       }),
     });
     setStatus("子 Agent 已继续运行");
@@ -4274,7 +4313,7 @@ function App() {
   const subagentEffectiveModel = openedSubagentSettings.model ?? model;
   const subagentEffectiveReasoning = openedSubagentSettings.reasoningEffort
     ?? (openedSubagentSettings.model ? "" : selectedReasoningEffort);
-  const subagentEffectivePermission = resolveSubagentPermissionMode(openedSubagentSettings.permissionMode);
+  const subagentEffectivePermission = resolveSubagentPermissionMode(openedSubagentSettings.permissionMode, permissionMode);
   const subagentPermissionLabel = translate(subagentEffectivePermission === "read-only"
     ? "main.readOnly"
     : subagentEffectivePermission === "ask"
@@ -4284,7 +4323,7 @@ function App() {
         : "main.fullAccess");
   const subagentPermissionSource = openedSubagentSettings.permissionMode
     ? translate("main.customPermission")
-    : translate("main.askEveryTime");
+    : translate("main.inheritParentPermission");
   const hasAskRequest = askRequests.some((ask) => ask.sessionId === session?.id);
 
   const searchRows = useMemo(() => flattenSessionSearchRows(searchResults), [searchResults]);
@@ -5275,10 +5314,7 @@ function App() {
                             aria-checked={permissionMode === value}
                             data-active={permissionMode === value}
                             data-mode={value}
-                            onClick={() => {
-                              setPermissionMode(value);
-                              setPermissionMenuOpen(false);
-                            }}
+                              onClick={() => void changeParentPermission(value)}
                           >
                             <span className="mc-permmenu__label">{label}</span>
                             <span className="mc-permmenu__desc">{description}</span>
@@ -5621,49 +5657,67 @@ function App() {
           <aside className="mc-panel mc-panel--inspector" style={{ width: "var(--inspector-w)" }}>
           <div className="inspector-head">
             <div className="inspector-tabs" role="tablist" aria-label={translate("main.resizeInspector")}>
+              {openInspectorTabs.map((tab) => {
+                const active = inspectorTab === tab;
+                const label = tab === "session" ? "起始页"
+                  : tab === "workspace" ? translate("main.workspace")
+                    : tab === "subagents" ? translate("main.subagents")
+                      : tab === "plan" ? translate("main.plan")
+                        : tab === "goal" ? translate("main.goal")
+                          : tab === "sidechat" ? translate("main.sideChat")
+                            : translate("main.terminal");
+                const TabIcon = tab === "session" ? LuHouse
+                  : tab === "workspace" ? LuFolderOpen
+                    : tab === "subagents" ? LuUsers
+                      : tab === "plan" ? LuListChecks
+                        : tab === "goal" ? LuTarget
+                          : tab === "sidechat" ? LuMessageSquare
+                            : LuTerminal;
+                const canClose = openInspectorTabs.length > 1 || tab !== "session";
+                return <div
+                  key={tab}
+                  className="inspector-tab"
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={active}
+                  data-active={active}
+                  onClick={() => setInspectorTab(tab)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setInspectorTab(tab);
+                    }
+                  }}
+                >
+                  <TabIcon className="inspector-tab__icon" size={13} aria-hidden="true" />
+                  <span className="inspector-tab__title">{label}</span>
+                  {tab === "subagents" && activeSubagentCount > 0 && (
+                    <span className="inspector-tabs__count">
+                      {activeSubagentCount}
+                    </span>
+                  )}
+                  {canClose && <button
+                    type="button"
+                    className="inspector-tab__close"
+                    aria-label={`关闭 ${label}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      closeInspectorTab(tab);
+                    }}
+                  >
+                    <LuX size={12} />
+                  </button>}
+                </div>;
+              })}
               <button
                 type="button"
-                role="tab"
-                aria-selected={inspectorTab === "session"}
+                className="inspector-tab__add"
+                title="新建标签页"
+                aria-label="新建标签页"
                 onClick={() => setInspectorTab("session")}
               >
-                {translate("main.session")}
+                <LuPlus size={14} />
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === "workspace"}
-                onClick={() => setInspectorTab("workspace")}
-              >
-                {translate("main.workspace")}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === "subagents"}
-                onClick={() => setInspectorTab("subagents")}
-              >
-                {translate("main.subagents")}
-                {activeSubagentCount > 0 && (
-                  <span className="inspector-tabs__count">
-                    {activeSubagentCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === "plan"}
-                onClick={() => setInspectorTab("plan")}
-              >{translate("main.plan")}</button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={inspectorTab === "goal"}
-                onClick={() => setInspectorTab("goal")}
-              >{translate("main.goal")}</button>
-              <button type="button" role="tab" aria-selected={inspectorTab === "sidechat"} onClick={() => setInspectorTab("sidechat")}>{translate("main.sideChat")}</button>
-              <button type="button" role="tab" aria-selected={inspectorTab === "terminal"} onClick={() => setInspectorTab("terminal")}>{translate("main.terminal")}</button>
             </div>
             <button className="icon-btn" title={translate("main.closeInspector")} onClick={() => setInspector(false)}>
               <LuX size={16} />
@@ -5852,12 +5906,12 @@ function App() {
                           <button className="mc-permmenu__item" type="button" role="menuitemradio"
                             aria-checked={!openedSubagentSettings.permissionMode}
                             onClick={() => void changeSubagentPermission(openedSubagentSession.id, undefined)}>
-                            <span className="mc-permmenu__label">默认 · {translate("main.askEveryTime")}</span>
+                            <span className="mc-permmenu__label">{translate("main.defaultPermission")}</span>
                             {!openedSubagentSettings.permissionMode && <LuCheck className="mc-permmenu__check" size={14} />}
                           </button>
                           {([ ["read-only", "只读"], ["ask", "每次询问"], ["auto", "工作区内自动"], ["full", "完全访问"] ] as const).map(([value, label]) =>
                             <button key={value} className="mc-permmenu__item" type="button" role="menuitemradio"
-                              aria-checked={subagentEffectivePermission === value}
+                              aria-checked={openedSubagentSettings.permissionMode === value}
                               onClick={() => void changeSubagentPermission(openedSubagentSession.id, value)}>
                               <span className="mc-permmenu__label">{label}</span>
                               {openedSubagentSettings.permissionMode === value && <LuCheck className="mc-permmenu__check" size={14} />}

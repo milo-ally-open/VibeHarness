@@ -1,18 +1,58 @@
 .inspector-tools {
-  padding: 10px 0 14px;
+  padding: 12px 0 16px;
+}
+
+.inspector-tools__search {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 14px;
+  padding: 0 13px;
+  border: 1px solid color-mix(in srgb, var(--border) 92%, white 4%);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  color: var(--fg-subtle);
+  font: inherit;
+  font-size: var(--fs-caption);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.inspector-tools__search:hover {
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.inspector-tools__search > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-tools__search kbd {
+  color: var(--fg-subtlest);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 
 .inspector-tools h3 {
-  margin: 0 0 10px;
+  margin: 0 0 6px;
+  padding: 0 8px;
   color: var(--fg-subtlest);
   font-size: var(--fs-xs);
   font-weight: 450;
 }
 
 .inspector-tools__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .inspector-tools__item {
@@ -24,20 +64,23 @@
   display: flex;
   width: 100%;
   min-width: 0;
+  min-height: 34px;
   align-items: center;
-  gap: 8px;
-  padding: 9px 10px;
+  gap: 10px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--fg);
   font: inherit;
   font-size: var(--fs-caption);
   text-align: left;
   cursor: pointer;
-  transition:
-    background-color var(--dur) var(--ease),
-    transform var(--dur) var(--ease);
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.inspector-tools__card:hover {
+  background: var(--surface-hover);
 }
 
 .inspector-tools__item:has(.inspector-tools__file-menu) .inspector-tools__card {

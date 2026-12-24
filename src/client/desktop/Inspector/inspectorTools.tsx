@@ -62,6 +62,15 @@ export function InspectorTools(props: InspectorToolsProps) {
 
   return (
     <section className="inspector-tools" aria-labelledby="inspector-tools-title">
+      <button
+        type="button"
+        className="inspector-tools__search"
+        onClick={props.onOpenQuickOpen}
+      >
+        <LuSearch size={14} aria-hidden="true" />
+        <span>{translate("tool.quickOpen")}</span>
+        <kbd>Ctrl+P</kbd>
+      </button>
       <h3 id="inspector-tools-title">{translate("tool.title")}</h3>
       <div className="inspector-tools__grid">
         {tools.map((tool) => (
