@@ -95,6 +95,13 @@ import {
   type ComposerImage,
 } from "./Chat/composerImages.js";
 import {
+  INITIAL_INPUT_HISTORY_STATE,
+  appendInputHistory,
+  collectUserInputHistory,
+  stepInputHistory,
+  type InputHistoryState,
+} from "./Chat/inputHistory.js";
+import {
   MODE_SLASH_COMMANDS,
   filterSlashCommands,
   encodePluginCommandPrompt,
@@ -609,6 +616,9 @@ function App() {
     readonly content: string;
   } | null>(null);
   const historyEditRef = useRef(false);
+  const [sentInputHistory, setSentInputHistory] = useState<string[]>([]);
+  const [inputHistoryState, setInputHistoryState] =
+    useState<InputHistoryState>(INITIAL_INPUT_HISTORY_STATE);
   const [draftCaret, setDraftCaret] = useState<number | null>(null);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
@@ -645,6 +655,9 @@ function App() {
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
   const [subagentDraft, setSubagentDraft] = useState("");
+  const [subagentSentHistory, setSubagentSentHistory] = useState<string[]>([]);
+  const [subagentHistoryState, setSubagentHistoryState] =
+    useState<InputHistoryState>(INITIAL_INPUT_HISTORY_STATE);
   const [subagentDraftCaret, setSubagentDraftCaret] = useState<number | null>(null);
   const [subagentComposerMode, setSubagentComposerMode] = useState<"default" | "plan" | "goal">("default");
   const [subagentSettings, setSubagentSettings] = useState<Record<string, SubagentSettings>>(() => {
@@ -856,6 +869,11 @@ function App() {
     ? []
     : filterSlashSkills(slashSkills, subagentSlashQuery);
   const subagentSlashChoiceCount = subagentSlashSuggestions.length + subagentSlashSkillSuggestions.length;
+  const inputHistory = collectUserInputHistory(session?.messages ?? [], sentInputHistory);
+  const subagentInputHistory = collectUserInputHistory(
+    openedSubagentSession?.messages ?? [],
+    subagentSentHistory,
+  );
   const eventWorkspaceKey = [...new Set([
     workspace,
     ...Object.entries(sessionRuns)
@@ -911,6 +929,7 @@ function App() {
   useEffect(() => {
     setSelectedSlashCommand(null);
     setSelectedSlashSkills([]);
+    setInputHistoryState(INITIAL_INPUT_HISTORY_STATE);
   }, [session?.id]);
 
   useEffect(() => {
@@ -2178,6 +2197,10 @@ function App() {
         ? encodeSkillReferencePrompt(subagentSelectedSkills, subagentDraft.trim())
         : encodeTypedPluginCommand(subagentDraft.trim(), slashCommands);
     if (!child || !sentText || (subagentSelectedSkills.length > 0 && !subagentDraft.trim())) return;
+    if (subagentDraft.trim()) {
+      setSubagentSentHistory((current) => appendInputHistory(current, subagentDraft));
+      setSubagentHistoryState(INITIAL_INPUT_HISTORY_STATE);
+    }
     const childWorkspace = sessionWorkspaceRef.current.get(child.id) ?? workspace;
     const run = sessionRuns[child.id] ?? EMPTY_SESSION_RUN;
     const childAlreadyRunning = run.busy
@@ -2887,6 +2910,10 @@ function App() {
     const sentImages = override?.images ?? submittedImages;
     if ((!text && sentImages.length === 0)
       || (!override && selectedSlashSkills.length > 0 && !draft.trim())) return;
+    if (!override && submittedDraft.trim()) {
+      setSentInputHistory((current) => appendInputHistory(current, submittedDraft));
+      setInputHistoryState(INITIAL_INPUT_HISTORY_STATE);
+    }
     // The centered welcome composer is a usable new-chat entry point. Create
     // its backing session on first send, and reuse it for a simultaneous
     // explicit New Chat action instead of silently dropping the message.
@@ -5037,6 +5064,7 @@ function App() {
                     setDraft(event.target.value);
                     setDraftCaret(event.target.selectionStart);
                     setDraftQueueId(null);
+                    setInputHistoryState(INITIAL_INPUT_HISTORY_STATE);
                     setSlashCommandActiveIndex(0);
                     setMentionQuery(findMentionQuery(
                       event.target.value,
@@ -5109,6 +5137,27 @@ function App() {
                       event.preventDefault();
                       setMentionQuery(null);
                       return;
+                    }
+                    if ((event.key === "ArrowUp" || event.key === "ArrowDown")
+                      && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                      const step = stepInputHistory({
+                        direction: event.key === "ArrowUp" ? "up" : "down",
+                        history: inputHistory,
+                        state: inputHistoryState,
+                        draft,
+                        selectionStart: event.currentTarget.selectionStart,
+                        selectionEnd: event.currentTarget.selectionEnd,
+                      });
+                      if (step.handled) {
+                        event.preventDefault();
+                        setDraft(step.nextText);
+                        setDraftCaret(step.nextCaret);
+                        setDraftQueueId(null);
+                        setInputHistoryState(step.nextState);
+                        requestAnimationFrame(() =>
+                          textareaRef.current?.setSelectionRange(step.nextCaret, step.nextCaret));
+                        return;
+                      }
                     }
                     if (event.key === "Enter" && !event.shiftKey) {
                       event.preventDefault();
@@ -5731,6 +5780,7 @@ function App() {
                     onChange={(event) => {
                       setSubagentDraft(event.target.value);
                       setSubagentDraftCaret(event.target.selectionStart);
+                      setSubagentHistoryState(INITIAL_INPUT_HISTORY_STATE);
                       setSubagentSlashActiveIndex(0);
                       setSubagentComposerError("");
                     }}
@@ -5755,6 +5805,26 @@ function App() {
                           if (skill) void selectSubagentSlashSkill(skill);
                         }
                         return;
+                      }
+                      if ((event.key === "ArrowUp" || event.key === "ArrowDown")
+                        && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                        const step = stepInputHistory({
+                          direction: event.key === "ArrowUp" ? "up" : "down",
+                          history: subagentInputHistory,
+                          state: subagentHistoryState,
+                          draft: subagentDraft,
+                          selectionStart: event.currentTarget.selectionStart,
+                          selectionEnd: event.currentTarget.selectionEnd,
+                        });
+                        if (step.handled) {
+                          event.preventDefault();
+                          setSubagentDraft(step.nextText);
+                          setSubagentDraftCaret(step.nextCaret);
+                          setSubagentHistoryState(step.nextState);
+                          requestAnimationFrame(() =>
+                            subagentTextareaRef.current?.setSelectionRange(step.nextCaret, step.nextCaret));
+                          return;
+                        }
                       }
                       if (event.key === "Enter" && !event.shiftKey) {
                         event.preventDefault();
