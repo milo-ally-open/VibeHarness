@@ -31,6 +31,7 @@ function createComputerHostController(options = {}) {
   let overlayWindow = null;
   let cursorWindow = null;
   let overlayHideTimer = null;
+  let lastFullScreenshot = null;
 
   function ensureCursorOverlay(logicalX, logicalY, clicking = false) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
@@ -56,7 +57,7 @@ function createComputerHostController(options = {}) {
             sandbox: true,
           },
         });
-        cursorWindow.setIgnoreMouseEvents(true);
+        cursorWindow.setIgnoreMouseEvents(true, { forward: true });
         const cursorHtml = `<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden;">
           <style>
             @keyframes r { 0% { transform: scale(0.35); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
@@ -215,6 +216,15 @@ function createComputerHostController(options = {}) {
       return { ok: false, error: "Desktop screenshot exceeds maximum payload size." };
     }
 
+    if (!command.region) {
+      lastFullScreenshot = {
+        imageWidth: size.width,
+        imageHeight: size.height,
+        logicalWidth,
+        logicalHeight,
+      };
+    }
+
     return {
       ok: true,
       screenshotBase64: base64,
@@ -227,6 +237,19 @@ function createComputerHostController(options = {}) {
     };
   }
 
+  function resolveLogicalPoint(rawX, rawY, coordinateSpace, logicalWidth, logicalHeight) {
+    let x = Number(rawX) || 0;
+    let y = Number(rawY) || 0;
+    if (coordinateSpace === "image" && lastFullScreenshot && lastFullScreenshot.imageWidth > 0 && lastFullScreenshot.imageHeight > 0) {
+      x = (x * lastFullScreenshot.logicalWidth) / lastFullScreenshot.imageWidth;
+      y = (y * lastFullScreenshot.logicalHeight) / lastFullScreenshot.imageHeight;
+    }
+    return {
+      x: Math.max(0, Math.min(logicalWidth - 1, Math.round(x))),
+      y: Math.max(0, Math.min(logicalHeight - 1, Math.round(y))),
+    };
+  }
+
   async function handleCommand(command) {
     if (!command || typeof command !== "object" || typeof command.op !== "string") {
       return { ok: false, error: "Invalid computer command." };
@@ -236,8 +259,8 @@ function createComputerHostController(options = {}) {
         return await captureScreen(command);
       case "mouse": {
         const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
-        const x = Math.max(0, Math.min(logicalWidth - 1, Number(command.x) || 0));
-        const y = Math.max(0, Math.min(logicalHeight - 1, Number(command.y) || 0));
+        const coordinateSpace = command.coordinateSpace === "image" ? "image" : "logical";
+        const { x, y } = resolveLogicalPoint(command.x, command.y, coordinateSpace, logicalWidth, logicalHeight);
         const driverCoords = toDriverCoords(x, y, scaleFactor);
         const action = String(command.action || "left_click");
         const payload = {
@@ -247,7 +270,8 @@ function createComputerHostController(options = {}) {
           y: driverCoords.y,
           ...(command.toX !== undefined && command.toY !== undefined
             ? (() => {
-                const toDriver = toDriverCoords(command.toX, command.toY, scaleFactor);
+                const toLogical = resolveLogicalPoint(command.toX, command.toY, coordinateSpace, logicalWidth, logicalHeight);
+                const toDriver = toDriverCoords(toLogical.x, toLogical.y, scaleFactor);
                 return { toX: toDriver.x, toY: toDriver.y };
               })()
             : {}),
@@ -262,7 +286,16 @@ function createComputerHostController(options = {}) {
           clicking: action !== "move" && action !== "scroll",
         });
         const res = await driver.execute(payload);
-        return res?.ok ? { ok: true, x, y, action } : { ok: false, error: res?.error || "Mouse action failed." };
+        return res?.ok
+          ? {
+              ok: true,
+              x,
+              y,
+              coordinateSpace,
+              action,
+              ...(res.feedback ? { feedback: res.feedback } : {}),
+            }
+          : { ok: false, error: res?.error || "Mouse action failed." };
       }
       case "keyboard": {
         showOverlay("Agent 正在输入桌面按键");
@@ -272,7 +305,13 @@ function createComputerHostController(options = {}) {
           ...(typeof command.text === "string" ? { text: command.text } : {}),
           ...(Array.isArray(command.keys) ? { keys: command.keys } : {}),
         });
-        return res?.ok ? { ok: true, action: command.action } : { ok: false, error: res?.error || "Keyboard action failed." };
+        return res?.ok
+          ? {
+              ok: true,
+              action: command.action,
+              ...(res.feedback ? { feedback: res.feedback } : {}),
+            }
+          : { ok: false, error: res?.error || "Keyboard action failed." };
       }
       case "windows": {
         const res = await driver.execute({
@@ -284,6 +323,10 @@ function createComputerHostController(options = {}) {
         const { scaleFactor } = getPrimaryDisplayMetrics();
         const factor = driver.usesPhysicalCoords ? scaleFactor : 1;
         const mapWindow = (win) => ({
+          ...(typeof win.zOrder === "number" ? { zOrder: win.zOrder } : {}),
+          ...(typeof win.isForeground === "boolean" ? { isForeground: win.isForeground } : {}),
+          ...(win.handle ? { handle: win.handle } : {}),
+          ...(win.className ? { className: win.className } : {}),
           title: win.title,
           x: Math.round(win.x / factor),
           y: Math.round(win.y / factor),
@@ -292,12 +335,38 @@ function createComputerHostController(options = {}) {
         });
         return {
           ok: true,
+          ...(res.foregroundWindow ? { foregroundWindow: res.foregroundWindow } : {}),
           ...(Array.isArray(res.windows) ? { windows: res.windows.map(mapWindow) } : {}),
-          ...(res.focused ? { focused: mapWindow(res.focused) } : {}),
+          ...(res.focused ? { focused: res.focused.x !== undefined ? mapWindow(res.focused) : res.focused } : {}),
+          ...(res.feedback ? { feedback: res.feedback } : {}),
         };
       }
       case "wait": {
-        const ms = Math.min(Math.max(Math.round(Number(command.ms) || 500), 50), 15_000);
+        if (typeof command.windowTitle === "string" && command.windowTitle.trim()) {
+          const needle = command.windowTitle.trim().toLowerCase();
+          const timeoutMs = Math.min(Math.max(Math.round(Number(command.timeoutMs) || 10_000), 200), 30_000);
+          const startedAt = Date.now();
+          while (Date.now() - startedAt < timeoutMs) {
+            const listRes = await driver.execute({ op: "windows", action: "list" });
+            const matched = Array.isArray(listRes?.windows)
+              ? listRes.windows.find((w) => String(w.title || "").toLowerCase().includes(needle))
+              : null;
+            if (matched) {
+              return {
+                ok: true,
+                waitedMs: Date.now() - startedAt,
+                matchedWindow: matched,
+                ...(listRes?.foregroundWindow ? { foregroundWindow: listRes.foregroundWindow } : {}),
+              };
+            }
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          return {
+            ok: false,
+            error: `Timed out after ${timeoutMs}ms waiting for window containing "${command.windowTitle.trim()}".`,
+          };
+        }
+        const ms = Math.min(Math.max(Math.round(Number(command.ms) || 500), 50), 30_000);
         await new Promise((resolve) => setTimeout(resolve, ms));
         return { ok: true, waitedMs: ms };
       }

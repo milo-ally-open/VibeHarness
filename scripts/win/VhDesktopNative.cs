@@ -16,6 +16,19 @@ public static class VhDesktopNative {
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT Point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+    [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
 
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
@@ -76,14 +89,15 @@ public static class VhDesktopNative {
         ResolveMouseFlags(button, out downFlag, out upFlag);
         int count = clickCount < 1 ? 1 : clickCount;
         MoveMouse(x, y);
-        Thread.Sleep(25);
+        Thread.Sleep(40);
         int sz = Marshal.SizeOf(typeof(INPUT));
         for (int i = 0; i < count; i++) {
-            if (i > 0) Thread.Sleep(65);
+            if (i > 0) Thread.Sleep(80);
             SendInput(1, new INPUT[] { MouseInput(downFlag) }, sz);
-            Thread.Sleep(18);
+            Thread.Sleep(25);
             SendInput(1, new INPUT[] { MouseInput(upFlag) }, sz);
         }
+        Thread.Sleep(40);
     }
 
     public static void SendMouseButtonState(int x, int y, string button, bool up) {
@@ -149,24 +163,93 @@ public static class VhDesktopNative {
         };
     }
 
+    private static string ReadWindowTitle(IntPtr hWnd) {
+        int len = GetWindowTextLength(hWnd);
+        if (len <= 0) return "";
+        var sb = new StringBuilder(len + 1);
+        GetWindowText(hWnd, sb, sb.Capacity);
+        return sb.ToString().Trim();
+    }
+
+    private static string ReadWindowClass(IntPtr hWnd) {
+        var sb = new StringBuilder(128);
+        int len = GetClassName(hWnd, sb, sb.Capacity);
+        return len > 0 ? sb.ToString() : "";
+    }
+
+    private static bool IsWindowCloaked(IntPtr hWnd) {
+        int cloaked = 0;
+        int hr = DwmGetWindowAttribute(hWnd, 14, out cloaked, Marshal.SizeOf(typeof(int)));
+        return hr == 0 && cloaked != 0;
+    }
+
+    public static Dictionary<string, object> DescribeWindow(IntPtr hWnd) {
+        if (hWnd == IntPtr.Zero) return null;
+        return new Dictionary<string, object> {
+            { "handle", hWnd.ToInt64().ToString() },
+            { "title", ReadWindowTitle(hWnd) },
+            { "className", ReadWindowClass(hWnd) }
+        };
+    }
+
+    public static Dictionary<string, object> GetInputFeedback() {
+        POINT pt;
+        GetCursorPos(out pt);
+        IntPtr fg = GetForegroundWindow();
+        IntPtr under = WindowFromPoint(pt);
+        IntPtr rootUnder = under != IntPtr.Zero ? GetAncestor(under, 2) : IntPtr.Zero;
+        return new Dictionary<string, object> {
+            { "foregroundWindow", DescribeWindow(fg) },
+            { "windowUnderCursor", DescribeWindow(rootUnder != IntPtr.Zero ? rootUnder : under) },
+            { "cursorPos", new Dictionary<string, object> { { "x", pt.X }, { "y", pt.Y } } },
+            { "doubleClickTimeMs", (int)GetDoubleClickTime() }
+        };
+    }
+
+    public static bool FocusDesktop() {
+        IntPtr progman = FindWindow("Progman", null);
+        IntPtr defView = progman != IntPtr.Zero ? FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) : IntPtr.Zero;
+        IntPtr target = progman;
+        if (defView == IntPtr.Zero) {
+            IntPtr worker = IntPtr.Zero;
+            while ((worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) != IntPtr.Zero) {
+                defView = FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView != IntPtr.Zero) { target = worker; break; }
+            }
+        }
+        if (target == IntPtr.Zero) return false;
+        SetForegroundWindow(target);
+        if (defView != IntPtr.Zero) {
+            IntPtr listView = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
+            if (listView != IntPtr.Zero) SetForegroundWindow(listView);
+        }
+        return true;
+    }
+
     public static List<object> ListVisibleWindows() {
         var result = new List<object>();
+        IntPtr fg = GetForegroundWindow();
+        int zOrder = 0;
         EnumWindows((hWnd, lParam) => {
             if (!IsWindowVisible(hWnd)) return true;
-            int len = GetWindowTextLength(hWnd);
-            if (len <= 0) return true;
-            var sb = new StringBuilder(len + 1);
-            GetWindowText(hWnd, sb, sb.Capacity);
-            string title = sb.ToString().Trim();
+            if (IsIconic(hWnd)) return true;
+            if (IsWindowCloaked(hWnd)) return true;
+            string title = ReadWindowTitle(hWnd);
             if (string.IsNullOrEmpty(title)) return true;
+            string cls = ReadWindowClass(hWnd);
+            if (cls == "Windows.UI.Core.CoreWindow" && title == "Windows 输入体验") return true;
             RECT rect;
             if (!GetWindowRect(hWnd, out rect)) return true;
+            if (rect.Left <= -10000 || rect.Top <= -10000) return true;
             int w = rect.Right - rect.Left;
             int h = rect.Bottom - rect.Top;
             if (w <= 10 || h <= 10) return true;
             result.Add(new Dictionary<string, object> {
+                { "zOrder", zOrder++ },
+                { "isForeground", hWnd == fg },
                 { "handle", hWnd.ToInt64().ToString() },
                 { "title", title },
+                { "className", cls },
                 { "x", rect.Left },
                 { "y", rect.Top },
                 { "width", w },

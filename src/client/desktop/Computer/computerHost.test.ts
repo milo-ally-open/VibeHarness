@@ -138,3 +138,72 @@ test("computerHost defers getTempDir evaluation until the platform driver runs",
     controller.stop();
   }
 });
+
+test("computerHost maps image coordinates to logical/physical coordinates and waits for windows", async () => {
+  const nativeCalls: Array<Record<string, unknown>> = [];
+  let winPoll = 0;
+  const fakeImage = {
+    isEmpty: () => false,
+    getSize: () => ({ width: 1568, height: 980 }),
+    toPNG: () => Buffer.from("desktop-png"),
+  };
+  const controller = createComputerHostController({
+    disableOverlay: true,
+    platform: "win32",
+    screen: {
+      getPrimaryDisplay: () => ({
+        size: { width: 1707, height: 1067 },
+        scaleFactor: 1.5,
+      }),
+    },
+    desktopCapturer: {
+      getSources: async () => [{ id: "screen:0", name: "Entire Screen", thumbnail: fakeImage }],
+    },
+    executeNative: async (payload: Record<string, unknown>) => {
+      nativeCalls.push(payload);
+      if (payload.op === "windows" && payload.action === "list") {
+        winPoll += 1;
+        return {
+          ok: true,
+          foregroundWindow: { handle: "1", title: "WeChat", className: "WeChatMainWndForPC" },
+          windows: winPoll >= 2
+            ? [{ zOrder: 0, isForeground: true, handle: "1", title: "WeChat", className: "WeChatMainWndForPC", x: 150, y: 150, width: 900, height: 600 }]
+            : [],
+        };
+      }
+      return {
+        ok: true,
+        feedback: {
+          foregroundWindow: { handle: "2", title: "Program Manager", className: "Progman" },
+          windowUnderCursor: { handle: "2", title: "Program Manager", className: "Progman" },
+          cursorPos: { x: 1280, y: 800 },
+          doubleClickTimeMs: 500,
+        },
+      };
+    },
+  });
+  try {
+    await controller.handleCommand({ op: "screenshot" });
+    const dbl = await controller.handleCommand({
+      op: "mouse",
+      action: "double_click",
+      x: 784,
+      y: 490,
+      coordinateSpace: "image",
+    });
+    expect(dbl.ok).toBe(true);
+    expect(dbl.x).toBe(854);
+    expect(dbl.y).toBe(534);
+    expect(dbl.feedback).toBeDefined();
+
+    const waited = await controller.handleCommand({
+      op: "wait",
+      windowTitle: "wechat",
+      timeoutMs: 3000,
+    });
+    expect(waited.ok).toBe(true);
+    expect((waited.matchedWindow as Record<string, unknown>).title).toBe("WeChat");
+  } finally {
+    controller.stop();
+  }
+});

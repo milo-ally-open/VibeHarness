@@ -39,7 +39,7 @@ const TOOLS = [
   },
   {
     name: "mouse",
-    description: "Control the desktop mouse in logical screen coordinates: move, left_click, right_click, double_click, triple_click, middle_click, mouse_down, mouse_up, drag, scroll, with optional modifiers.",
+    description: "Control the desktop mouse (move, left_click, right_click, double_click, triple_click, middle_click, mouse_down, mouse_up, drag, scroll). By default, coordinates match the latest screenshot pixel dimensions (coordinateSpace='image'); set coordinateSpace='logical' to pass logical screen coordinates.",
     inputSchema: {
       type: "object",
       properties: {
@@ -66,6 +66,7 @@ const TOOLS = [
         deltaY: { type: "number" },
         button: { type: "string", enum: ["left", "right", "middle"], default: "left" },
         modifiers: { type: "array", items: { type: "string", enum: ["ctrl", "shift", "alt", "meta"] } },
+        coordinateSpace: { type: "string", enum: ["image", "logical"], default: "image" },
       },
       required: ["action", "x", "y"],
       additionalProperties: false,
@@ -87,7 +88,7 @@ const TOOLS = [
   },
   {
     name: "windows",
-    description: "List visible desktop windows with their logical bounds or focus a window by title substring.",
+    description: "List real visible desktop windows (with zOrder and foregroundWindow, filtering minimized/cloaked ghost windows) or focus a window by title substring (pass title='Desktop' to focus the desktop icons).",
     inputSchema: {
       type: "object",
       properties: {
@@ -100,12 +101,14 @@ const TOOLS = [
   },
   {
     name: "wait",
-    description: "Wait a short duration (ms) between desktop GUI actions.",
+    description: "Wait a duration (ms) or wait until a window matching windowTitle appears (wait_for_window).",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
         ms: { type: "number", default: 500 },
+        windowTitle: { type: "string", description: "Optional window title substring to wait for." },
+        timeoutMs: { type: "number", default: 10000, description: "Max wait time when waiting for windowTitle." },
       },
       additionalProperties: false,
     },
@@ -119,13 +122,16 @@ async function executeHostCommand(op: string, args: Record<string, unknown>) {
       content: [{ type: "text", text: "Desktop ComputerUse host is not connected." }],
     };
   }
+  const payload = op === "mouse"
+    ? { op, coordinateSpace: typeof args.coordinateSpace === "string" ? args.coordinateSpace : "image", ...args }
+    : { op, ...args };
   const response = await fetch(new URL("/computer/command", HOST_URL), {
     method: "POST",
     headers: {
       "content-type": "application/json",
       "x-vibeharness-browser-token": HOST_TOKEN,
     },
-    body: JSON.stringify({ op, ...args }),
+    body: JSON.stringify(payload),
   });
   const result = await response.json() as Record<string, unknown>;
   if (!response.ok || !result.ok) {
@@ -139,7 +145,7 @@ async function executeHostCommand(op: string, args: Record<string, unknown>) {
       content: [
         {
           type: "text",
-          text: `Desktop screenshot captured. Logical screen: ${String(result.logicalWidth ?? "?")}x${String(result.logicalHeight ?? "?")}, image: ${String(result.imageWidth ?? "?")}x${String(result.imageHeight ?? "?")} (use logical screen coordinates for mouse).`,
+          text: `Desktop screenshot captured. Image dimensions: ${String(result.imageWidth ?? "?")}x${String(result.imageHeight ?? "?")} (logical screen: ${String(result.logicalWidth ?? "?")}x${String(result.logicalHeight ?? "?")}). Pass screenshot pixel coordinates directly to mouse (default coordinateSpace="image") — no manual scaling needed.`,
         },
         { type: "image", data: result.screenshotBase64, mimeType: String(result.mimeType ?? "image/png") },
       ],
