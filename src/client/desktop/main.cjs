@@ -783,25 +783,45 @@ async function listWorkspaceSessions(event, workspacePath) {
     if (error?.code === "ENOENT") return [];
     throw error;
   }
-  const sessionFiles = await Promise.all(files
-    .filter((name) => /^[a-f0-9]{64}\.json$/.test(name))
+  const sessionEntries = await Promise.all(files
+    .filter((name) => /^[a-f0-9]{64}\.(?:jsonl|json)$/.test(name))
     .map(async (name) => {
       try {
-        return { name, modifiedAt: (await stat(path.join(sessionsDirectory, name))).mtimeMs };
+        return {
+          key: name.slice(0, 64),
+          name,
+          modifiedAt: (await stat(path.join(sessionsDirectory, name))).mtimeMs,
+        };
       } catch {
         return undefined;
       }
     }));
-  sessionFiles.sort((left, right) => (right?.modifiedAt ?? 0) - (left?.modifiedAt ?? 0));
-  const recentFiles = sessionFiles.filter((entry) => entry !== undefined).slice(0, 100);
-  return Promise.all(recentFiles.map(async ({ name }) => {
+  const dedupedByKey = new Map();
+  for (const entry of sessionEntries) {
+    if (!entry) continue;
+    const prev = dedupedByKey.get(entry.key);
+    if (!prev || entry.modifiedAt > prev.modifiedAt
+      || (entry.modifiedAt === prev.modifiedAt && entry.name.endsWith(".jsonl"))) {
+      dedupedByKey.set(entry.key, entry);
+    }
+  }
+  const sessionFiles = [...dedupedByKey.values()]
+    .sort((left, right) => right.modifiedAt - left.modifiedAt)
+    .slice(0, 100);
+  return Promise.all(sessionFiles.map(async ({ name, modifiedAt }) => {
     try {
       const header = await readWorkspaceSessionHeader(path.join(sessionsDirectory, name));
       const id = readJsonStringProperty(header, "id");
       const createdAt = readJsonStringProperty(header, "createdAt");
-      const updatedAt = readJsonStringProperty(header, "updatedAt");
+      let updatedAt = readJsonStringProperty(header, "updatedAt");
       if (typeof id !== "string" || typeof createdAt !== "string"
         || typeof updatedAt !== "string" || id.startsWith("subagent-")) return undefined;
+      if (name.endsWith(".jsonl")) {
+        const headerUpdatedMs = Date.parse(updatedAt);
+        if (!Number.isFinite(headerUpdatedMs) || modifiedAt > headerUpdatedMs) {
+          updatedAt = new Date(modifiedAt).toISOString();
+        }
+      }
       const metadataPath = path.join(
         sessionsDirectory,
         `${createHash("sha256").update(id).digest("hex")}.meta.json`,

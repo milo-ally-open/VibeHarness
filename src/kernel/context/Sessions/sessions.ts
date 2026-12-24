@@ -1232,6 +1232,10 @@ async function updateSessionMetadata(
           ...(next.goal === undefined ? {} : { goalJson: JSON.stringify(next.goal) }),
         });
       }
+      const resolvedDir = resolve(directory);
+      const key = fileKey(sessionId);
+      searchSessionCache.delete(`${resolvedDir}:${key}.jsonl`);
+      searchSessionCache.delete(`${resolvedDir}:${key}.json`);
     } finally {
       await unlink(temporary).catch(() => undefined);
     }
@@ -1240,6 +1244,75 @@ async function updateSessionMetadata(
     release();
     if (metadataWrites.get(target) === tail) metadataWrites.delete(target);
   }
+}
+
+const searchSessionCache = new Map<string, {
+  readonly mtimeMs: number;
+  readonly entry: SearchSession;
+}>();
+
+async function loadSearchableSessions(
+  directory: string,
+  excludeSessionId?: string,
+): Promise<SearchSession[]> {
+  let files: string[];
+  try {
+    files = await readdir(directory);
+  } catch (error) {
+    if (isMissingFile(error)) return [];
+    throw error;
+  }
+  const resolvedDir = resolve(directory);
+  const sessionFiles = await resolveSessionFiles(resolvedDir, files);
+  const loaded = await mapWithConcurrency(sessionFiles, 6, async (file) => {
+    const filePath = join(resolvedDir, file);
+    const cacheKey = `${resolvedDir}:${file}`;
+    try {
+      let handle: Awaited<ReturnType<typeof open>> | undefined;
+      let mtimeMs = 0;
+      try {
+        handle = await open(filePath, "r");
+        mtimeMs = (await handle.stat()).mtimeMs;
+      } finally {
+        await handle?.close().catch(() => undefined);
+      }
+      const cached = searchSessionCache.get(cacheKey);
+      if (cached && cached.mtimeMs === mtimeMs) {
+        const sid = cached.entry.session.id;
+        if (sid.startsWith("subagent-") || sid === excludeSessionId) return undefined;
+        return cached.entry;
+      }
+      const raw = await readFile(filePath, "utf8");
+      let session: Session | undefined;
+      if (file.endsWith(".jsonl")) {
+        session = parseSessionJsonl(raw, undefined);
+      } else {
+        const value: unknown = JSON.parse(raw);
+        const sessionId = typeof value === "object" && value !== null
+          ? (value as { id?: unknown }).id
+          : undefined;
+        if (typeof sessionId === "string") session = restoreSession(value, sessionId);
+      }
+      if (!session) return undefined;
+      const customTitle = await readPersistentSessionTitle(resolvedDir, session.id);
+      const fallbackTitle = session.messages.find((message) => message.role === "user")?.content;
+      const title = customTitle
+        ?? (flattenSearchText(fallbackTitle ?? "").slice(0, 60) || "新对话");
+      const entry: SearchSession = {
+        session,
+        title,
+        documents: documentsForSession(session),
+        ...(customTitle === undefined ? {} : { titleText: flattenSearchText(customTitle) }),
+      };
+      if (searchSessionCache.size > 500) searchSessionCache.clear();
+      searchSessionCache.set(cacheKey, { mtimeMs, entry });
+      if (session.id.startsWith("subagent-") || session.id === excludeSessionId) return undefined;
+      return entry;
+    } catch {
+      return undefined;
+    }
+  });
+  return loaded.filter((item): item is SearchSession => item !== undefined);
 }
 
 export async function searchPersistentSessions(
@@ -1254,24 +1327,7 @@ export async function searchPersistentSessions(
     ? Math.max(1, Math.min(50, Math.trunc(searchOptions.limit ?? 20)))
     : 20;
 
-  const sessions = await listPersistentSessions(directory);
-  const searchable: SearchSession[] = await mapWithConcurrency(
-    sessions.filter((session) => !session.id.startsWith("subagent-")
-      && session.id !== searchOptions.excludeSessionId),
-    6,
-    async (session) => {
-      const customTitle = await readPersistentSessionTitle(directory, session.id);
-      const fallbackTitle = session.messages.find((message) => message.role === "user")?.content;
-      const title = customTitle
-        ?? (flattenSearchText(fallbackTitle ?? "").slice(0, 60) || "新对话");
-      return {
-        session,
-        title,
-        documents: documentsForSession(session),
-        ...(customTitle === undefined ? {} : { titleText: flattenSearchText(customTitle) }),
-      };
-    },
-  );
+  const searchable = await loadSearchableSessions(directory, searchOptions.excludeSessionId);
   const groupedHits: Array<{
     session: SearchSession;
     titleMatch: boolean;
@@ -1509,6 +1565,10 @@ export async function deletePersistentSession(
     }
   }
   if (!deleted) return false;
+  const resolvedDir = resolve(directory);
+  const key = fileKey(sessionId);
+  searchSessionCache.delete(`${resolvedDir}:${key}.jsonl`);
+  searchSessionCache.delete(`${resolvedDir}:${key}.json`);
   if (hasWorkspaceIndexDb(directory)) deleteIndexedSession(directory, sessionId);
   await unlink(sessionMetadataPath(directory, sessionId)).catch(() => undefined);
   await unlink(sessionUsagePath(directory, sessionId)).catch(() => undefined);
