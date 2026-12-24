@@ -1,7 +1,11 @@
 const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const readline = require("node:readline");
 
-const WORKER_TIMEOUT_MS = 12_000;
+const WORKER_READY_TIMEOUT_MS = 15_000;
+const WORKER_COMMAND_TIMEOUT_MS = 10_000;
 
 const WIN32_INPUT_BRIDGE = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -144,10 +148,14 @@ function Resolve-Vk([string]$name) {
     throw "Unsupported key: $name"
 }
 
+[Console]::Out.WriteLine('{"ready":true}')
+[Console]::Out.Flush()
+
 while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line) { break }
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
+    $id = $null
     try {
         $cmd = $line | ConvertFrom-Json
         $id = $cmd.id
@@ -223,34 +231,78 @@ while ($true) {
             }
             default { [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = "Unsupported op: $($cmd.op)" } | ConvertTo-Json -Compress)) }
         }
+        [Console]::Out.Flush()
     } catch {
         [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress))
+        [Console]::Out.Flush()
     }
 }
 `;
 
 function createWindowsDriver() {
   let worker = null;
+  let readyPromise = null;
+  let scriptPath = null;
   let seq = 0;
   const pending = new Map();
 
+  function ensureScriptFile() {
+    if (scriptPath && fs.existsSync(scriptPath)) return scriptPath;
+    const dir = path.join(os.tmpdir(), "vibeharness-computer-use");
+    fs.mkdirSync(dir, { recursive: true });
+    scriptPath = path.join(dir, "win32-input-worker.ps1");
+    fs.writeFileSync(scriptPath, `\uFEFF${WIN32_INPUT_BRIDGE}`, "utf8");
+    return scriptPath;
+  }
+
   function ensureWorker() {
-    if (worker && !worker.killed && worker.exitCode === null) return worker;
+    if (worker && !worker.killed && worker.exitCode === null && readyPromise) {
+      return readyPromise;
+    }
+    const file = ensureScriptFile();
     const child = spawn("powershell.exe", [
       "-NoProfile",
       "-NonInteractive",
       "-ExecutionPolicy",
       "Bypass",
-      "-Command",
-      "-",
+      "-File",
+      file,
     ], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
 
+    let stderrBuffer = "";
+    child.stderr.on("data", (chunk) => {
+      stderrBuffer = `${stderrBuffer}${chunk.toString()}`.slice(-2000);
+    });
+
     const rl = readline.createInterface({ input: child.stdout });
+    let resolveReady;
+    let rejectReady;
+    let settled = false;
+    const readyTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        rejectReady(new Error(`Windows input worker startup timed out.${stderrBuffer ? ` ${stderrBuffer.trim()}` : ""}`));
+      }
+    }, WORKER_READY_TIMEOUT_MS);
+
+    readyPromise = new Promise((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+
     rl.on("line", (line) => {
       let parsed;
       try {
         parsed = JSON.parse(line);
       } catch {
+        return;
+      }
+      if (parsed.ready) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(readyTimer);
+          resolveReady(child);
+        }
         return;
       }
       const entry = pending.get(parsed.id);
@@ -259,30 +311,39 @@ function createWindowsDriver() {
       clearTimeout(entry.timer);
       entry.resolve(parsed);
     });
-    child.on("exit", () => {
+
+    child.on("exit", (code) => {
       rl.close();
-      if (worker === child) worker = null;
+      clearTimeout(readyTimer);
+      if (!settled) {
+        settled = true;
+        rejectReady(new Error(`Windows input worker exited (${code}).${stderrBuffer ? ` ${stderrBuffer.trim()}` : ""}`));
+      }
+      if (worker === child) {
+        worker = null;
+        readyPromise = null;
+      }
       for (const [id, entry] of pending) {
         clearTimeout(entry.timer);
         entry.reject(new Error("Windows input worker exited unexpectedly."));
         pending.delete(id);
       }
     });
-    child.stdin.write(`${WIN32_INPUT_BRIDGE}\n`);
+
     worker = child;
-    return child;
+    return readyPromise;
   }
 
   return {
     usesPhysicalCoords: true,
-    execute(payload) {
+    async execute(payload) {
+      const child = await ensureWorker();
       return new Promise((resolve, reject) => {
-        const child = ensureWorker();
         const id = ++seq;
         const timer = setTimeout(() => {
           pending.delete(id);
           reject(new Error("Windows input operation timed out."));
-        }, WORKER_TIMEOUT_MS);
+        }, WORKER_COMMAND_TIMEOUT_MS);
         pending.set(id, { resolve, reject, timer });
         child.stdin.write(`${JSON.stringify({ id, ...payload })}\n`);
       });
@@ -294,6 +355,7 @@ function createWindowsDriver() {
         } catch {}
       }
       worker = null;
+      readyPromise = null;
       for (const [id, entry] of pending) {
         clearTimeout(entry.timer);
         entry.reject(new Error("Windows driver stopped."));
