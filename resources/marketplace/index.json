@@ -42,17 +42,18 @@
       "icon": "icons/canvas-design.svg"
     },
     {
-      "id": "control-browser",
+      "id": "browser-use",
       "type": "skill",
-      "name": "浏览器控制",
-      "description": "打开、导航、点击、输入、截图并验证网页与本地 HTTP 页面。",
-      "category": "界面设计",
-      "source": "zcode",
+      "name": "浏览器控制 (Browser Use)",
+      "description": "使用 VibeHarness 内置浏览器打开网页、读取交互快照、点击输入、截图验证与预览本地 HTML。",
+      "category": "效率提升",
+      "source": "builtin",
       "tags": [
-        "browser-use"
+        "browser-use",
+        "official"
       ],
-      "version": "0.5.1",
-      "entry": "skills/control-browser",
+      "version": "1.0.0",
+      "entry": "skills/browser-use",
       "entryKind": "dir",
       "icon": "icons/control-browser.svg"
     },
