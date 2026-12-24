@@ -36,8 +36,8 @@ function createComputerHostController(options = {}) {
   function ensureCursorOverlay(logicalX, logicalY, clicking = false) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
     try {
-      const x = Math.round(logicalX) - 4;
-      const y = Math.round(logicalY) - 3;
+      const x = Math.round(logicalX) + 1;
+      const y = Math.round(logicalY) + 1;
       if (!cursorWindow || cursorWindow.isDestroyed()) {
         cursorWindow = new BrowserWindow({
           x,
@@ -257,6 +257,9 @@ function createComputerHostController(options = {}) {
     switch (command.op) {
       case "screenshot":
         return await captureScreen(command);
+      case "hide_overlay":
+        hideOverlay();
+        return { ok: true };
       case "overlay": {
         showOverlay(
           typeof command.text === "string" && command.text.trim() ? command.text.trim() : "Agent 正在操作桌面",

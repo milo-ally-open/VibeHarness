@@ -162,6 +162,22 @@ async function callDesktopHost(op: string, args: Record<string, unknown>): Promi
   return result;
 }
 
+async function hideOverlayBeforeInput(): Promise<void> {
+  if (!HOST_URL) return;
+  try {
+    await fetch(new URL("/computer/command", HOST_URL), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(HOST_TOKEN ? { "x-vibeharness-browser-token": HOST_TOKEN } : {}),
+      },
+      body: JSON.stringify({ op: "hide_overlay" }),
+    });
+  } catch {
+    // Best-effort hide
+  }
+}
+
 function notifyOverlayAsync(text: string, x?: number, y?: number, clicking = false) {
   if (!HOST_URL) return;
   void fetch(new URL("/computer/command", HOST_URL), {
@@ -244,6 +260,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
           toPhysical = { toX: mapped.x, toY: mapped.y };
         }
         const action = String(args.action || "left_click") as MouseOptions["action"];
+        await hideOverlayBeforeInput();
         const res = await driver.mouse({
           action,
           x: physical.x,
