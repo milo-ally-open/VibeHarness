@@ -22,6 +22,10 @@ const MOUSEEVENTF_ABSOLUTE = 0x8000;
 const DWMWA_CLOAKED = 14;
 const GA_ROOT = 2;
 const SW_RESTORE = 9;
+const SPI_SETCURSORS = 0x0057;
+const OCR_NORMAL = 32512;
+const OCR_IBEAM = 32513;
+const OCR_HAND = 32649;
 const SM_CXSCREEN = 0;
 const SM_CYSCREEN = 1;
 const SM_XVIRTUALSCREEN = 76;
@@ -55,6 +59,13 @@ const user32 = dlopen("user32.dll", {
   FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
   FindWindowExW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
   MapVirtualKeyW: { args: [FFIType.u32, FFIType.u32], returns: FFIType.u32 },
+  CreateIconFromResourceEx: {
+    args: [FFIType.ptr, FFIType.u32, FFIType.bool, FFIType.u32, FFIType.i32, FFIType.i32, FFIType.u32],
+    returns: FFIType.ptr,
+  },
+  CopyIcon: { args: [FFIType.ptr], returns: FFIType.ptr },
+  SetSystemCursor: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.bool },
+  SystemParametersInfoW: { args: [FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.bool },
 });
 
 const dwmapi = dlopen("dwmapi.dll", {
@@ -307,18 +318,122 @@ function focusDesktopSync(): boolean {
   return true;
 }
 
+function buildAgentCursorDib(size = 32): Uint8Array {
+  const xorBytes = size * size * 4;
+  const andStride = Math.ceil(size / 32) * 4;
+  const andBytes = andStride * size;
+  const headerSize = 40;
+  const buf = new ArrayBuffer(headerSize + xorBytes + andBytes);
+  const view = new DataView(buf);
+  view.setUint32(0, headerSize, true);
+  view.setInt32(4, size, true);
+  view.setInt32(8, size * 2, true);
+  view.setUint16(12, 1, true);
+  view.setUint16(14, 32, true);
+  view.setUint32(16, 0, true);
+
+  const poly: Array<[number, number]> = [
+    [2, 2],
+    [21, 12],
+    [13, 15],
+    [9, 24],
+  ];
+  const inside = (px: number, py: number) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i]!;
+      const [xj, yj] = poly[j]!;
+      if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi)) {
+        c = !c;
+      }
+    }
+    return c;
+  };
+  const nearEdge = (px: number, py: number) => {
+    for (let d = -1.6; d <= 1.6; d += 0.8) {
+      for (let e = -1.6; e <= 1.6; e += 0.8) {
+        if (inside(px + d, py + e)) return true;
+      }
+    }
+    return false;
+  };
+
+  for (let y = 0; y < size; y += 1) {
+    const dibRow = size - 1 - y;
+    for (let x = 0; x < size; x += 1) {
+      const offset = headerSize + (dibRow * size + x) * 4;
+      const inFill = inside(x + 0.5, y + 0.5);
+      const inBorder = !inFill && nearEdge(x + 0.5, y + 0.5);
+      if (inFill) {
+        const t = Math.min(1, (x + y) / 36);
+        const r = Math.round(56 + t * (139 - 56));
+        const g = Math.round(189 + t * (92 - 189));
+        const b = Math.round(248 + t * (246 - 248));
+        view.setUint8(offset, b);
+        view.setUint8(offset + 1, g);
+        view.setUint8(offset + 2, r);
+        view.setUint8(offset + 3, 255);
+      } else if (inBorder) {
+        view.setUint8(offset, 255);
+        view.setUint8(offset + 1, 255);
+        view.setUint8(offset + 2, 255);
+        view.setUint8(offset + 3, 255);
+      }
+    }
+  }
+  const curBuf = new Uint8Array(4 + buf.byteLength);
+  const curView = new DataView(curBuf.buffer);
+  curView.setUint16(0, 2, true);
+  curView.setUint16(2, 2, true);
+  curBuf.set(new Uint8Array(buf), 4);
+  return curBuf;
+}
+
+let takeoverCursorActive = false;
+let cleanupRegistered = false;
+
+function installTakeoverCursor(): void {
+  try {
+    const dib = buildAgentCursorDib(32);
+    const hCur = user32.symbols.CreateIconFromResourceEx(ptr(dib), dib.byteLength, false, 0x00030000, 32, 32, 0);
+    if (!hCur) return;
+    for (const id of [OCR_NORMAL, OCR_IBEAM, OCR_HAND]) {
+      const copy = user32.symbols.CopyIcon(hCur);
+      if (copy) user32.symbols.SetSystemCursor(copy, id);
+    }
+    takeoverCursorActive = true;
+    if (!cleanupRegistered) {
+      cleanupRegistered = true;
+      process.once("exit", () => restoreTakeoverCursor());
+    }
+  } catch {
+    // Best-effort system cursor swap
+  }
+}
+
+function restoreTakeoverCursor(): void {
+  if (!takeoverCursorActive) return;
+  try {
+    user32.symbols.SystemParametersInfoW(SPI_SETCURSORS, 0, null, 0);
+  } catch {}
+  takeoverCursorActive = false;
+}
+
 export function createWin32Driver(): DesktopDriver {
   return {
     platform: "win32",
     usesPhysicalCoords: true,
 
+    enterTakeoverCursor() {
+      installTakeoverCursor();
+    },
+
+    exitTakeoverCursor() {
+      restoreTakeoverCursor();
+    },
+
     async mouse(options: MouseOptions) {
       const modifiers = options.modifiers ?? [];
-      const shouldRestoreUserCursor = options.action !== "move" && options.action !== "mouse_down";
-      const savedCursorBuf = new Int32Array(2);
-      const hasSavedCursor = shouldRestoreUserCursor && user32.symbols.GetCursorPos(ptr(savedCursorBuf));
-      const savedX = savedCursorBuf[0] ?? 0;
-      const savedY = savedCursorBuf[1] ?? 0;
       for (const m of modifiers) sendKeyState(m, false);
       let sentEvents = 0;
       let clickIntervalMs: number | undefined;
@@ -404,23 +519,14 @@ export function createWin32Driver(): DesktopDriver {
           sendKeyState(modifiers[i], true);
         }
       }
-      sleepSync(150);
-      const feedback = {
-        ...readFeedbackSync(),
-        sentEvents,
-        ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
-      };
-      if (hasSavedCursor) {
-        try {
-          const { normX: restoreX, normY: restoreY } = toVirtualNormalized(savedX, savedY);
-          sendMouseInput(MOUSEEVENTF_MOVE | absFlags, restoreX, restoreY);
-        } catch {
-          // Best-effort restore of user cursor position
-        }
-      }
+      sleepSync(120);
       return {
         ok: true,
-        feedback,
+        feedback: {
+          ...readFeedbackSync(),
+          sentEvents,
+          ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
+        },
       };
     },
 

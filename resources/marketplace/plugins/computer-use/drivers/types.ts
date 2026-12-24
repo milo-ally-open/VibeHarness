@@ -55,4 +55,6 @@ export interface DesktopDriver {
   listWindows(): Promise<{ ok: true; foregroundWindow: WindowDescriptor | null; windows: WindowDescriptor[] }>;
   focusWindow(titleOrHandle: string): Promise<{ ok: true; focused: WindowDescriptor | null; feedback?: InputFeedback } | { ok: false; error: string }>;
   getFeedback(): Promise<InputFeedback>;
+  enterTakeoverCursor?(): void;
+  exitTakeoverCursor?(): void;
 }

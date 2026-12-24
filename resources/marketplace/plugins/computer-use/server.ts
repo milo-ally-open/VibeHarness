@@ -148,17 +148,51 @@ const TOOLS = [
 ];
 
 let sessionEntered = false;
+let sessionWatchTimer: ReturnType<typeof setInterval> | undefined;
 
-async function ensureSessionAndCheckInterrupt(): Promise<void> {
-  if (!HOST_URL) return;
+function startSessionInterruptWatch(driver: ReturnType<typeof getDesktopDriver>) {
+  if (sessionWatchTimer || !HOST_URL) return;
+  sessionWatchTimer = setInterval(async () => {
+    if (!sessionEntered) {
+      stopSessionInterruptWatch();
+      return;
+    }
+    const status = await callDesktopHost("session_status", {}).catch(() => undefined);
+    if (status?.interrupted) {
+      driver.exitTakeoverCursor?.();
+      sessionEntered = false;
+      stopSessionInterruptWatch();
+    }
+  }, 300);
+}
+
+function stopSessionInterruptWatch() {
+  if (sessionWatchTimer) {
+    clearInterval(sessionWatchTimer);
+    sessionWatchTimer = undefined;
+  }
+}
+
+async function ensureSessionAndCheckInterrupt(driver: ReturnType<typeof getDesktopDriver>): Promise<void> {
+  if (!HOST_URL) {
+    if (!sessionEntered) {
+      driver.enterTakeoverCursor?.();
+      sessionEntered = true;
+    }
+    return;
+  }
   if (!sessionEntered) {
+    driver.enterTakeoverCursor?.();
     await callDesktopHost("session_enter", {}).catch(() => undefined);
     sessionEntered = true;
+    startSessionInterruptWatch(driver);
     return;
   }
   const status = await callDesktopHost("session_status", {}).catch(() => undefined);
   if (status?.interrupted) {
+    driver.exitTakeoverCursor?.();
     sessionEntered = false;
+    stopSessionInterruptWatch();
     throw new Error(
       "Computer Use session was interrupted by the user pressing Esc. Stop desktop automation and ask the user for next instructions.",
     );
@@ -263,20 +297,28 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
           };
         }
         if (action === "enter") {
+          driver.enterTakeoverCursor?.();
           const res = await callDesktopHost("session_enter", {});
           sessionEntered = true;
+          startSessionInterruptWatch(driver);
           return { content: [{ type: "text", text: JSON.stringify(res) }] };
         }
         if (action === "exit") {
+          driver.exitTakeoverCursor?.();
+          stopSessionInterruptWatch();
           const res = await callDesktopHost("session_exit", {});
           sessionEntered = false;
           return { content: [{ type: "text", text: JSON.stringify(res) }] };
         }
         const res = await callDesktopHost("session_status", {});
+        if (res.interrupted) {
+          driver.exitTakeoverCursor?.();
+          sessionEntered = false;
+        }
         return { content: [{ type: "text", text: JSON.stringify(res) }] };
       }
       case "screenshot": {
-        await ensureSessionAndCheckInterrupt();
+        await ensureSessionAndCheckInterrupt(driver);
         const result = await callDesktopHost("screenshot", args);
         if (!args.region && typeof result.imageWidth === "number" && typeof result.logicalWidth === "number") {
           lastScreenMetrics = {
@@ -302,7 +344,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         };
       }
       case "mouse": {
-        await ensureSessionAndCheckInterrupt();
+        await ensureSessionAndCheckInterrupt(driver);
         const coordinateSpace = args.coordinateSpace === "logical" ? "logical" : "image";
         const logical = toLogicalCoords(Number(args.x), Number(args.y), coordinateSpace);
         const physical = toDriverPoint(logical.x, logical.y, driver.usesPhysicalCoords);
@@ -344,7 +386,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         };
       }
       case "keyboard": {
-        await ensureSessionAndCheckInterrupt();
+        await ensureSessionAndCheckInterrupt(driver);
         const res = await driver.keyboard({
           action: String(args.action || "type") as KeyboardOptions["action"],
           ...(typeof args.text === "string" ? { text: args.text } : {}),

@@ -134,12 +134,12 @@ function createComputerHostController(options = {}) {
       } else {
         overlayWindow.showInactive();
       }
-      if (cursorPoint) {
-        ensureCursorOverlay(cursorPoint.x, cursorPoint.y, cursorPoint.clicking);
+      // Single system-level Agent cursor is active during Computer Use; no duplicate cursorWindow overlay needed.
+      if (!sessionActive) {
+        overlayHideTimer = setTimeout(() => {
+          hideOverlay();
+        }, 6000);
       }
-      overlayHideTimer = setTimeout(() => {
-        hideOverlay();
-      }, 6000);
     } catch {
       // Overlay is best-effort
     }
