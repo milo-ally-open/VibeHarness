@@ -62,43 +62,70 @@ export function hasWorkspaceIndexDb(directory: string): boolean {
   return retainedHandles.has(key) || existsSync(indexDbPath(key));
 }
 
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function isSqliteBusyError(error: unknown): boolean {
+  return typeof error === "object"
+    && error !== null
+    && "code" in error
+    && typeof error.code === "string"
+    && error.code.startsWith("SQLITE_BUSY");
+}
+
 function createHandle(directory: string): WorkspaceDbHandle {
   const dir = resolve(directory);
   mkdirSync(dir, { recursive: true });
   const db = new Database(indexDbPath(dir), { create: true });
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = 5000;
-    PRAGMA temp_store = MEMORY;
-    PRAGMA cache_size = -16000;
+  try {
+    db.exec("PRAGMA busy_timeout = 5000;");
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        db.exec(`
+          PRAGMA journal_mode = WAL;
+          PRAGMA synchronous = NORMAL;
+          PRAGMA temp_store = MEMORY;
+          PRAGMA cache_size = -16000;
 
-    CREATE TABLE IF NOT EXISTS sessions (
-      id            TEXT PRIMARY KEY,
-      title         TEXT,
-      preview       TEXT NOT NULL DEFAULT '',
-      mode          TEXT NOT NULL DEFAULT 'default',
-      model         TEXT,
-      trace_id      TEXT,
-      goal_json     TEXT,
-      is_subagent   INTEGER NOT NULL DEFAULT 0,
-      created_at    INTEGER NOT NULL,
-      updated_at    INTEGER NOT NULL,
-      indexed_mtime INTEGER NOT NULL DEFAULT 0
-    );
+          CREATE TABLE IF NOT EXISTS sessions (
+            id            TEXT PRIMARY KEY,
+            title         TEXT,
+            preview       TEXT NOT NULL DEFAULT '',
+            mode          TEXT NOT NULL DEFAULT 'default',
+            model         TEXT,
+            trace_id      TEXT,
+            goal_json     TEXT,
+            is_subagent   INTEGER NOT NULL DEFAULT 0,
+            created_at    INTEGER NOT NULL,
+            updated_at    INTEGER NOT NULL,
+            indexed_mtime INTEGER NOT NULL DEFAULT 0
+          );
 
-    CREATE INDEX IF NOT EXISTS idx_sessions_list
-      ON sessions(is_subagent, updated_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_sessions_list
+            ON sessions(is_subagent, updated_at DESC);
 
-    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-      session_id UNINDEXED,
-      message_index UNINDEXED,
-      role UNINDEXED,
-      title,
-      content,
-      tokenize = 'unicode61 remove_diacritics 2'
-    );
-  `);
+          CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            session_id UNINDEXED,
+            message_index UNINDEXED,
+            role UNINDEXED,
+            title,
+            content,
+            tokenize = 'unicode61 remove_diacritics 2'
+          );
+        `);
+        break;
+      } catch (error) {
+        if (!isSqliteBusyError(error) || attempt === 5) throw error;
+        sleepSync(60 * (attempt + 1));
+      }
+    }
+  } catch (error) {
+    try {
+      db.close(false);
+    } catch {}
+    throw error;
+  }
 
   const getSession = db.prepare("SELECT * FROM sessions WHERE id = ?");
   const listSummaries = db.prepare(
@@ -199,7 +226,12 @@ export function retainWorkspaceIndexDb(directory: string): void {
   const count = (retainCounts.get(key) ?? 0) + 1;
   retainCounts.set(key, count);
   if (!retainedHandles.has(key)) {
-    retainedHandles.set(key, createHandle(key));
+    try {
+      retainedHandles.set(key, createHandle(key));
+    } catch (error) {
+      if (!isSqliteBusyError(error)) throw error;
+      console.warn(`Could not pre-open index.sqlite for '${key}' during startup:`, error);
+    }
   }
 }
 
