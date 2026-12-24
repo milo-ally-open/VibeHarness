@@ -16,6 +16,7 @@ export interface InputFeedback {
   cursorPos?: { x: number; y: number };
   doubleClickTimeMs?: number;
   sentEvents?: number;
+  clickIntervalMs?: number;
 }
 
 export interface MouseOptions {

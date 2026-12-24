@@ -316,13 +316,14 @@ export function createWin32Driver(): DesktopDriver {
       const modifiers = options.modifiers ?? [];
       for (const m of modifiers) sendKeyState(m, false);
       let sentEvents = 0;
+      let clickIntervalMs: number | undefined;
       const absFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
       try {
         const x = Math.round(options.x);
         const y = Math.round(options.y);
         const { normX, normY } = toVirtualNormalized(x, y);
         sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
-        sleepSync(25);
+        sleepSync(35);
 
         switch (options.action) {
           case "move":
@@ -333,18 +334,26 @@ export function createWin32Driver(): DesktopDriver {
             const btn = options.action === "right_click" ? "right" : options.action === "middle_click" ? "middle" : "left";
             const { down, up } = buttonFlags(btn);
             sentEvents += sendMouseInput(down | absFlags, normX, normY);
-            sleepSync(20);
+            sleepSync(25);
             sentEvents += sendMouseInput(up | absFlags, normX, normY);
             break;
           }
           case "double_click": {
+            const preFb = readFeedbackSync();
+            const underCls = preFb.windowUnderCursor?.className;
+            if ((underCls === "Progman" || underCls === "WorkerW")
+              && preFb.foregroundWindow?.handle !== preFb.windowUnderCursor?.handle) {
+              focusDesktopSync();
+              sleepSync(35);
+            }
             const { down, up } = buttonFlags("left");
+            clickIntervalMs = 80;
             sentEvents += sendMouseInput(down | absFlags, normX, normY);
-            sleepSync(20);
+            sleepSync(25);
             sentEvents += sendMouseInput(up | absFlags, normX, normY);
-            sleepSync(65);
+            sleepSync(clickIntervalMs);
             sentEvents += sendMouseInput(down | absFlags, normX, normY);
-            sleepSync(20);
+            sleepSync(25);
             sentEvents += sendMouseInput(up | absFlags, normX, normY);
             break;
           }
@@ -388,8 +397,15 @@ export function createWin32Driver(): DesktopDriver {
           sendKeyState(modifiers[i], true);
         }
       }
-      sleepSync(35);
-      return { ok: true, feedback: { ...readFeedbackSync(), sentEvents } };
+      sleepSync(45);
+      return {
+        ok: true,
+        feedback: {
+          ...readFeedbackSync(),
+          sentEvents,
+          ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
+        },
+      };
     },
 
     async keyboard(options: KeyboardOptions) {

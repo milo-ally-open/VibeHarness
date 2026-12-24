@@ -244,12 +244,6 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
           toPhysical = { toX: mapped.x, toY: mapped.y };
         }
         const action = String(args.action || "left_click") as MouseOptions["action"];
-        notifyOverlayAsync(
-          "Agent 正在操作桌面鼠标",
-          logical.x,
-          logical.y,
-          action !== "move" && action !== "scroll",
-        );
         const res = await driver.mouse({
           action,
           x: physical.x,
@@ -260,6 +254,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
           ...(typeof args.button === "string" ? { button: args.button as MouseOptions["button"] } : {}),
           ...(Array.isArray(args.modifiers) ? { modifiers: args.modifiers.map(String) } : {}),
         });
+        notifyOverlayAsync(
+          "Agent 正在操作桌面鼠标",
+          logical.x,
+          logical.y,
+          action !== "move" && action !== "scroll",
+        );
         return {
           content: [{
             type: "text",
@@ -274,12 +274,12 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         };
       }
       case "keyboard": {
-        notifyOverlayAsync("Agent 正在输入桌面按键");
         const res = await driver.keyboard({
           action: String(args.action || "type") as KeyboardOptions["action"],
           ...(typeof args.text === "string" ? { text: args.text } : {}),
           ...(Array.isArray(args.keys) ? { keys: args.keys.map(String) } : {}),
         });
+        notifyOverlayAsync("Agent 正在输入桌面按键");
         return {
           content: [{
             type: "text",
