@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   filterSlashCommands,
   filterSlashSkills,
+  findSlashCommandMatch,
   findSlashCommandQuery,
   encodeSkillReferencePrompt,
   encodePluginCommandPrompt,
@@ -11,6 +12,7 @@ import {
   moveSlashCommandIndex,
   parsePluginCommandPrompt,
   parseSkillReferencePrompt,
+  replaceSlashCommandMatch,
   MODE_SLASH_COMMANDS,
   parseModeSlashCommand,
   parseGoalSlashCommand,
@@ -74,11 +76,28 @@ test("parses goal lifecycle commands without turning them into agent task text",
   expect(parseGoalSlashCommand("Explain /goal to me")).toBeNull();
 });
 
-test("slash completion only activates for a command token at the start of the draft", () => {
+test("slash completion activates at start or after whitespace, but not directly after non-whitespace", () => {
   expect(findSlashCommandQuery("/sum")).toBe("sum");
   expect(findSlashCommandQuery("/SUM")).toBe("sum");
   expect(findSlashCommandQuery("/sum 2")).toBeNull();
-  expect(findSlashCommandQuery("hello /sum")).toBeNull();
+  expect(findSlashCommandQuery("dd /")).toBe("");
+  expect(findSlashCommandQuery("dd /sum")).toBe("sum");
+  expect(findSlashCommandQuery("antigravity 一样。 /")).toBe("");
+  expect(findSlashCommandQuery("line1\n/plan")).toBe("plan");
+  expect(findSlashCommandQuery("dd/")).toBeNull();
+  expect(findSlashCommandQuery("中文/sum")).toBeNull();
+  expect(findSlashCommandQuery("https://example.com/path")).toBeNull();
+
+  const mid = findSlashCommandMatch("hello /st world", 9);
+  expect(mid).toEqual({ start: 6, caret: 9, query: "st" });
+  expect(replaceSlashCommandMatch("hello /st world", mid, insertSlashCommand("status"))).toEqual({
+    text: "hello /status world",
+    caret: 13,
+  });
+  expect(replaceSlashCommandMatch("dd /pl", findSlashCommandMatch("dd /pl", 6), "")).toEqual({
+    text: "dd ",
+    caret: 3,
+  });
 });
 
 test("slash completion filters registered commands and inserts an argument-ready token", () => {

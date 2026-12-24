@@ -1,5 +1,6 @@
 import React, { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { createPortal } from "react-dom";
 import {
   LuAlarmClock,
   LuAtSign,
@@ -100,13 +101,14 @@ import {
   encodeSkillReferencePrompt,
   encodeTypedPluginCommand,
   filterSlashSkills,
-  findSlashCommandQuery,
+  findSlashCommandMatch,
   isPluginCommand,
   insertSlashCommand,
   modeChangesActiveRun,
   moveSlashCommandIndex,
   parseModeSlashCommand,
   parseGoalSlashCommand,
+  replaceSlashCommandMatch,
   toggleComposerMode,
   visibleComposerMode,
   resolveComposerModeAfterSessionLoad,
@@ -607,6 +609,7 @@ function App() {
     readonly content: string;
   } | null>(null);
   const historyEditRef = useRef(false);
+  const [draftCaret, setDraftCaret] = useState<number | null>(null);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
@@ -642,6 +645,7 @@ function App() {
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
   const [subagentDraft, setSubagentDraft] = useState("");
+  const [subagentDraftCaret, setSubagentDraftCaret] = useState<number | null>(null);
   const [subagentComposerMode, setSubagentComposerMode] = useState<"default" | "plan" | "goal">("default");
   const [subagentSettings, setSubagentSettings] = useState<Record<string, SubagentSettings>>(() => {
     try {
@@ -656,6 +660,9 @@ function App() {
   const [subagentSlashActiveIndex, setSubagentSlashActiveIndex] = useState(0);
   const [subagentPermissionMenuOpen, setSubagentPermissionMenuOpen] = useState(false);
   const subagentPermissionMenuRef = useRef<HTMLDivElement>(null);
+  const subagentPermissionPopupRef = useRef<HTMLDivElement>(null);
+  const [subagentPermissionPopupPosition, setSubagentPermissionPopupPosition] = useState({ left: 0, bottom: 0 });
+  const subagentPermissionUpdatingRef = useRef(false);
   const [subagentComposerError, setSubagentComposerError] = useState("");
   const subagentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [contentTab, setContentTab] = useState<"chat" | "trajectory">("chat");
@@ -828,7 +835,8 @@ function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const reasoningSaveTimerRef = useRef<number | null>(null);
-  const slashQuery = findSlashCommandQuery(draft);
+  const slashMatch = findSlashCommandMatch(draft, draftCaret ?? draft.length);
+  const slashQuery = slashMatch?.query ?? null;
   const slashSuggestions = slashQuery === null
     ? []
     : filterSlashCommands([...MODE_SLASH_COMMANDS, ...slashCommands], slashQuery);
@@ -836,7 +844,11 @@ function App() {
     ? []
     : filterSlashSkills(slashSkills, slashQuery);
   const slashChoiceCount = slashSuggestions.length + slashSkillSuggestions.length;
-  const subagentSlashQuery = findSlashCommandQuery(subagentDraft);
+  const subagentSlashMatch = findSlashCommandMatch(
+    subagentDraft,
+    subagentDraftCaret ?? subagentDraft.length,
+  );
+  const subagentSlashQuery = subagentSlashMatch?.query ?? null;
   const subagentSlashSuggestions = subagentSlashQuery === null
     ? []
     : filterSlashCommands([...MODE_SLASH_COMMANDS, ...slashCommands], subagentSlashQuery);
@@ -988,10 +1000,20 @@ function App() {
     localStorage.setItem("vibeharness.subagentSettings", JSON.stringify(subagentSettings));
   }, [subagentSettings]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!subagentPermissionMenuOpen) return;
+    const position = () => {
+      const rect = subagentPermissionMenuRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setSubagentPermissionPopupPosition({
+        left: Math.max(8, Math.min(rect.left, window.innerWidth - 296)),
+        bottom: Math.max(8, window.innerHeight - rect.top + 8),
+      });
+    };
+    position();
     const closeOutside = (event: PointerEvent) => {
-      if (!subagentPermissionMenuRef.current?.contains(event.target as Node)) {
+      if (!subagentPermissionMenuRef.current?.contains(event.target as Node)
+        && !subagentPermissionPopupRef.current?.contains(event.target as Node)) {
         setSubagentPermissionMenuOpen(false);
       }
     };
@@ -1000,9 +1022,13 @@ function App() {
     };
     document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
     return () => {
       document.removeEventListener("pointerdown", closeOutside);
       document.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
     };
   }, [subagentPermissionMenuOpen]);
 
@@ -2009,6 +2035,28 @@ function App() {
     }));
   }
 
+  async function changeSubagentPermission(sessionId: string, mode: SubagentSettings["permissionMode"]) {
+    setSubagentPermissionMenuOpen(false);
+    if (subagentPermissionUpdatingRef.current) return;
+    subagentPermissionUpdatingRef.current = true;
+    try {
+      const running = sessionRuns[sessionId]?.busy
+        || subagentRuns.some((run) => run.childSessionId === sessionId && run.status === "running");
+      if (running) {
+        await api(`/api/sessions/${encodeURIComponent(sessionId)}/child-permission`, {
+          method: "PUT",
+          body: JSON.stringify({ permissionMode: resolveSubagentPermissionMode(mode) }),
+        }, sessionWorkspaceRef.current.get(sessionId) ?? workspace);
+      }
+      updateSubagentSettings(sessionId, { permissionMode: mode });
+      setSubagentComposerError("");
+    } catch (error) {
+      setSubagentComposerError(`无法更新子 Agent 权限：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      subagentPermissionUpdatingRef.current = false;
+    }
+  }
+
   async function persistSubagentComposerMode(
     next: ComposerMode,
     targetSession = openedSubagentSession,
@@ -2032,30 +2080,43 @@ function App() {
   }
 
   function selectSubagentSlashCommand(command: SlashCommandSuggestion) {
+    const next = replaceSlashCommandMatch(
+      subagentDraft,
+      subagentSlashMatch,
+      command.mode || isPluginCommand(command) ? "" : insertSlashCommand(command.name),
+    );
     if (command.mode) {
       void persistSubagentComposerMode(
         toggleComposerMode(subagentComposerMode, command.mode),
       );
       setSubagentSelectedCommand(null);
       setSubagentSelectedSkills([]);
-      setSubagentDraft("");
-      requestAnimationFrame(() => subagentTextareaRef.current?.focus());
+      setSubagentDraft(next.text);
+      setSubagentDraftCaret(next.caret);
+      requestAnimationFrame(() => {
+        subagentTextareaRef.current?.focus();
+        subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
+      });
       return;
     }
     if (isPluginCommand(command)) {
       setSubagentSelectedCommand(command);
       setSubagentSelectedSkills([]);
-      setSubagentDraft("");
-      requestAnimationFrame(() => subagentTextareaRef.current?.focus());
+      setSubagentDraft(next.text);
+      setSubagentDraftCaret(next.caret);
+      requestAnimationFrame(() => {
+        subagentTextareaRef.current?.focus();
+        subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
+      });
       return;
     }
     setSubagentSelectedCommand(null);
     setSubagentSelectedSkills([]);
-    const next = insertSlashCommand(command.name);
-    setSubagentDraft(next);
+    setSubagentDraft(next.text);
+    setSubagentDraftCaret(next.caret);
     requestAnimationFrame(() => {
       subagentTextareaRef.current?.focus();
-      subagentTextareaRef.current?.setSelectionRange(next.length, next.length);
+      subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
     });
   }
 
@@ -2078,13 +2139,18 @@ function App() {
         return;
       }
     }
+    const next = replaceSlashCommandMatch(subagentDraft, subagentSlashMatch, "");
     setSubagentSelectedSkills((items) => items.some((item) => item.id === skill.id)
       ? items
       : [...items, { ...skill, installed: true }]);
     setSubagentSelectedCommand(null);
-    setSubagentDraft("");
+    setSubagentDraft(next.text);
+    setSubagentDraftCaret(next.caret);
     setSubagentComposerError("");
-    requestAnimationFrame(() => subagentTextareaRef.current?.focus());
+    requestAnimationFrame(() => {
+      subagentTextareaRef.current?.focus();
+      subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
+    });
   }
 
   async function sendSubagentMessage() {
@@ -2632,6 +2698,11 @@ function App() {
   }
 
   function insertSlashSuggestion(command: SlashCommandSuggestion) {
+    const next = replaceSlashCommandMatch(
+      draft,
+      slashMatch,
+      command.mode || isPluginCommand(command) ? "" : insertSlashCommand(command.name),
+    );
     if (command.mode) {
       // Choosing a slash suggestion is an explicit mode selection. Keep it
       // active even when stale session metadata already says this mode; the
@@ -2640,31 +2711,37 @@ function App() {
       if (command.mode === "goal") openGoalPanel();
       setSelectedSlashCommand(null);
       setSelectedSlashSkills([]);
-      setDraft("");
+      setDraft(next.text);
+      setDraftCaret(next.caret);
       setDraftQueueId(null);
       setMentionQuery(null);
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(next.caret, next.caret);
+      });
       return;
     }
     if (isPluginCommand(command)) {
       setSelectedSlashCommand(command);
       setSelectedSlashSkills([]);
-      setDraft("");
+      setDraft(next.text);
+      setDraftCaret(next.caret);
       setDraftQueueId(null);
       setMentionQuery(null);
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(next.caret, next.caret);
+      });
       return;
     }
     setSelectedSlashCommand(null);
     setSelectedSlashSkills([]);
-    setDraft(insertSlashCommand(command.name));
+    setDraft(next.text);
+    setDraftCaret(next.caret);
     setDraftQueueId(null);
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
-      textareaRef.current?.setSelectionRange(
-        insertSlashCommand(command.name).length,
-        insertSlashCommand(command.name).length,
-      );
+      textareaRef.current?.setSelectionRange(next.caret, next.caret);
     });
   }
 
@@ -2687,14 +2764,19 @@ function App() {
         return;
       }
     }
+    const next = replaceSlashCommandMatch(draft, slashMatch, "");
     setSelectedSlashSkills((items) => items.some((item) => item.id === skill.id)
       ? items
       : [...items, { ...skill, installed: true }]);
     setSelectedSlashCommand(null);
-    setDraft("");
+    setDraft(next.text);
+    setDraftCaret(next.caret);
     setDraftQueueId(null);
     setMentionQuery(null);
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(next.caret, next.caret);
+    });
   }
 
   async function addComposerImages(files: readonly File[]) {
@@ -4949,6 +5031,7 @@ function App() {
                       : undefined}
                   onChange={(event) => {
                     setDraft(event.target.value);
+                    setDraftCaret(event.target.selectionStart);
                     setDraftQueueId(null);
                     setSlashCommandActiveIndex(0);
                     setMentionQuery(findMentionQuery(
@@ -4956,6 +5039,9 @@ function App() {
                       event.target.selectionStart,
                     ));
                   }}
+                  onClick={(event) => setDraftCaret(event.currentTarget.selectionStart)}
+                  onKeyUp={(event) => setDraftCaret(event.currentTarget.selectionStart)}
+                  onSelect={(event) => setDraftCaret(event.currentTarget.selectionStart)}
                   onPaste={(event) => {
                     const files = [...event.clipboardData.items]
                       .filter((item) => item.type.startsWith("image/"))
@@ -5636,9 +5722,13 @@ function App() {
                     rows={2}
                     onChange={(event) => {
                       setSubagentDraft(event.target.value);
+                      setSubagentDraftCaret(event.target.selectionStart);
                       setSubagentSlashActiveIndex(0);
                       setSubagentComposerError("");
                     }}
+                    onClick={(event) => setSubagentDraftCaret(event.currentTarget.selectionStart)}
+                    onKeyUp={(event) => setSubagentDraftCaret(event.currentTarget.selectionStart)}
+                    onSelect={(event) => setSubagentDraftCaret(event.currentTarget.selectionStart)}
                     onKeyDown={(event) => {
                       if (subagentSlashChoiceCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
                         event.preventDefault();
@@ -5676,21 +5766,25 @@ function App() {
                           <span className="mc-composer__pilllabel">{subagentPermissionLabel}</span>
                           <LuChevronDown size={12} />
                         </button>
-                        {subagentPermissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label="子 Agent 权限模式">
+                        {subagentPermissionMenuOpen && createPortal(<div ref={subagentPermissionPopupRef}
+                          className="mc-permmenu" role="menu" aria-label="子 Agent 权限模式"
+                          style={{ position: "fixed", left: subagentPermissionPopupPosition.left,
+                            bottom: subagentPermissionPopupPosition.bottom, zIndex: 1100,
+                            maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 24px)", overflowY: "auto" }}>
                           <button className="mc-permmenu__item" type="button" role="menuitemradio"
                             aria-checked={!openedSubagentSettings.permissionMode}
-                            onClick={() => { updateSubagentSettings(openedSubagentSession.id, { permissionMode: undefined }); setSubagentPermissionMenuOpen(false); }}>
-                            <span className="mc-permmenu__label">{translate("main.askEveryTime")}</span>
+                            onClick={() => void changeSubagentPermission(openedSubagentSession.id, undefined)}>
+                            <span className="mc-permmenu__label">默认 · {translate("main.askEveryTime")}</span>
                             {!openedSubagentSettings.permissionMode && <LuCheck className="mc-permmenu__check" size={14} />}
                           </button>
                           {([ ["read-only", "只读"], ["ask", "每次询问"], ["auto", "工作区内自动"], ["full", "完全访问"] ] as const).map(([value, label]) =>
                             <button key={value} className="mc-permmenu__item" type="button" role="menuitemradio"
                               aria-checked={subagentEffectivePermission === value}
-                              onClick={() => { updateSubagentSettings(openedSubagentSession.id, { permissionMode: value }); setSubagentPermissionMenuOpen(false); }}>
+                              onClick={() => void changeSubagentPermission(openedSubagentSession.id, value)}>
                               <span className="mc-permmenu__label">{label}</span>
                               {openedSubagentSettings.permissionMode === value && <LuCheck className="mc-permmenu__check" size={14} />}
                             </button>)}
-                        </div>}
+                        </div>, document.body)}
                       </div>
                           <span className="subagent-composer__inherit">{subagentPermissionSource}</span>
                     </div>

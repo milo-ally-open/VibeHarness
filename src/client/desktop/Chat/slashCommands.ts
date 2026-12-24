@@ -104,9 +104,65 @@ export type SlashSkillSuggestion = {
   readonly channel?: "community";
 };
 
-export function findSlashCommandQuery(text: string): string | null {
-  if (!text.startsWith("/") || /\s/.test(text)) return null;
-  return text.slice(1).toLowerCase();
+export type SlashCommandMatch = {
+  readonly start: number;
+  readonly caret: number;
+  readonly query: string;
+};
+
+/**
+ * Match a slash command token ending at `caret` when `/` is either at index 0
+ * or immediately preceded by whitespace (never directly after non-whitespace).
+ */
+export function findSlashCommandMatch(
+  text: string,
+  caret: number = text.length,
+): SlashCommandMatch | null {
+  const clampedCaret = Math.max(0, Math.min(text.length, caret));
+  if (clampedCaret === 0) return null;
+  const start = text.lastIndexOf("/", clampedCaret - 1);
+  if (start < 0) return null;
+  if (start > 0 && !/\s/.test(text[start - 1]!)) return null;
+  const query = text.slice(start + 1, clampedCaret);
+  if (/\s/.test(query)) return null;
+  return {
+    start,
+    caret: clampedCaret,
+    query: query.toLowerCase(),
+  };
+}
+
+export function findSlashCommandQuery(
+  text: string,
+  caret: number = text.length,
+): string | null {
+  return findSlashCommandMatch(text, caret)?.query ?? null;
+}
+
+export function replaceSlashCommandMatch(
+  text: string,
+  match: SlashCommandMatch | null,
+  replacement: string,
+): { readonly text: string; readonly caret: number } {
+  if (!match) {
+    if (!replacement) {
+      return { text, caret: text.length };
+    }
+    const separator = text.length > 0 && !/\s$/.test(text) ? " " : "";
+    const next = `${text}${separator}${replacement}`;
+    return { text: next, caret: next.length };
+  }
+
+  const before = text.slice(0, match.start);
+  const after = text.slice(match.caret);
+  const normalizedReplacement = replacement.endsWith(" ") && /^\s/.test(after)
+    ? replacement.slice(0, -1)
+    : replacement;
+  const next = `${before}${normalizedReplacement}${after}`;
+  return {
+    text: next,
+    caret: before.length + normalizedReplacement.length,
+  };
 }
 
 export function filterSlashCommands(
