@@ -49,7 +49,7 @@ export function WorkflowProfileDialog({
           ref={inputRef}
           type="text"
           value={name}
-          maxLength={100}
+          maxLength={80}
           aria-label={translate("architecture.newPrompt")}
           onChange={(event) => setName(event.target.value)}
           style={{

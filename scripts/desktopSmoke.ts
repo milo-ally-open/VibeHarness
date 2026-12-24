@@ -295,6 +295,23 @@ try {
   if (process.argv.includes("--workflow")) {
     await click('button[aria-label="Agent 架构"]');
     await waitFor(`Boolean(document.querySelector('.mc-workflow-editor__toolbar button:not(:disabled)')) && document.querySelectorAll('.mc-workflow-node').length > 0`, true);
+    await click('.mc-arch__groupadd');
+    await waitFor(`Boolean(document.querySelector('.git-confirm-dialog[role="dialog"]'))`, true);
+    await desktop.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true`);
+    await waitFor(`!document.querySelector('.git-confirm-dialog[role="dialog"]')`, true);
+    await click('.mc-arch__groupadd');
+    await desktop.evaluate(`(() => {
+      const input = document.querySelector('.git-confirm-dialog[role="dialog"] input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Smoke profile');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await click('.git-confirm-dialog[role="dialog"] button[type="submit"]');
+    await waitFor(`Boolean([...document.querySelectorAll('.mc-arch__roleitem')].find(e => e.textContent.includes('Smoke profile')))`, true);
+    await click('.mc-arch__roledelete');
+    await waitFor(`Boolean(document.querySelector('.git-confirm-dialog[role="alertdialog"]'))`, true);
+    await click('.git-confirm-dialog .btn-danger');
+    await waitFor(`!document.querySelector('.mc-arch__roledelete')`, true);
+    console.log("Electron workflow profile creation, cancellation and deletion passed.");
     const keyboardSelection = await desktop.evaluate<boolean>(`(() => {
       const nodes = [...document.querySelectorAll('.mc-workflow-node')];
       if (nodes.length < 2) return false;
