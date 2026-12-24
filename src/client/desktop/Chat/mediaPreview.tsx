@@ -38,7 +38,7 @@ export function MediaPreview({ media, onClose }: {
     return () => window.clearTimeout(timeout);
   }, [media, qrFallback, imageLoaded]);
   return createPortal(
-    <div className="mc-media-overlay" onMouseDown={(event) => {
+    <div className="mc-media-overlay" onClick={(event) => event.stopPropagation()} onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
       <section className="mc-media-preview" role="dialog" aria-modal="true"
@@ -55,7 +55,16 @@ export function MediaPreview({ media, onClose }: {
                 onError={() => media.kind === "qr" ? setQrFallback(true) : setFailed(true)} />}
         </div>
         {media.kind === "qr" && qrFallback && <p>{translate("media.qrHint")}</p>}
-        {/^https?:/i.test(media.url) && <a href={media.url} target="_blank" rel="noopener noreferrer">
+        {/^https?:/i.test(media.url) && <a href={media.url} target="_blank" rel="noopener noreferrer"
+          onClick={(event) => {
+            event.stopPropagation();
+            const browser = window.vibeHarness?.browser;
+            if (!browser) return;
+            event.preventDefault();
+            void browser.openExternal(media.url).catch(() => {
+              window.open(media.url, "_blank", "noopener,noreferrer");
+            });
+          }}>
           {translate("media.openOriginal")}
         </a>}
       </section>
