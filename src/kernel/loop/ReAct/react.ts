@@ -199,8 +199,7 @@ const configSchema = z.object({
     "Ask the user with ask_user when unresolved ambiguity could materially change the result.",
     "Use spec to inspect tool interfaces and recent outcomes.",
     "Use enhance only for structured changes supported by a tool's own ToolProgram.",
-    "When workflow policy is active, call admit before any mutating or delegation tool.",
-    "For workflow admission, T0 and T1 use only tier and taskShape; omit lanes entirely. T1 has one implicit lane. Explicit lanes are only for T2.",
+    "Follow the active human-configured workflow when present.",
     "Never treat workspace tools as a way to modify the Agent implementation.",
   ].join(" ")),
 });
@@ -681,7 +680,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ? subagentTools
           : new Set(availableTools
               .map((tool) => tool.definition.name)
-              .filter((name) => name === "task" || name === "admit" || name === "update_plan"
+              .filter((name) => name === "task" || name === "update_plan"
                 || (input.sessionMode === "goal" && name === "update_goal")
                 || (rootAgentTools.has(name) && (subagentTools === undefined || subagentTools.has(name)))));
         const planAllowedToolNames = input.sessionMode === "plan"
@@ -864,7 +863,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               : null;
             if (graphToolAllowlist
               && call.name !== "task"
-              && call.name !== "admit"
               && !(input.sessionMode === "goal" && call.name === "update_goal")
               && !graphToolAllowlist.has(call.name)) {
               return {

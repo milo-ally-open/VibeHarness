@@ -221,11 +221,6 @@
       "exportName": "taskTool"
     },
     {
-      "name": "@vibeharness/agent.admit-tool",
-      "entry": "./tools/AdmitTool/admitTool.ts",
-      "exportName": "admitTool"
-    },
-    {
       "name": "@vibeharness/agent.update-plan-tool",
       "entry": "./tools/UpdatePlanTool/updatePlanTool.ts",
       "exportName": "updatePlanTool"

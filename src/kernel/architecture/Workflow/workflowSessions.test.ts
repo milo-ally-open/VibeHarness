@@ -45,6 +45,8 @@ test("T2 lane controls have no hidden six-lane cap", async () => {
   });
 
   try {
+    const service = runtime.get(WorkflowSessionToken);
+    await service.selectProfile("parent-session", "standard");
     const catalog = runtime.get(ToolCatalogToken);
     const context = { runId: "admit-program", sessionId: "admit-program" };
     const enhanced = await catalog.execute("enhance", {
@@ -91,7 +93,7 @@ test("T2 lane controls have no hidden six-lane cap", async () => {
   }
 });
 
-test("mutating tools stay locked until admit records a valid task shape", async () => {
+test("mutating tools are never locked behind admit and context auto-activates human-configured workflows", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-workflow-session-"));
   temporaryDirectories.push(root);
   const workspace = join(root, "workspace");
@@ -101,30 +103,21 @@ test("mutating tools stay locked until admit records a valid task shape", async 
     plugins: [
       { plugin: createToolCatalog({ name: "workflow-session-test.catalog", version: "1" }) },
       { plugin: workflowSessions, config: { workspaceRoot: workspace } },
-      { plugin: admitTool },
     ],
   });
 
   const service = runtime.get(WorkflowSessionToken);
-  const workflow = await service.get("session-1");
-  expect(workflow.needsAdmission).toBe(true);
-  expect(await service.beforeToolCall("session-1", "write")).toContain("Call admit first");
+  expect(await service.selectedProfile("session-1")).toBe("standard");
+  expect(await service.beforeToolCall("session-1", "write")).toBeUndefined();
   expect(await service.beforeToolCall("session-1", "read")).toBeUndefined();
 
-  const result = await runtime.get(ToolCatalogToken).execute("admit", {
-    tier: "T1",
-    taskShape: "Implement a bounded feature and validate it.",
-    lanes: [{ malformed: "T1 does not consume explicit lanes." }],
-  }, {
-    runId: "run-1",
-    sessionId: "session-1",
-  });
-
-  expect(result.isError).toBeUndefined();
-  expect(result.content).toContain("Workflow admitted (T1, one lane)");
-  expect(result.content).not.toContain("supplied lanes were ignored");
-  expect(workflow.needsAdmission).toBe(false);
-  expect(await service.beforeToolCall("session-1", "write")).toBeUndefined();
+  await service.selectProfile("session-2", "standard");
+  const workflow2 = await service.get("session-2");
+  expect(workflow2.needsAdmission).toBe(true);
+  expect(await service.beforeToolCall("session-2", "write")).toBeUndefined();
+  const frontier = await service.context("session-2");
+  expect(frontier).toContain("Active workflow (T1)");
+  expect(workflow2.needsAdmission).toBe(false);
   await runtime.dispose();
 });
 
@@ -141,6 +134,7 @@ test("T2 admission rejects overlapping lane ownership", async () => {
     ],
   });
 
+  await runtime.get(WorkflowSessionToken).selectProfile("session-2", "standard");
   const result = await runtime.get(ToolCatalogToken).execute("admit", {
     tier: "T2",
     taskShape: "Split the task across independent lanes.",
@@ -176,10 +170,10 @@ test("a child session shares its parent's admitted workflow instead of starting 
     expect(service.isSubagentSession("child")).toBe(true);
     expect(await service.get("child")).toBe(parent);
     expect(await service.beforeToolCall("child", "write")).toBeUndefined();
-    expect(await service.context("child")).toContain("already admitted workflow");
+    expect(await service.context("child")).toContain("already active workflow");
     unlink();
     expect(service.isSubagentSession("child")).toBe(false);
-    expect(await service.beforeToolCall("child", "write")).toContain("Call admit first");
+    expect(await service.beforeToolCall("child", "write")).toBeUndefined();
   } finally {
     await runtime.dispose();
   }
@@ -268,6 +262,7 @@ test("profile edits refresh idle sessions and defer active sessions until the ne
         : node),
     });
     await saveWorkflowDocument(withPrompt("Initial prompt"), workspace, "standard");
+    await service.selectProfile("idle-session", "standard");
     const idle = await service.get("idle-session");
     expect(idle.rootAgentPrompt).toBe("Initial prompt");
 

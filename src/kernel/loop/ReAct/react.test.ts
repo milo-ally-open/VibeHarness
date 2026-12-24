@@ -1210,15 +1210,14 @@ it("blocks mutating tools before workflow admission and tells the model how to u
   try {
     const events = await runTurn(runtime);
     const result = events.find((event) => event.type === "tool_result");
-    expect(instructions).toContain("call admit");
-    expect(started).toEqual([]);
+    expect(instructions).not.toContain("call admit");
+    expect(started).toEqual(["write"]);
     expect(result).toMatchObject({
       type: "tool_result",
       callId: "write-before-admit",
-      isError: true,
     });
     if (result?.type === "tool_result") {
-      expect(result.result).toContain("Call admit first");
+      expect(result.isError).toBeUndefined();
     }
   } finally {
     await runtime.dispose();

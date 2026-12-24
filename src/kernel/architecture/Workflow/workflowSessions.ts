@@ -146,24 +146,19 @@ export const workflowSessions = definePlugin<{ workspaceRoot: string }>({
     },
     async context(sessionId) {
       if (parentByChild.has(sessionId)) {
-        return "You are a delegated child in an already admitted workflow. Follow your assigned role and scope; do not start a separate workflow.";
+        return "You are a delegated child in an already active workflow. Follow your assigned role and scope; do not start a separate workflow.";
       }
       const workflow = await service.get(sessionId);
       if (workflow.needsAdmission) {
-        return [
-          "Workflow policy is active for this session.",
-          "Before using any mutating or delegation tool, call admit to classify the task.",
-          "Call admit with tier and taskShape. For T0 and T1, omit lanes entirely; T1 has one implicit lane. Only T2 takes an explicit lanes array, with non-overlapping owned paths.",
-          "Read-only tools remain available before admission.",
-        ].join(" ");
+        // Human-configured workflows activate directly without requiring an agent admit tool call.
+        workflow.admit({
+          tier: "T1",
+          taskShape: "Execute task under the human-configured workflow.",
+        });
       }
       return workflow.frontier() ?? "The current workflow has no pending gates.";
     },
-    async beforeToolCall(sessionId, tool) {
-      const workflow = await service.get(sessionId);
-      if (workflow.needsAdmission && WORKFLOW_ADMISSION_TOOLS.has(tool)) {
-        return `Tool '${tool}' is locked until workflow admission. Call admit first.`;
-      }
+    async beforeToolCall(_sessionId, _tool) {
       return undefined;
     },
     linkSubagent(childSessionId, parentSessionId) {
