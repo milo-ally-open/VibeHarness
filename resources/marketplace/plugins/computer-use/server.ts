@@ -1,12 +1,26 @@
 /**
- * Computer Use Official MCP Server (stdio JSON-RPC 2.0)
+ * Computer Use Official MCP Server (Native TypeScript + stdio JSON-RPC 2.0)
  *
- * Exposes human-aligned desktop GUI automation tools backed by the cross-platform ComputerUse host.
+ * - mouse / keyboard / windows / wait: executed natively in TypeScript via platform drivers
+ *   (e.g. bun:ffi user32.dll + dwmapi.dll on Windows — zero PowerShell/C# compilation).
+ * - screenshot & Agent visual cursor overlay: served via the Electron desktop host bridge.
  */
 import * as readline from "node:readline";
+import { getDesktopDriver } from "./drivers/index.ts";
+import type { KeyboardOptions, MouseOptions } from "./drivers/types.ts";
 
 const HOST_URL = process.env.VIBEHARNESS_BROWSER_HOST ?? "";
 const HOST_TOKEN = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN ?? "";
+
+interface ScreenMetrics {
+  logicalWidth: number;
+  logicalHeight: number;
+  imageWidth: number;
+  imageHeight: number;
+  scaleFactor: number;
+}
+
+let lastScreenMetrics: ScreenMetrics | undefined;
 
 type JsonRpcRequest = {
   jsonrpc: "2.0";
@@ -18,7 +32,8 @@ type JsonRpcRequest = {
 const TOOLS = [
   {
     name: "screenshot",
-    description: "Capture the desktop screen (or a cropped region) and return logical screen dimensions for mouse coordinates.",
+    description:
+      "Capture the desktop screen (or a cropped region). Returns image dimensions and logical dimensions; mouse accepts screenshot pixel coordinates directly by default (coordinateSpace='image').",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
@@ -39,7 +54,8 @@ const TOOLS = [
   },
   {
     name: "mouse",
-    description: "Control the desktop mouse (move, left_click, right_click, double_click, triple_click, middle_click, mouse_down, mouse_up, drag, scroll). By default, coordinates match the latest screenshot pixel dimensions (coordinateSpace='image'); set coordinateSpace='logical' to pass logical screen coordinates.",
+    description:
+      "Control the desktop mouse natively (move, left_click, right_click, double_click, triple_click, middle_click, mouse_down, mouse_up, drag, scroll). Uses screenshot pixel coordinates by default (coordinateSpace='image') and returns foregroundWindow / windowUnderCursor feedback.",
     inputSchema: {
       type: "object",
       properties: {
@@ -74,7 +90,8 @@ const TOOLS = [
   },
   {
     name: "keyboard",
-    description: "Type Unicode text, press keys/hotkeys (e.g. ['ctrl', 'c'], ['esc']), or hold/release keys (key_down/key_up).",
+    description:
+      "Type Unicode text, press keys/hotkeys (e.g. ['ctrl', 'c'], ['enter'], ['esc']), or hold/release keys (key_down/key_up). Returns foregroundWindow feedback.",
     inputSchema: {
       type: "object",
       properties: {
@@ -88,7 +105,8 @@ const TOOLS = [
   },
   {
     name: "windows",
-    description: "List real visible desktop windows (with zOrder and foregroundWindow, filtering minimized/cloaked ghost windows) or focus a window by title substring (pass title='Desktop' to focus the desktop icons).",
+    description:
+      "List real visible windows (filtering minimized/cloaked ghost windows, including zOrder and foregroundWindow) or focus a window by title substring/handle (pass title='Desktop' to focus desktop icons).",
     inputSchema: {
       type: "object",
       properties: {
@@ -101,34 +119,30 @@ const TOOLS = [
   },
   {
     name: "wait",
-    description: "Wait a duration (ms) or wait until a window matching windowTitle appears (wait_for_window).",
+    description:
+      "Wait a fixed duration (ms) or poll until a visible window matching windowTitle appears (wait_for_window).",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
       properties: {
         ms: { type: "number", default: 500 },
-        windowTitle: { type: "string", description: "Optional window title substring to wait for." },
-        timeoutMs: { type: "number", default: 10000, description: "Max wait time when waiting for windowTitle." },
+        windowTitle: { type: "string", description: "Window title substring to wait for." },
+        timeoutMs: { type: "number", default: 10000, description: "Max wait time in ms when windowTitle is set." },
       },
       additionalProperties: false,
     },
   },
 ];
 
-async function executeHostCommand(op: string, args: Record<string, unknown>) {
+async function callDesktopHost(op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!HOST_URL || !HOST_TOKEN) {
-    const missing = [!HOST_URL ? "VIBEHARNESS_BROWSER_HOST" : "", !HOST_TOKEN ? "VIBEHARNESS_BROWSER_HOST_TOKEN" : ""].filter(Boolean).join(", ");
-    return {
-      isError: true,
-      content: [{
-        type: "text",
-        text: `ComputerUse bridge unavailable (missing ${missing}). Action required: disable and re-enable the "computer-use" plugin in Marketplace (or restart VibeHarness) to inject a fresh bridge token. Do not retry until re-enabled.`,
-      }],
-    };
+    const missing = [!HOST_URL ? "VIBEHARNESS_BROWSER_HOST" : "", !HOST_TOKEN ? "VIBEHARNESS_BROWSER_HOST_TOKEN" : ""]
+      .filter(Boolean)
+      .join(", ");
+    throw new Error(
+      `Desktop host bridge unavailable (missing ${missing}). Disable and re-enable "computer-use" in Marketplace or restart VibeHarness.`,
+    );
   }
-  const payload = op === "mouse"
-    ? { op, coordinateSpace: typeof args.coordinateSpace === "string" ? args.coordinateSpace : "image", ...args }
-    : { op, ...args };
   const endpoint = new URL("/computer/command", HOST_URL).toString();
   let response: Response;
   try {
@@ -138,46 +152,223 @@ async function executeHostCommand(op: string, args: Record<string, unknown>) {
         "content-type": "application/json",
         "x-vibeharness-browser-token": HOST_TOKEN,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ op, ...args }),
     });
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
-    return {
-      isError: true,
-      content: [{
-        type: "text",
-        text: `ComputerUse bridge unreachable (POST ${endpoint} failed: ${msg}). Retry once, or restart VibeHarness if it persists.`,
-      }],
-    };
+    throw new Error(`Desktop host bridge unreachable (POST ${endpoint}: ${msg}).`);
   }
-  const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+  const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (response.status === 401) {
-    return {
-      isError: true,
-      content: [{
-        type: "text",
-        text: `ComputerUse bridge authentication failed (HTTP 401 on POST ${endpoint}: ${String(result.error ?? "invalid token")}). The plugin's bridge token is out of sync with the desktop host. Action required: ask the user to disable and re-enable "computer-use" in Marketplace or restart VibeHarness.`,
-      }],
-    };
+    throw new Error(
+      `Desktop host authentication failed (HTTP 401 on POST ${endpoint}: ${String(result.error ?? "invalid token")}). Disable and re-enable "computer-use" in Marketplace or restart VibeHarness.`,
+    );
   }
   if (!response.ok || !result.ok) {
+    throw new Error(`Desktop host error (HTTP ${response.status} on ${endpoint}): ${String(result.error ?? response.statusText)}`);
+  }
+  return result;
+}
+
+function notifyOverlayAsync(text: string, x?: number, y?: number, clicking = false) {
+  if (!HOST_URL || !HOST_TOKEN) return;
+  void fetch(new URL("/computer/command", HOST_URL), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-vibeharness-browser-token": HOST_TOKEN,
+    },
+    body: JSON.stringify({
+      op: "overlay",
+      text,
+      ...(typeof x === "number" && typeof y === "number" ? { x, y, clicking } : {}),
+    }),
+  }).catch(() => undefined);
+}
+
+function toLogicalCoords(rawX: number, rawY: number, coordinateSpace: string): { x: number; y: number } {
+  const metrics = lastScreenMetrics;
+  let x = Number(rawX) || 0;
+  let y = Number(rawY) || 0;
+  if (coordinateSpace !== "logical" && metrics && metrics.imageWidth > 0 && metrics.imageHeight > 0) {
+    x = (x * metrics.logicalWidth) / metrics.imageWidth;
+    y = (y * metrics.logicalHeight) / metrics.imageHeight;
+  }
+  if (metrics) {
+    x = Math.max(0, Math.min(metrics.logicalWidth - 1, Math.round(x)));
+    y = Math.max(0, Math.min(metrics.logicalHeight - 1, Math.round(y)));
+  } else {
+    x = Math.max(0, Math.round(x));
+    y = Math.max(0, Math.round(y));
+  }
+  return { x, y };
+}
+
+function toDriverPoint(logicalX: number, logicalY: number, usesPhysical: boolean): { x: number; y: number } {
+  const factor = usesPhysical ? (lastScreenMetrics?.scaleFactor || 1) : 1;
+  return {
+    x: Math.round(logicalX * factor),
+    y: Math.round(logicalY * factor),
+  };
+}
+
+async function handleToolCall(name: string, args: Record<string, unknown>) {
+  const driver = getDesktopDriver();
+  try {
+    switch (name) {
+      case "screenshot": {
+        const result = await callDesktopHost("screenshot", args);
+        if (!args.region && typeof result.imageWidth === "number" && typeof result.logicalWidth === "number") {
+          lastScreenMetrics = {
+            logicalWidth: Number(result.logicalWidth),
+            logicalHeight: Number(result.logicalHeight),
+            imageWidth: Number(result.imageWidth),
+            imageHeight: Number(result.imageHeight),
+            scaleFactor: Number(result.scaleFactor) > 0 ? Number(result.scaleFactor) : 1,
+          };
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Desktop screenshot captured. Image: ${String(result.imageWidth ?? "?")}x${String(result.imageHeight ?? "?")} (logical screen: ${String(result.logicalWidth ?? "?")}x${String(result.logicalHeight ?? "?")}, scaleFactor: ${String(result.scaleFactor ?? 1)}). Pass screenshot pixel coordinates directly to mouse (default coordinateSpace="image").`,
+            },
+            {
+              type: "image",
+              data: String(result.screenshotBase64),
+              mimeType: String(result.mimeType ?? "image/png"),
+            },
+          ],
+        };
+      }
+      case "mouse": {
+        const coordinateSpace = args.coordinateSpace === "logical" ? "logical" : "image";
+        const logical = toLogicalCoords(Number(args.x), Number(args.y), coordinateSpace);
+        const physical = toDriverPoint(logical.x, logical.y, driver.usesPhysicalCoords);
+        let toPhysical: { toX?: number; toY?: number } = {};
+        if (args.toX !== undefined && args.toY !== undefined) {
+          const toLogical = toLogicalCoords(Number(args.toX), Number(args.toY), coordinateSpace);
+          const mapped = toDriverPoint(toLogical.x, toLogical.y, driver.usesPhysicalCoords);
+          toPhysical = { toX: mapped.x, toY: mapped.y };
+        }
+        const action = String(args.action || "left_click") as MouseOptions["action"];
+        notifyOverlayAsync(
+          "Agent 正在操作桌面鼠标",
+          logical.x,
+          logical.y,
+          action !== "move" && action !== "scroll",
+        );
+        const res = await driver.mouse({
+          action,
+          x: physical.x,
+          y: physical.y,
+          ...toPhysical,
+          ...(args.deltaX !== undefined ? { deltaX: Math.round(Number(args.deltaX) || 0) } : {}),
+          ...(args.deltaY !== undefined ? { deltaY: Math.round(Number(args.deltaY) || 0) } : {}),
+          ...(typeof args.button === "string" ? { button: args.button as MouseOptions["button"] } : {}),
+          ...(Array.isArray(args.modifiers) ? { modifiers: args.modifiers.map(String) } : {}),
+        });
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              ok: true,
+              action,
+              logicalPos: logical,
+              coordinateSpace,
+              feedback: res.feedback,
+            }),
+          }],
+        };
+      }
+      case "keyboard": {
+        notifyOverlayAsync("Agent 正在输入桌面按键");
+        const res = await driver.keyboard({
+          action: String(args.action || "type") as KeyboardOptions["action"],
+          ...(typeof args.text === "string" ? { text: args.text } : {}),
+          ...(Array.isArray(args.keys) ? { keys: args.keys.map(String) } : {}),
+        });
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({ ok: true, action: args.action, feedback: res.feedback }),
+          }],
+        };
+      }
+      case "windows": {
+        const action = String(args.action || "list");
+        const factor = driver.usesPhysicalCoords ? (lastScreenMetrics?.scaleFactor || 1) : 1;
+        if (action === "focus") {
+          const title = typeof args.title === "string" ? args.title : "";
+          if (!title.trim()) {
+            return { isError: true, content: [{ type: "text", text: "ComputerUse error: title is required for windows(action='focus')." }] };
+          }
+          const res = await driver.focusWindow(title);
+          if (!res.ok) {
+            return { isError: true, content: [{ type: "text", text: `ComputerUse error: ${res.error}` }] };
+          }
+          return { content: [{ type: "text", text: JSON.stringify(res) }] };
+        }
+        const listRes = await driver.listWindows();
+        const windows = listRes.windows.map((w) => ({
+          ...w,
+          ...(typeof w.x === "number" ? { x: Math.round(w.x / factor) } : {}),
+          ...(typeof w.y === "number" ? { y: Math.round(w.y / factor) } : {}),
+          ...(typeof w.width === "number" ? { width: Math.round(w.width / factor) } : {}),
+          ...(typeof w.height === "number" ? { height: Math.round(w.height / factor) } : {}),
+        }));
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({ ok: true, foregroundWindow: listRes.foregroundWindow, windows }),
+          }],
+        };
+      }
+      case "wait": {
+        const windowTitle = typeof args.windowTitle === "string" ? args.windowTitle.trim() : "";
+        if (windowTitle) {
+          const needle = windowTitle.toLowerCase();
+          const timeoutMs = Math.min(Math.max(Math.round(Number(args.timeoutMs) || 10_000), 200), 30_000);
+          const startedAt = Date.now();
+          while (Date.now() - startedAt < timeoutMs) {
+            const listRes = await driver.listWindows();
+            const matched = listRes.windows.find((w) => w.title.toLowerCase().includes(needle));
+            if (matched) {
+              return {
+                content: [{
+                  type: "text",
+                  text: JSON.stringify({
+                    ok: true,
+                    waitedMs: Date.now() - startedAt,
+                    matchedWindow: matched,
+                    foregroundWindow: listRes.foregroundWindow,
+                  }),
+                }],
+              };
+            }
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          return {
+            isError: true,
+            content: [{ type: "text", text: `Timed out after ${timeoutMs}ms waiting for window matching "${windowTitle}".` }],
+          };
+        }
+        const ms = Math.min(Math.max(Math.round(Number(args.ms) || 500), 50), 30_000);
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        const feedback = await driver.getFeedback();
+        return {
+          content: [{ type: "text", text: JSON.stringify({ ok: true, waitedMs: ms, feedback }) }],
+        };
+      }
+      default:
+        return { isError: true, content: [{ type: "text", text: `Unknown ComputerUse tool: ${name}` }] };
+    }
+  } catch (error) {
     return {
       isError: true,
-      content: [{ type: "text", text: `ComputerUse error (HTTP ${response.status} on ${endpoint}): ${String(result.error ?? response.statusText)}` }],
+      content: [{ type: "text", text: `ComputerUse error: ${error instanceof Error ? error.message : String(error)}` }],
     };
   }
-  if (op === "screenshot" && typeof result.screenshotBase64 === "string") {
-    return {
-      content: [
-        {
-          type: "text",
-          text: `Desktop screenshot captured. Image dimensions: ${String(result.imageWidth ?? "?")}x${String(result.imageHeight ?? "?")} (logical screen: ${String(result.logicalWidth ?? "?")}x${String(result.logicalHeight ?? "?")}). Pass screenshot pixel coordinates directly to mouse (default coordinateSpace="image") — no manual scaling needed.`,
-        },
-        { type: "image", data: result.screenshotBase64, mimeType: String(result.mimeType ?? "image/png") },
-      ],
-    };
-  }
-  return { content: [{ type: "text", text: JSON.stringify(result) }] };
 }
 
 function send(message: Record<string, unknown>) {
@@ -203,7 +394,7 @@ rl.on("line", async (line) => {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "computer_use", version: "1.0.0" },
+            serverInfo: { name: "computer_use", version: "2.0.0" },
           },
         });
         break;
@@ -216,7 +407,7 @@ rl.on("line", async (line) => {
       case "tools/call": {
         const name = String(req.params?.name ?? "");
         const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
-        const result = await executeHostCommand(name, args);
+        const result = await handleToolCall(name, args);
         send({ jsonrpc: "2.0", id: req.id, result });
         break;
       }
@@ -231,7 +422,7 @@ rl.on("line", async (line) => {
     send({
       jsonrpc: "2.0",
       id: req.id,
-      error: { code: -32000, message: error instanceof Error ? error.message : String(error) },
+      error: { code: -32603, message: error instanceof Error ? error.message : String(error) },
     });
   }
 });

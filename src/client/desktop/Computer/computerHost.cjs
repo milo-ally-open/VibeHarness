@@ -257,6 +257,15 @@ function createComputerHostController(options = {}) {
     switch (command.op) {
       case "screenshot":
         return await captureScreen(command);
+      case "overlay": {
+        showOverlay(
+          typeof command.text === "string" && command.text.trim() ? command.text.trim() : "Agent 正在操作桌面",
+          typeof command.x === "number" && typeof command.y === "number"
+            ? { x: command.x, y: command.y, clicking: Boolean(command.clicking) }
+            : undefined,
+        );
+        return { ok: true };
+      }
       case "mouse": {
         const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
         const coordinateSpace = command.coordinateSpace === "image" ? "image" : "logical";

@@ -1,18 +1,44 @@
 ---
 name: computer-use
-description: Control the desktop GUI via the computer_use MCP tools (screenshot, mouse move/click/double-click/triple-click/right-click/drag/scroll/down/up, keyboard type/key/hotkey/down/up, windows list/focus, wait).
+description: Automate native desktop GUI interactions across Windows, macOS, and Linux via mcp__computer_use__* tools (screenshot, mouse, keyboard, windows, wait). Use when asked to inspect the desktop screen, click or double-click desktop icons or native app controls, drag, scroll, type text, send OS hotkeys, manage window focus, or wait for desktop applications to launch.
 ---
 
-# Computer Use Skill (`computer_use` MCP)
+# Computer Use (`mcp__computer_use__*`)
 
-Use the `mcp__computer_use__*` tools provided by this plugin for desktop GUI automation:
+Native TypeScript desktop automation backed by OS-level input APIs (`bun:ffi` `user32.dll`/`dwmapi.dll` on Windows, `cliclick`/JXA on macOS, `xdotool`/`wmctrl` on Linux) and Electron desktop capture.
 
-1. **Observe**: Call `mcp__computer_use__screenshot` (and optionally `mcp__computer_use__windows` with `action: "list"`) to inspect screen dimensions, `foregroundWindow`, and visible windows.
-2. **Mouse (No manual scaling needed)**: Call `mcp__computer_use__mouse` directly with **screenshot pixel coordinates** (`coordinateSpace: "image"`, default) or set `coordinateSpace: "logical"`:
-   - `move`, `left_click`, `right_click`, `double_click`, `triple_click`, `middle_click`
-   - `mouse_down`, `mouse_up` (with `button`), `drag` (`toX`, `toY`), `scroll` (`deltaX`, `deltaY`)
-   - Optional `modifiers: ["ctrl" | "shift" | "alt" | "meta"]` for modifier+click.
-   - Check the returned `feedback.foregroundWindow` and `feedback.windowUnderCursor` to verify focus/hit state.
-3. **Keyboard & Focus**: Before sending keys, verify `foregroundWindow`; call `mcp__computer_use__windows(action="focus", title="Desktop")` to focus desktop icons before pressing `["enter"]`, or `title="..."` for a specific app:
-   - `type` (`text`), `key` / `hotkey` (`keys`), `key_down` / `key_up` (`keys`).
-4. **Wait & Verify**: Use `mcp__computer_use__wait(windowTitle="...", timeoutMs=8000)` to wait for a newly launched window, or `mcp__computer_use__wait(ms=500)` + `mcp__computer_use__screenshot`.
+## 1. Pre-Flight & Availability Guard
+- Confirm `mcp__computer_use__screenshot`, `mouse`, `keyboard`, `windows`, and `wait` are present in the active tool surface.
+- If missing, inform the user to enable **Computer Use** in **Marketplace -> Official**, then stop. Do not fabricate shell workarounds for GUI actions unless explicitly requested.
+
+## 2. Deterministic Observe -> Act -> Verify Loop
+1. **Observe**: Always call `mcp__computer_use__screenshot` before targeting coordinates. Optionally call `mcp__computer_use__windows(action="list")` to inspect `foregroundWindow` and real visible windows (`zOrder`).
+2. **Coordinate Space (Zero Manual Scaling)**: Pass pixel coordinates observed directly in the screenshot image (`coordinateSpace="image"`, default). Host scaling to logical/physical screen pixels is automatic. Pass `coordinateSpace="logical"` only when reusing coordinates returned by `windows(action="list")`.
+3. **Act**: Execute one atomic `mouse`, `keyboard`, or `windows` call.
+4. **Verify Feedback**: Inspect `feedback.foregroundWindow`, `feedback.windowUnderCursor`, and `logicalPos` in the tool response immediately. Confirm the intended window received focus or hit before sending follow-up keys.
+5. **Wait & Re-Capture**: After launching an app (`double_click` or `enter`), call `mcp__computer_use__wait(windowTitle="...", timeoutMs=8000)` instead of blind polling, then call `screenshot` to confirm visual state.
+
+## 3. Atomic Tool Matrix
+
+| Tool | Actions / Parameters | Notes |
+| --- | --- | --- |
+| `mcp__computer_use__screenshot` | `region?: { x, y, width, height }` | Returns PNG + `imageWidth x imageHeight` and `logicalWidth x logicalHeight`. |
+| `mcp__computer_use__mouse` | `action`: `move`, `left_click`, `right_click`, `double_click`, `triple_click`, `middle_click`, `mouse_down`, `mouse_up`, `drag`, `scroll`<br>`x, y`, `toX?, toY?`, `deltaX?, deltaY?`, `button?`, `modifiers?`, `coordinateSpace?` | Native OS `SendInput` absolute coordinates; returns `feedback.foregroundWindow` and `feedback.windowUnderCursor`. |
+| `mcp__computer_use__keyboard` | `action`: `type`, `key`, `hotkey`, `key_down`, `key_up`<br>`text?`, `keys?` | Always verify `foregroundWindow` before sending keys. |
+| `mcp__computer_use__windows` | `action`: `list` \| `focus`, `title?` | Filters minimized/cloaked ghost windows. Pass `title="Desktop"` to focus desktop icons. |
+| `mcp__computer_use__wait` | `ms?`, `windowTitle?`, `timeoutMs?` | Use `windowTitle` to wait for a newly launched window. |
+
+## 4. Focus & Double-Click Protocol
+- **Launching Desktop Icons**: Prefer `mouse(action="double_click", x, y)` directly on the icon center. If an icon is already selected and you want to open it via keyboard, call `windows(action="focus", title="Desktop")` first and verify `feedback.foregroundWindow`, then send `keyboard(action="key", keys=["enter"])`.
+- **Preventing Focus Hijack**: Never assume a click outside the target window kept focus; check `feedback.foregroundWindow` after every action.
+- **Safety**: Do not type passwords or secrets unless explicitly instructed by the user in the current turn, and never echo secrets in summaries.
+
+## 5. Error Recovery Matrix
+
+| Error Signal | Cause | Action |
+| --- | --- | --- |
+| `HTTP 401` / `Desktop host authentication failed` | Plugin bridge token out of sync with desktop host | Permanent until reloaded. Ask user to disable & re-enable `computer-use` in Marketplace or restart VibeHarness. |
+| `Desktop host bridge unreachable` | Desktop host restarting or busy | Retry once after `wait(ms=1000)`; if still failing, report endpoint error. |
+| `Timed out waiting for window` | App slow to start or minimized/backgrounded | Call `windows(action="list")` and `screenshot` to inspect actual state before retrying. |
+
+For full key names, modifier combinations, and platform notes, read `references/atomic-operations.md` inside this plugin directory.
