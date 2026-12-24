@@ -193,8 +193,9 @@ async function ensureSessionAndCheckInterrupt(driver: ReturnType<typeof getDeskt
     driver.exitTakeoverCursor?.();
     sessionEntered = false;
     stopSessionInterruptWatch();
+    await callDesktopHost("session_exit", {}).catch(() => undefined);
     throw new Error(
-      "Computer Use session was interrupted by the user pressing Esc. Stop desktop automation and ask the user for next instructions.",
+      "Computer Use was paused because the user pressed Esc. Stop the current action; when the user asks to continue, you can call screenshot/mouse/session(action='enter') again to resume.",
     );
   }
 }
