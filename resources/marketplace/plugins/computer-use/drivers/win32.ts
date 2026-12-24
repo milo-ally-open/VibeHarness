@@ -16,6 +16,7 @@ const MOUSEEVENTF_MIDDLEDOWN = 0x0020;
 const MOUSEEVENTF_MIDDLEUP = 0x0040;
 const MOUSEEVENTF_WHEEL = 0x0800;
 const MOUSEEVENTF_HWHEEL = 0x1000;
+const MOUSEEVENTF_VIRTUALDESK = 0x4000;
 const MOUSEEVENTF_ABSOLUTE = 0x8000;
 
 const DWMWA_CLOAKED = 14;
@@ -23,11 +24,19 @@ const GA_ROOT = 2;
 const SW_RESTORE = 9;
 const SM_CXSCREEN = 0;
 const SM_CYSCREEN = 1;
+const SM_XVIRTUALSCREEN = 76;
+const SM_YVIRTUALSCREEN = 77;
+const SM_CXVIRTUALSCREEN = 78;
+const SM_CYVIRTUALSCREEN = 79;
+
+const kernel32 = dlopen("kernel32.dll", {
+  GetLastError: { args: [], returns: FFIType.u32 },
+});
 
 const user32 = dlopen("user32.dll", {
+  SetProcessDpiAwarenessContext: { args: [FFIType.i64], returns: FFIType.bool },
   SetProcessDPIAware: { args: [], returns: FFIType.bool },
   GetSystemMetrics: { args: [FFIType.i32], returns: FFIType.i32 },
-  SetCursorPos: { args: [FFIType.i32, FFIType.i32], returns: FFIType.bool },
   SendInput: { args: [FFIType.u32, FFIType.ptr, FFIType.i32], returns: FFIType.u32 },
   GetDoubleClickTime: { args: [], returns: FFIType.u32 },
   GetCursorPos: { args: [FFIType.ptr], returns: FFIType.bool },
@@ -51,7 +60,13 @@ const dwmapi = dlopen("dwmapi.dll", {
   DwmGetWindowAttribute: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
 });
 
-user32.symbols.SetProcessDPIAware();
+try {
+  if (!user32.symbols.SetProcessDpiAwarenessContext(-4n)) {
+    user32.symbols.SetProcessDPIAware();
+  }
+} catch {
+  user32.symbols.SetProcessDPIAware();
+}
 
 const sleepSync = (ms: number) => {
   if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -99,7 +114,7 @@ function describeWindow(hwnd: number): WindowDescriptor | null {
   };
 }
 
-function sendMouseInput(flags: number, dx = 0, dy = 0, mouseData = 0): void {
+function sendMouseInput(flags: number, dx = 0, dy = 0, mouseData = 0): number {
   const buf = new ArrayBuffer(40);
   const view = new DataView(buf);
   view.setUint32(0, INPUT_MOUSE, true);
@@ -107,16 +122,33 @@ function sendMouseInput(flags: number, dx = 0, dy = 0, mouseData = 0): void {
   view.setInt32(12, dy, true);
   view.setInt32(16, mouseData, true);
   view.setUint32(20, flags, true);
-  user32.symbols.SendInput(1, ptr(buf), 40);
+  const sent = user32.symbols.SendInput(1, ptr(buf), 40);
+  if (sent === 0) {
+    const err = kernel32.symbols.GetLastError();
+    throw new Error(
+      `Win32 SendInput failed (sent=0, GetLastError=${err}). If targeting an elevated/Administrator window, UIPI may be blocking input injection from VibeHarness.`,
+    );
+  }
+  return sent;
 }
 
-function moveMouseAbsolute(x: number, y: number): void {
-  const sw = Math.max(1, user32.symbols.GetSystemMetrics(SM_CXSCREEN));
-  const sh = Math.max(1, user32.symbols.GetSystemMetrics(SM_CYSCREEN));
-  const absX = Math.round((x * 65535) / Math.max(1, sw - 1));
-  const absY = Math.round((y * 65535) / Math.max(1, sh - 1));
-  user32.symbols.SetCursorPos(x, y);
-  sendMouseInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, absX, absY);
+function toVirtualNormalized(x: number, y: number): { normX: number; normY: number } {
+  const vWidth = user32.symbols.GetSystemMetrics(SM_CXVIRTUALSCREEN);
+  const vHeight = user32.symbols.GetSystemMetrics(SM_CYVIRTUALSCREEN);
+  if (vWidth > 1 && vHeight > 1) {
+    const vLeft = user32.symbols.GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const vTop = user32.symbols.GetSystemMetrics(SM_YVIRTUALSCREEN);
+    return {
+      normX: Math.round(((x - vLeft) * 65535) / (vWidth - 1)),
+      normY: Math.round(((y - vTop) * 65535) / (vHeight - 1)),
+    };
+  }
+  const sw = Math.max(2, user32.symbols.GetSystemMetrics(SM_CXSCREEN));
+  const sh = Math.max(2, user32.symbols.GetSystemMetrics(SM_CYSCREEN));
+  return {
+    normX: Math.round((x * 65535) / (sw - 1)),
+    normY: Math.round((y * 65535) / (sh - 1)),
+  };
 }
 
 const VK_MAP: Record<string, { vk: number; ext?: boolean }> = {
@@ -277,10 +309,13 @@ export function createWin32Driver(): DesktopDriver {
     async mouse(options: MouseOptions) {
       const modifiers = options.modifiers ?? [];
       for (const m of modifiers) sendKeyState(m, false);
+      let sentEvents = 0;
+      const absFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
       try {
         const x = Math.round(options.x);
         const y = Math.round(options.y);
-        moveMouseAbsolute(x, y);
+        const { normX, normY } = toVirtualNormalized(x, y);
+        sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
         sleepSync(25);
 
         switch (options.action) {
@@ -291,53 +326,54 @@ export function createWin32Driver(): DesktopDriver {
           case "middle_click": {
             const btn = options.action === "right_click" ? "right" : options.action === "middle_click" ? "middle" : "left";
             const { down, up } = buttonFlags(btn);
-            sendMouseInput(down);
-            sleepSync(18);
-            sendMouseInput(up);
+            sentEvents += sendMouseInput(down | absFlags, normX, normY);
+            sleepSync(20);
+            sentEvents += sendMouseInput(up | absFlags, normX, normY);
             break;
           }
           case "double_click": {
             const { down, up } = buttonFlags("left");
-            sendMouseInput(down);
-            sleepSync(18);
-            sendMouseInput(up);
-            sleepSync(60);
-            sendMouseInput(down);
-            sleepSync(18);
-            sendMouseInput(up);
+            sentEvents += sendMouseInput(down | absFlags, normX, normY);
+            sleepSync(20);
+            sentEvents += sendMouseInput(up | absFlags, normX, normY);
+            sleepSync(65);
+            sentEvents += sendMouseInput(down | absFlags, normX, normY);
+            sleepSync(20);
+            sentEvents += sendMouseInput(up | absFlags, normX, normY);
             break;
           }
           case "triple_click": {
             const { down, up } = buttonFlags("left");
             for (let i = 0; i < 3; i += 1) {
-              if (i > 0) sleepSync(55);
-              sendMouseInput(down);
-              sleepSync(18);
-              sendMouseInput(up);
+              if (i > 0) sleepSync(60);
+              sentEvents += sendMouseInput(down | absFlags, normX, normY);
+              sleepSync(20);
+              sentEvents += sendMouseInput(up | absFlags, normX, normY);
             }
             break;
           }
           case "mouse_down":
-            sendMouseInput(buttonFlags(options.button).down);
+            sentEvents += sendMouseInput(buttonFlags(options.button).down | absFlags, normX, normY);
             break;
           case "mouse_up":
-            sendMouseInput(buttonFlags(options.button).up);
+            sentEvents += sendMouseInput(buttonFlags(options.button).up | absFlags, normX, normY);
             break;
           case "drag": {
             const toX = Math.round(options.toX ?? x);
             const toY = Math.round(options.toY ?? y);
-            sendMouseInput(MOUSEEVENTF_LEFTDOWN);
+            const toNorm = toVirtualNormalized(toX, toY);
+            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTDOWN | absFlags, normX, normY);
             sleepSync(55);
-            moveMouseAbsolute(toX, toY);
+            sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY);
             sleepSync(55);
-            sendMouseInput(MOUSEEVENTF_LEFTUP);
+            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTUP | absFlags, toNorm.normX, toNorm.normY);
             break;
           }
           case "scroll": {
             const dy = Math.round(options.deltaY ?? 0);
             const dx = Math.round(options.deltaX ?? 0);
-            if (dy !== 0) sendMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy);
-            if (dx !== 0) sendMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx);
+            if (dy !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_WHEEL | absFlags, normX, normY, dy);
+            if (dx !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_HWHEEL | absFlags, normX, normY, dx);
             break;
           }
         }
@@ -347,7 +383,7 @@ export function createWin32Driver(): DesktopDriver {
         }
       }
       sleepSync(35);
-      return { ok: true, feedback: readFeedbackSync() };
+      return { ok: true, feedback: { ...readFeedbackSync(), sentEvents } };
     },
 
     async keyboard(options: KeyboardOptions) {

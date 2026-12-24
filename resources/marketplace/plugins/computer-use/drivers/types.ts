@@ -15,6 +15,7 @@ export interface InputFeedback {
   windowUnderCursor?: WindowDescriptor | null;
   cursorPos?: { x: number; y: number };
   doubleClickTimeMs?: number;
+  sentEvents?: number;
 }
 
 export interface MouseOptions {

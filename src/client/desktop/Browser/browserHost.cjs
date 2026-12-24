@@ -471,6 +471,63 @@ function createBrowserHostController(options = {}) {
     }
   }
 
+  function ensureCdpDebugger(guest) {
+    const dbg = guest?.debugger;
+    if (!dbg || typeof dbg.attach !== "function" || typeof dbg.sendCommand !== "function") {
+      return null;
+    }
+    try {
+      if (typeof dbg.isAttached === "function" ? !dbg.isAttached() : true) {
+        dbg.attach("1.3");
+        if (typeof guest.once === "function") {
+          guest.once("destroyed", () => {
+            try {
+              if (typeof dbg.isAttached === "function" ? dbg.isAttached() : true) {
+                dbg.detach();
+              }
+            } catch {}
+          });
+        }
+      }
+      return dbg;
+    } catch {
+      return typeof dbg.isAttached === "function" && dbg.isAttached() ? dbg : null;
+    }
+  }
+
+  function cdpModifiersMask(modifiers) {
+    let mask = 0;
+    for (const m of modifiers || []) {
+      if (m === "alt") mask |= 1;
+      else if (m === "control") mask |= 2;
+      else if (m === "meta") mask |= 4;
+      else if (m === "shift") mask |= 8;
+    }
+    return mask;
+  }
+
+  async function readActiveElement(guest) {
+    try {
+      if (typeof guest.executeJavaScript !== "function") return null;
+      return await guest.executeJavaScript(
+        `(() => {
+          const el = document.activeElement;
+          if (!el) return null;
+          return {
+            tag: el.tagName.toLowerCase(),
+            ...(el.id ? { id: el.id } : {}),
+            ...(el.getAttribute("name") ? { name: el.getAttribute("name") } : {}),
+            ...(el.getAttribute("type") ? { type: el.getAttribute("type") } : {}),
+            ...(typeof el.value === "string" ? { value: el.value.slice(0, 120) } : {}),
+          };
+        })()`,
+        true,
+      );
+    } catch {
+      return null;
+    }
+  }
+
   function buildSnapshotText(data) {
     const lines = [];
     lines.push(`url: ${data.url}`);
@@ -554,15 +611,57 @@ function createBrowserHostController(options = {}) {
     const label = clickCount === 2 ? "Double-clicking" : button === "right" ? "Right-clicking" : "Clicking";
     await updateAgentCursor(guest, { action: "click", x: point.x, y: point.y, label });
 
-    if (typeof guest.focus === "function") guest.focus();
-    let sent = sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y, modifiers }]);
-    if (sent) {
-      await new Promise((resolve) => setTimeout(resolve, 15));
-      for (let i = 1; i <= clickCount; i += 1) {
-        if (i > 1) await new Promise((resolve) => setTimeout(resolve, 55));
-        sent = sendInputEventSafely(guest, [{ type: "mouseDown", x: point.x, y: point.y, button, clickCount: i, modifiers }]) && sent;
-        await new Promise((resolve) => setTimeout(resolve, 18));
-        sent = sendInputEventSafely(guest, [{ type: "mouseUp", x: point.x, y: point.y, button, clickCount: i, modifiers }]) && sent;
+    const dbg = ensureCdpDebugger(guest);
+    let transport = "none";
+    let sent = false;
+    if (dbg) {
+      try {
+        const modMask = cdpModifiersMask(modifiers);
+        await dbg.sendCommand("Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: point.x,
+          y: point.y,
+          modifiers: modMask,
+        });
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        for (let i = 1; i <= clickCount; i += 1) {
+          if (i > 1) await new Promise((resolve) => setTimeout(resolve, 55));
+          await dbg.sendCommand("Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            x: point.x,
+            y: point.y,
+            button,
+            clickCount: i,
+            modifiers: modMask,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 18));
+          await dbg.sendCommand("Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x: point.x,
+            y: point.y,
+            button,
+            clickCount: i,
+            modifiers: modMask,
+          });
+        }
+        sent = true;
+        transport = "cdp";
+      } catch {
+        sent = false;
+      }
+    }
+    if (!sent) {
+      if (typeof guest.focus === "function") guest.focus();
+      sent = sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y, modifiers }]);
+      if (sent) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        for (let i = 1; i <= clickCount; i += 1) {
+          if (i > 1) await new Promise((resolve) => setTimeout(resolve, 55));
+          sent = sendInputEventSafely(guest, [{ type: "mouseDown", x: point.x, y: point.y, button, clickCount: i, modifiers }]) && sent;
+          await new Promise((resolve) => setTimeout(resolve, 18));
+          sent = sendInputEventSafely(guest, [{ type: "mouseUp", x: point.x, y: point.y, button, clickCount: i, modifiers }]) && sent;
+        }
+        if (sent) transport = "sendInputEvent";
       }
     }
     if (!sent && point.selector && button === "left") {
@@ -578,9 +677,20 @@ function createBrowserHostController(options = {}) {
         })()`,
         true,
       );
+      transport = "dom";
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
-    return { ok: true, ...pageMeta(guest), clicked: point.target, button, clickCount, trusted: sent };
+    const activeElement = await readActiveElement(guest);
+    return {
+      ok: true,
+      ...pageMeta(guest),
+      clicked: point.target,
+      button,
+      clickCount,
+      trusted: sent,
+      transport,
+      ...(activeElement ? { activeElement } : {}),
+    };
   }
 
   async function hover(command) {
@@ -589,8 +699,19 @@ function createBrowserHostController(options = {}) {
     const point = await resolveTargetPoint(guest, command.ref, command.x, command.y);
     if (!point.ok) return point;
     await updateAgentCursor(guest, { action: "move", x: point.x, y: point.y, label: "Hovering" });
-    sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y }]);
-    return { ok: true, ...pageMeta(guest), hovered: point.target, x: point.x, y: point.y };
+    const dbg = ensureCdpDebugger(guest);
+    let transport = "sendInputEvent";
+    if (dbg) {
+      try {
+        await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+        transport = "cdp";
+      } catch {
+        sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y }]);
+      }
+    } else {
+      sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y }]);
+    }
+    return { ok: true, ...pageMeta(guest), hovered: point.target, x: point.x, y: point.y, transport };
   }
 
   async function scroll(command) {
@@ -607,19 +728,40 @@ function createBrowserHostController(options = {}) {
       y = point.y;
     }
     await updateAgentCursor(guest, { action: "move", x, y, label: "Scrolling" });
-    const sent = sendInputEventSafely(guest, [{
-      type: "mouseWheel",
-      x,
-      y,
-      deltaX,
-      deltaY,
-      canScroll: true,
-    }]);
+    const dbg = ensureCdpDebugger(guest);
+    let sent = false;
+    let transport = "dom";
+    if (dbg) {
+      try {
+        await dbg.sendCommand("Input.dispatchMouseEvent", {
+          type: "mouseWheel",
+          x,
+          y,
+          deltaX,
+          deltaY: -deltaY,
+        });
+        sent = true;
+        transport = "cdp";
+      } catch {
+        sent = false;
+      }
+    }
+    if (!sent) {
+      sent = sendInputEventSafely(guest, [{
+        type: "mouseWheel",
+        x,
+        y,
+        deltaX,
+        deltaY,
+        canScroll: true,
+      }]);
+      if (sent) transport = "sendInputEvent";
+    }
     if (!sent) {
       await guest.executeJavaScript(`window.scrollBy(${deltaX}, ${-deltaY})`, true);
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
-    return { ok: true, ...pageMeta(guest), deltaX, deltaY };
+    return { ok: true, ...pageMeta(guest), deltaX, deltaY, transport };
   }
 
   async function drag(command) {
@@ -630,18 +772,37 @@ function createBrowserHostController(options = {}) {
     const to = await resolveTargetPoint(guest, command.toRef, command.toX, command.toY);
     if (!to.ok) return to;
     await updateAgentCursor(guest, { action: "click", x: from.x, y: from.y, label: "Dragging" });
-    sendInputEventSafely(guest, [
-      { type: "mouseMove", x: from.x, y: from.y },
-      { type: "mouseDown", x: from.x, y: from.y, button: "left", clickCount: 1 },
-    ]);
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    await updateAgentCursor(guest, { action: "move", x: to.x, y: to.y, label: "Dropping" });
-    sendInputEventSafely(guest, [
-      { type: "mouseMove", x: to.x, y: to.y },
-      { type: "mouseUp", x: to.x, y: to.y, button: "left", clickCount: 1 },
-    ]);
+    const dbg = ensureCdpDebugger(guest);
+    let transport = "sendInputEvent";
+    let usedCdp = false;
+    if (dbg) {
+      try {
+        await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y });
+        await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", clickCount: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        await updateAgentCursor(guest, { action: "move", x: to.x, y: to.y, label: "Dropping" });
+        await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y, button: "left" });
+        await dbg.sendCommand("Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", clickCount: 1 });
+        usedCdp = true;
+        transport = "cdp";
+      } catch {
+        usedCdp = false;
+      }
+    }
+    if (!usedCdp) {
+      sendInputEventSafely(guest, [
+        { type: "mouseMove", x: from.x, y: from.y },
+        { type: "mouseDown", x: from.x, y: from.y, button: "left", clickCount: 1 },
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      await updateAgentCursor(guest, { action: "move", x: to.x, y: to.y, label: "Dropping" });
+      sendInputEventSafely(guest, [
+        { type: "mouseMove", x: to.x, y: to.y },
+        { type: "mouseUp", x: to.x, y: to.y, button: "left", clickCount: 1 },
+      ]);
+    }
     await new Promise((resolve) => setTimeout(resolve, 200));
-    return { ok: true, ...pageMeta(guest), from: from.target, to: to.target };
+    return { ok: true, ...pageMeta(guest), from: from.target, to: to.target, transport };
   }
 
   async function pressKeys(command) {
@@ -654,17 +815,58 @@ function createBrowserHostController(options = {}) {
     const modifiers = normalizeModifiers(keys.filter((k) => modifierNames.has(k.toLowerCase())));
     const mainKeys = keys.filter((k) => !modifierNames.has(k.toLowerCase()));
     const targets = mainKeys.length > 0 ? mainKeys : keys;
-    const keyMap = { enter: "Enter", return: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", backspace: "Backspace", delete: "Delete", del: "Delete", up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown" };
-    for (const key of targets) {
-      const keyCode = keyMap[key.toLowerCase()] || (key.length === 1 ? key : key);
-      sendInputEventSafely(guest, [
-        { type: "keyDown", keyCode, modifiers },
-        ...(keyCode.length === 1 && modifiers.length === 0 ? [{ type: "char", keyCode, modifiers }] : []),
-        { type: "keyUp", keyCode, modifiers },
-      ]);
+    const keyMap = { enter: "Enter", return: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: " ", backspace: "Backspace", delete: "Delete", del: "Delete", up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown" };
+    const vkMap = { Enter: 13, Escape: 27, Tab: 9, " ": 32, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, PageUp: 33, PageDown: 34 };
+    const dbg = ensureCdpDebugger(guest);
+    let transport = "sendInputEvent";
+    let usedCdp = false;
+    if (dbg) {
+      try {
+        const modMask = cdpModifiersMask(modifiers);
+        for (const key of targets) {
+          const cdpKey = keyMap[key.toLowerCase()] || (key.length === 1 ? key : key);
+          const vk = vkMap[cdpKey] ?? (cdpKey.length === 1 ? cdpKey.toUpperCase().charCodeAt(0) : 0);
+          await dbg.sendCommand("Input.dispatchKeyEvent", {
+            type: "keyDown",
+            key: cdpKey,
+            windowsVirtualKeyCode: vk,
+            nativeVirtualKeyCode: vk,
+            modifiers: modMask,
+          });
+          if (cdpKey.length === 1 && modMask === 0) {
+            await dbg.sendCommand("Input.dispatchKeyEvent", {
+              type: "char",
+              text: cdpKey,
+            });
+          }
+          await dbg.sendCommand("Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: cdpKey,
+            windowsVirtualKeyCode: vk,
+            nativeVirtualKeyCode: vk,
+            modifiers: modMask,
+          });
+        }
+        usedCdp = true;
+        transport = "cdp";
+      } catch {
+        usedCdp = false;
+      }
+    }
+    if (!usedCdp) {
+      const electronKeyMap = { enter: "Enter", return: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", backspace: "Backspace", delete: "Delete", del: "Delete", up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown" };
+      for (const key of targets) {
+        const keyCode = electronKeyMap[key.toLowerCase()] || (key.length === 1 ? key : key);
+        sendInputEventSafely(guest, [
+          { type: "keyDown", keyCode, modifiers },
+          ...(keyCode.length === 1 && modifiers.length === 0 ? [{ type: "char", keyCode, modifiers }] : []),
+          { type: "keyUp", keyCode, modifiers },
+        ]);
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, 200));
-    return { ok: true, ...pageMeta(guest), keys };
+    const activeElement = await readActiveElement(guest);
+    return { ok: true, ...pageMeta(guest), keys, transport, ...(activeElement ? { activeElement } : {}) };
   }
 
   async function selectOption(command) {
@@ -692,7 +894,7 @@ function createBrowserHostController(options = {}) {
       })()`,
       true,
     );
-    return result?.ok ? { ...result, ...pageMeta(guest) } : result;
+    return result?.ok ? { ...result, ...pageMeta(guest), activeElement: await readActiveElement(guest) } : result;
   }
 
   async function waitCondition(command) {
@@ -769,15 +971,53 @@ function createBrowserHostController(options = {}) {
     } else {
       await updateAgentCursor(guest, { action: "type", label: "Typing" });
     }
+    let transport = "dom";
     if (command.submit) {
-      sendInputEventSafely(guest, [
-        { type: "keyDown", keyCode: "Enter" },
-        { type: "char", keyCode: "Enter" },
-        { type: "keyUp", keyCode: "Enter" },
-      ]);
+      const dbg = ensureCdpDebugger(guest);
+      let usedCdp = false;
+      if (dbg) {
+        try {
+          await dbg.sendCommand("Input.dispatchKeyEvent", {
+            type: "keyDown",
+            key: "Enter",
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+          });
+          await dbg.sendCommand("Input.dispatchKeyEvent", {
+            type: "char",
+            text: "\r",
+          });
+          await dbg.sendCommand("Input.dispatchKeyEvent", {
+            type: "keyUp",
+            key: "Enter",
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+          });
+          usedCdp = true;
+          transport = "cdp";
+        } catch {
+          usedCdp = false;
+        }
+      }
+      if (!usedCdp) {
+        sendInputEventSafely(guest, [
+          { type: "keyDown", keyCode: "Enter" },
+          { type: "char", keyCode: "Enter" },
+          { type: "keyUp", keyCode: "Enter" },
+        ]);
+        transport = "sendInputEvent";
+      }
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    return { ok: true, ...pageMeta(guest), typed: text, ...(command.submit ? { submitted: true } : {}) };
+    const activeElement = await readActiveElement(guest);
+    return {
+      ok: true,
+      ...pageMeta(guest),
+      typed: text,
+      transport,
+      ...(activeElement ? { activeElement } : {}),
+      ...(command.submit ? { submitted: true } : {}),
+    };
   }
 
   async function screenshot() {

@@ -264,3 +264,39 @@ test("browser host supports navigation, snapshots, input, screenshots, history, 
   expect((await host.handleCommand({ op: "back" })).ok).toBe(true);
   expect((await host.handleCommand({ op: "reload" })).ok).toBe(true);
 });
+
+test("browser host uses CDP debugger Input.dispatch* when available and detaches on destroy", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-cdp-"));
+  temporaryDirectories.push(directory);
+  const cdpCalls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  let attached = false;
+  let detached = false;
+  const host = createHost(directory, join(directory, "previews"));
+  await host.start();
+  await host.handleCommand({ op: "navigate", url: "https://example.com" });
+
+  const guest = FakeBrowserWindow.latest!.webContents as unknown as Record<string, unknown>;
+  guest.debugger = {
+    isAttached: () => attached,
+    attach: () => { attached = true; },
+    detach: () => { attached = false; detached = true; },
+    sendCommand: async (method: string, params: Record<string, unknown>) => {
+      cdpCalls.push({ method, params });
+      return {};
+    },
+  };
+
+  const dblClick = await host.handleCommand({ op: "click", ref: "e0", clickCount: 2 });
+  expect(dblClick.ok).toBe(true);
+  expect(dblClick.transport).toBe("cdp");
+  expect(cdpCalls.some((c) => c.method === "Input.dispatchMouseEvent" && c.params.type === "mousePressed" && c.params.clickCount === 2)).toBe(true);
+
+  const press = await host.handleCommand({ op: "press", keys: ["ctrl", "a"] });
+  expect(press.ok).toBe(true);
+  expect(press.transport).toBe("cdp");
+  expect(cdpCalls.some((c) => c.method === "Input.dispatchKeyEvent" && c.params.type === "keyDown" && c.params.modifiers === 2)).toBe(true);
+
+  FakeBrowserWindow.latest!.emit("closed");
+  guest.emit && (guest.emit as (e: string) => void)("destroyed");
+  expect(detached || !attached).toBe(true);
+});
