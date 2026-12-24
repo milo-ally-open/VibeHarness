@@ -2377,6 +2377,61 @@ it("persists internal continuation input as developer context, not a user messag
   }
 });
 
+it("tokensPerSecond measures full generation including reasoning instead of dividing by final text burst", async () => {
+  const sessionDirectory = await mkdtemp(join(tmpdir(), "vibeharness-speed-"));
+  const modelPlugin = definePlugin({
+    name: "speed.model",
+    version: "1.0.0",
+    provides: [ModelProviderToken],
+  }, (context) => {
+    context.provide(ModelProviderToken, {
+      id: "speed-model",
+      async listModels() {
+        return [{ id: "speed-1", displayName: "Speed 1", provider: "speed", supportsTools: false }];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: "Speed 1", provider: "speed", supportsTools: false };
+      },
+      async *generate() {
+        yield { type: "reasoning_delta", text: "Thinking..." };
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        yield { type: "text_delta", text: "Done." };
+        yield { type: "usage", inputTokens: 10, outputTokens: 12 };
+        yield { type: "done", stopReason: "end_turn" };
+      },
+    });
+  });
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "speed.catalog", version: "1.0.0" }) },
+      { plugin: createSessionStore({ name: "speed.sessions", version: "1.0.0" }) },
+      { plugin: createContextWindow({ name: "speed.context", version: "1.0.0" }), config: { maxMessages: 80 } },
+      {
+        plugin: definePlugin({
+          name: "speed.session-dir",
+          version: "1.0.0",
+          provides: [SessionDirectoryToken],
+        }, (context) => {
+          context.provide(SessionDirectoryToken, sessionDirectory);
+        }),
+      },
+      { plugin: modelPlugin },
+      { plugin: reactLoop, config: {} },
+    ],
+  });
+  try {
+    await collectEvents(runtime, "speed-session", "speed-run", "Compute speed");
+    const usage = await readPersistentSessionUsage(sessionDirectory, "speed-session");
+    const chatEntry = usage.find((entry) => entry.source === "chat");
+    expect(chatEntry?.tokensPerSecond).toBeDefined();
+    // 12 tokens over >=120ms must be <= 120 tok/s, never inflated by the <5ms text tail.
+    expect(chatEntry!.tokensPerSecond!).toBeLessThan(150);
+  } finally {
+    await runtime.dispose();
+    await rm(sessionDirectory, { recursive: true, force: true });
+  }
+});
+
 async function collectEvents(
   runtime: AgentRuntime,
   sessionId: string,

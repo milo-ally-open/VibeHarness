@@ -734,7 +734,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           metadata: { runId, iteration },
         });
         const text: string[] = [];
-        let firstTextAt: number | undefined;
+        let firstOutputAt: number | undefined;
+        let streamEndAt: number | undefined;
         let reportedUsage: Usage | undefined;
         activePartial = {
           runId,
@@ -1014,10 +1015,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           };
         };
         let actualRequestModel = request.model;
+        const requestStartAt = performance.now();
         yield* emitUsageEstimate();
         for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
           if (event.type === "text_delta") {
-            firstTextAt ??= performance.now();
+            firstOutputAt ??= performance.now();
             text.push(event.text);
             const draft = activePartial;
             if (!mayNeedPlanEndGate && draft && draft.content.length < MAX_PARTIAL_RESPONSE_CHARS) {
@@ -1033,6 +1035,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               }
             }
           } else if (event.type === "reasoning_delta") {
+            firstOutputAt ??= performance.now();
             reasoning.push(event.text);
             const draft = activePartial;
             if (!mayNeedPlanEndGate && draft && draft.reasoning.length < MAX_PARTIAL_RESPONSE_CHARS) {
@@ -1048,11 +1051,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               }
             }
           } else if (event.type === "tool_call") {
+            firstOutputAt ??= performance.now();
             const call = { id: event.id, name: event.name, arguments: event.arguments };
             toolCalls.push(call);
             const earlyStart = startEarlyToolRun(call, toolCalls.slice(0, -1));
             if (earlyStart) yield earlyStart;
           } else if (event.type === "tool_call_ready") {
+            firstOutputAt ??= performance.now();
             const earlyStart = startEarlyToolRun({
               id: event.id,
               name: event.name,
@@ -1060,6 +1065,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             }, toolCalls);
             if (earlyStart) yield earlyStart;
           } else if (event.type === "tool_call_delta") {
+            firstOutputAt ??= performance.now();
             const partial = partialToolCalls.get(event.id) ?? {
               name: event.name,
               arguments: "",
@@ -1107,6 +1113,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             };
           } else if (event.type === "done") {
             sawDone = true;
+            streamEndAt ??= performance.now();
             assistantMetadata = event.metadata;
           } else if (event.type === "usage") {
             reportedUsage = event;
@@ -1149,9 +1156,18 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         await clearActivePartial();
 
         if (reportedUsage) {
-          const elapsedSeconds = firstTextAt === undefined
-            ? 0
-            : (performance.now() - firstTextAt) / 1_000;
+          const endedAt = streamEndAt ?? performance.now();
+          const generationMs = firstOutputAt === undefined ? 0 : endedAt - firstOutputAt;
+          const requestMs = endedAt - requestStartAt;
+          // Non-streaming or reasoning-first bursts can deliver the final chunk
+          // within a few milliseconds; avoid dividing total output tokens by
+          // a tiny tail window and inflating tok/s into the thousands.
+          const effectiveMs = generationMs >= 50
+            ? generationMs
+            : requestMs >= 50
+              ? requestMs
+              : Math.max(generationMs, requestMs);
+          const elapsedSeconds = effectiveMs / 1_000;
           const tokensPerSecond = reportedUsage.outputTokens > 0 && elapsedSeconds > 0
             ? reportedUsage.outputTokens / elapsedSeconds
             : undefined;

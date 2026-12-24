@@ -47,6 +47,7 @@ import {
 } from "@vibeharness/agent";
 import { ApprovalBroker, AskUserBroker, sessionToolPermissionMode } from "./Approvals/module.js";
 import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
+import { SessionPermissionStore } from "./Approvals/sessionPermissionStore.js";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ActiveRuns } from "./Runtime/module.js";
 import { goalContinuationMessage, shouldContinueGoalSegment } from "./Sessions/goalContinuation.js";
@@ -239,10 +240,12 @@ export async function startServer(options: {
     approveTool: createHostApprovalHandler({
       broker: approvals,
       workspaceRoot,
-      permissionModeForSession: (sessionId) => {
-        // Child Agents request host approval by default even when the parent
-        // has full access. The child can opt into another mode explicitly.
-        return sessionToolPermissionMode(sessionId, permissionModes);
+      permissionModeForSession: async (sessionId) => {
+        await loadPermissionChain(sessionId);
+        return sessionToolPermissionMode(
+          sessionId, permissionModes,
+          (id) => runtime.get(SubagentRunnerToken).parentSessionId?.(id),
+        );
       },
       sessionModeForSession: async (sessionId) => {
         const parentSessionId = runtime.get(SubagentRunnerToken).parentSessionId?.(sessionId);
@@ -312,6 +315,19 @@ export async function startServer(options: {
   const steeringQueue = runtime.get(SteeringQueueToken);
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
   const workspaceKey = createHash("sha256").update(workspaceRoot).digest("hex");
+  const sessionPermissions = new SessionPermissionStore(
+    join(configRoot, "VibeHarness", "session-permissions", workspaceKey), permissionModes,
+  );
+  const loadPermissionChain = async (id: string) => {
+    const runner = runtime.get(SubagentRunnerToken);
+    const visited = new Set<string>();
+    let current: string | undefined = id;
+    while (current && !visited.has(current)) {
+      visited.add(current);
+      await sessionPermissions.load(current);
+      current = runner.parentSessionId?.(current);
+    }
+  };
   let automationScheduler: AutomationScheduler;
 
   const runAutomation = async (sessionId: string, message: string): Promise<void> => {
@@ -322,6 +338,7 @@ export async function startServer(options: {
       return;
     }
     try {
+      permissionModes.set(sessionId, "ask");
       const stream = runtime.run({
         sessionId,
         runId: randomUUID(),
@@ -744,6 +761,58 @@ export async function startServer(options: {
         sendJson(response, 202, { aborted: true });
         return;
       }
+      const childPermissionMatch = /^\/api\/sessions\/([^/]+)\/child-permission$/.exec(url.pathname);
+      if (request.method === "GET" && childPermissionMatch) {
+        const sessionId = decodeURIComponent(childPermissionMatch[1]!);
+        const runner = runtime.get(SubagentRunnerToken);
+        if (!runner.isChildSession?.(sessionId)) {
+          sendJson(response, 404, { error: "Child session not found." });
+          return;
+        }
+        const parent = runner.parentSessionId?.(sessionId);
+        await loadPermissionChain(sessionId);
+        sendJson(response, 200, {
+          permissionMode: permissionModes.get(sessionId) ?? "inherit",
+          inheritedPermissionMode: parent
+            ? sessionToolPermissionMode(parent, permissionModes, (id) => runner.parentSessionId?.(id))
+            : "ask",
+        });
+        return;
+      }
+      if (request.method === "PUT" && childPermissionMatch) {
+        const sessionId = decodeURIComponent(childPermissionMatch[1]!);
+        const body = await readJson(request);
+        if (body.permissionMode !== "inherit" && !isPermissionMode(body.permissionMode)) {
+          sendJson(response, 400, { error: "Invalid permission mode." });
+          return;
+        }
+        if (!runtime.get(SubagentRunnerToken).isChildSession?.(sessionId)) {
+          sendJson(response, 404, { error: "Child session not found." });
+          return;
+        }
+        const applied = activeRuns.has(sessionId);
+        if (body.permissionMode === "inherit") await sessionPermissions.set(sessionId, "inherit");
+        else if (isPermissionMode(body.permissionMode)) await sessionPermissions.set(sessionId, body.permissionMode);
+        sendJson(response, 200, { applied });
+        return;
+      }
+      const parentPermissionMatch = /^\/api\/sessions\/([^/]+)\/permission$/.exec(url.pathname);
+      if (request.method === "PUT" && parentPermissionMatch) {
+        const sessionId = decodeURIComponent(parentPermissionMatch[1]!);
+        const body = await readJson(request);
+        if (!isPermissionMode(body.permissionMode)) {
+          sendJson(response, 400, { error: "Invalid permission mode." });
+          return;
+        }
+        if (runtime.get(SubagentRunnerToken).isChildSession?.(sessionId)
+          || !await runtime.get(SessionStoreToken).get(sessionId)) {
+          sendJson(response, 404, { error: "Parent session not found." });
+          return;
+        }
+        await sessionPermissions.set(sessionId, body.permissionMode);
+        sendJson(response, 200, { applied: true });
+        return;
+      }
       const subagentContinueMatch =
         /^\/api\/sessions\/([^/]+)\/subagent-continue$/.exec(url.pathname);
       if (request.method === "POST" && subagentContinueMatch) {
@@ -767,7 +836,7 @@ export async function startServer(options: {
           sendJson(response, 400, { error: "Reasoning effort must be text up to 50 characters." });
           return;
         }
-        if (body.permissionMode !== undefined && !isPermissionMode(body.permissionMode)) {
+        if (body.permissionMode !== undefined && body.permissionMode !== "inherit" && !isPermissionMode(body.permissionMode)) {
           sendJson(response, 400, { error: "Invalid permission mode." });
           return;
         }
@@ -810,6 +879,8 @@ export async function startServer(options: {
           }
           sessionMode = body.sessionMode
             ?? await readPersistentSessionMode(sessionsDirectory, sessionId);
+          await loadPermissionChain(sessionId);
+          await sessionPermissions.set(sessionId, isPermissionMode(body.permissionMode) ? body.permissionMode : "inherit");
           await appendTurnStarted(sessionsDirectory, sessionId, { runId, mode: sessionMode });
         } catch (error) {
           mutatingSessions.delete(sessionId);
@@ -820,7 +891,6 @@ export async function startServer(options: {
         }
 
         steeringQueue.begin(sessionId);
-        permissionModes.set(sessionId, body.permissionMode ?? "ask");
         response.once("close", () => {
           if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
         });
@@ -860,7 +930,6 @@ export async function startServer(options: {
           } catch (error) {
             console.error("Could not close the child continuation turn journal.", error);
           } finally {
-            permissionModes.delete(sessionId);
             steeringQueue.finish(sessionId);
             mutatingSessions.delete(sessionId);
           }
@@ -976,7 +1045,13 @@ export async function startServer(options: {
           return;
         }
         steeringQueue.begin(sessionId);
-        permissionModes.set(sessionId, permissionMode);
+        try {
+          await sessionPermissions.set(sessionId, permissionMode);
+        } catch (error) {
+          activeRuns.finish(sessionId, controller);
+          steeringQueue.finish(sessionId);
+          throw error;
+        }
         response.once("close", () => {
           if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
         });
@@ -1062,7 +1137,10 @@ export async function startServer(options: {
                   segmentError = event.error.message;
                 }
                 if (event.type === "steer_delivered") userSteerDelivered = true;
-                if (event.type === "text_delta" && firstTokenAt === undefined) {
+                if ((event.type === "text_delta"
+                  || event.type === "reasoning_delta"
+                  || event.type === "tool_call_progress")
+                  && firstTokenAt === undefined) {
                   firstTokenAt = Date.now();
                 }
                 if (event.type === "done" && sessionMode === "goal") continue;
@@ -1162,7 +1240,6 @@ export async function startServer(options: {
         } catch (error) {
           throw error;
         } finally {
-          permissionModes.delete(sessionId);
           steeringQueue.finish(sessionId);
           activeRuns.finish(sessionId, controller);
           if (!response.writableEnded) response.end();
