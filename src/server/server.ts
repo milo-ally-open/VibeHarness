@@ -118,6 +118,8 @@ export interface RunningServer {
   close(): Promise<void>;
 }
 
+let cachedDesktopBrowserHost: { baseUrl: string; token: string } | undefined;
+
 export async function startServer(options: {
   readonly port?: number;
   readonly host?: string;
@@ -131,9 +133,10 @@ export async function startServer(options: {
   readonly approvalBroker?: ApprovalBroker;
   readonly mcpClientFactory?: McpClientFactory;
 } = {}): Promise<RunningServer> {
-  const desktopBrowserHostUrl = process.env.VIBEHARNESS_BROWSER_HOST;
-  const desktopBrowserHostToken = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN;
+  const desktopBrowserHostUrl = process.env.VIBEHARNESS_BROWSER_HOST ?? cachedDesktopBrowserHost?.baseUrl;
+  const desktopBrowserHostToken = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN ?? cachedDesktopBrowserHost?.token;
   if (desktopBrowserHostUrl && desktopBrowserHostToken) {
+    cachedDesktopBrowserHost = { baseUrl: desktopBrowserHostUrl, token: desktopBrowserHostToken };
     configureDesktopBrowserHost({
       baseUrl: desktopBrowserHostUrl,
       token: desktopBrowserHostToken,

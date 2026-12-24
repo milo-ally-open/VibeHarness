@@ -117,27 +117,53 @@ const TOOLS = [
 
 async function executeHostCommand(op: string, args: Record<string, unknown>) {
   if (!HOST_URL || !HOST_TOKEN) {
+    const missing = [!HOST_URL ? "VIBEHARNESS_BROWSER_HOST" : "", !HOST_TOKEN ? "VIBEHARNESS_BROWSER_HOST_TOKEN" : ""].filter(Boolean).join(", ");
     return {
       isError: true,
-      content: [{ type: "text", text: "Desktop ComputerUse host is not connected." }],
+      content: [{
+        type: "text",
+        text: `ComputerUse bridge unavailable (missing ${missing}). Action required: disable and re-enable the "computer-use" plugin in Marketplace (or restart VibeHarness) to inject a fresh bridge token. Do not retry until re-enabled.`,
+      }],
     };
   }
   const payload = op === "mouse"
     ? { op, coordinateSpace: typeof args.coordinateSpace === "string" ? args.coordinateSpace : "image", ...args }
     : { op, ...args };
-  const response = await fetch(new URL("/computer/command", HOST_URL), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-vibeharness-browser-token": HOST_TOKEN,
-    },
-    body: JSON.stringify(payload),
-  });
-  const result = await response.json() as Record<string, unknown>;
+  const endpoint = new URL("/computer/command", HOST_URL).toString();
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-vibeharness-browser-token": HOST_TOKEN,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: `ComputerUse bridge unreachable (POST ${endpoint} failed: ${msg}). Retry once, or restart VibeHarness if it persists.`,
+      }],
+    };
+  }
+  const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (response.status === 401) {
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: `ComputerUse bridge authentication failed (HTTP 401 on POST ${endpoint}: ${String(result.error ?? "invalid token")}). The plugin's bridge token is out of sync with the desktop host. Action required: ask the user to disable and re-enable "computer-use" in Marketplace or restart VibeHarness.`,
+      }],
+    };
+  }
   if (!response.ok || !result.ok) {
     return {
       isError: true,
-      content: [{ type: "text", text: `ComputerUse error: ${String(result.error ?? response.statusText)}` }],
+      content: [{ type: "text", text: `ComputerUse error (HTTP ${response.status} on ${endpoint}): ${String(result.error ?? response.statusText)}` }],
     };
   }
   if (op === "screenshot" && typeof result.screenshotBase64 === "string") {

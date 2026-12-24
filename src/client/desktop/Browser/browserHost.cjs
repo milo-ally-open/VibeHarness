@@ -1039,7 +1039,11 @@ function createBrowserHostController(options = {}) {
         }
         if (req.method === "POST" && req.url === "/computer/command") {
           if (req.headers["x-vibeharness-browser-token"] !== token) {
-            respond(401, { ok: false, error: "invalid token" });
+            respond(401, {
+              ok: false,
+              code: "BROWSER_HOST_UNAUTHORIZED",
+              error: "Unauthorized (401 on POST /computer/command): invalid or missing x-vibeharness-browser-token.",
+            });
             return;
           }
           if (typeof options.onComputerCommand !== "function") {
@@ -1078,7 +1082,11 @@ function createBrowserHostController(options = {}) {
         }
         if (req.method === "POST" && req.url === "/browser/command") {
           if (req.headers["x-vibeharness-browser-token"] !== token) {
-            respond(401, { ok: false, error: "invalid token" });
+            respond(401, {
+              ok: false,
+              code: "BROWSER_HOST_UNAUTHORIZED",
+              error: "Unauthorized (401 on POST /browser/command): invalid or missing x-vibeharness-browser-token.",
+            });
             return;
           }
           let raw = "";
@@ -1113,7 +1121,11 @@ function createBrowserHostController(options = {}) {
         }
         if (req.method === "POST" && req.url === "/open-external") {
           if (req.headers["x-vibeharness-browser-token"] !== token) {
-            respond(401, { ok: false, error: "invalid token" });
+            respond(401, {
+              ok: false,
+              code: "BROWSER_HOST_UNAUTHORIZED",
+              error: "Unauthorized (401 on POST /open-external): invalid or missing x-vibeharness-browser-token.",
+            });
             return;
           }
           let raw = "";

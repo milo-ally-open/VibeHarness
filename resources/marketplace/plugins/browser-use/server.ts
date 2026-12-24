@@ -190,24 +190,50 @@ const TOOLS = [
 
 async function executeHostCommand(op: string, args: Record<string, unknown>) {
   if (!HOST_URL || !HOST_TOKEN) {
+    const missing = [!HOST_URL ? "VIBEHARNESS_BROWSER_HOST" : "", !HOST_TOKEN ? "VIBEHARNESS_BROWSER_HOST_TOKEN" : ""].filter(Boolean).join(", ");
     return {
       isError: true,
-      content: [{ type: "text", text: "Desktop browser host is not connected." }],
+      content: [{
+        type: "text",
+        text: `Browser bridge unavailable (missing ${missing}). Action required: disable and re-enable the "browser-use" plugin in Marketplace (or restart VibeHarness) to inject a fresh bridge token. Do not retry until re-enabled.`,
+      }],
     };
   }
-  const response = await fetch(new URL("/browser/command", HOST_URL), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-vibeharness-browser-token": HOST_TOKEN,
-    },
-    body: JSON.stringify({ op, ...args }),
-  });
-  const result = await response.json() as Record<string, unknown>;
+  const endpoint = new URL("/browser/command", HOST_URL).toString();
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-vibeharness-browser-token": HOST_TOKEN,
+      },
+      body: JSON.stringify({ op, ...args }),
+    });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: `Browser bridge unreachable (POST ${endpoint} failed: ${msg}). The desktop host may still be starting or restarted. Retry once, or restart VibeHarness if it persists.`,
+      }],
+    };
+  }
+  const result = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (response.status === 401) {
+    return {
+      isError: true,
+      content: [{
+        type: "text",
+        text: `Browser bridge authentication failed (HTTP 401 on POST ${endpoint}: ${String(result.error ?? "invalid token")}). The plugin's bridge token is out of sync with the desktop host (permanent until reloaded). Action required: ask the user to disable and re-enable "browser-use" in Marketplace or restart VibeHarness.`,
+      }],
+    };
+  }
   if (!response.ok || !result.ok) {
     return {
       isError: true,
-      content: [{ type: "text", text: `Browser error: ${String(result.error ?? response.statusText)}` }],
+      content: [{ type: "text", text: `Browser error (HTTP ${response.status} on ${endpoint}): ${String(result.error ?? response.statusText)}` }],
     };
   }
   if (op === "snapshot" && typeof result.snapshot === "string") {
