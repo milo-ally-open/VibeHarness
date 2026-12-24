@@ -394,7 +394,6 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
           {...modelProps}
           effortOptions={[["none", "关闭"], ["minimal", "最小"], ["low", "低"], ["medium", "中"], ["high", "高"], ["xhigh", "极高"], ["max", "最大"]]}
           supportsReasoningSummary
-          defaultOpen
           onRefreshModels={props.onRefreshModels}
         />
 
