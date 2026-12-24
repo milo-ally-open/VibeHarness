@@ -8,3 +8,5 @@ src/**/.vibeharness-runtime-*.json
 .env
 .env.*
 .references
+/.meowcode/
+/.vibeharness/
