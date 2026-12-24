@@ -1,0 +1,402 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:net";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { startApprovalSmokeProvider } from "../test/desktop/approvalSmokeProvider.js";
+import { smokeMarketplace } from "../test/desktop/marketplaceSmoke.js";
+import { startOAuthSmokeFixture } from "../test/desktop/oauthSmokeFixture.js";
+
+const root = resolve(import.meta.dir, "..");
+const electron = createRequire(import.meta.url)("electron") as string;
+await mkdir(join(root, ".vibeharness-cache"), { recursive: true });
+const profile = await mkdtemp(join(root, ".vibeharness-cache", "desktop-smoke-"));
+for (const name of ["workspace", "tmp", "data", "home"]) await mkdir(join(profile, name));
+
+const port = await new Promise<number>((resolvePort, reject) => {
+  const server = createServer();
+  server.once("error", reject);
+  server.listen(0, "127.0.0.1", () => {
+    const address = server.address();
+    if (!address || typeof address === "string") return reject(new Error("No debug port."));
+    server.close(() => resolvePort(address.port));
+  });
+});
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  VIBEHARNESS_SMOKE_ROOT: profile,
+  VIBEHARNESS_SMOKE_PORT: String(port),
+  VIBEHARNESS_PROJECT_ROOT: root,
+  VIBEHARNESS_WORKSPACE_ROOT: join(profile, "workspace"),
+  VIBEHARNESS_BUN_EXECUTABLE: process.execPath,
+  VIBEHARNESS_DEV_MODE: "0",
+  VIBEHARNESS_GOOGLE_CLIENT_ID: "smoke-google-client",
+  VIBEHARNESS_GOOGLE_CLIENT_SECRET: "smoke-google-secret",
+  XDG_DATA_HOME: join(profile, "data"),
+  USERPROFILE: join(profile, "home"),
+  HOME: join(profile, "home"),
+  VIBEHARNESS_CONFIG_DIR: join(profile, "data"),
+  LOCALAPPDATA: join(profile, "data"),
+  TEMP: join(profile, "tmp"),
+  TMP: join(profile, "tmp"),
+  TMPDIR: join(profile, "tmp"),
+};
+for (const key of ["ELECTRON_RUN_AS_NODE", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+  "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "VIBEHARNESS_CREDENTIALS_KEY", "VIBEHARNESS_HOST_TOKEN"]) delete env[key];
+
+type Desktop = {
+  child: ChildProcess;
+  socket: WebSocket;
+  evaluate: <T>(expression: string) => Promise<T>;
+  close: () => Promise<void>;
+};
+
+async function startDesktop(): Promise<Desktop> {
+  const child = spawn(electron, ["--no-sandbox", join(root, "test/desktop/smokeMain.cjs")], {
+    cwd: root, env, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream?.on("data", (chunk) => {
+    output = (output + String(chunk)).slice(-12000);
+  });
+  try {
+    let target: { webSocketDebuggerUrl: string; url: string } | undefined;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if (child.exitCode !== null) throw new Error(`Electron exited with ${child.exitCode}.`);
+      try {
+        const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json()) as NonNullable<typeof target>[];
+        target = targets.find((item) => item.url.startsWith("http://127.0.0.1:"));
+        if (target?.webSocketDebuggerUrl) break;
+      } catch { /* Electron is starting. */ }
+      await Bun.sleep(500);
+    }
+    if (!target) throw new Error("Electron renderer did not become available.");
+    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise<void>((resolveOpen, reject) => {
+      socket.addEventListener("open", () => resolveOpen(), { once: true });
+      socket.addEventListener("error", reject, { once: true });
+    });
+    let sequence = 0;
+    const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string } };
+      if (message.id === undefined) return;
+      const request = pending.get(message.id);
+      if (!request) return;
+      pending.delete(message.id);
+      if (message.error) request.reject(new Error(message.error.message));
+      else request.resolve(message.result);
+    });
+    socket.addEventListener("close", () => {
+      for (const request of pending.values()) request.reject(new Error("Electron debugger closed."));
+      pending.clear();
+    });
+    const evaluate = async <T>(expression: string): Promise<T> => {
+      const id = ++sequence;
+      const result = await new Promise<{ result: { value: T }; exceptionDetails?: unknown }>((resolveResult, reject) => {
+        pending.set(id, { resolve: (value) => resolveResult(value as { result: { value: T } }), reject });
+        socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
+      });
+      if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    return {
+      child, socket, evaluate,
+      async close() {
+        await evaluate(`window.vibeHarness.controlWindow("close")`).catch(() => undefined);
+        for (let i = 0; i < 40 && child.exitCode === null; i++) await Bun.sleep(250);
+        socket.close();
+        if (child.exitCode === null) child.kill();
+      },
+    };
+  } catch (error) {
+    child.kill();
+    throw new Error(`${String(error)}\n${output}`);
+  }
+}
+
+let desktop: Desktop | undefined;
+let fixture: ReturnType<typeof startApprovalSmokeProvider> | undefined;
+let oauthFixture: Awaited<ReturnType<typeof startOAuthSmokeFixture>> | undefined;
+let passed = false;
+try {
+  const waitFor = async <T>(expression: string, expected: T) => {
+    for (let i = 0; i < 80; i++) {
+      if (await desktop!.evaluate<T>(expression) === expected) return;
+      await Bun.sleep(250);
+    }
+    throw new Error(`Timed out waiting for ${expression} to equal ${String(expected)}.`);
+  };
+  const click = async (selector: string) => {
+    const clicked = await desktop!.evaluate<boolean>(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+    if (!clicked) throw new Error(`Missing button ${selector}.`);
+  };
+  const rowCount = `document.querySelectorAll('.mc-convpanel__itemrow').length`;
+  const newChat = 'button[aria-label*="新建对话"]';
+  if (process.argv.includes("--providers")) {
+    oauthFixture = await startOAuthSmokeFixture(join(profile, "data"));
+    env.VIBEHARNESS_SMOKE_OAUTH_URL = oauthFixture.url.origin;
+    env.VIBEHARNESS_CREDENTIALS_KEY = oauthFixture.key;
+  }
+  desktop = await startDesktop();
+  await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
+  if (!oauthFixture) {
+  await waitFor(rowCount, 0);
+  await click(newChat);
+  await waitFor(rowCount, 1);
+  await click(newChat);
+  await waitFor(rowCount, 2);
+  const activeIndex = `Array.from(document.querySelectorAll('.mc-convpanel__item')).findIndex(b => b.getAttribute('data-active') === 'true')`;
+  const previousIndex = await desktop.evaluate<number>(activeIndex);
+  await click('.mc-convpanel__itemrow .mc-convpanel__item[data-active="false"]');
+  await waitFor(activeIndex, previousIndex === 0 ? 1 : 0);
+  await desktop.close();
+  desktop = await startDesktop();
+  await waitFor(rowCount, 2);
+  if (!await desktop.evaluate<boolean>(`Boolean(document.querySelector('.mc-convpanel__item[data-active="true"]'))`)) {
+    await click('.mc-convpanel__itemrow .mc-convpanel__item');
+    await waitFor(`Boolean(document.querySelector('.mc-convpanel__item[data-active="true"]'))`, true);
+  }
+  const deleteActive = '.mc-convpanel__itemrow:has(.mc-convpanel__item[data-active="true"]) button[title="删除会话"]';
+  for (const remaining of [1, 0]) {
+    await waitFor(`Boolean(document.querySelector(${JSON.stringify(deleteActive)}))`, true);
+    await click(deleteActive);
+    await waitFor(`Boolean(document.querySelector('.mc-session-delete-dialog'))`, true);
+    await click('.mc-session-delete-dialog .btn-danger');
+    await waitFor(rowCount, remaining);
+  }
+  await desktop.close();
+  desktop = await startDesktop();
+  await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
+  await waitFor(rowCount, 0);
+  console.log("Electron conversation creation, switching, deletion and restart passed.");
+  }
+  if (oauthFixture) {
+    await waitFor(`Boolean(document.querySelector('button[aria-label="设置"]'))`, true);
+    await click('button[aria-label="设置"]');
+    const clickText = async (selector: string, text: string) => {
+      await waitFor(`Boolean([...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.includes(${JSON.stringify(text)}) && !b.disabled))`, true);
+      const clicked = await desktop!.evaluate<boolean>(`(() => {
+        const button = [...document.querySelectorAll(${JSON.stringify(selector)})].find(b => b.textContent.includes(${JSON.stringify(text)}) && !b.disabled);
+        if (!button || button.disabled) return false; button.click(); return true;
+      })()`);
+      if (!clicked) throw new Error(`Missing enabled button: ${text}`);
+    };
+    await clickText('.mc-settings__navitem', '模型');
+    await waitFor(`Boolean(document.querySelector('#openai-content'))`, true);
+    // Loading the catalog must invalidate the seeded expired grant.
+    for (let attempt = 0; attempt < 12 && oauthFixture.seen.revoked === 0; attempt++) await Bun.sleep(250);
+    if (!oauthFixture.seen.revoked) {
+      const state = await desktop.evaluate<string>(`Promise.all([
+        fetch('/api/openai/profile').then(r => r.text()),
+        fetch('/api/openai/models').then(r => r.text())
+      ]).then(x => JSON.stringify(x))`);
+      throw new Error(`Expired OpenAI grant was not refreshed: ${state}`);
+    }
+    await waitFor(`Boolean([...document.querySelectorAll('#openai-content button')].find(b => b.textContent.includes('OAuth 登录') && !b.disabled))`, true);
+    await clickText('#openai-content button', 'OAuth 登录');
+    await waitFor(`Boolean(document.querySelector('#openai-content')?.textContent.includes('gpt-smoke'))`, true);
+    if (oauthFixture.seen.handoffs !== 1 || oauthFixture.seen.exchanges !== 1 || !oauthFixture.seen.models) {
+      throw new Error("OAuth browser bridge, exchange or catalog was not exercised.");
+    }
+    await click('#openai-content .mc-connection-models summary');
+    await clickText('#openai-content button', '刷新');
+    await clickText('#openai-content button', '断开');
+    await waitFor(`Boolean([...document.querySelectorAll('#openai-content button')].find(b => b.textContent.includes('OAuth 登录') && !b.disabled))`, true);
+    console.log("Electron OpenAI invalid_grant, browser bridge, reconnect, catalog refresh and disconnect passed with local OAuth fixture.");
+    for (const vendor of ["google", "anthropic", "deepseek"] as const) {
+      const section = `#${vendor}-content`;
+      await click(`button[aria-controls="${vendor}-content"]`);
+      if (vendor !== "deepseek") {
+        await clickText(`${section} button`, "OAuth 登录");
+        await waitFor(`Boolean([...document.querySelectorAll('${section} button')].find(b => b.textContent.includes('断开') && !b.disabled))`, true);
+        await clickText(`${section} button`, "重新登录");
+        await waitFor(`Boolean([...document.querySelectorAll('${section} button')].find(b => b.textContent.includes('断开') && !b.disabled))`, true);
+        await clickText(`${section} button`, "断开");
+        await waitFor(`Boolean([...document.querySelectorAll('${section} button')].find(b => b.textContent.includes('OAuth 登录') && !b.disabled))`, true);
+        if (oauthFixture.providers[vendor].handoffs !== 2) throw new Error(`${vendor} OAuth bridge was not exercised twice.`);
+      }
+      await desktop.evaluate(`(() => {
+        const input = document.querySelector('${section} input[type="password"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'smoke-key');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await clickText(`${section} button`, "保存 Key");
+      await waitFor(`Boolean([...document.querySelectorAll('${section} button')].find(b => b.textContent.includes('清除') && !b.disabled))`, true);
+      await click(`${section} .mc-connection-models summary`);
+      await clickText(`${section} button`, "刷新");
+      await waitFor(`document.querySelector('${section} .mc-connection-models')?.textContent.includes('${vendor === "google" ? "gemini-4-carbon" : vendor === "anthropic" ? "claude" : "deepseek"}-smoke')`, true);
+      if (!oauthFixture.providers[vendor].models) throw new Error(`${vendor} model discovery was not exercised.`);
+      await clickText(`${section} button`, "清除");
+      await waitFor(`!document.querySelector('${section}')?.textContent.includes('已配置 API Key')`, true);
+      console.log(`Electron ${vendor} connection, catalog refresh and disconnect passed with local fixtures.`);
+    }
+  }
+  if (process.argv.includes("--marketplace")) await smokeMarketplace(desktop);
+  if (process.argv.includes("--workflow")) {
+    await click('button[aria-label="Agent 架构"]');
+    await waitFor(`Boolean(document.querySelector('.mc-workflow-editor__toolbar button:not(:disabled)')) && document.querySelectorAll('.mc-workflow-node').length > 0`, true);
+    const nodes = `document.querySelectorAll('.mc-workflow-node').length`;
+    const before = await desktop.evaluate<number>(nodes);
+    await click('.mc-workflow-editor__toolbar button');
+    await waitFor(nodes, before + 1);
+    await click('button[aria-label="撤销"]');
+    await waitFor(nodes, before);
+    await click('button[aria-label="重做"]');
+    await waitFor(nodes, before + 1);
+    await desktop.evaluate(`document.querySelector('.mc-workflow-canvas').focus();
+      document.querySelector('.mc-workflow-canvas').dispatchEvent(new KeyboardEvent('keydown', {key:'z', ctrlKey:true, bubbles:true})); true`);
+    await waitFor(nodes, before);
+    console.log("Electron workflow editing, undo, redo and keyboard shortcuts passed.");
+  }
+  if (process.argv.includes("--approvals")) {
+    fixture = startApprovalSmokeProvider();
+    const provider = { id: "smoke", name: "Smoke", baseUrl: fixture.url.toString(), models: [{ id: "smoke-model" }] };
+    const status = await desktop.evaluate<number>(`fetch('/api/providers', { method: 'POST', headers: {'Content-Type':'application/json'}, body: ${JSON.stringify(JSON.stringify(provider))} }).then(r => r.status)`);
+    if (status !== 200) throw new Error(`Could not configure smoke provider: ${status}`);
+    await desktop.evaluate(`location.reload(); true`).catch(() => undefined);
+    await waitFor(`Boolean(document.querySelector('.mc-model-trigger'))`, true);
+    await click('.mc-model-trigger');
+    await click('.mc-model-popover__levelbtn');
+    await waitFor(`Boolean(document.querySelector('.mc-model-popover__item'))`, true);
+    const selected = await desktop.evaluate<boolean>(`(() => { const b = [...document.querySelectorAll('.mc-model-popover__item')].find(x => x.textContent.includes('smoke-model')); if (!b) return false; b.click(); return true; })()`);
+    if (!selected) throw new Error("Smoke model missing from selector.");
+    const sendPrompt = async (prompt: string) => {
+      await desktop!.evaluate(`(() => { const t = document.querySelector('.mc-composer__input'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(prompt)}); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+      await waitFor(`Boolean(document.querySelector('button[aria-label="发送"]:not(:disabled)'))`, true);
+      await click('button[aria-label="发送"]');
+    };
+    await sendPrompt("SMOKE_WRITE_PARENT");
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]'))`, true);
+    await click('.mc-approval-dialog .btn-primary');
+    await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
+    if (await readFile(join(profile, "workspace", "parent-approval.txt"), "utf8") !== "approved") throw new Error("Parent write was not approved.");
+    await sendPrompt("SMOKE_DELEGATE");
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('task'))`, true);
+    await click('.mc-approval-dialog .btn-primary');
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('子 Agent'))`, true);
+    await click('.mc-approval-dialog .btn-primary');
+    await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
+    if (await readFile(join(profile, "workspace", "child-approval.txt"), "utf8") !== "approved") throw new Error("Child write was not approved.");
+    await waitFor(`Boolean(document.querySelector('.subagent-session-view textarea'))`, true);
+    await desktop.evaluate(`(() => { const t = document.querySelector('.subagent-session-view textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'SMOKE_WRITE_CHILD_FOLLOWUP'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+    await waitFor(`Boolean(document.querySelector('button[aria-label="发送给子 Agent"]:not(:disabled)'))`, true);
+    await click('button[aria-label="发送给子 Agent"]');
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('子 Agent'))`, true);
+    await click('.mc-approval-dialog .btn-primary');
+    await waitFor(`!document.querySelector('button[aria-label="停止子 Agent"]')`, true);
+    if (await readFile(join(profile, "workspace", "child-followup.txt"), "utf8") !== "approved") throw new Error("Child continuation write was not approved.");
+    await desktop.evaluate(`(() => { const t = document.querySelector('.subagent-session-view textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'SMOKE_WRITE_CHILD_DENIED'); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+    await waitFor(`Boolean(document.querySelector('button[aria-label="发送给子 Agent"]:not(:disabled)'))`, true);
+    await click('button[aria-label="发送给子 Agent"]');
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('子 Agent'))`, true);
+    await click('.mc-approval-dialog .btn-quiet');
+    await waitFor(`!document.querySelector('button[aria-label="停止子 Agent"]')`, true);
+    const deniedFile = Bun.file(join(profile, "workspace", "child-denied.txt"));
+    if (await deniedFile.exists()) throw new Error("Denied child write was executed.");
+    const setParentPermission = async (mode: string) => {
+      await click('button.mc-composer__access:not(.subagent-composer *)');
+      await click(`[role="menu"][aria-label="权限模式"] [data-mode="${mode}"]`);
+      await waitFor(`document.querySelector('button.mc-composer__access:not(.subagent-composer *)')?.getAttribute('data-mode')`, mode);
+    };
+    const setChildPermission = async (label: string) => {
+      await click('.subagent-composer button.mc-composer__access');
+      const selected = await desktop!.evaluate<boolean>(`(() => {
+        const b = [...document.querySelectorAll('[role="menu"][aria-label="子 Agent 权限模式"] button')]
+          .find(x => x.textContent.includes(${JSON.stringify(label)}));
+        if (!b) return false; b.click(); return true;
+      })()`);
+      if (!selected) throw new Error(`Child permission option missing: ${label}`);
+    };
+    const childWrite = async (prompt: string) => {
+      await desktop!.evaluate(`(() => { const t = document.querySelector('.subagent-session-view textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(prompt)}); t.dispatchEvent(new Event('input', {bubbles:true})); })()`);
+      await waitFor(`Boolean(document.querySelector('button[aria-label="发送给子 Agent"]:not(:disabled)'))`, true);
+      await click('button[aria-label="发送给子 Agent"]');
+    };
+    await setParentPermission("full");
+    await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "full");
+    await childWrite("SMOKE_CHILD_INHERIT");
+    await waitFor(`Boolean(document.querySelector('button[aria-label="停止子 Agent"]'))`, true);
+    await waitFor(`!document.querySelector('button[aria-label="停止子 Agent"]')`, true);
+    if (await readFile(join(profile, "workspace", "child-inherit.txt"), "utf8") !== "approved") throw new Error("Inherited full permission did not execute the write.");
+    await setChildPermission("每次询问");
+    await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "ask");
+    await childWrite("SMOKE_CHILD_OVERRIDE");
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]'))`, true);
+    await click('.mc-approval-dialog .btn-primary');
+    await waitFor(`!document.querySelector('button[aria-label="停止子 Agent"]')`, true);
+    if (await readFile(join(profile, "workspace", "child-override.txt"), "utf8") !== "approved") throw new Error("Child override did not execute after approval.");
+    await setChildPermission("继承父 Agent");
+    await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "full");
+    await childWrite("SMOKE_CHILD_RESET");
+    await waitFor(`Boolean(document.querySelector('button[aria-label="停止子 Agent"]'))`, true);
+    await waitFor(`!document.querySelector('button[aria-label="停止子 Agent"]')`, true);
+    if (await readFile(join(profile, "workspace", "child-reset.txt"), "utf8") !== "approved") throw new Error("Restored inheritance did not execute the write.");
+    await setParentPermission("ask");
+    await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "ask");
+    console.log("Electron child permission inheritance, override and reset passed.");
+    await sendPrompt("SMOKE_MEDIA");
+    await waitFor(`document.querySelectorAll('.mc-inline-media__image img').length >= 2`, true);
+    await waitFor(`[...document.querySelectorAll('.mc-inline-media__image img')].every(i => i.complete && i.naturalWidth > 0)`, true);
+    await click('.mc-inline-media__image');
+    await waitFor(`Boolean(document.querySelector('.mc-media-preview[role="dialog"]'))`, true);
+    const originalLink = await desktop.evaluate<boolean>(`(() => {
+      const link = document.querySelector('.mc-media-preview a[target="_blank"]');
+      if (!link) return false;
+      const count = document.querySelectorAll('.mc-inline-media').length;
+      let clicked;
+      document.addEventListener('click', e => { clicked = e; }, { once: true, capture: true });
+      link.click();
+      return clicked?.defaultPrevented && document.querySelectorAll('.mc-inline-media').length === count;
+    })()`);
+    if (!originalLink) throw new Error("Opening the original link changed the chat media.");
+    await click('.mc-media-preview button');
+    await waitFor(`!document.querySelector('.mc-media-preview[role="dialog"]')`, true);
+    const ordinaryLink = await desktop.evaluate<boolean>(`(() => {
+      const link = [...document.querySelectorAll('.mc-markdown a')].find(a => a.textContent === '商品图片');
+      if (!link || document.querySelectorAll('.mc-inline-media').length !== 2) return false;
+      let prevented = true;
+      const inspect = e => { prevented = e.defaultPrevented; e.preventDefault(); };
+      window.addEventListener('click', inspect, { once: true });
+      link.click();
+      return !prevented && document.querySelectorAll('.mc-inline-media').length === 2;
+    })()`);
+    if (!ordinaryLink) throw new Error("An ordinary image link was promoted into the chat.");
+    console.log("Electron inline QR previews and enlargement passed.");
+    await sendPrompt("SMOKE_WAIT");
+    await waitFor(`document.body.innerText.includes('Smoke test waiting for input')`, true);
+    const stopStarted = Date.now();
+    await click('button[aria-label="停止本轮"]');
+    await waitFor(`!document.querySelector('button[aria-label="停止本轮"], button[aria-label="正在停止本轮"]')`, true);
+    if (Date.now() - stopStarted > 5_000) throw new Error("Stopping the pending tool took over five seconds.");
+    await waitFor(`![...document.querySelectorAll('.mc-planconfirm__title')].some(x => x.textContent.includes('Smoke test waiting for input'))`, true);
+    console.log("Electron pending tool cancellation unlocked the composer.");
+    await sendPrompt("SMOKE_MEMORY");
+    await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('memory_write'))`, true);
+    await click('.mc-approval-dialog .btn-primary');
+    await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
+    const memoryRoot = join(profile, "home", ".vibeharness", "memory");
+    if (!(await readFile(join(memoryRoot, "smoke-memory.md"), "utf8")).includes("Smoke memory")) {
+      throw new Error("User memory was not saved to the isolated home.");
+    }
+    if (!(await readFile(join(memoryRoot, "MEMORY.md"), "utf8")).includes("smoke-memory")) {
+      throw new Error("User memory index was not updated.");
+    }
+    console.log("Electron user-memory atomic write and index passed in an isolated home.");
+    console.log("Electron parent and child permission dialogs and approved writes passed.");
+  }
+  passed = true;
+} catch (error) {
+  console.error(error);
+  if (desktop && (process.argv.includes("--approvals") || process.argv.includes("--marketplace") || process.argv.includes("--providers") || process.argv.includes("--workflow"))) {
+    console.error("Renderer state:", await desktop.evaluate<string>("document.body.innerText.slice(-6000)").catch(() => "unavailable"));
+  }
+  process.exitCode = 1;
+} finally {
+  await desktop?.close().catch(() => undefined);
+  fixture?.stop(true);
+  oauthFixture?.stop();
+  if (passed) await rm(profile, { recursive: true, force: true }).catch(() => undefined);
+  else console.error(`Smoke profile retained at ${profile}`);
+}
