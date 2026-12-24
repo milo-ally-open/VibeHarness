@@ -209,6 +209,26 @@ export function createMarketplaceStore(input: {
       }
       await rm(markerPath(type, id), { force: true });
     },
+
+    async syncManagedPlugins(): Promise<string[]> {
+      const items = await loadItems();
+      const updated: string[] = [];
+      for (const item of items) {
+        if (item.type !== "plugin") continue;
+        if (!(await hasMarker("plugin", item.id))) continue;
+        const target = join(extensionsDirectory, item.id);
+        if (!(await exists(target))) continue;
+        try {
+          const source = await resolveBundledSource(item, "dir");
+          if (!(await directoriesDiffer(source, target))) continue;
+          await installDirectory(item, extensionsDirectory, "plugin.json", "Extension");
+          updated.push(item.id);
+        } catch {
+          // Best-effort sync on startup; keep existing installation if bundled source is unavailable.
+        }
+      }
+      return updated;
+    },
   };
 
   async function installDirectory(
@@ -444,6 +464,33 @@ function isWithin(parent: string, candidate: string): boolean {
     && !pathFromRoot.startsWith(`..${sep}`)
     && !isAbsolute(pathFromRoot)
   );
+}
+
+async function directoriesDiffer(source: string, target: string): Promise<boolean> {
+  const [srcEntries, dstEntries] = await Promise.all([
+    readdir(source, { withFileTypes: true }),
+    readdir(target, { withFileTypes: true }).catch(() => undefined),
+  ]);
+  if (!dstEntries) return true;
+  const srcNames = srcEntries.map((e) => e.name).sort();
+  const dstNames = dstEntries.map((e) => e.name).sort();
+  if (srcNames.length !== dstNames.length || srcNames.some((n, i) => n !== dstNames[i])) {
+    return true;
+  }
+  for (const entry of srcEntries) {
+    const srcPath = join(source, entry.name);
+    const dstPath = join(target, entry.name);
+    if (entry.isDirectory()) {
+      if (await directoriesDiffer(srcPath, dstPath)) return true;
+    } else if (entry.isFile()) {
+      const [srcBuf, dstBuf] = await Promise.all([
+        readFile(srcPath),
+        readFile(dstPath).catch(() => undefined),
+      ]);
+      if (!dstBuf || !srcBuf.equals(dstBuf)) return true;
+    }
+  }
+  return false;
 }
 
 async function exists(path: string): Promise<boolean> {

@@ -36,8 +36,8 @@ function createComputerHostController(options = {}) {
   function ensureCursorOverlay(logicalX, logicalY, clicking = false) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
     try {
-      const x = Math.max(0, Math.round(logicalX) - 10);
-      const y = Math.max(0, Math.round(logicalY) - 10);
+      const x = Math.max(0, Math.round(logicalX) + 4);
+      const y = Math.max(0, Math.round(logicalY) + 4);
       if (!cursorWindow || cursorWindow.isDestroyed()) {
         cursorWindow = new BrowserWindow({
           x,
@@ -57,7 +57,7 @@ function createComputerHostController(options = {}) {
             sandbox: true,
           },
         });
-        cursorWindow.setIgnoreMouseEvents(true, { forward: true });
+        cursorWindow.setIgnoreMouseEvents(true);
         const cursorHtml = `<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden;">
           <style>
             @keyframes r { 0% { transform: scale(0.35); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }

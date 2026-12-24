@@ -189,3 +189,27 @@ test("bundled catalog plugins are installable and load cleanly in VibeHarness Ex
     await store.uninstall("plugin", plugin.id);
   }
 });
+
+test("syncManagedPlugins upgrades stale installed official plugins and removes obsolete files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-sync-"));
+  roots.push(root);
+  const homeDirectory = join(root, "home");
+  const extensionsDirectory = join(homeDirectory, ".vibeharness", "extensions");
+  const store = createMarketplaceStore({
+    bundlesDirectory: join(process.cwd(), "resources", "marketplace"),
+    skillsDirectory: join(homeDirectory, ".vibeharness", "skills"),
+    extensionsDirectory,
+    homeDirectory,
+    markerDirectory: join(root, "markers"),
+  });
+
+  await store.install("plugin", "computer-use");
+  const installedRoot = join(extensionsDirectory, "computer-use");
+  await writeFile(join(installedRoot, "index.ts"), "// stale legacy entrypoint", "utf8");
+  await rm(join(installedRoot, "mcp.json"));
+
+  const synced = await store.syncManagedPlugins();
+  expect(synced).toEqual(["computer-use"]);
+  expect(await readFile(join(installedRoot, "mcp.json"), "utf8")).toContain("computer_use");
+  await expect(readFile(join(installedRoot, "index.ts"), "utf8")).rejects.toThrow();
+});

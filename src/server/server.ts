@@ -325,6 +325,10 @@ export async function startServer(options: {
     });
     await mcpManager.restart(config.servers);
   };
+  const syncedPlugins = await marketplace.syncManagedPlugins().catch(() => []);
+  if (syncedPlugins.length > 0) {
+    await harness.extensions.discover();
+  }
   const initialMcpConfig = await readMcpConfig({
     homeDirectory: mcpHomeDirectory,
     workspaceRoot,
