@@ -81,11 +81,6 @@ const browserHost = createBrowserHostController({
   getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
   onAgentBrowserActivity: () => embeddedBrowser.revealForAgent(),
   onComputerCommand: (command) => computerHost.handleCommand(command),
-  openOAuthInEmbedded: async (targetUrl) => {
-    if (!browserSettingsStore.getSettings().useEmbeddedBrowserForOAuth) return false;
-    await embeddedBrowser.openInEmbedded(targetUrl);
-    return true;
-  },
   getOAuthBrowserLaunchConfig: () => {
     if (!userDataFallbackActive) return undefined;
     const profileDirectory = path.join(app.getPath("userData"), "oauth-browser-profile-v5");
@@ -524,8 +519,7 @@ async function startAgentServer() {
   workspaceRoot = process.env.VIBEHARNESS_WORKSPACE_ROOT || root;
   await loadWorkspaceRegistry();
   await registerWorkspace(workspaceRoot);
-  const server = await startWithCachedBundleRecovery(createAgentServer, workspaceRoot);
-  workspaceServers.set(workspaceKey(workspaceRoot), server);
+  const server = await getOrCreateWorkspaceServer(workspaceRoot);
   serverUrl = server.url;
 }
 

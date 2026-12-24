@@ -674,6 +674,7 @@ function App() {
   }
   useEffect(() => {
     const unsubscribe = window.vibeHarness?.browser?.onAgentOpen?.(() => {
+      setView("chat");
       setInspector(true);
       setInspectorTab("browser");
     });
@@ -4475,9 +4476,7 @@ function App() {
     <AppBackground wallpaper={wallpaper} />
     <header className={`mc-titlebar${window.vibeHarness ? " is-electron" : ""}`}>
       <div className="mc-titlebar__brand"><span className="mc-titlebar__wordmark wordmark">VibeHarness</span></div>
-      <div className="mc-titlebar__plugins">
-        {!openAI && <button className="mc-pill" onClick={login}>{translate("title.connectOpenAI")}</button>}
-      </div>
+      <div className="mc-titlebar__plugins" />
       {window.vibeHarness && <div className="mc-titlebar__controls">
         <button className="mc-winbtn" title={translate("window.minimize")} aria-label={translate("window.minimize")} onClick={() => window.vibeHarness?.controlWindow("minimize")}><LuMinus size={15} /></button>
         <button className="mc-winbtn" title={translate(maximized ? "window.restore" : "window.maximize")} aria-label={translate(maximized ? "window.restore" : "window.maximize")} onClick={() => window.vibeHarness?.controlWindow("toggle-maximize")}>{maximized ? <LuCopy size={12} /> : <LuSquare size={12} />}</button>

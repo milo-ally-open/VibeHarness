@@ -288,7 +288,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   async setApiKey(apiKey: string): Promise<BuiltInAccountProfile> {
     const trimmed = apiKey.trim();
     if (!trimmed) throw new Error("DeepSeek API key must not be empty.");
-    const previous = await this.#readStoredQuietly();
+    const previous = await this.#store.read();
     await this.#store.write({
       apiKey: trimmed,
       ...(previous?.reasoningEffort ? { reasoningEffort: previous.reasoningEffort } : {}),
@@ -298,7 +298,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   }
 
   async clearApiKey(): Promise<BuiltInAccountProfile> {
-    const previous = await this.#readStoredQuietly();
+    const previous = await this.#store.read();
     if (previous?.reasoningEffort) {
       await this.#store.write({ reasoningEffort: previous.reasoningEffort });
     } else {
@@ -311,7 +311,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   async updateReasoningSettings(settings: { reasoningEffort: string }): Promise<BuiltInAccountProfile> {
     const reasoningEffort = settings.reasoningEffort.trim();
     if (reasoningEffort.length > 50) throw new Error("Reasoning effort must be 50 characters or fewer.");
-    const previous = await this.#readStoredQuietly();
+    const previous = await this.#store.read();
     await this.#store.write({
       ...(previous?.apiKey ? { apiKey: previous.apiKey } : {}),
       ...(reasoningEffort ? { reasoningEffort } : {}),

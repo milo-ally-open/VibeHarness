@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { ProviderError } from "@vibeharness/sdk";
 import { DeepSeekProvider, discoverAnthropicMessagesModels } from "./deepSeek.js";
@@ -303,4 +306,33 @@ test("skips empty messages and omits unsupported image-only turns without sendin
     { role: "user", content: "[Image attachment omitted]" },
     { role: "user", content: "Can you use the browser?" },
   ]);
+});
+
+test("updateReasoningSettings refuses to overwrite an unreadable DeepSeek credential file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vh-deepseek-cred-"));
+  const credentialsPath = join(dir, "deepseek.enc");
+  const previousKey = process.env.VIBEHARNESS_CREDENTIALS_KEY;
+  try {
+    process.env.VIBEHARNESS_CREDENTIALS_KEY = "a".repeat(64);
+    const providerA = new DeepSeekProvider({
+      baseUrl: "https://api.deepseek.com/anthropic",
+      model: "deepseek-chat",
+      credentialsPath,
+    });
+    await providerA.setApiKey("sk-deepseek-secret");
+    const savedEnvelope = await readFile(credentialsPath, "utf8");
+
+    process.env.VIBEHARNESS_CREDENTIALS_KEY = "b".repeat(64);
+    const providerB = new DeepSeekProvider({
+      baseUrl: "https://api.deepseek.com/anthropic",
+      model: "deepseek-chat",
+      credentialsPath,
+    });
+    await expect(providerB.updateReasoningSettings({ reasoningEffort: "high" })).rejects.toThrow();
+    expect(await readFile(credentialsPath, "utf8")).toBe(savedEnvelope);
+  } finally {
+    if (previousKey === undefined) delete process.env.VIBEHARNESS_CREDENTIALS_KEY;
+    else process.env.VIBEHARNESS_CREDENTIALS_KEY = previousKey;
+    await rm(dir, { recursive: true, force: true });
+  }
 });

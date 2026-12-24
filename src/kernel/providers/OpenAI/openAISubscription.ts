@@ -235,6 +235,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   readonly #fetch: OpenAIFetch;
   readonly #openExternal: ExternalOpener;
   #refreshInFlight: Promise<StoredProfile> | undefined;
+  #abortPendingSignIn: ((reason: Error) => void) | undefined;
 
   constructor(
     readonly appName: string,
@@ -259,6 +260,8 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
 
   async signIn(): Promise<ChatGPTPlanAccount> {
     const previous = await this.#store.read();
+    const hasActiveRegistration = Boolean(previous?.accessToken && previous?.refreshToken);
+    const activeClientId = hasActiveRegistration ? previous?.clientId : undefined;
     const hostId = await this.#getHostId();
     const state = base64Url(randomBytes(32));
     const nonce = base64Url(randomBytes(32));
@@ -269,16 +272,16 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       nonce,
       challenge,
       hostId,
-      clientId: previous?.clientId ?? "dynamic_agent_client",
+      clientId: activeClientId ?? "dynamic_agent_client",
     });
     if (callback.searchParams.get("state") !== state) throw new Error("ChatGPT sign-in state did not match this authorization attempt.");
     const callbackError = callback.searchParams.get("error");
     if (callbackError) throw new Error(callback.searchParams.get("error_description") ?? `ChatGPT sign-in failed: ${callbackError}.`);
     const code = callback.searchParams.get("code");
     if (!code) throw new Error("ChatGPT sign-in callback did not contain an authorization code.");
-    const callbackClientId = callback.searchParams.get("client_id") ?? previous?.clientId;
+    const callbackClientId = callback.searchParams.get("client_id") ?? activeClientId;
     if (!callbackClientId) throw new Error("ChatGPT did not return the issued client ID for the new registration.");
-    if (previous && callbackClientId !== previous.clientId) throw new Error("ChatGPT returned a different client ID for this saved account.");
+    if (activeClientId && callbackClientId !== activeClientId) throw new Error("ChatGPT returned a different client ID for this saved account.");
 
     const redirectUri = callback.searchParams.get("redirect_uri");
     if (!redirectUri) throw new Error("ChatGPT sign-in callback did not retain the loopback redirect URI.");
@@ -292,7 +295,9 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     }
     if (!tokens.id_token) throw new Error("The ChatGPT token response did not include an ID token.");
     const identity = await this.#verifyIdToken(tokens.id_token, callbackClientId, nonce);
-    if (previous && identity.subject !== previous.subject) throw new Error("The selected ChatGPT account does not match the saved account registration.");
+    if (hasActiveRegistration && previous?.subject && identity.subject !== previous.subject) {
+      throw new Error("The selected ChatGPT account does not match the saved account registration.");
+    }
     const profile: StoredProfile = {
       issuer: identity.issuer,
       subject: identity.subject,
@@ -746,12 +751,17 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   }
 
   async #authorize(options: { state: string; nonce: string; challenge: string; hostId: string; clientId: string }): Promise<URL> {
+    this.#abortPendingSignIn?.(new Error("Superseded by a newer ChatGPT sign-in attempt."));
     let resolveCallback: ((value: URL) => void) | undefined;
     let rejectCallback: ((reason: Error) => void) | undefined;
     const callbackPromise = new Promise<URL>((resolvePromise, reject) => {
       resolveCallback = resolvePromise;
       rejectCallback = reject;
     });
+    const abortSignIn = (reason: Error) => {
+      rejectCallback?.(reason);
+    };
+    this.#abortPendingSignIn = abortSignIn;
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -791,6 +801,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       if (options.clientId !== "dynamic_agent_client" && issuedClientId && issuedClientId !== options.clientId) throw new Error("ChatGPT returned a different issued client ID.");
       return callback;
     } finally {
+      if (this.#abortPendingSignIn === abortSignIn) this.#abortPendingSignIn = undefined;
       clearTimeout(timeout);
       // Let the callback response finish before closing the loopback listener.
       server.stop(false);

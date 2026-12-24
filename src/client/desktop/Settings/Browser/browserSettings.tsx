@@ -19,7 +19,7 @@ type CookieSummary = {
 
 const DEFAULT_SETTINGS: BrowserSettingsData = {
   openLinksInEmbeddedBrowser: true,
-  useEmbeddedBrowserForOAuth: true,
+  useEmbeddedBrowserForOAuth: false,
   persistCookiesAndStorage: true,
   searchEngine: "google",
   homeUrl: "https://www.google.com",
@@ -116,20 +116,6 @@ export function BrowserSettingsView({
               type="checkbox"
               checked={settings.openLinksInEmbeddedBrowser}
               onChange={(event) => void applyPatch({ openLinksInEmbeddedBrowser: event.target.checked })}
-            />
-          </label>
-        </div>
-
-        <div className="mc-settings__row">
-          <div>
-            <strong>OAuth 登录使用内置浏览器</strong>
-            <span>账号授权与登录跳转优先在内置浏览器中完成，共享持久化会话与 Cookie。</span>
-          </div>
-          <label className="mc-wallpaper__toggle">
-            <input
-              type="checkbox"
-              checked={settings.useEmbeddedBrowserForOAuth}
-              onChange={(event) => void applyPatch({ useEmbeddedBrowserForOAuth: event.target.checked })}
             />
           </label>
         </div>
