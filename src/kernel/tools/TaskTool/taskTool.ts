@@ -25,16 +25,14 @@ const inputSchema = z.object({
   role: z.string().trim().min(1).max(40).optional(),
   laneId: z.string().trim().min(1).max(41).optional(),
 }).superRefine((input, refinement) => {
-  if (input.mode === "wait") {
+  const isWaitMode = input.mode === "wait" || (input.mode === undefined && Boolean(input.agent_id) && !input.task);
+  if (isWaitMode) {
     if (!input.agent_id) {
       refinement.addIssue({
         code: "custom",
         path: ["agent_id"],
         message: "agent_id is required in wait mode.",
       });
-    }
-    if (input.background || input.role || input.laneId || input.task) {
-      refinement.addIssue({ code: "custom", message: "Wait mode accepts agent_id and timeout_ms only." });
     }
   } else if (!input.task) {
     refinement.addIssue({
@@ -70,7 +68,7 @@ export const taskTool = definePlugin({
       name: "task",
       description: [
         "Delegate a bounded task to a child Agent and return its concise report.",
-        "Set background=true to start independent work and return an agent_id immediately; use mode=wait with that id when its result is needed.",
+        "Set background=true to start independent work and return an agent_id immediately; to wait for its result, pass mode='wait' and agent_id (with optional timeout_ms).",
         "Optionally set role to a registered Agent role or a role type from the active workflow; omit it to use the general role.",
         "For an active governed workflow, dispatch the role named by the current gate; include laneId for T2 lanes.",
       ].join(" "),
@@ -88,7 +86,8 @@ export const taskTool = definePlugin({
       laneId,
     }, execution) => {
       try {
-        if (mode === "wait") {
+        const isWaitMode = mode === "wait" || (mode === undefined && Boolean(agentId) && !assignedTask);
+        if (isWaitMode) {
           if (!runner.waitFor) {
             throw new Error("This Agent runtime does not support background task waiting.");
           }

@@ -160,6 +160,22 @@ test("task tool applies a gate from the child's host-verified result", async () 
     expect(waitedFor).toEqual(["subagent-background-1:parent-session"]);
     expect(waitedTimeouts).toEqual([120_000]);
 
+    const waitedWithDescription = await catalog.execute("task", {
+      mode: "wait",
+      agent_id: "subagent-background-2",
+      task: "Retrieve review results.",
+      background: false,
+      role: "implementer",
+    }, context);
+    expect(waitedWithDescription.isError).toBeUndefined();
+    expect(waitedWithDescription.content).toBe("Background task completed.");
+
+    const waitedImplicitMode = await catalog.execute("task", {
+      agent_id: "subagent-background-3",
+    }, context);
+    expect(waitedImplicitMode.isError).toBeUndefined();
+    expect(waitedImplicitMode.content).toBe("Background task completed.");
+
     childResult = {
       status: "failed",
       summary: "The independent review found a major issue.",
