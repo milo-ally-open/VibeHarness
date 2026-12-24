@@ -16,6 +16,7 @@ function createComputerHostController(options = {}) {
   const BrowserWindow = options.BrowserWindow || electron.BrowserWindow;
   const desktopCapturer = options.desktopCapturer || electron.desktopCapturer;
   const screen = options.screen || electron.screen;
+  const globalShortcut = options.globalShortcut || electron.globalShortcut;
   const platform = options.platform || process.platform;
   const driver = options.executeNative
     ? {
@@ -30,8 +31,12 @@ function createComputerHostController(options = {}) {
 
   let overlayWindow = null;
   let cursorWindow = null;
+  let borderWindows = [];
   let overlayHideTimer = null;
   let lastFullScreenshot = null;
+  let sessionActive = false;
+  let sessionInterrupted = false;
+  let escRegistered = false;
 
   function ensureCursorOverlay(logicalX, logicalY, clicking = false) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
@@ -138,6 +143,112 @@ function createComputerHostController(options = {}) {
     } catch {
       // Overlay is best-effort
     }
+  }
+
+  function ensureBorderGlow() {
+    if (!BrowserWindow || !screen || options.disableOverlay) return;
+    try {
+      const display = screen.getPrimaryDisplay();
+      const bounds = display?.bounds || { x: 0, y: 0, width: 1920, height: 1080 };
+      const t = 14;
+      const rects = [
+        { x: bounds.x, y: bounds.y, width: bounds.width, height: t, side: "top" },
+        { x: bounds.x, y: bounds.y + bounds.height - t, width: bounds.width, height: t, side: "bottom" },
+        { x: bounds.x, y: bounds.y + t, width: t, height: Math.max(1, bounds.height - t * 2), side: "left" },
+        { x: bounds.x + bounds.width - t, y: bounds.y + t, width: t, height: Math.max(1, bounds.height - t * 2), side: "right" },
+      ];
+      if (borderWindows.length !== 4 || borderWindows.some((w) => !w || w.isDestroyed())) {
+        for (const w of borderWindows) {
+          if (w && !w.isDestroyed()) {
+            try { w.close(); } catch {}
+          }
+        }
+        borderWindows = rects.map((r) => {
+          const win = new BrowserWindow({
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+            frame: false,
+            transparent: true,
+            alwaysOnTop: true,
+            skipTaskbar: true,
+            resizable: false,
+            focusable: false,
+            hasShadow: false,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          });
+          win.setIgnoreMouseEvents(true);
+          const dir =
+            r.side === "top" ? "to bottom" : r.side === "bottom" ? "to top" : r.side === "left" ? "to right" : "to left";
+          const glowHtml = `<!doctype html><html><body style="margin:0;width:100vw;height:100vh;overflow:hidden;background:transparent;">
+            <style>
+              @keyframes vhGlow { 0%,100% { opacity: 0.45; } 50% { opacity: 0.95; } }
+              .g { width:100%;height:100%;background:linear-gradient(${dir}, rgba(56,189,248,0.85), rgba(99,102,241,0.55) 45%, rgba(139,92,246,0) 100%);animation:vhGlow 2.2s ease-in-out infinite; }
+            </style>
+            <div class="g"></div>
+          </body></html>`;
+          void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(glowHtml)}`);
+          return win;
+        });
+      } else {
+        borderWindows.forEach((win, i) => {
+          const r = rects[i];
+          if (win && !win.isDestroyed() && r) {
+            win.setBounds({ x: r.x, y: r.y, width: r.width, height: r.height });
+            win.showInactive();
+          }
+        });
+      }
+    } catch {
+      // Border glow is best-effort
+    }
+  }
+
+  function hideBorderGlow() {
+    for (const win of borderWindows) {
+      if (win && !win.isDestroyed()) {
+        try { win.hide(); } catch {}
+      }
+    }
+  }
+
+  function enterComputerUseSession() {
+    sessionActive = true;
+    sessionInterrupted = false;
+    ensureBorderGlow();
+    showOverlay("Agent 正在操控桌面 · 按 Esc 退出");
+    if (globalShortcut && typeof globalShortcut.register === "function" && !escRegistered) {
+      try {
+        escRegistered = Boolean(
+          globalShortcut.register("Escape", () => {
+            sessionInterrupted = true;
+            exitComputerUseSession(true);
+          }),
+        );
+      } catch {
+        escRegistered = false;
+      }
+    }
+    return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+  }
+
+  function exitComputerUseSession(keepInterrupted = false) {
+    sessionActive = false;
+    if (!keepInterrupted) sessionInterrupted = false;
+    hideBorderGlow();
+    hideOverlay();
+    if (escRegistered && globalShortcut && typeof globalShortcut.unregister === "function") {
+      try {
+        globalShortcut.unregister("Escape");
+      } catch {}
+      escRegistered = false;
+    }
+    return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
   }
 
   function hideOverlay() {
@@ -257,6 +368,12 @@ function createComputerHostController(options = {}) {
     switch (command.op) {
       case "screenshot":
         return await captureScreen(command);
+      case "session_enter":
+        return enterComputerUseSession();
+      case "session_exit":
+        return exitComputerUseSession(false);
+      case "session_status":
+        return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
       case "hide_overlay":
         hideOverlay();
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -393,7 +510,8 @@ function createComputerHostController(options = {}) {
       clearTimeout(overlayHideTimer);
       overlayHideTimer = null;
     }
-    for (const win of [overlayWindow, cursorWindow]) {
+    exitComputerUseSession(false);
+    for (const win of [overlayWindow, cursorWindow, ...borderWindows]) {
       if (win && !win.isDestroyed()) {
         try {
           win.close();
@@ -402,6 +520,7 @@ function createComputerHostController(options = {}) {
     }
     overlayWindow = null;
     cursorWindow = null;
+    borderWindows = [];
     driver.dispose();
   }
 

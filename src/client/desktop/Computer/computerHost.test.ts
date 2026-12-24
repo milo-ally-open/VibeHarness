@@ -207,3 +207,34 @@ test("computerHost maps image coordinates to logical/physical coordinates and wa
     controller.stop();
   }
 });
+
+test("computerHost manages session_enter, Esc interrupt, and session_exit", async () => {
+  const registered = new Map<string, () => void>();
+  const controller = createComputerHostController({
+    disableOverlay: true,
+    platform: "win32",
+    globalShortcut: {
+      register: (accel: string, cb: () => void) => {
+        registered.set(accel, cb);
+        return true;
+      },
+      unregister: (accel: string) => {
+        registered.delete(accel);
+      },
+    },
+  });
+  try {
+    const enter = await controller.handleCommand({ op: "session_enter" });
+    expect(enter).toEqual({ ok: true, active: true, interrupted: false });
+    expect(registered.has("Escape")).toBe(true);
+
+    registered.get("Escape")!();
+    const afterEsc = await controller.handleCommand({ op: "session_status" });
+    expect(afterEsc).toEqual({ ok: true, active: false, interrupted: true });
+
+    const exit = await controller.handleCommand({ op: "session_exit" });
+    expect(exit).toEqual({ ok: true, active: false, interrupted: false });
+  } finally {
+    controller.stop();
+  }
+});

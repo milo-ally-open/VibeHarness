@@ -132,7 +132,38 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "session",
+    description:
+      "Enter or exit Codex-style Computer Use takeover mode (displays glowing screen border + Agent cursor and enables user Esc interrupt), or check session status.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["enter", "exit", "status"] },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
 ];
+
+let sessionEntered = false;
+
+async function ensureSessionAndCheckInterrupt(): Promise<void> {
+  if (!HOST_URL) return;
+  if (!sessionEntered) {
+    await callDesktopHost("session_enter", {}).catch(() => undefined);
+    sessionEntered = true;
+    return;
+  }
+  const status = await callDesktopHost("session_status", {}).catch(() => undefined);
+  if (status?.interrupted) {
+    sessionEntered = false;
+    throw new Error(
+      "Computer Use session was interrupted by the user pressing Esc. Stop desktop automation and ask the user for next instructions.",
+    );
+  }
+}
 
 async function callDesktopHost(op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!HOST_URL) {
@@ -224,7 +255,28 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
   const driver = getDesktopDriver();
   try {
     switch (name) {
+      case "session": {
+        const action = String(args.action || "status");
+        if (!HOST_URL) {
+          return {
+            content: [{ type: "text", text: JSON.stringify({ ok: true, active: false, interrupted: false, headless: true }) }],
+          };
+        }
+        if (action === "enter") {
+          const res = await callDesktopHost("session_enter", {});
+          sessionEntered = true;
+          return { content: [{ type: "text", text: JSON.stringify(res) }] };
+        }
+        if (action === "exit") {
+          const res = await callDesktopHost("session_exit", {});
+          sessionEntered = false;
+          return { content: [{ type: "text", text: JSON.stringify(res) }] };
+        }
+        const res = await callDesktopHost("session_status", {});
+        return { content: [{ type: "text", text: JSON.stringify(res) }] };
+      }
       case "screenshot": {
+        await ensureSessionAndCheckInterrupt();
         const result = await callDesktopHost("screenshot", args);
         if (!args.region && typeof result.imageWidth === "number" && typeof result.logicalWidth === "number") {
           lastScreenMetrics = {
@@ -250,6 +302,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         };
       }
       case "mouse": {
+        await ensureSessionAndCheckInterrupt();
         const coordinateSpace = args.coordinateSpace === "logical" ? "logical" : "image";
         const logical = toLogicalCoords(Number(args.x), Number(args.y), coordinateSpace);
         const physical = toDriverPoint(logical.x, logical.y, driver.usesPhysicalCoords);
@@ -291,6 +344,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         };
       }
       case "keyboard": {
+        await ensureSessionAndCheckInterrupt();
         const res = await driver.keyboard({
           action: String(args.action || "type") as KeyboardOptions["action"],
           ...(typeof args.text === "string" ? { text: args.text } : {}),

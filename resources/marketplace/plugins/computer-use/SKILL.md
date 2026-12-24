@@ -12,11 +12,11 @@ Native TypeScript desktop automation backed by OS-level input APIs (`bun:ffi` `u
 - If missing, inform the user to enable **Computer Use** in **Marketplace -> Official**, then stop. Do not fabricate shell workarounds for GUI actions unless explicitly requested.
 
 ## 2. Deterministic Observe -> Act -> Verify Loop
-1. **Observe**: Always call `mcp__computer_use__screenshot` before targeting coordinates. Optionally call `mcp__computer_use__windows(action="list")` to inspect `foregroundWindow` and real visible windows (`zOrder`).
+1. **Enter Session & Observe**: Call `mcp__computer_use__session(action="enter")` (or `screenshot` directly, which auto-enters Computer Use takeover mode with glowing screen borders and `Esc` interrupt support). Always call `mcp__computer_use__screenshot` before targeting coordinates. Optionally call `mcp__computer_use__windows(action="list")` to inspect `foregroundWindow` and real visible windows (`zOrder`).
 2. **Coordinate Space (Zero Manual Scaling)**: Pass pixel coordinates observed directly in the screenshot image (`coordinateSpace="image"`, default). Host scaling to logical/physical screen pixels is automatic. Pass `coordinateSpace="logical"` only when reusing coordinates returned by `windows(action="list")`.
 3. **Act**: Execute one atomic `mouse`, `keyboard`, or `windows` call.
 4. **Verify Feedback**: Inspect `feedback.foregroundWindow`, `feedback.windowUnderCursor`, and `logicalPos` in the tool response immediately. Confirm the intended window received focus or hit before sending follow-up keys.
-5. **Wait & Re-Capture**: After launching an app (`double_click` or `enter`), call `mcp__computer_use__wait(windowTitle="...", timeoutMs=8000)` instead of blind polling, then call `screenshot` to confirm visual state.
+5. **Wait, Re-Capture & Exit**: After launching an app (`double_click` or `enter`), call `mcp__computer_use__wait(windowTitle="...", timeoutMs=8000)` instead of blind polling, then call `screenshot` to confirm visual state. When the desktop task finishes, call `mcp__computer_use__session(action="exit")` to turn off the border glow. If any call reports `interrupted by the user pressing Esc`, stop immediately and ask the user how to proceed.
 
 ## 3. Atomic Tool Matrix
 
