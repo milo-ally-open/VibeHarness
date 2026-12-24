@@ -36,8 +36,8 @@ function createComputerHostController(options = {}) {
   function ensureCursorOverlay(logicalX, logicalY, clicking = false) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
     try {
-      const x = Math.max(0, Math.round(logicalX) + 4);
-      const y = Math.max(0, Math.round(logicalY) + 4);
+      const x = Math.round(logicalX) - 4;
+      const y = Math.round(logicalY) - 3;
       if (!cursorWindow || cursorWindow.isDestroyed()) {
         cursorWindow = new BrowserWindow({
           x,
@@ -61,10 +61,10 @@ function createComputerHostController(options = {}) {
         const cursorHtml = `<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden;">
           <style>
             @keyframes r { 0% { transform: scale(0.35); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
-            .ring { position:absolute; left:2px; top:2px; width:20px; height:20px; border-radius:999px; border:2px solid #38bdf8; background:rgba(99,102,241,0.22); opacity:0; }
+            .ring { position:absolute; left:-6px; top:-7px; width:20px; height:20px; border-radius:999px; border:2px solid #38bdf8; background:rgba(99,102,241,0.22); opacity:0; }
             .ring.active { animation: r 460ms ease-out; }
           </style>
-          <div style="position:relative;display:inline-flex;align-items:flex-start;gap:4px;padding:6px;">
+          <div style="position:relative;display:inline-flex;align-items:flex-start;gap:4px;padding:0;">
             <div id="vh-ring" class="ring"></div>
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style="filter:drop-shadow(0 3px 8px rgba(99,102,241,0.55));">
               <defs><linearGradient id="g" x1="3" y1="2" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38bdf8"/><stop offset="55%" stop-color="#6366f1"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs>

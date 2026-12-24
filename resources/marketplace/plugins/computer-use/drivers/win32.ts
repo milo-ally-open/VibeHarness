@@ -314,6 +314,11 @@ export function createWin32Driver(): DesktopDriver {
 
     async mouse(options: MouseOptions) {
       const modifiers = options.modifiers ?? [];
+      const shouldRestoreUserCursor = options.action !== "move" && options.action !== "mouse_down";
+      const savedCursorBuf = new Int32Array(2);
+      const hasSavedCursor = shouldRestoreUserCursor && user32.symbols.GetCursorPos(ptr(savedCursorBuf));
+      const savedX = savedCursorBuf[0] ?? 0;
+      const savedY = savedCursorBuf[1] ?? 0;
       for (const m of modifiers) sendKeyState(m, false);
       let sentEvents = 0;
       let clickIntervalMs: number | undefined;
@@ -398,13 +403,22 @@ export function createWin32Driver(): DesktopDriver {
         }
       }
       sleepSync(45);
+      const feedback = {
+        ...readFeedbackSync(),
+        sentEvents,
+        ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
+      };
+      if (hasSavedCursor) {
+        try {
+          const { normX: restoreX, normY: restoreY } = toVirtualNormalized(savedX, savedY);
+          sendMouseInput(MOUSEEVENTF_MOVE | absFlags, restoreX, restoreY);
+        } catch {
+          // Best-effort restore of user cursor position
+        }
+      }
       return {
         ok: true,
-        feedback: {
-          ...readFeedbackSync(),
-          sentEvents,
-          ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
-        },
+        feedback,
       };
     },
 
