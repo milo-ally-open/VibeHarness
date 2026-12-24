@@ -1,0 +1,33 @@
+.vh-git-diff {
+  overflow: auto;
+  font: 12px/1.65 var(--font-mono);
+}
+.vh-git-group { margin-top: 12px; }
+.vh-git-group h3 {
+  margin: 0 0 4px;
+  padding: 4px 9px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--fg-subtle);
+}
+.vh-git-diff__row {
+  display: flex;
+  min-width: max-content;
+  color: var(--fg-subtle);
+}
+.vh-git-diff__number {
+  flex: 0 0 3.5em;
+  padding-right: .7em;
+  text-align: right;
+  user-select: none;
+  color: var(--fg-subtlest);
+}
+.vh-git-diff__row code { white-space: pre; font: inherit; }
+.vh-git-diff__row[data-kind="add"] {
+  background: color-mix(in srgb, #32a66b 15%, transparent);
+  color: #62c98b;
+}
+.vh-git-diff__row[data-kind="del"] {
+  background: color-mix(in srgb, #df5959 15%, transparent);
+  color: #f08a83;
+}

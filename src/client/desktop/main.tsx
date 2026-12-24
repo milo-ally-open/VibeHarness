@@ -1,4 +1,5 @@
 import React, { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
+import { GitDiffView } from "./Git/diffView.js";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import {
@@ -774,6 +775,10 @@ function App() {
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState("");
   const [gitFile, setGitFile] = useState("");
+  const [gitFileStaged, setGitFileStaged] = useState(false);
+  const gitDiffRequest = useRef(0);
+  const gitSelection = useRef({ path: "", staged: false });
+  const gitRefreshRequest = useRef(0);
   const [gitError, setGitError] = useState("");
   const [gitLoading, setGitLoading] = useState(false);
   const [gitCommits, setGitCommits] = useState<GitCommit[]>([]);
@@ -1728,7 +1733,7 @@ function App() {
       setLoadingWorkspaceSessions((current) => new Set(current).add(requestedWorkspace));
     }
     try {
-      const result = await api<{ sessions: Session[] }>("/api/sessions", {}, requestedWorkspace);
+      const result = await api<{ sessions: Session[] }>("/api/sessions?limit=200", {}, requestedWorkspace);
       const effectiveWorkspace = requestedWorkspace || workspaceRef.current;
       if (!workspaceSessionSnapshotGateRef.current.isCurrent(requestedWorkspace, revision)) return;
       for (const item of result.sessions) {
@@ -3826,31 +3831,44 @@ function App() {
   }
 
   async function refreshGit() {
+    const request = ++gitRefreshRequest.current;
     setGitLoading(true);
     setGitError("");
     try {
       const result = await api<GitStatus>("/api/git/status");
+      if (request !== gitRefreshRequest.current) return;
       setGitStatus(result);
       const [history, branches] = await Promise.all([
         api<{ commits: GitCommit[] }>("/api/git/log?limit=30"),
         api<{ branches: GitBranch[] }>("/api/git/branches"),
       ]);
+      if (request !== gitRefreshRequest.current) return;
       setGitCommits(history.commits);
       setGitBranches(branches.branches);
-      const selectedPath = result.files.some((file) => file.path === gitFile)
-        ? gitFile
+      const selection = gitSelection.current;
+      const selectedPath = result.files.some((file) => file.path === selection.path)
+        ? selection.path
         : result.files[0]?.path ?? "";
       setGitFile(selectedPath);
       if (selectedPath) {
         const selected = result.files.find((file) => file.path === selectedPath);
-        await loadGitDiff(selectedPath, Boolean(selected?.index.trim() && !selected.worktree.trim()));
+        const hasStaged = !selected?.untracked && Boolean(selected?.index.trim());
+        const hasUnstaged = Boolean(selected?.untracked || selected?.worktree.trim());
+        const staged = hasStaged && (!hasUnstaged || (selection.path === selectedPath && selection.staged));
+        await loadGitDiff(selectedPath, staged);
       }
-      else setGitDiff("");
+      else {
+        ++gitDiffRequest.current;
+        gitSelection.current = { path: "", staged: false };
+        setGitFileStaged(false);
+        setGitDiff("");
+      }
     } catch (error) {
+      if (request !== gitRefreshRequest.current) return;
       setGitStatus(null);
       setGitError(error instanceof Error ? error.message : String(error));
     } finally {
-      setGitLoading(false);
+      if (request === gitRefreshRequest.current) setGitLoading(false);
     }
   }
 
@@ -3873,14 +3891,19 @@ function App() {
   }, [workspace]);
 
   async function loadGitDiff(filePath: string, staged = false) {
+    const request = ++gitDiffRequest.current;
+    gitSelection.current = { path: filePath, staged };
     setGitFile(filePath);
+    setGitFileStaged(staged);
     setGitError("");
+    setGitDiff("");
     try {
       const result = await api<{ diff: string }>(
         `/api/git/diff?path=${encodeURIComponent(filePath)}&staged=${staged}`,
       );
-      setGitDiff(result.diff);
+      if (request === gitDiffRequest.current) setGitDiff(result.diff);
     } catch (error) {
+      if (request !== gitDiffRequest.current) return;
       setGitDiff("");
       setGitError(error instanceof Error ? error.message : String(error));
     }
@@ -5543,11 +5566,11 @@ function App() {
                   <input aria-label="提交说明" value={commitMessage} maxLength={8_000}
                     onChange={(event) => setCommitMessage(event.target.value)} placeholder="提交说明" />
                   <button className="btn-quiet" disabled={commitMessageGenerating || gitLoading
-                    || !gitStatus.files.some((file) => file.index.trim())}
+                    || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
                     onClick={() => void generateGitCommitMessage()}>
                     {commitMessageGenerating ? "生成中…" : "AI 生成"}
                   </button>
-                  <button className="btn-primary" disabled={!commitMessage.trim() || !gitStatus.files.some((file) => file.index.trim())}
+                  <button className="btn-primary" disabled={!commitMessage.trim() || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
                     onClick={() => void createGitCommit()}>{translate("main.commitStaged")}</button>
                 </section>
                 <div className="git-browser">
@@ -5555,27 +5578,33 @@ function App() {
                     <div className="git-files__heading"><h2>{translate("main.changedFiles")}</h2>
                       <button className="btn-quiet" disabled={!gitStatus.files.length} onClick={() => void stageAllGit()}>{translate("main.stageAll")}</button>
                     </div>
-                    {gitStatus.files.length === 0
-                      ? <p className="muted-note">{translate("main.cleanWorkspace")}</p>
-                      : gitStatus.files.map((file) => <div className="git-file-row" key={file.path}>
-                        <button className="git-file" data-active={gitFile === file.path}
-                          onClick={() => void loadGitDiff(file.path, Boolean(file.index.trim() && !file.worktree.trim()))}>
+                    {gitStatus.files.length === 0 && <p className="muted-note">{translate("main.cleanWorkspace")}</p>}
+                    {([true, false] as const).map((staged) => {
+                      const files = gitStatus.files.filter((file) => staged ? !file.untracked && Boolean(file.index.trim()) : Boolean(file.worktree.trim() || file.untracked));
+                      if (!files.length) return null;
+                      return <div className="vh-git-group" key={String(staged)}>
+                        <h3>{translate(staged ? "toolCard.staged" : "toolCard.unstaged")} · {files.length}</h3>
+                        {files.map((file) => <div className="git-file-row" key={file.path}>
+                        <button className="git-file" data-active={gitFile === file.path && gitFileStaged === staged}
+                          onClick={() => void loadGitDiff(file.path, staged)}>
                           <span>{file.path}</span>
                           <small>{file.untracked ? translate("main.untracked") : `${file.index}${file.worktree}`.trim()}</small>
                         </button>
-                        {file.worktree.trim() || file.untracked ? <button className="git-file-action" title="暂存文件"
+                        {!staged ? <button className="git-file-action" title="暂存文件"
                           onClick={() => void updateGitStage(file.path, true)}>{translate("main.stage")}</button> : null}
-                        {file.index.trim() ? <button className="git-file-action" title="取消暂存"
+                        {staged ? <button className="git-file-action" title="取消暂存"
                           onClick={() => void updateGitStage(file.path, false)}>{translate("main.revert")}</button> : null}
-                        {file.worktree.trim() || file.untracked ? <button className="git-file-action git-file-action--danger" title="丢弃工作区更改"
+                        {!staged ? <button className="git-file-action git-file-action--danger" title="丢弃工作区更改"
                           onClick={() => setGitConfirmation({ action: "discard", paths: [file.path] })}>{translate("main.discard")}</button> : null}
                       </div>)}
+                      </div>;
+                    })}
                   </section>
                   <section className="git-diff">
                     <h2>{gitFile || translate("main.diffPreview")}</h2>
-                    <pre>{gitFile
-                      ? gitDiff || "此文件暂无可显示的文本差异（可能是二进制文件）。"
-                      : "选择一个更改文件以查看差异。"}</pre>
+                    {gitDiff ? <GitDiffView patch={gitDiff} /> : <p className="muted-note">{gitFile
+                      ? "此文件暂无可显示的文本差异（可能是二进制文件）。"
+                      : "选择一个更改文件以查看差异。"}</p>}
                   </section>
                 </div>
               </>}

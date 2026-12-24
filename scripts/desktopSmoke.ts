@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { startApprovalSmokeProvider } from "../test/desktop/approvalSmokeProvider.js";
 import { smokeMarketplace } from "../test/desktop/marketplaceSmoke.js";
 import { startOAuthSmokeFixture } from "../test/desktop/oauthSmokeFixture.js";
@@ -139,6 +139,21 @@ try {
     env.VIBEHARNESS_SMOKE_OAUTH_URL = oauthFixture.url.origin;
     env.VIBEHARNESS_CREDENTIALS_KEY = oauthFixture.key;
   }
+  if (process.argv.includes("--git")) {
+    const workspace = join(profile, "workspace");
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", "-C", workspace, ...args]);
+      if (result.exitCode !== 0) throw new Error(`Git fixture failed: ${result.stderr.toString()}`);
+    };
+    git("init");
+    await writeFile(join(workspace, "sample.txt"), "original\n");
+    git("add", "sample.txt");
+    git("-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid", "commit", "-m", "Initial");
+    await writeFile(join(workspace, "sample.txt"), "staged\n");
+    git("add", "sample.txt");
+    await writeFile(join(workspace, "sample.txt"), "working\n");
+    await writeFile(join(workspace, "untracked.txt"), "new\n");
+  }
   desktop = await startDesktop();
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
   if (!oauthFixture) {
@@ -234,6 +249,15 @@ try {
     }
   }
   if (process.argv.includes("--marketplace")) await smokeMarketplace(desktop);
+  if (process.argv.includes("--git")) {
+    await click('button[aria-label="Git"]');
+    await waitFor(`document.querySelectorAll('.vh-git-group').length`, 2);
+    await click('.vh-git-group .git-file');
+    await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('staged'))`, true);
+    await desktop.evaluate(`document.querySelectorAll('.vh-git-group .git-file')[1].click(); true`);
+    await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('working'))`, true);
+    console.log("Electron staged and working-tree diffs passed.");
+  }
   if (process.argv.includes("--workflow")) {
     await click('button[aria-label="Agent 架构"]');
     await waitFor(`Boolean(document.querySelector('.mc-workflow-editor__toolbar button:not(:disabled)')) && document.querySelectorAll('.mc-workflow-node').length > 0`, true);
@@ -389,7 +413,7 @@ try {
   passed = true;
 } catch (error) {
   console.error(error);
-  if (desktop && (process.argv.includes("--approvals") || process.argv.includes("--marketplace") || process.argv.includes("--providers") || process.argv.includes("--workflow"))) {
+  if (desktop && (process.argv.includes("--approvals") || process.argv.includes("--marketplace") || process.argv.includes("--providers") || process.argv.includes("--workflow") || process.argv.includes("--git"))) {
     console.error("Renderer state:", await desktop.evaluate<string>("document.body.innerText.slice(-6000)").catch(() => "unavailable"));
   }
   process.exitCode = 1;
