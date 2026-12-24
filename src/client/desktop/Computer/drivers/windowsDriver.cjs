@@ -137,6 +137,7 @@ $vkMap = @{
     'space' = 0x20; 'backspace' = 0x08; 'delete' = 0x2E; 'del' = 0x2E;
     'home' = 0x24; 'end' = 0x23; 'pageup' = 0x21; 'pagedown' = 0x22;
     'left' = 0x25; 'up' = 0x26; 'right' = 0x27; 'down' = 0x28;
+    'apps' = 0x5D; 'menu_key' = 0x5D; 'capslock' = 0x14; 'insert' = 0x2D; 'printscreen' = 0x2C;
     'f1' = 0x70; 'f2' = 0x71; 'f3' = 0x72; 'f4' = 0x73; 'f5' = 0x74; 'f6' = 0x75;
     'f7' = 0x76; 'f8' = 0x77; 'f9' = 0x78; 'f10' = 0x79; 'f11' = 0x7A; 'f12' = 0x7B;
 }
@@ -167,6 +168,12 @@ while ($true) {
             'mouse' {
                 $x = [int]$cmd.x
                 $y = [int]$cmd.y
+                $modVks = @()
+                if ($null -ne $cmd.modifiers) {
+                    foreach ($m in $cmd.modifiers) { $modVks += (Resolve-Vk ([string]$m)) }
+                }
+                foreach ($vk in $modVks) { [VhDesktopNative]::SendKeyState($vk, $false) }
+                try {
                 [VhDesktopNative]::SetCursorPos($x, $y) | Out-Null
                 switch ($cmd.action) {
                     'move' { }
@@ -181,6 +188,13 @@ while ($true) {
                         [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
                         [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
                     }
+                    'triple_click' {
+                        for ($i = 0; $i -lt 3; $i++) {
+                            if ($i -gt 0) { Start-Sleep -Milliseconds 50 }
+                            [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
+                            [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                        }
+                    }
                     'right_click' {
                         [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero)
                         [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTUP, 0, 0, 0, [UIntPtr]::Zero)
@@ -188,6 +202,18 @@ while ($true) {
                     'middle_click' {
                         [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, [UIntPtr]::Zero)
                         [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEUP, 0, 0, 0, [UIntPtr]::Zero)
+                    }
+                    'mouse_down' {
+                        $btn = if ($null -ne $cmd.button) { [string]$cmd.button } else { 'left' }
+                        if ($btn -eq 'right') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero) }
+                        elseif ($btn -eq 'middle') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, [UIntPtr]::Zero) }
+                        else { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero) }
+                    }
+                    'mouse_up' {
+                        $btn = if ($null -ne $cmd.button) { [string]$cmd.button } else { 'left' }
+                        if ($btn -eq 'right') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTUP, 0, 0, 0, [UIntPtr]::Zero) }
+                        elseif ($btn -eq 'middle') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEUP, 0, 0, 0, [UIntPtr]::Zero) }
+                        else { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero) }
                     }
                     'drag' {
                         $toX = [int]$cmd.toX; $toY = [int]$cmd.toY
@@ -205,6 +231,9 @@ while ($true) {
                     }
                     default { throw "Unsupported mouse action: $($cmd.action)" }
                 }
+                } finally {
+                    for ($i = $modVks.Count - 1; $i -ge 0; $i--) { [VhDesktopNative]::SendKeyState($modVks[$i], $true) }
+                }
                 [Console]::Out.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
             }
             'keyboard' {
@@ -213,6 +242,9 @@ while ($true) {
                     $vks = @()
                     foreach ($k in $cmd.keys) { $vks += (Resolve-Vk ([string]$k)) }
                     [VhDesktopNative]::SendVirtualKeys([uint16[]]$vks)
+                } elseif ($cmd.action -eq 'key_down' -or $cmd.action -eq 'key_up') {
+                    $isUp = $cmd.action -eq 'key_up'
+                    foreach ($k in $cmd.keys) { [VhDesktopNative]::SendKeyState((Resolve-Vk ([string]$k)), $isUp) }
                 } else { throw "Unsupported keyboard action: $($cmd.action)" }
                 [Console]::Out.WriteLine((@{ id = $id; ok = $true } | ConvertTo-Json -Compress))
             }

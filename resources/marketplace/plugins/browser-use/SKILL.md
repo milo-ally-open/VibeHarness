@@ -1,13 +1,16 @@
 ---
 name: browser-use
-description: Control the built-in VibeHarness browser to navigate URLs, inspect interactive snapshots, click elements, type text, capture screenshots, and preview local HTML.
+description: Control VibeHarness's built-in browser via the browser_use MCP tools (navigate, snapshot, click/double-click/right-click, hover, scroll, drag, type, press, select, wait, screenshot, preview).
 ---
 
-# Browser Use Skill
+# Browser Use Skill (`browser_use` MCP)
 
-Use the `browser_*` tools provided by the **Browser Use** plugin to interact with web pages and local HTTP apps inside VibeHarness:
+Use the `mcp__browser_use__*` tools provided by this plugin to interact with web pages inside VibeHarness's built-in browser:
 
-1. **Navigate**: Call `browser_navigate` with an `http://` or `https://` URL (or `browser_preview` for local HTML / workspace HTML files).
-2. **Inspect**: Call `browser_snapshot` to get interactive element refs (`e0`, `e1`, ...), labels, and bounding boxes.
-3. **Act**: Use `browser_click` (by `ref` or `x`/`y` coordinates) and `browser_type` (with `submit: true` when submitting a form).
-4. **Verify**: Call `browser_screenshot` to visually inspect the rendered page, or `browser_back` / `browser_reload` to navigate history.
+1. **Navigate / Preview**: `mcp__browser_use__navigate` (`url`) or `mcp__browser_use__preview` (`html` / `path`).
+2. **Inspect**: `mcp__browser_use__snapshot` returns interactive element refs (`e0`, `e1`, ...) and bounding boxes.
+3. **Interact**:
+   - `mcp__browser_use__click`: left, right (`button: "right"`), middle, double-click (`clickCount: 2`), triple-click (`clickCount: 3`), and modifier+click (`modifiers: ["ctrl"]`).
+   - `mcp__browser_use__hover`, `mcp__browser_use__scroll`, `mcp__browser_use__drag`.
+   - `mcp__browser_use__type` (`clearFirst`, `submit`), `mcp__browser_use__press` (`keys`), `mcp__browser_use__select` (`value` / `label`).
+4. **Wait & Verify**: `mcp__browser_use__wait` (`ms` / `selector` / `text`) and `mcp__browser_use__screenshot`.

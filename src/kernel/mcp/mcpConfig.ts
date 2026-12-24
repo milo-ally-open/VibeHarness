@@ -47,7 +47,7 @@ export async function readMcpConfig(roots: {
 }): Promise<{ readonly servers: McpServerMap; readonly errors: readonly string[] }> {
   const servers: McpServerMap = {};
   const errors: string[] = [];
-  const paths: string[] = [];
+  const paths: Array<{ readonly path: string; readonly pluginDir?: string }> = [];
   for (const pluginRoot of roots.pluginRoots ?? []) {
     try {
       const candidate = join(pluginRoot, "mcp.json");
@@ -64,7 +64,7 @@ export async function readMcpConfig(roots: {
         errors.push(`${candidate}: plugin mcp.json escapes the plugin directory.`);
         continue;
       }
-      paths.push(canonicalFile);
+      paths.push({ path: canonicalFile, pluginDir: canonicalRoot });
     } catch (error) {
       errors.push(`${join(pluginRoot, "mcp.json")}: ${errorMessage(error)}`);
     }
@@ -72,13 +72,13 @@ export async function readMcpConfig(roots: {
   for (const root of [roots.homeDirectory, roots.workspaceRoot]) {
     try {
       const path = await mcpConfigPath(root, false);
-      if (path) paths.push(path);
+      if (path) paths.push({ path });
     } catch (error) {
       errors.push(`${join(root, ".vibeharness", "mcp.json")}: ${errorMessage(error)}`);
     }
   }
 
-  for (const path of paths) {
+  for (const { path, pluginDir } of paths) {
     let source: string;
     try {
       source = await readFile(path, "utf8");
@@ -110,11 +110,27 @@ export async function readMcpConfig(roots: {
         errors.push(`${path}: invalid MCP server '${name}': ${result.error.issues[0]?.message}`);
         continue;
       }
-      servers[name] = result.data;
+      servers[name] = pluginDir ? expandPluginDirectory(result.data, pluginDir) : result.data;
     }
   }
 
   return { servers, errors };
+}
+
+function expandPluginDirectory(config: McpServerConfig, pluginDir: string): McpServerConfig {
+  const replaceDir = (value: string): string => value.replaceAll("${VIBEHARNESS_PLUGIN_DIR}", pluginDir);
+  return {
+    ...config,
+    ...(config.command ? { command: replaceDir(config.command) } : {}),
+    ...(config.args ? { args: config.args.map(replaceDir) } : {}),
+    ...(config.env
+      ? {
+          env: Object.fromEntries(
+            Object.entries(config.env).map(([key, value]) => [key, replaceDir(value)]),
+          ),
+        }
+      : {}),
+  };
 }
 
 export async function writeWorkspaceMcpConfig(

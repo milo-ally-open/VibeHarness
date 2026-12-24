@@ -72,6 +72,11 @@ public static class VhDesktopNative {
         SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
     }
 
+    public static void SendKeyState(ushort vk, bool keyUp) {
+        var input = new INPUT[] { KeyInput(vk, 0, keyUp ? KEYEVENTF_KEYUP : 0) };
+        SendInput(1, input, Marshal.SizeOf(typeof(INPUT)));
+    }
+
     private static INPUT KeyInput(ushort vk, ushort scan, uint flags) {
         return new INPUT {
             type = INPUT_KEYBOARD,

@@ -253,6 +253,8 @@ function createComputerHostController(options = {}) {
             : {}),
           ...(command.deltaX !== undefined ? { deltaX: Math.round(Number(command.deltaX) || 0) } : {}),
           ...(command.deltaY !== undefined ? { deltaY: Math.round(Number(command.deltaY) || 0) } : {}),
+          ...(typeof command.button === "string" ? { button: command.button } : {}),
+          ...(Array.isArray(command.modifiers) ? { modifiers: command.modifiers } : {}),
         };
         showOverlay("Agent 正在操作桌面鼠标", {
           x,
@@ -293,6 +295,11 @@ function createComputerHostController(options = {}) {
           ...(Array.isArray(res.windows) ? { windows: res.windows.map(mapWindow) } : {}),
           ...(res.focused ? { focused: mapWindow(res.focused) } : {}),
         };
+      }
+      case "wait": {
+        const ms = Math.min(Math.max(Math.round(Number(command.ms) || 500), 50), 15_000);
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        return { ok: true, waitedMs: ms };
       }
       default:
         return { ok: false, error: `Unsupported computer op: ${command.op}` };

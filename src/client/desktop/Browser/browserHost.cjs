@@ -506,47 +506,207 @@ function createBrowserHostController(options = {}) {
     };
   }
 
-  async function click(ref) {
-    const name = String(ref || "");
-    if (!/^e\d+$/.test(name)) {
-      return { ok: false, error: "ref 无效：应传快照返回的 eN 形式的编号" };
-    }
-    const guest = requireGuest();
-    notifyAgentBrowserActivity();
-    const selector = `[data-vibeharness-ref="${name}"]`;
-    const box = await guest.executeJavaScript(
-      `(() => {
-        const el = document.querySelector(${JSON.stringify(selector)});
-        if (!el) return null;
-        el.scrollIntoView({ block: "center", inline: "center" });
-        const rect = el.getBoundingClientRect();
-        return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
-      })()`,
-      true,
-    );
-    if (!box) {
-      return { ok: false, error: `找不到元素 ${name}（页面可能已变化），请重新 browser_snapshot` };
-    }
-    await updateAgentCursor(guest, { action: "click", x: box.x, y: box.y, label: "Clicking" });
-    const sent = sendInputEventSafely(guest, [
-      { type: "mouseMove", x: box.x, y: box.y },
-      { type: "mouseDown", x: box.x, y: box.y, button: "left", clickCount: 1 },
-      { type: "mouseUp", x: box.x, y: box.y, button: "left", clickCount: 1 },
-    ]);
-    if (!sent) {
-      // 回退：非可信点击（普通 DOM 有效；canvas/pointer-lock 类页面需要可信输入）
-      await guest.executeJavaScript(
+  async function resolveTargetPoint(guest, ref, x, y) {
+    if (typeof ref === "string" && ref) {
+      if (!/^e\d+$/.test(ref)) {
+        return { ok: false, error: "ref 无效：应传快照返回的 eN 形式的编号" };
+      }
+      const selector = `[data-vibeharness-ref="${ref}"]`;
+      const box = await guest.executeJavaScript(
         `(() => {
           const el = document.querySelector(${JSON.stringify(selector)});
-          if (el) el.click();
-          return true;
+          if (!el) return null;
+          el.scrollIntoView({ block: "center", inline: "center" });
+          const rect = el.getBoundingClientRect();
+          return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
         })()`,
         true,
       );
+      if (!box) {
+        return { ok: false, error: `找不到元素 ${ref}（页面可能已变化），请重新 browser_snapshot` };
+      }
+      return { ok: true, x: box.x, y: box.y, selector, target: ref };
     }
-    // 点击可能触发导航，给页面一点时间（不阻塞过久）
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    return { ok: true, ...pageMeta(guest), clicked: name, trusted: sent };
+    if (typeof x === "number" && Number.isFinite(x) && typeof y === "number" && Number.isFinite(y)) {
+      return { ok: true, x: Math.round(x), y: Math.round(y), target: `${Math.round(x)},${Math.round(y)}` };
+    }
+    return { ok: false, error: "请提供有效的 ref 或 x/y 坐标" };
+  }
+
+  function normalizeModifiers(modifiers) {
+    if (!Array.isArray(modifiers)) return [];
+    const map = { ctrl: "control", control: "control", shift: "shift", alt: "alt", meta: "meta", cmd: "meta", win: "meta" };
+    return modifiers
+      .map((m) => map[String(m).toLowerCase()])
+      .filter(Boolean);
+  }
+
+  async function click(command) {
+    const opts = typeof command === "string" ? { ref: command } : (command || {});
+    const guest = requireGuest();
+    notifyAgentBrowserActivity();
+    const point = await resolveTargetPoint(guest, opts.ref, opts.x, opts.y);
+    if (!point.ok) return point;
+
+    const button = opts.button === "right" || opts.button === "middle" ? opts.button : "left";
+    const clickCount = opts.clickCount === 2 || opts.clickCount === 3 ? opts.clickCount : 1;
+    const modifiers = normalizeModifiers(opts.modifiers);
+    const label = clickCount === 2 ? "Double-clicking" : button === "right" ? "Right-clicking" : "Clicking";
+    await updateAgentCursor(guest, { action: "click", x: point.x, y: point.y, label });
+
+    const events = [{ type: "mouseMove", x: point.x, y: point.y, modifiers }];
+    for (let i = 1; i <= clickCount; i += 1) {
+      events.push({ type: "mouseDown", x: point.x, y: point.y, button, clickCount: i, modifiers });
+      events.push({ type: "mouseUp", x: point.x, y: point.y, button, clickCount: i, modifiers });
+    }
+    const sent = sendInputEventSafely(guest, events);
+    if (!sent && point.selector && button === "left") {
+      await guest.executeJavaScript(
+        `(() => { const el = document.querySelector(${JSON.stringify(point.selector)}); if (el) el.click(); return true; })()`,
+        true,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    return { ok: true, ...pageMeta(guest), clicked: point.target, button, clickCount, trusted: sent };
+  }
+
+  async function hover(command) {
+    const guest = requireGuest();
+    notifyAgentBrowserActivity();
+    const point = await resolveTargetPoint(guest, command.ref, command.x, command.y);
+    if (!point.ok) return point;
+    await updateAgentCursor(guest, { action: "move", x: point.x, y: point.y, label: "Hovering" });
+    sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y }]);
+    return { ok: true, ...pageMeta(guest), hovered: point.target, x: point.x, y: point.y };
+  }
+
+  async function scroll(command) {
+    const guest = requireGuest();
+    notifyAgentBrowserActivity();
+    const deltaX = Number.isFinite(command.deltaX) ? Math.round(command.deltaX) : 0;
+    const deltaY = Number.isFinite(command.deltaY) ? Math.round(command.deltaY) : -320;
+    let x = 640;
+    let y = 450;
+    if (command.ref || (typeof command.x === "number" && typeof command.y === "number")) {
+      const point = await resolveTargetPoint(guest, command.ref, command.x, command.y);
+      if (!point.ok) return point;
+      x = point.x;
+      y = point.y;
+    }
+    await updateAgentCursor(guest, { action: "move", x, y, label: "Scrolling" });
+    const sent = sendInputEventSafely(guest, [{
+      type: "mouseWheel",
+      x,
+      y,
+      deltaX,
+      deltaY,
+      canScroll: true,
+    }]);
+    if (!sent) {
+      await guest.executeJavaScript(`window.scrollBy(${deltaX}, ${-deltaY})`, true);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    return { ok: true, ...pageMeta(guest), deltaX, deltaY };
+  }
+
+  async function drag(command) {
+    const guest = requireGuest();
+    notifyAgentBrowserActivity();
+    const from = await resolveTargetPoint(guest, command.fromRef, command.fromX, command.fromY);
+    if (!from.ok) return from;
+    const to = await resolveTargetPoint(guest, command.toRef, command.toX, command.toY);
+    if (!to.ok) return to;
+    await updateAgentCursor(guest, { action: "click", x: from.x, y: from.y, label: "Dragging" });
+    sendInputEventSafely(guest, [
+      { type: "mouseMove", x: from.x, y: from.y },
+      { type: "mouseDown", x: from.x, y: from.y, button: "left", clickCount: 1 },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await updateAgentCursor(guest, { action: "move", x: to.x, y: to.y, label: "Dropping" });
+    sendInputEventSafely(guest, [
+      { type: "mouseMove", x: to.x, y: to.y },
+      { type: "mouseUp", x: to.x, y: to.y, button: "left", clickCount: 1 },
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { ok: true, ...pageMeta(guest), from: from.target, to: to.target };
+  }
+
+  async function pressKeys(command) {
+    const guest = requireGuest();
+    notifyAgentBrowserActivity();
+    const rawKeys = Array.isArray(command.keys) ? command.keys : [command.key];
+    const keys = rawKeys.map((k) => String(k || "").trim()).filter(Boolean);
+    if (keys.length === 0) return { ok: false, error: "请提供至少一个按键名称" };
+    const modifierNames = new Set(["ctrl", "control", "shift", "alt", "meta", "cmd", "win"]);
+    const modifiers = normalizeModifiers(keys.filter((k) => modifierNames.has(k.toLowerCase())));
+    const mainKeys = keys.filter((k) => !modifierNames.has(k.toLowerCase()));
+    const targets = mainKeys.length > 0 ? mainKeys : keys;
+    const keyMap = { enter: "Enter", return: "Enter", esc: "Escape", escape: "Escape", tab: "Tab", space: "Space", backspace: "Backspace", delete: "Delete", del: "Delete", up: "Up", down: "Down", left: "Left", right: "Right", home: "Home", end: "End", pageup: "PageUp", pagedown: "PageDown" };
+    for (const key of targets) {
+      const keyCode = keyMap[key.toLowerCase()] || (key.length === 1 ? key : key);
+      sendInputEventSafely(guest, [
+        { type: "keyDown", keyCode, modifiers },
+        ...(keyCode.length === 1 && modifiers.length === 0 ? [{ type: "char", keyCode, modifiers }] : []),
+        { type: "keyUp", keyCode, modifiers },
+      ]);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    return { ok: true, ...pageMeta(guest), keys };
+  }
+
+  async function selectOption(command) {
+    const guest = requireGuest();
+    notifyAgentBrowserActivity();
+    const ref = String(command.ref || "");
+    if (!/^e\d+$/.test(ref)) return { ok: false, error: "ref 无效：应传快照返回的 eN 形式的编号" };
+    const selector = `[data-vibeharness-ref="${ref}"]`;
+    const value = typeof command.value === "string" ? command.value : undefined;
+    const label = typeof command.label === "string" ? command.label : undefined;
+    if (value === undefined && label === undefined) return { ok: false, error: "请提供 value 或 label" };
+    const result = await guest.executeJavaScript(
+      `(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el || el.tagName !== "SELECT") return { ok: false, error: "目标不是 <select> 下拉框" };
+        const options = Array.from(el.options);
+        const match = ${value !== undefined
+          ? `options.find((o) => o.value === ${JSON.stringify(value)})`
+          : `options.find((o) => o.text.trim() === ${JSON.stringify(label)})`};
+        if (!match) return { ok: false, error: "未找到匹配的选项" };
+        el.value = match.value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return { ok: true, value: match.value, label: match.text };
+      })()`,
+      true,
+    );
+    return result?.ok ? { ...result, ...pageMeta(guest) } : result;
+  }
+
+  async function waitCondition(command) {
+    const guest = requireGuest();
+    const timeoutMs = Math.min(Math.max(Number(command.timeoutMs) || 10_000, 100), 25_000);
+    if (typeof command.ms === "number" && Number.isFinite(command.ms)) {
+      const ms = Math.min(Math.max(Math.round(command.ms), 50), 15_000);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return { ok: true, ...pageMeta(guest), waitedMs: ms };
+    }
+    const selector = typeof command.selector === "string" ? command.selector.trim() : "";
+    const text = typeof command.text === "string" ? command.text : "";
+    if (!selector && !text) return { ok: false, error: "请提供 ms、selector 或 text" };
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const matched = await guest.executeJavaScript(
+        `(() => {
+          if (${JSON.stringify(Boolean(selector))} && document.querySelector(${JSON.stringify(selector)})) return true;
+          if (${JSON.stringify(Boolean(text))} && document.body && document.body.innerText.includes(${JSON.stringify(text)})) return true;
+          return false;
+        })()`,
+        true,
+      ).catch(() => false);
+      if (matched) return { ok: true, ...pageMeta(guest), matched: true };
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return { ok: false, error: `等待超时 (${timeoutMs}ms)` };
   }
 
   async function typeText(command) {
@@ -566,11 +726,11 @@ function createBrowserHostController(options = {}) {
         }
         el.focus();
         if ("value" in el) {
-          el.value = (el.value || "") + ${JSON.stringify(text)};
+          el.value = ${command.clearFirst ? JSON.stringify(text) : `(el.value || "") + ${JSON.stringify(text)}`};
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
         } else if (el.isContentEditable) {
-          el.textContent = (el.textContent || "") + ${JSON.stringify(text)};
+          el.textContent = ${command.clearFirst ? JSON.stringify(text) : `(el.textContent || "") + ${JSON.stringify(text)}`};
           el.dispatchEvent(new Event("input", { bubbles: true }));
         } else {
           return { ok: false, error: "目标元素不可输入" };
@@ -730,6 +890,18 @@ function createBrowserHostController(options = {}) {
         return { ok: false, error: "浏览器没有可回退的历史" };
       }
       guest.goBack();
+    } else if (op === "forward") {
+      let canGoForward = true;
+      try {
+        canGoForward =
+          typeof guest.navigationHistory?.canGoForward === "function"
+            ? guest.navigationHistory.canGoForward()
+            : typeof guest.canGoForward === "function"
+              ? guest.canGoForward()
+              : true;
+      } catch {}
+      if (!canGoForward) return { ok: false, error: "浏览器没有可前进的历史" };
+      guest.goForward();
     } else {
       guest.reload();
     }
@@ -792,12 +964,25 @@ function createBrowserHostController(options = {}) {
       case "snapshot":
         return await snapshot();
       case "click":
-        return await click(command.ref);
+        return await click(command);
+      case "hover":
+        return await hover(command);
+      case "scroll":
+        return await scroll(command);
+      case "drag":
+        return await drag(command);
       case "type":
         return await typeText(command);
+      case "press":
+        return await pressKeys(command);
+      case "select":
+        return await selectOption(command);
+      case "wait":
+        return await waitCondition(command);
       case "screenshot":
         return await screenshot();
       case "back":
+      case "forward":
       case "reload":
         return await simpleNav(command.op);
       case "shrink_image":

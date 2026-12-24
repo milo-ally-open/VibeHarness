@@ -100,6 +100,16 @@ async function readExtension(
     throw new Error("manifest id must match the extension directory name.");
   }
 
+  if (!manifest.main) {
+    const mcpPath = join(canonicalDirectory, "mcp.json");
+    const mcpInfo = await lstat(mcpPath).catch(() => undefined);
+    const defaultEntry = join(canonicalDirectory, "index.ts");
+    const defaultInfo = await lstat(defaultEntry).catch(() => undefined);
+    if (mcpInfo?.isFile() && !mcpInfo.isSymbolicLink() && !defaultInfo) {
+      return { manifest, source, path: canonicalDirectory };
+    }
+  }
+
   const entry = resolve(canonicalDirectory, manifest.main ?? "index.ts");
   if (!isWithin(canonicalDirectory, entry) || !entryExtensions.has(extname(entry).toLowerCase())) {
     throw new Error("manifest main must name a supported file inside the extension directory.");

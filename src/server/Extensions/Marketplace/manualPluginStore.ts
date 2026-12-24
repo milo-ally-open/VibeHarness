@@ -217,6 +217,10 @@ async function validatePackage(directory: string, id: string): Promise<void> {
       && permission !== "browser" && permission !== "computer-use")) {
     throw new ManualPluginStoreError("Plugin manifest is incompatible with VibeHarness extensions.");
   }
+  if (manifest.main === undefined) {
+    const mcpInfo = await lstat(join(directory, "mcp.json")).catch(() => undefined);
+    if (mcpInfo?.isFile() && !mcpInfo.isSymbolicLink()) return;
+  }
   if (typeof manifest.main !== "string" || !pluginExtensions.has(extname(manifest.main).toLowerCase())) {
     throw new ManualPluginStoreError("Plugin manifest must point to a supported source entry.");
   }

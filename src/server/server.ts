@@ -144,9 +144,14 @@ export async function startServer(options: {
   // before tools or plugin-launched processes can inherit process.env.
   const hostControlToken = process.env.VIBEHARNESS_HOST_TOKEN;
   delete process.env.VIBEHARNESS_HOST_TOKEN;
-  const mcpCredentialEnvironment = readMcpCredentialEnvironment(
-    process.env.VIBEHARNESS_MCP_CREDENTIALS,
-  );
+  const mcpCredentialEnvironment: Record<string, string> = {
+    ...readMcpCredentialEnvironment(process.env.VIBEHARNESS_MCP_CREDENTIALS),
+    ...(desktopBrowserHostUrl ? { VIBEHARNESS_BROWSER_HOST: desktopBrowserHostUrl } : {}),
+    ...(desktopBrowserHostToken ? { VIBEHARNESS_BROWSER_HOST_TOKEN: desktopBrowserHostToken } : {}),
+    ...(process.env.VIBEHARNESS_BUN_EXECUTABLE
+      ? { VIBEHARNESS_BUN_EXECUTABLE: process.env.VIBEHARNESS_BUN_EXECUTABLE }
+      : { VIBEHARNESS_BUN_EXECUTABLE: process.execPath }),
+  };
   delete process.env.VIBEHARNESS_MCP_CREDENTIALS;
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),

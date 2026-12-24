@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "browser_use": {
+      "command": "${VIBEHARNESS_BUN_EXECUTABLE}",
+      "args": ["${VIBEHARNESS_PLUGIN_DIR}/server.ts"],
+      "env": {
+        "VIBEHARNESS_BROWSER_HOST": "${VIBEHARNESS_BROWSER_HOST}",
+        "VIBEHARNESS_BROWSER_HOST_TOKEN": "${VIBEHARNESS_BROWSER_HOST_TOKEN}"
+      }
+    }
+  }
+}

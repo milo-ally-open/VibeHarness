@@ -47,12 +47,22 @@ export async function createExtensionPlugin(
     ) => { dispose(): void };
   } = {},
 ): Promise<PluginDefinition> {
+  const pluginName = extensionPluginName(extension.manifest.id);
+  if (!extension.entry) {
+    return definePlugin({
+      name: pluginName,
+      version: extension.manifest.version,
+    }, async () => {
+      options.onToolsRegistered?.([]);
+      options.onHooksRegistered?.([]);
+      options.onCommandsRegistered?.([]);
+    });
+  }
   const fileInfo = await stat(extension.entry);
   const moduleUrl = `${pathToFileURL(extension.entry).href}`
     + `?extension=${fileInfo.mtimeMs}-${fileInfo.size}-${randomUUID()}`;
   const loaded: unknown = await import(moduleUrl);
   const factory = getFactory(loaded);
-  const pluginName = extensionPluginName(extension.manifest.id);
   const storage = options.storageRoot
     ? createExtensionStorage(options.storageRoot, extension.manifest.id)
     : undefined;

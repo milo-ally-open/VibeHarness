@@ -1,13 +1,17 @@
 ---
 name: computer-use
-description: Capture desktop screenshots, move or click the mouse, type Unicode text or hotkeys, and list or focus visible desktop windows across Windows, macOS, and Linux.
+description: Control the desktop GUI via the computer_use MCP tools (screenshot, mouse move/click/double-click/triple-click/right-click/drag/scroll/down/up, keyboard type/key/hotkey/down/up, windows list/focus, wait).
 ---
 
-# Computer Use Skill
+# Computer Use Skill (`computer_use` MCP)
 
-Use the `computer_*` tools provided by the **Computer Use** plugin for desktop-level GUI automation:
+Use the `mcp__computer_use__*` tools provided by this plugin for desktop GUI automation:
 
-1. **Observe first**: Call `computer_screenshot` (and optionally `computer_windows` with `action: "list"`) to inspect the current desktop state and logical screen dimensions.
-2. **Mouse actions**: Call `computer_mouse` using logical screen coordinates from `computer_screenshot` (`move`, `left_click`, `right_click`, `double_click`, `middle_click`, `drag`, `scroll`).
-3. **Keyboard actions**: Call `computer_keyboard` with `action: "type"` for Unicode text, or `action: "key"` / `"hotkey"` with `keys` (e.g. `["esc"]`, `["ctrl", "c"]`).
-4. **Verify**: Take another `computer_screenshot` after actions to confirm the visual outcome.
+1. **Observe**: Call `mcp__computer_use__screenshot` (and optionally `mcp__computer_use__windows` with `action: "list"`) to inspect logical screen dimensions and window bounds.
+2. **Mouse**: Call `mcp__computer_use__mouse` in logical coordinates:
+   - `move`, `left_click`, `right_click`, `double_click`, `triple_click`, `middle_click`
+   - `mouse_down`, `mouse_up` (with `button`), `drag` (`toX`, `toY`), `scroll` (`deltaX`, `deltaY`)
+   - Optional `modifiers: ["ctrl" | "shift" | "alt" | "meta"]` for modifier+click.
+3. **Keyboard**: Call `mcp__computer_use__keyboard`:
+   - `type` (`text`), `key` / `hotkey` (`keys`), `key_down` / `key_up` (`keys`).
+4. **Wait & Verify**: Call `mcp__computer_use__wait` (`ms`) and `mcp__computer_use__screenshot` to verify the outcome.

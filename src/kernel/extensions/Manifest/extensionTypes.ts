@@ -117,5 +117,5 @@ export type DiscoveredExtension = {
   readonly manifest: ExtensionManifest;
   readonly source: ExtensionSource;
   readonly path: string;
-  readonly entry: string;
+  readonly entry?: string;
 };
