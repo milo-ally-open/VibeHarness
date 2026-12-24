@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type SetStateAction } from "react";
 import {
   LuBot,
   LuGitBranch,
@@ -7,6 +7,7 @@ import {
   LuMaximize,
   LuPlus,
   LuRotateCcw,
+  LuRotateCw,
   LuShieldCheck,
   LuSave,
   LuTrash2,
@@ -20,6 +21,7 @@ import type {
   WorkflowNodeType,
 } from "@vibeharness/agent";
 import { translate } from "../I18n/i18n.js";
+import { workflowHistory, type EditHistory } from "./workflowHistory.js";
 
 export type WorkflowProfileId = "standard" | "minimal" | "complex" | `custom-${string}`;
 type Point = { x: number; y: number };
@@ -125,12 +127,17 @@ export function WorkflowEditor({
   readonly selectedNodeId?: string | null;
   readonly onSelectNode?: (nodeId: string | null) => void;
 }) {
-  const [document, setDocument] = useState<WorkflowDocument | null>(null);
+  const [history, dispatchHistory] = useReducer(
+    workflowHistory<WorkflowDocument>,
+    { past: [], present: null, future: [], saved: null } as EditHistory<WorkflowDocument>,
+  );
+  const document = history.present;
+  const setDocument = (update: SetStateAction<WorkflowDocument | null>) => dispatchHistory({ type: "edit", update });
+  const dirty = JSON.stringify(document) !== JSON.stringify(history.saved);
   const [selected, setSelected] = useState<string[]>([]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [dirty, setDirty] = useState(false);
   const [roleToolOptions, setRoleToolOptions] = useState<string[]>([]);
   const [roleDefinitions, setRoleDefinitions] = useState<WorkflowRoleDefinition[]>([]);
   const [zoom, setZoom] = useState(1);
@@ -181,12 +188,11 @@ export function WorkflowEditor({
     setBusy(true);
     try {
       const result = await request<{ document: WorkflowDocument }>(`/api/workflow?profile=${nextProfile}`);
-      setDocument(result.document);
+      dispatchHistory({ type: "load", value: result.document });
       const rootAgent = result.document.nodes.find((node) => node.type === "agent");
       setSelected(rootAgent ? [rootAgent.id] : []);
       setConnectFrom(null);
       onSelectNode?.(rootAgent?.id ?? null);
-      setDirty(false);
       requestAnimationFrame(() => fitToNodes(result.document.nodes));
       setError("");
       setStatus("");
@@ -322,7 +328,6 @@ export function WorkflowEditor({
   };
 
   const markDirty = () => {
-    setDirty(true);
     setStatus("");
   };
 
@@ -446,9 +451,8 @@ export function WorkflowEditor({
         method: "PUT",
         body: JSON.stringify(document),
       });
-      setDocument(result.document);
+      dispatchHistory({ type: "saved", value: result.document });
       setError("");
-      setDirty(false);
       const deferred = result.deferredSessions ?? 0;
       const updated = result.updatedSessions ?? 0;
       setStatus([
@@ -475,7 +479,6 @@ export function WorkflowEditor({
       setSelected([]);
       setConnectFrom(null);
       onSelectNode?.(null);
-      setDirty(true);
       requestAnimationFrame(() => fitToNodes(result.document.nodes));
       setError("");
       setStatus(translate("workflow.resetDone"));
@@ -492,6 +495,7 @@ export function WorkflowEditor({
     if (target.closest(".mc-workflow-node")) return;
     if (connectFrom) setConnectFrom(null);
     const canvas = event.currentTarget;
+    canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(event.pointerId);
     interactionRef.current = {
       kind: "pan",
@@ -510,6 +514,7 @@ export function WorkflowEditor({
     event.stopPropagation();
     const canvas = canvasRef.current;
     if (!canvas || !document) return;
+    canvas.focus({ preventScroll: true });
     const origin = node.position ?? { x: 0, y: 0 };
     canvas.setPointerCapture(event.pointerId);
     interactionRef.current = {
@@ -673,7 +678,16 @@ export function WorkflowEditor({
     onSelectNode?.(id);
   };
 
-  return <section className="mc-workflow-editor">
+  return <section className="mc-workflow-editor" onKeyDown={(event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || busy) return;
+    if ((event.target as HTMLElement).closest("input, textarea, [contenteditable=true]")) return;
+    const key = event.key.toLowerCase();
+    if (key === "z" || key === "y") {
+      event.preventDefault();
+      dispatchHistory({ type: key === "y" || event.shiftKey ? "redo" : "undo" });
+      setStatus("");
+    }
+  }}>
     <header className="mc-workflow-editor__header">
       <div>
         <span className="inspector-eyebrow">{translate("workflow.eyebrow")}</span>
@@ -681,6 +695,14 @@ export function WorkflowEditor({
         <p>{translate("workflow.description")}</p>
       </div>
       <div className="mc-workflow-editor__actions">
+        <button className="btn-quiet" type="button" title={translate("workflow.undo")} aria-label={translate("workflow.undo")}
+          disabled={busy || !history.past.length} onClick={() => { dispatchHistory({ type: "undo" }); setStatus(""); }}>
+          <LuRotateCcw size={15} />
+        </button>
+        <button className="btn-quiet" type="button" title={translate("workflow.redo")} aria-label={translate("workflow.redo")}
+          disabled={busy || !history.future.length} onClick={() => { dispatchHistory({ type: "redo" }); setStatus(""); }}>
+          <LuRotateCw size={15} />
+        </button>
         <button
           className="btn-primary"
           data-dirty={dirty}
@@ -748,6 +770,8 @@ export function WorkflowEditor({
       <div
         ref={canvasRef}
         className="mc-workflow-canvas"
+        tabIndex={0}
+        aria-label={translate("workflow.canvasConnections")}
         data-connecting={connectFrom !== null}
         style={{
           backgroundPosition: `${pan.x}px ${pan.y}px`,
