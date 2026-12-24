@@ -191,11 +191,27 @@ function createBrowserHostController(options = {}) {
   /** agent 的静默浏览器：隐藏窗口 + 固定视口（AGENT_VIEWPORT），界面上看不到也碰不到 */
   let agentWindow = null;
 
-  /** 隐藏窗口没建 / 被关掉时返回 null */
+  /** 隐藏窗口没建 / 被关掉时返回 null；若桌面端提供了内置浏览器视图则优先复用 */
   function guestOf() {
+    if (typeof options.getAgentGuest === "function") {
+      const external = options.getAgentGuest();
+      if (external && typeof external.isDestroyed === "function" && !external.isDestroyed()) {
+        return external;
+      }
+    }
     if (!agentWindow || agentWindow.isDestroyed()) return null;
     const guest = agentWindow.webContents;
     return guest && !guest.isDestroyed() ? guest : null;
+  }
+
+  function notifyAgentBrowserActivity() {
+    if (typeof options.onAgentBrowserActivity === "function") {
+      try {
+        options.onAgentBrowserActivity();
+      } catch {
+        // 通知桌面端展开浏览器标签页失败时不影响自动化本身
+      }
+    }
   }
 
   /** 懒建隐藏窗口：第一次用到浏览器工具时才起，避免应用启动就多一个 Chromium 窗口 */
@@ -426,9 +442,10 @@ function createBrowserHostController(options = {}) {
     });
   }
 
-  /** 在隐藏窗口里打开页面并等加载完；返回页面元信息 */
+  /** 在内置浏览器（或回退隐藏窗口）里打开页面并等加载完；返回页面元信息 */
   async function ensureAgentTab(url) {
     const guest = ensureAgentWindow();
+    notifyAgentBrowserActivity();
     await navigateGuest(guest, url);
     return { ok: true, ...pageMeta(guest) };
   }
@@ -483,6 +500,7 @@ function createBrowserHostController(options = {}) {
       return { ok: false, error: "ref 无效：应传快照返回的 eN 形式的编号" };
     }
     const guest = requireGuest();
+    notifyAgentBrowserActivity();
     const selector = `[data-vibeharness-ref="${name}"]`;
     const box = await guest.executeJavaScript(
       `(() => {
@@ -520,6 +538,7 @@ function createBrowserHostController(options = {}) {
 
   async function typeText(command) {
     const guest = requireGuest();
+    notifyAgentBrowserActivity();
     const ref = typeof command.ref === "string" && command.ref ? command.ref : "";
     if (ref && !/^e\d+$/.test(ref)) {
       return { ok: false, error: "ref 无效：应传快照返回的 eN 形式的编号" };
@@ -662,6 +681,7 @@ function createBrowserHostController(options = {}) {
 
   async function simpleNav(op) {
     const guest = requireGuest();
+    notifyAgentBrowserActivity();
     if (op === "back") {
       let canGoBack = true;
       try {

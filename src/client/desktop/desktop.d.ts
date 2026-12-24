@@ -120,6 +120,7 @@ declare global {
           canGoForward: boolean;
           error: string;
         }) => void): () => void;
+        onAgentOpen?(listener: () => void): () => void;
       };
     };
   }

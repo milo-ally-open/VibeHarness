@@ -60,6 +60,7 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     if (!view || view.webContents.isDestroyed()) {
       view = new WebContentsView({
         webPreferences: {
+          backgroundThrottling: false,
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
@@ -75,11 +76,21 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
       });
       wc.on("did-start-loading", () => {
         state = { ...state, loading: true, error: "" };
+        syncBounds();
         emitState();
       });
-      wc.on("did-stop-loading", updateFromWebContents);
-      wc.on("did-navigate", updateFromWebContents);
-      wc.on("did-navigate-in-page", updateFromWebContents);
+      wc.on("did-stop-loading", () => {
+        updateFromWebContents();
+        syncBounds();
+      });
+      wc.on("did-navigate", () => {
+        updateFromWebContents();
+        syncBounds();
+      });
+      wc.on("did-navigate-in-page", () => {
+        updateFromWebContents();
+        syncBounds();
+      });
       wc.on("page-title-updated", (_event, title) => {
         state = { ...state, title };
         emitState();
@@ -173,6 +184,23 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     return { ...state };
   }
 
+  function getAgentWebContents() {
+    const instance = ensureView();
+    return instance && !instance.webContents.isDestroyed() ? instance.webContents : null;
+  }
+
+  function revealForAgent() {
+    const instance = ensureView();
+    const win = getWindow();
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("vibeharness:browser-agent-open", { ...state });
+    }
+    if (instance) {
+      updateFromWebContents();
+      syncBounds();
+    }
+  }
+
   function openInExternal(raw) {
     const target = normalizeBrowserAddress(raw || state.url);
     if (target && /^https?:\/\//i.test(target)) {
@@ -200,6 +228,8 @@ function createEmbeddedBrowserController({ getWindow, openExternal }) {
     forward,
     reload,
     getState,
+    getAgentWebContents,
+    revealForAgent,
     openInExternal,
     dispose,
   };

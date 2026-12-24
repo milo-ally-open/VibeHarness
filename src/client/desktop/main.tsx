@@ -671,6 +671,15 @@ function App() {
       setBrowserPendingNav({ id: Date.now(), url: url.trim() });
     }
   }
+  useEffect(() => {
+    const unsubscribe = window.vibeHarness?.browser?.onAgentOpen?.(() => {
+      setInspector(true);
+      setInspectorTab("browser");
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
   function closeInspectorTab(tab: InspectorTabId) {
     setOpenInspectorTabs((current) => {
       const remaining = current.filter((item) => item !== tab);

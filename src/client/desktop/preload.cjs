@@ -5,6 +5,7 @@ const notificationListeners = new Set();
 const terminalDataListeners = new Set();
 const terminalExitListeners = new Set();
 const browserStateListeners = new Set();
+const browserAgentOpenListeners = new Set();
 ipcRenderer.on("vibeharness:window-state", (_event, maximized) => {
   for (const listener of listeners) listener(Boolean(maximized));
 });
@@ -19,6 +20,9 @@ ipcRenderer.on("vibeharness:terminal-exit", (_event, payload) => {
 });
 ipcRenderer.on("vibeharness:browser-state", (_event, payload) => {
   for (const listener of browserStateListeners) listener(payload);
+});
+ipcRenderer.on("vibeharness:browser-agent-open", (_event, payload) => {
+  for (const listener of browserAgentOpenListeners) listener(payload);
 });
 
 contextBridge.exposeInMainWorld("vibeHarness", {
@@ -121,6 +125,10 @@ contextBridge.exposeInMainWorld("vibeHarness", {
     onStateChange(listener) {
       browserStateListeners.add(listener);
       return () => browserStateListeners.delete(listener);
+    },
+    onAgentOpen(listener) {
+      browserAgentOpenListeners.add(listener);
+      return () => browserAgentOpenListeners.delete(listener);
     },
   },
 });

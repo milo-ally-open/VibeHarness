@@ -56,19 +56,21 @@ const agentHostToken = randomBytes(32).toString("base64url");
 // or terminate tool calls that are still running in the previous workspace.
 const workspaceServers = new Map();
 const startingWorkspaceServers = new Map();
+const embeddedBrowser = createEmbeddedBrowserController({
+  getWindow: () => mainWindow,
+  openExternal: (targetUrl) => shell.openExternal(targetUrl),
+});
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
+  getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
+  onAgentBrowserActivity: () => embeddedBrowser.revealForAgent(),
   getOAuthBrowserLaunchConfig: () => {
     if (!userDataFallbackActive) return undefined;
     const profileDirectory = path.join(app.getPath("userData"), "oauth-browser-profile-v5");
     const temporaryDirectory = path.join(profileDirectory, "Temp");
     return { profileDirectory, temporaryDirectory };
   },
-});
-const embeddedBrowser = createEmbeddedBrowserController({
-  getWindow: () => mainWindow,
-  openExternal: (targetUrl) => shell.openExternal(targetUrl),
 });
 
 async function probeWritableDirectory(directory) {
