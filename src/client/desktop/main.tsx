@@ -4852,7 +4852,9 @@ function App() {
                 />}
                 {selectedSlashCommand && <div className="mc-composer__skillrow">
                   <span className="mc-skillchip">
-                    <LuBlocks className="mc-skillchip__icon" size={14} />
+                    {slashIcons[selectedSlashCommand.source]
+                      ? <img className="mc-skillchip__icon" src={slashIcons[selectedSlashCommand.source]} alt="" />
+                      : <LuBlocks className="mc-skillchip__icon" size={14} />}
                     <span className="mc-skillchip__name">
                       {selectedSlashCommand.pluginName ?? selectedSlashCommand.source.slice(7)}
                     </span>
@@ -4870,7 +4872,9 @@ function App() {
                     className="mc-skillchip"
                     key={skill.id}
                   >
-                    <LuSparkles className="mc-skillchip__icon" size={14} />
+                    {slashIcons[`skill:${skill.id}`]
+                      ? <img className="mc-skillchip__icon" src={slashIcons[`skill:${skill.id}`]} alt="" />
+                      : <LuSparkles className="mc-skillchip__icon" size={14} />}
                     <span className="mc-skillchip__name">{skill.name}</span>
                     <button
                       className="mc-skillchip__x"
@@ -5684,7 +5688,11 @@ function App() {
                     {subagentComposerMode === "plan" ? translate("main.planReadOnly") : translate("main.goal")}<LuX size={12} />
                   </button>}
                   {subagentSelectedCommand && <div className="mc-composer__skillrow">
-                    <span className="mc-skillchip"><LuPuzzle size={13} />{subagentSelectedCommand.pluginName ?? subagentSelectedCommand.name}
+                    <span className="mc-skillchip">
+                      {slashIcons[subagentSelectedCommand.source]
+                        ? <img className="mc-skillchip__icon" src={slashIcons[subagentSelectedCommand.source]} alt="" />
+                        : <LuPuzzle className="mc-skillchip__icon" size={13} />}
+                      {subagentSelectedCommand.pluginName ?? subagentSelectedCommand.name}
                       <button type="button" aria-label={translate("main.removeCommand")} onClick={() => setSubagentSelectedCommand(null)}><LuX size={12} /></button>
                     </span>
                   </div>}
