@@ -13,6 +13,13 @@ const electron = createRequire(import.meta.url)("electron") as string;
 await mkdir(join(root, ".vibeharness-cache"), { recursive: true });
 const profile = await mkdtemp(join(root, ".vibeharness-cache", "desktop-smoke-"));
 for (const name of ["workspace", "tmp", "data", "home"]) await mkdir(join(profile, name));
+if (process.argv.includes("--sidebar")) {
+  await mkdir(join(profile, "other-workspace"));
+  await mkdir(join(profile, "userData"));
+  await writeFile(join(profile, "userData", "workspaces.json"), JSON.stringify([
+    join(profile, "workspace"), join(profile, "other-workspace"),
+  ]));
+}
 
 const port = await new Promise<number>((resolvePort, reject) => {
   const server = createServer();
@@ -186,6 +193,25 @@ try {
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
   await waitFor(rowCount, 0);
   console.log("Electron conversation creation, switching, deletion and restart passed.");
+  }
+  if (process.argv.includes("--sidebar")) {
+    await click('button[aria-label="在 other-workspace 新建对话"]');
+    const otherGroup = '.mc-convpanel__group:has(button[title$="other-workspace"])';
+    await waitFor(`Boolean(document.querySelector('${otherGroup} .mc-convpanel__item[data-active="true"]'))`, true);
+    await click('button[aria-label="在 workspace 新建对话"]');
+    await waitFor(`Boolean(document.querySelector('${otherGroup} .mc-convpanel__item[data-active="false"]'))`, true);
+    await click(`${otherGroup} .mc-convpanel__rowbtn--rename`);
+    await desktop.evaluate(`(() => {
+      const input = document.querySelector('.mc-session-rename-input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Inactive renamed');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await click('.mc-session-delete-dialog .btn-primary');
+    await waitFor(`Boolean(document.querySelector('${otherGroup} .mc-convpanel__itemtitle')?.textContent.includes('Inactive renamed'))`, true);
+    await click(`${otherGroup} button[title="删除会话"]`);
+    await click('.mc-session-delete-dialog .btn-danger');
+    await waitFor(`document.querySelectorAll('${otherGroup} .mc-convpanel__item').length`, 0);
+    console.log("Electron inactive workspace conversation rename and deletion passed.");
   }
   if (oauthFixture) {
     await waitFor(`Boolean(document.querySelector('button[aria-label="设置"]'))`, true);

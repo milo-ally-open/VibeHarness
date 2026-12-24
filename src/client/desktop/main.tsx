@@ -2614,6 +2614,12 @@ function App() {
       setSessions((items) => items.map((item) =>
         item.id === target.id ? { ...item, title } : item,
       ));
+      setWorkspaceSessions((current) => {
+        const items = current[targetWorkspace];
+        return items ? { ...current, [targetWorkspace]: items.map((item) =>
+          item.id === target.id ? { ...item, title } : item,
+        ) } : current;
+      });
       setSession((current) => current?.id === target.id
         ? { ...current, title }
         : current);
@@ -4684,39 +4690,44 @@ function App() {
                                 {formatDate(new Date(item.updatedAt))}
                               </span>
                             </button>
-                            {active && <button
+                            <button
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
                               type="button"
                               title={translate("chat.renameSession")}
                               aria-label={`重命名会话：${sessionTitle(item)}`}
                               onClick={() => {
+                                sessionWorkspaceRef.current.set(item.id, path);
                                 setSessionToRename(item);
                                 setRenameDraft(sessionTitle(item));
                               }}
                             >
                               <LuPencil size={13} />
-                            </button>}
-                            {active && <button
+                            </button>
+                            <button
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
                               type="button"
                               title="从此对话创建分支"
                               aria-label="从此对话创建分支"
-                              onClick={() => void branchSession(item)}
+                              onClick={() => {
+                                sessionWorkspaceRef.current.set(item.id, path);
+                                void branchSession(item);
+                              }}
                             >
                               <LuGitBranch size={13} />
-                            </button>}
-                            {active && <button
+                            </button>
+                            <button
                               className="mc-convpanel__rowbtn"
                               type="button"
                               title={translate("chat.deleteSession")}
                               aria-label={`删除会话：${sessionTitle(item)}`}
                               onClick={() => {
+                                sessionWorkspaceRef.current.set(item.id, path);
                                 setDeleteError("");
                                 setSessionToDelete(item);
                               }}
                             >
                               <LuTrash2 size={13} />
-                            </button>}
+                            </button>
                           </li>)}
                         </ul>
                       </div>
