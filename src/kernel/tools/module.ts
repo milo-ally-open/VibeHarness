@@ -6,6 +6,8 @@ export * from "./UpdatePlanTool/updatePlanTool.js";
 export * from "./UpdateGoalTool/updateGoalTool.js";
 export * from "./AskUserTool/askUserTool.js";
 export * from "./BrowserTool/browserTool.js";
+export * from "./ComputerTool/computerTool.js";
+export * from "./ComputerTool/computerHost.js";
 export * from "./DeleteFileTool/deleteFileTool.js";
 export * from "./EditTool/editTool.js";
 export * from "./EnhanceTool/enhanceTool.js";

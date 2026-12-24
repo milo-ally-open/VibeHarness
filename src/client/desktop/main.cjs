@@ -7,6 +7,7 @@ const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
+const { createComputerHostController } = require("./Computer/computerHost.cjs");
 const { createEmbeddedBrowserController } = require("./Browser/embeddedBrowser.cjs");
 const { createBrowserSettingsStore } = require("./Browser/browserSettingsStore.cjs");
 const {
@@ -65,11 +66,13 @@ const embeddedBrowser = createEmbeddedBrowserController({
   openExternal: (targetUrl) => shell.openExternal(targetUrl),
   getSettings: () => browserSettingsStore.getSettings(),
 });
+const computerHost = createComputerHostController({});
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
   getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
   onAgentBrowserActivity: () => embeddedBrowser.revealForAgent(),
+  onComputerCommand: (command) => computerHost.handleCommand(command),
   openOAuthInEmbedded: async (targetUrl) => {
     if (!browserSettingsStore.getSettings().useEmbeddedBrowserForOAuth) return false;
     await embeddedBrowser.openInEmbedded(targetUrl);
@@ -1353,6 +1356,7 @@ app.on("before-quit", () => {
     workspaceGateway.closeAllConnections?.();
   }
   browserHost.stop();
+  computerHost.stop();
 });
 
 app.on("window-all-closed", () => app.quit());

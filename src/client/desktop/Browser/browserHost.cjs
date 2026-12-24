@@ -839,6 +839,45 @@ function createBrowserHostController(options = {}) {
           respond(200, { ok: true });
           return;
         }
+        if (req.method === "POST" && req.url === "/computer/command") {
+          if (req.headers["x-vibeharness-browser-token"] !== token) {
+            respond(401, { ok: false, error: "invalid token" });
+            return;
+          }
+          if (typeof options.onComputerCommand !== "function") {
+            respond(501, { ok: false, error: "ComputerUse host is not configured." });
+            return;
+          }
+          let raw = "";
+          req.on("data", (chunk) => {
+            raw += chunk;
+            if (raw.length > 1_000_000) req.destroy();
+          });
+          req.on("end", async () => {
+            let command;
+            try {
+              command = JSON.parse(raw || "{}");
+            } catch {
+              respond(400, { ok: false, error: "invalid JSON body" });
+              return;
+            }
+            const run = Promise.resolve(options.onComputerCommand(command)).catch((error) => ({
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            }));
+            let guardTimer;
+            const guard = new Promise((resolveGuard) => {
+              guardTimer = setTimeout(
+                () => resolveGuard({ ok: false, error: "操作超时" }),
+                OP_TIMEOUT_MS,
+              );
+            });
+            const result = await Promise.race([run, guard]);
+            clearTimeout(guardTimer);
+            respond(200, result);
+          });
+          return;
+        }
         if (req.method === "POST" && req.url === "/browser/command") {
           if (req.headers["x-vibeharness-browser-token"] !== token) {
             respond(401, { ok: false, error: "invalid token" });

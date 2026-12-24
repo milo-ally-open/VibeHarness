@@ -256,6 +256,11 @@
       "exportName": "browserTool"
     },
     {
+      "name": "@vibeharness/agent.computer-tools",
+      "entry": "./tools/ComputerTool/computerTool.ts",
+      "exportName": "computerTool"
+    },
+    {
       "name": "@vibeharness/agent.video",
       "entry": "./tools/VideoTool/videoTool.ts",
       "exportName": "videoTool",
