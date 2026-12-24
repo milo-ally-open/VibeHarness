@@ -9,7 +9,6 @@
   padding: 11px 15px;
   border: 1px solid var(--border);
   border-radius: var(--radius-2xl);
-  border-bottom-right-radius: var(--radius-sm);
   background: var(--user-fill);
   color: var(--fg);
   font-size: var(--fs-base);
