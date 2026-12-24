@@ -35,8 +35,21 @@ function createLinuxDriver() {
             await runCommand("xdotool", ["click", "2"]);
             break;
           case "double_click":
-            await runCommand("xdotool", ["click", "--repeat", "2", "--delay", "50", "1"]);
+            await runCommand("xdotool", ["click", "--repeat", "2", "--delay", "55", "1"]);
             break;
+          case "triple_click":
+            await runCommand("xdotool", ["click", "--repeat", "3", "--delay", "55", "1"]);
+            break;
+          case "mouse_down": {
+            const btn = payload.button === "right" ? "3" : payload.button === "middle" ? "2" : "1";
+            await runCommand("xdotool", ["mousedown", btn]);
+            break;
+          }
+          case "mouse_up": {
+            const btn = payload.button === "right" ? "3" : payload.button === "middle" ? "2" : "1";
+            await runCommand("xdotool", ["mouseup", btn]);
+            break;
+          }
           case "drag":
             await runCommand("xdotool", [
               "mousedown",
@@ -64,6 +77,12 @@ function createLinuxDriver() {
       if (payload.op === "keyboard") {
         if (payload.action === "type") {
           await runCommand("xdotool", ["type", "--clearmodifiers", "--delay", "4", String(payload.text || "")]);
+          return { ok: true };
+        }
+        if (payload.action === "key_down" || payload.action === "key_up") {
+          const op = payload.action === "key_down" ? "keydown" : "keyup";
+          const combo = (payload.keys || []).map((k) => String(k).trim()).join("+");
+          await runCommand("xdotool", [op, combo]);
           return { ok: true };
         }
         const combo = (payload.keys || []).map((k) => String(k).trim()).join("+");

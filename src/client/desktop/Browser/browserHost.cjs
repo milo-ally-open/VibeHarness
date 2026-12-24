@@ -554,15 +554,28 @@ function createBrowserHostController(options = {}) {
     const label = clickCount === 2 ? "Double-clicking" : button === "right" ? "Right-clicking" : "Clicking";
     await updateAgentCursor(guest, { action: "click", x: point.x, y: point.y, label });
 
-    const events = [{ type: "mouseMove", x: point.x, y: point.y, modifiers }];
-    for (let i = 1; i <= clickCount; i += 1) {
-      events.push({ type: "mouseDown", x: point.x, y: point.y, button, clickCount: i, modifiers });
-      events.push({ type: "mouseUp", x: point.x, y: point.y, button, clickCount: i, modifiers });
+    if (typeof guest.focus === "function") guest.focus();
+    let sent = sendInputEventSafely(guest, [{ type: "mouseMove", x: point.x, y: point.y, modifiers }]);
+    if (sent) {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      for (let i = 1; i <= clickCount; i += 1) {
+        if (i > 1) await new Promise((resolve) => setTimeout(resolve, 55));
+        sent = sendInputEventSafely(guest, [{ type: "mouseDown", x: point.x, y: point.y, button, clickCount: i, modifiers }]) && sent;
+        await new Promise((resolve) => setTimeout(resolve, 18));
+        sent = sendInputEventSafely(guest, [{ type: "mouseUp", x: point.x, y: point.y, button, clickCount: i, modifiers }]) && sent;
+      }
     }
-    const sent = sendInputEventSafely(guest, events);
     if (!sent && point.selector && button === "left") {
       await guest.executeJavaScript(
-        `(() => { const el = document.querySelector(${JSON.stringify(point.selector)}); if (el) el.click(); return true; })()`,
+        `(() => {
+          const el = document.querySelector(${JSON.stringify(point.selector)});
+          if (!el) return false;
+          for (let i = 1; i <= ${clickCount}; i += 1) el.click();
+          if (${clickCount} === 2) {
+            el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, detail: 2 }));
+          }
+          return true;
+        })()`,
         true,
       );
     }

@@ -20,6 +20,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public static class VhDesktopNative {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -54,9 +55,11 @@ public static class VhDesktopNative {
     [StructLayout(LayoutKind.Sequential)]
     public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
 
+    public const uint INPUT_MOUSE = 0;
     public const uint INPUT_KEYBOARD = 1;
     public const uint KEYEVENTF_KEYUP = 0x0002;
     public const uint KEYEVENTF_UNICODE = 0x0004;
+    public const uint MOUSEEVENTF_MOVE = 0x0001;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
     public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
@@ -65,6 +68,68 @@ public static class VhDesktopNative {
     public const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
     public const uint MOUSEEVENTF_WHEEL = 0x0800;
     public const uint MOUSEEVENTF_HWHEEL = 0x01000;
+
+    private static INPUT MouseInput(uint flags, int dx = 0, int dy = 0, uint mouseData = 0) {
+        return new INPUT {
+            type = INPUT_MOUSE,
+            u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = mouseData, dwFlags = flags, time = 0, dwExtraInfo = IntPtr.Zero } }
+        };
+    }
+
+    public static void MoveMouse(int x, int y) {
+        SetCursorPos(x, y);
+        var move = new INPUT[] { MouseInput(MOUSEEVENTF_MOVE) };
+        SendInput(1, move, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    private static void ResolveMouseFlags(string button, out uint downFlag, out uint upFlag) {
+        string b = (button ?? "left").ToLowerInvariant();
+        if (b == "right") { downFlag = MOUSEEVENTF_RIGHTDOWN; upFlag = MOUSEEVENTF_RIGHTUP; return; }
+        if (b == "middle") { downFlag = MOUSEEVENTF_MIDDLEDOWN; upFlag = MOUSEEVENTF_MIDDLEUP; return; }
+        downFlag = MOUSEEVENTF_LEFTDOWN; upFlag = MOUSEEVENTF_LEFTUP;
+    }
+
+    public static void SendMouseClick(int x, int y, string button, int clickCount) {
+        uint downFlag, upFlag;
+        ResolveMouseFlags(button, out downFlag, out upFlag);
+        int count = clickCount < 1 ? 1 : clickCount;
+        MoveMouse(x, y);
+        Thread.Sleep(25);
+        int sz = Marshal.SizeOf(typeof(INPUT));
+        for (int i = 0; i < count; i++) {
+            if (i > 0) Thread.Sleep(65);
+            SendInput(1, new INPUT[] { MouseInput(downFlag) }, sz);
+            Thread.Sleep(18);
+            SendInput(1, new INPUT[] { MouseInput(upFlag) }, sz);
+        }
+    }
+
+    public static void SendMouseButtonState(int x, int y, string button, bool up) {
+        uint downFlag, upFlag;
+        ResolveMouseFlags(button, out downFlag, out upFlag);
+        MoveMouse(x, y);
+        Thread.Sleep(15);
+        SendInput(1, new INPUT[] { MouseInput(up ? upFlag : downFlag) }, Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    public static void SendMouseDrag(int x, int y, int toX, int toY) {
+        int sz = Marshal.SizeOf(typeof(INPUT));
+        MoveMouse(x, y);
+        Thread.Sleep(25);
+        SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_LEFTDOWN) }, sz);
+        Thread.Sleep(60);
+        MoveMouse(toX, toY);
+        Thread.Sleep(60);
+        SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_LEFTUP) }, sz);
+    }
+
+    public static void SendMouseScroll(int x, int y, int deltaX, int deltaY) {
+        int sz = Marshal.SizeOf(typeof(INPUT));
+        MoveMouse(x, y);
+        Thread.Sleep(15);
+        if (deltaY != 0) SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)deltaY)) }, sz);
+        if (deltaX != 0) SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_HWHEEL, 0, 0, unchecked((uint)deltaX)) }, sz);
+    }
 
     public static void SendUnicodeText(string text) {
         if (string.IsNullOrEmpty(text)) return;
@@ -174,60 +239,41 @@ while ($true) {
                 }
                 foreach ($vk in $modVks) { [VhDesktopNative]::SendKeyState($vk, $false) }
                 try {
-                [VhDesktopNative]::SetCursorPos($x, $y) | Out-Null
                 switch ($cmd.action) {
-                    'move' { }
+                    'move' {
+                        [VhDesktopNative]::MoveMouse($x, $y)
+                    }
                     'left_click' {
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                        [VhDesktopNative]::SendMouseClick($x, $y, 'left', 1)
                     }
                     'double_click' {
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
-                        Start-Sleep -Milliseconds 60
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                        [VhDesktopNative]::SendMouseClick($x, $y, 'left', 2)
                     }
                     'triple_click' {
-                        for ($i = 0; $i -lt 3; $i++) {
-                            if ($i -gt 0) { Start-Sleep -Milliseconds 50 }
-                            [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                            [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
-                        }
+                        [VhDesktopNative]::SendMouseClick($x, $y, 'left', 3)
                     }
                     'right_click' {
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTUP, 0, 0, 0, [UIntPtr]::Zero)
+                        [VhDesktopNative]::SendMouseClick($x, $y, 'right', 1)
                     }
                     'middle_click' {
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEUP, 0, 0, 0, [UIntPtr]::Zero)
+                        [VhDesktopNative]::SendMouseClick($x, $y, 'middle', 1)
                     }
                     'mouse_down' {
                         $btn = if ($null -ne $cmd.button) { [string]$cmd.button } else { 'left' }
-                        if ($btn -eq 'right') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, [UIntPtr]::Zero) }
-                        elseif ($btn -eq 'middle') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEDOWN, 0, 0, 0, [UIntPtr]::Zero) }
-                        else { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero) }
+                        [VhDesktopNative]::SendMouseButtonState($x, $y, $btn, $false)
                     }
                     'mouse_up' {
                         $btn = if ($null -ne $cmd.button) { [string]$cmd.button } else { 'left' }
-                        if ($btn -eq 'right') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_RIGHTUP, 0, 0, 0, [UIntPtr]::Zero) }
-                        elseif ($btn -eq 'middle') { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_MIDDLEUP, 0, 0, 0, [UIntPtr]::Zero) }
-                        else { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero) }
+                        [VhDesktopNative]::SendMouseButtonState($x, $y, $btn, $true)
                     }
                     'drag' {
                         $toX = [int]$cmd.toX; $toY = [int]$cmd.toY
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTDOWN, 0, 0, 0, [UIntPtr]::Zero)
-                        Start-Sleep -Milliseconds 60
-                        [VhDesktopNative]::SetCursorPos($toX, $toY) | Out-Null
-                        Start-Sleep -Milliseconds 60
-                        [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
+                        [VhDesktopNative]::SendMouseDrag($x, $y, $toX, $toY)
                     }
                     'scroll' {
                         $dy = if ($null -ne $cmd.deltaY) { [int]$cmd.deltaY } else { 0 }
                         $dx = if ($null -ne $cmd.deltaX) { [int]$cmd.deltaX } else { 0 }
-                        if ($dy -ne 0) { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_WHEEL, 0, 0, $dy, [UIntPtr]::Zero) }
-                        if ($dx -ne 0) { [VhDesktopNative]::mouse_event([VhDesktopNative]::MOUSEEVENTF_HWHEEL, 0, 0, $dx, [UIntPtr]::Zero) }
+                        [VhDesktopNative]::SendMouseScroll($x, $y, $dx, $dy)
                     }
                     default { throw "Unsupported mouse action: $($cmd.action)" }
                 }
