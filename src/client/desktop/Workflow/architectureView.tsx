@@ -3,6 +3,8 @@ import { LuBot, LuPlus, LuTrash2 } from "react-icons/lu";
 import { WorkflowEditor, type WorkflowProfileId } from "./workflowEditor.js";
 import type { WorkflowDocument } from "@vibeharness/agent";
 import { translate } from "../I18n/i18n.js";
+import { ConfirmDialog, type ConfirmDialogState } from "../Plugins/confirmDialog.js";
+import { WorkflowProfileDialog } from "./workflowProfileDialog.js";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -48,6 +50,8 @@ export function ArchitectureNavigation({
   const [error, setError] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [confirmation, setConfirmation] = useState<ConfirmDialogState | null>(null);
 
   const refreshProfiles = useCallback(async () => {
     try {
@@ -89,8 +93,9 @@ export function ArchitectureNavigation({
     }
   };
 
-  const createProfile = async () => {
-    const name = window.prompt(translate("architecture.newPrompt"), translate("architecture.defaultName"))?.trim();
+  const createProfile = async (name: string) => {
+    setCreating(false);
+    name = name.trim();
     if (!name) return;
     try {
       const result = await request<{ profile: WorkflowProfileId }>("/api/workflow/profiles", {
@@ -122,7 +127,7 @@ export function ArchitectureNavigation({
   };
 
   const deleteProfile = async (item: ProfileSummary) => {
-    if (item.builtin || !window.confirm(translate("architecture.deleteConfirm", { name: item.name }))) return;
+    if (item.builtin) return;
     try {
       if (sessionId && profile === item.id && !await selectProfile("standard")) return;
       await request(`/api/workflow/profiles?profile=${encodeURIComponent(item.id)}`, {
@@ -139,7 +144,7 @@ export function ArchitectureNavigation({
     <div className="mc-arch__head"><h1 className="mc-arch__heading">{translate("architecture.title")}</h1></div>
     <div className="mc-arch__grouprow">
       <p className="mc-arch__grouplabel">{translate("architecture.primary")}</p>
-      <button className="mc-arch__groupadd" title={translate("architecture.create")} aria-label={translate("architecture.create")} onClick={() => void createProfile()}>
+      <button className="mc-arch__groupadd" title={translate("architecture.create")} aria-label={translate("architecture.create")} onClick={() => setCreating(true)}>
         <LuPlus size={12} />
       </button>
     </div>
@@ -187,7 +192,12 @@ export function ArchitectureNavigation({
             className="mc-arch__roledelete"
             title={translate("architecture.delete", { name: label })}
             aria-label={translate("architecture.delete", { name: label })}
-            onClick={() => void deleteProfile(item)}
+            onClick={() => setConfirmation({
+              title: translate("architecture.delete", { name: label }),
+              message: translate("architecture.deleteConfirm", { name: item.name }),
+              danger: true,
+              onConfirm: () => void deleteProfile(item),
+            })}
           ><LuTrash2 size={12} /></button>}
         </li>;
       })}
@@ -210,6 +220,8 @@ export function ArchitectureNavigation({
       </li>)}
     </ul> : <p className="mc-arch__navempty">{translate("architecture.empty")}</p>}
     {error && <p className="git-error">{error}</p>}
+    {creating && <WorkflowProfileDialog onClose={() => setCreating(false)} onCreate={(name) => void createProfile(name)} />}
+    <ConfirmDialog dialog={confirmation} onClose={() => setConfirmation(null)} />
   </nav>;
 }
 
