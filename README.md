@@ -1,53 +1,170 @@
+<div align="center">
+
+<img src="src/client/desktop/Renderer/logo-vibe.png" alt="VibeHarness Logo" width="96" height="96" />
+
 # VibeHarness
 
-**一个用于构建可编程 Agent 运行时的小内核。**
+**可编程 Agent 运行时驱动的桌面级 AI 编程工作区**
 
-VibeHarness 把运行时限制在契约与生命周期上：模型、循环、工具与上下文策略都由开发者决定，再通过插件组合成一个可运行的 bundle。内核不会替你选模型厂商，也不规定循环怎么写。
+*Programmable Agent Runtime &amp; Extensible Desktop AI Coding Workspace*
 
-## 环境要求
+<p>
+  <a href="https://bun.sh/"><img src="https://img.shields.io/badge/Bun-%3E%3D1.4.3-000000?style=flat-square&logo=bun" alt="Bun >= 1.4.3" /></a>
+  <a href="https://www.electronjs.org/"><img src="https://img.shields.io/badge/Electron-44-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron 44" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" /></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.9" /></a>
+  <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/Architecture-Kernel%20%2B%20BFF%20%2B%20Desktop-6E56CF?style=flat-square" alt="Architecture" /></a>
+</p>
 
-- Bun 1.4.3 或更高版本
-- 桌面端使用 Electron；依赖由 Bun 安装，在 Windows、macOS 和 Linux 上使用同一启动入口
-- 桌面端通过系统安全存储保护模型凭据密钥；独立运行本地服务时，可设置 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）。
+[核心特性](#-核心特性) •
+[模型供应商](#-多模型与推理接入) •
+[系统架构](#-系统架构) •
+[快速开始](#-快速开始) •
+[SDK 与扩展](#-sdk-与扩展生态) •
+[文档导航](#-文档导航)
 
-### 开发模式
+</div>
+
+---
+
+**VibeHarness** 是一个集成了**可编程微内核运行时**、**本地 BFF 服务**与 **Electron 桌面 IDE** 的开源 AI Coding Agent 平台。
+
+它不只是一个聊天壳，也不是把策略写死的黑盒应用——内核将契约与生命周期严格隔离在 [`src/packages/`](src/packages/)，产品级 Agent 能力沉淀在 [`src/kernel/`](src/kernel/)，并通过 [`src/server/`](src/server/) 与 [`src/client/desktop/`](src/client/desktop/) 提供完整的多工作区桌面体验：多模型 OAuth/API Key 接入、可视化子 Agent 编排与工作流编辑器、实时工具轨迹与审批沙箱、多格式文档工作区、Git 源码控制以及插件/Skills/MCP 生态。
+
+---
+
+## ✨ 核心特性
+
+### 1. 桌面级 AI 工作区（Electron + React 19 + Vite）
+- **多工作区与会话管理**：为每个工作区独立维护本地 BFF 实例、会话持久化、分支对话（Branch）、全文搜索与历史数据安全迁移。
+- **可控执行流与统一审批**：支持流式推理输出、运行中 `steer` 指令插队、实时中断（Abort 不阻塞回合释放）、`ask_user` 多题澄清交互，以及统一的危险工具与子 Agent 审批弹窗。
+- **专业文件与终端工作台**：
+  - **代码与文档**：集成 Monaco Editor、Markdown（支持 GFM、KaTeX 公式与 Mermaid 图表）、PDF 分页提取与预览（`pdfjs-dist`），以及 Word / Excel / PowerPoint 原生渲染查看。
+  - **源码控制（Git）**：内置变更 Diff 检视、分文件暂存/取消暂存、提交历史、分支切换与 AI 提交信息草稿生成。
+  - **集成终端与检查器（Inspector）**：内置 `xterm` + `node-pty` 终端、Token/上下文窗口占用明细、压缩诊断日志与文件 Checkpoint 快照恢复。
+
+### 2. 子 Agent 编排与可视化工作流
+- **可视化工作流编辑器**：支持编排多阶段、多角色任务流，并与内核 `workflowRuntime` / 准入层级通道（Tier Lanes）打通。
+- **精细化子 Agent 策略**：按角色独立配置系统指令、工具权限白名单与委派深度；结果经过宿主证据校验后回传主 Agent。
+
+### 3. 上下文工程、记忆与可控演化
+- **多源上下文注入**：自动装载工作区 `AGENTS.md` / `CLAUDE.md` / `.vibeharness/AGENTS.md`、项目规则（`.vibeharness/rules/*.md`）以及 `@path` 实时文件引用。
+- **上下文压缩与持久记忆**：支持 Provider 原生压缩（如 Responses `/responses/compact`）与摘要回退投影；支持结构化记忆（`memory_read` / `memory_write` / `memory_delete`）与后台无侵入蒸馏。
+- **Spec &amp; Enhance 受控工具演化**：通过独立的 meta 工具面（`spec` / `enhance`）查看可演化工具的状态与约束，并在宿主审批下通过 `ToolProgram` 提交受约束候选，不触碰源码与核心循环。
+
+### 4. 插件市场、Skills 与 MCP 生态
+- **多渠道扩展市场**：内置官方、社区与第三方渠道支持，涵盖 **Plugins**、**Skills** 与 **MCP Servers**（基于 `@modelcontextprotocol/sdk`）的安装、更新、启停与配置管理。
+- **标准化扩展权限模型**：通过 `plugin.json` 声明 `apiVersion` 与权限（如 `tools`、`commands`、`storage`、`lifecycle-hooks`），提供隔离的持久化存储和 `turn_start` / `turn_end` 生命周期钩子。
+- **自动化与自学习**：支持定时/周期性后台自动化任务（`Automations`）与可控的信号触发经验召回（`Learning`）。
+
+---
+
+## 🔌 多模型与推理接入
+
+VibeHarness 通过 [`src/kernel/providers/`](src/kernel/providers/) 统一接入主流大模型供应商，支持模型能力发现、动态/分级推理强度（Reasoning Effort）与摘要控制，并在桌面端通过系统安全存储加密凭据（独立服务模式支持 `VIBEHARNESS_CREDENTIALS_KEY`）。
+
+| 供应商 | 图标 | 接入方式 | 能力亮点 |
+| --- | :---: | --- | --- |
+| **OpenAI (GPT / Codex)** | <img src="src/client/desktop/Models/assets/model-provider-openai.webp" width="24" alt="OpenAI" /> | ChatGPT OAuth 订阅 / API Key / 自定义 Responses | Responses API、上下文压缩、推理档位控制、`invalid_grant` 自动恢复 |
+| **Anthropic (Claude)** | <img src="src/client/desktop/Models/assets/model-provider-claude.svg" width="24" alt="Claude" /> | Claude OAuth / API Key | Anthropic Messages 协议、工具调用与扩展推理支持 |
+| **Google (Gemini)** | ✨ | Google OAuth / Gemini API Key | Gemini 系列模型接入、视觉附件与工具调用支持 |
+| **DeepSeek** | <img src="src/client/desktop/Models/assets/model-provider-deepseek.webp" width="24" alt="DeepSeek" /> | 官方 API Key | Anthropic Messages 兼容接入、推理模式与视觉支持 |
+
+---
+
+## 🏗 系统架构
+
+VibeHarness 采用**单向分层架构**，将抽象契约、产品实现、BFF 编排与桌面界面清晰解耦：
+
+```mermaid
+flowchart TB
+    subgraph Desktop["src/client/desktop — Electron 桌面应用"]
+        UI["React 19 + Vite Renderer<br/>Chat / Workflow / Git / Marketplace / Inspector"]
+        Main["Electron Main &amp; Preload<br/>安全存储 / Browser OAuth Bridge / 多工作区调度"]
+    end
+
+    subgraph Server["src/server — Agent BFF 服务 (Loopback HTTP / SSE)"]
+        BFF["Sessions · Approvals · Providers · Git · Workspace<br/>Workflow · Marketplace · MCP · Skills · Automations"]
+    end
+
+    subgraph Kernel["src/kernel — 产品级 Agent Runtime"]
+        Runtime["ReAct Loop · Subagent Runner · Context &amp; Memory<br/>Providers · LSP / MCP · OS Sandbox &amp; Checkpoints · 22+ Tools"]
+    end
+
+    subgraph Packages["src/packages — 可复用微内核契约"]
+        SDK["@vibeharness/sdk"]
+        Core["@vibeharness/runtime"]
+        Contracts["@vibeharness/model · tool · context · loop"]
+        Sys["@vibeharness/system (DI · Events · Transactional HMR)"]
+        SDK --> Core --> Contracts --> Sys
+    end
+
+    UI <-->|Loopback HTTP + SSE| BFF
+    Main -->|托管/唤醒本地 BFF| BFF
+    BFF -->|装配与驱动| Runtime
+    Runtime -->|遵循单向契约| SDK
+```
+
+### 核心内核包（`src/packages/`）
+
+依赖方向严格保持单向：`system ← model / tool / context / loop ← runtime ← sdk`（由 `src/packages/system/test/deps.test.ts` 自动化守卫）：
+
+| 包名 | 职责 |
+| --- | --- |
+| `@vibeharness/system` | 插件生命周期、Token 依赖注入容器、事件总线、演化协调与事务式 HMR（`@vibeharness/system/hmr`） |
+| `@vibeharness/model` | 统一模型请求/消息结构、流式事件（`ModelEvent`）、`Usage` 与错误分类（`ProviderError`） |
+| `@vibeharness/tool` | `Tool`、`ToolProgram`、`ToolCatalog` 与隔离工具面（`task` / `meta`） |
+| `@vibeharness/context` | `SessionStore`、`ContextManager`、`TokenCounter` |
+| `@vibeharness/loop` | `AgentInput`、`AgentEvent`、`AgentLoop` 与回合预算视图 |
+| `@vibeharness/runtime` | `AgentRuntime`、Bundle 加载、内核级用量记账、事件序列信封、预算硬停与会话并发锁 |
+| `@vibeharness/sdk` | 开发者统一入口：契约再导出、`defineTool` / `defineTools` 与默认实现 |
+
+---
+
+## 🚀 快速开始
+
+### 环境要求
+- **Bun** `>= 1.4.3`（包管理、脚本运行与测试执行）
+- **Electron** `44.x`（由 `bun install` 自动安装，支持 Windows / macOS / Linux）
+
+### 安装与运行
 
 ```sh
+# 1. 安装依赖
 bun install
+
+# 2. 启动桌面端开发模式（Electron + Vite 热更新 + 本地 Agent BFF）
 bun run dev
-```
 
-`bun run dev` 一键启动 Electron 桌面端、Vite renderer 开发服务器和本地 Agent 后端。内核在后端进程中装配运行；前端资源支持热更新，`/api` 与事件流请求由 Vite 转发到后端。修改桌面 UI 时使用此命令。
-
-### 启动桌面应用
-
-```sh
-bun install
+# 3. 或者构建后启动生产版桌面应用
+bun run build
 bun run gui
-```
 
-`bun run gui` 会先构建 renderer，再启动 Electron 桌面窗口和本地 Agent server，适合检查生产构建。GUI 通过受限 preload API 控制窗口，聊天请求经 loopback HTTP 送到 Agent server。也可以只启动本地 HTTP server：
-
-```sh
+# 4. 仅启动本地 Loopback BFF 服务（不启动 Electron 窗口）
 bun run server
 ```
 
-服务器只监听 loopback 地址，不开放到局域网。独立服务的凭据密钥不要写入仓库或提交到版本控制。
+> **安全提示**：BFF 默认仅监听 `loopback` 地址，不暴露到局域网；独立运行后端时可通过环境变量 `VIBEHARNESS_CREDENTIALS_KEY`（32 字节十六进制）保护本地加密凭据，切勿将密钥提交至仓库。
 
-## 快速开始
+### 常用研发命令
 
 ```sh
-bun install
-bun run build
+bun run build        # 全量 TypeScript 编译、GUI 检查/构建与源码洁净度校验
+bun run check:types  # build + 测试代码类型检查 (tsconfig.tests.json)
+bun run test         # 类型检查 + 全量单元/集成测试
+bun run test:watch   # 监听模式运行内核基础测试
 ```
 
-构建通过后运行 `bun run gui` 启动 Electron 桌面端，或运行 `bun run server` 单独启动本地服务。日常 UI 开发使用 `bun run dev`。
+---
 
-### 从零组装一个最小 Agent
+## 🧩 SDK 与扩展生态
 
-下面这个离线例子把五个部分都接起来：`ModelProvider`、一个 `Tool`、会话与上下文、开发者自定义的 `AgentLoop`，以及负责组合和运行它们的 `AgentRuntime`。模型是确定性的假模型，不需要 API key；接入真实模型时，只需替换 `demoModel` 插件。
+### 1. 使用 `@vibeharness/sdk` 从零组装 Agent
 
-将代码保存为仓库根目录的 `quick-agent.ts`，然后运行 `bun quick-agent.ts`：
+开发者可以脱离桌面端，直接使用 `@vibeharness/sdk` 组合自定义模型、工具、会话与循环。下面是一个可直接运行的离线最小示例（保存为 `quick-agent.ts` 后执行 `bun quick-agent.ts`）：
+
+<details>
+<summary>展开查看完整可运行示例（quick-agent.ts）</summary>
 
 ```ts
 import { z } from "zod";
@@ -76,7 +193,6 @@ const hello = defineTool({
   execute: async ({ name }) => ({ content: `Hello, ${name}!` }),
 });
 
-// A deterministic model keeps this example offline. Replace it with your model adapter.
 const demoModel: ModelProvider = {
   id: "demo-model",
   async listModels() {
@@ -103,8 +219,6 @@ const demoModel: ModelProvider = {
   },
 };
 
-// This loop owns the ReAct control flow. The runtime supplies model, tools,
-// session storage and context management through AgentCapabilities.
 const loop: AgentLoop = {
   id: "quick-start.react",
   async *run(input, capabilities): AsyncIterable<AgentEventPayload> {
@@ -181,37 +295,27 @@ const loop: AgentLoop = {
   async dispose() {},
 };
 
-const plugins = [
-  { plugin: createToolCatalog({ name: "quick.catalog", version: "1.0.0" }) },
-  { plugin: createSessionStore({ name: "quick.sessions", version: "1.0.0" }) },
-  {
-    plugin: createContextWindow({ name: "quick.context", version: "1.0.0" }),
-    config: { maxMessages: 80 },
-  },
-  { plugin: defineTools({ name: "quick.tools", version: "1.0.0", tools: [hello] }) },
-  {
-    plugin: definePlugin({
-      name: "quick.model",
-      version: "1.0.0",
-      provides: [ModelProviderToken],
-    }, (context) => context.provide(ModelProviderToken, demoModel)),
-  },
-  {
-    plugin: definePlugin({
-      name: "quick.loop",
-      version: "1.0.0",
-      provides: [AgentLoopToken],
-    }, (context) => context.provide(AgentLoopToken, loop)),
-  },
-];
+const runtime = await createRuntime({
+  plugins: [
+    { plugin: createToolCatalog({ name: "quick.catalog", version: "1.0.0" }) },
+    { plugin: createSessionStore({ name: "quick.sessions", version: "1.0.0" }) },
+    { plugin: createContextWindow({ name: "quick.context", version: "1.0.0" }), config: { maxMessages: 80 } },
+    { plugin: defineTools({ name: "quick.tools", version: "1.0.0", tools: [hello] }) },
+    {
+      plugin: definePlugin({ name: "quick.model", version: "1.0.0", provides: [ModelProviderToken] }, (ctx) =>
+        ctx.provide(ModelProviderToken, demoModel)
+      ),
+    },
+    {
+      plugin: definePlugin({ name: "quick.loop", version: "1.0.0", provides: [AgentLoopToken] }, (ctx) =>
+        ctx.provide(AgentLoopToken, loop)
+      ),
+    },
+  ],
+});
 
-const runtime = await createRuntime({ plugins });
 try {
-  for await (const event of runtime.run({
-    sessionId: "quick-session",
-    runId: "quick-run",
-    message: "Ada",
-  })) {
+  for await (const event of runtime.run({ sessionId: "quick-session", runId: "quick-run", message: "Ada" })) {
     if (event.type === "text_delta") process.stdout.write(event.text);
   }
   process.stdout.write("\n");
@@ -220,11 +324,11 @@ try {
 }
 ```
 
-运行结果是 `Hello, Ada!`。循环是示例自己的策略；可以独立替换模型、工具、上下文插件或 Loop，而 runtime 继续负责组合、用量和事件信封。
+</details>
 
-### 桌面端扩展的持久化状态
+### 2. 编写桌面端扩展（`plugin.json`）
 
-桌面端扩展通过 `plugin.json` 声明 API 版本与能力。扩展默认不加载；用户启用后，宿主才执行其入口。需要保存设置或任务数据时，扩展必须声明 `storage` 权限：
+桌面端扩展默认不自动加载，需由用户在扩展面板显式启用。需要持久化状态或监听回合生命周期时，在 `plugin.json` 中声明对应权限：
 
 ```json
 {
@@ -232,63 +336,47 @@ try {
   "name": "Task Notes",
   "version": "1.0.0",
   "apiVersion": 1,
-  "permissions": ["tools", "commands", "storage"],
+  "permissions": ["tools", "commands", "storage", "lifecycle-hooks"],
   "main": "index.mjs"
 }
 ```
 
-扩展入口通过 `api.storage.get<T>(key)`、`api.storage.set(key, value)` 和 `api.storage.delete(key)` 读写 JSON 值。每个扩展有独立命名空间，数据保存在用户配置目录下的 `VibeHarness/plugin-data/<extension-id>.json`，停用或重启不会清除。没有 `storage` 权限的扩展调用这些方法会在激活时失败；宿主没有配置存储目录时也会明确报错。
+- **`storage`**：通过 `api.storage.get<T>(key)` / `set(key, value)` / `delete(key)` 读写独立命名空间下的 JSON 数据（位于用户配置目录 `VibeHarness/plugin-data/<extension-id>.json`）。
+- **`lifecycle-hooks`**：注册 `api.on("turn_start", handler)` 与 `api.on("turn_end", handler)`，异常与卸载生命周期均由宿主隔离。
 
-扩展可声明 `lifecycle-hooks` 权限后注册 `api.on("turn_start", handler)` 与 `api.on("turn_end", handler)`。开始事件包含 `sessionId`、`turnId` 和用户文本；结束事件还包含 `status`（`completed`、`aborted`、`error` 或 `interrupted`）及可选错误信息。宿主在终止事件交给调用方前等待结束钩子完成。钩子异常会被隔离，不会阻止回合收尾；扩展停用或热卸载时订阅会自动注销。
+---
 
-## 内核包（`src/packages/`）
-
-| 包 | 提供什么 |
-| --- | --- |
-| `@vibeharness/system` | 插件生命周期、服务注册、事件、演化协调、事务式 HMR（`@vibeharness/system/hmr`） |
-| `@vibeharness/model` | 模型请求/消息、流事件、`Usage`、`ProviderError` 分类 |
-| `@vibeharness/tool` | `Tool`、`ToolProgram`、`ToolCatalog` 与工具面（task/meta） |
-| `@vibeharness/context` | `SessionStore`、`ContextManager`、`TokenCounter` |
-| `@vibeharness/loop` | `AgentInput`、`AgentEvent`、`AgentLoop` 与回合预算视图 |
-| `@vibeharness/runtime` | `AgentRuntime`、bundle 加载、用量记账、预算硬停、会话并发锁 |
-| `@vibeharness/sdk` | 开发者入口：契约再导出、`defineTool`/`defineTools`、默认实现（catalog、会话、上下文窗口）、telemetry |
-
-依赖方向是单向的：`system ← model/tool/context/loop ← runtime ← sdk`，由 `src/packages/system/test/deps.test.ts` 守着。
-
-几条已经固定的约定：
-
-- 事件信封由内核盖：`runId`、`seq`、`ts` 不由循环伪造，`AgentRuntime.eventsSince()` 可重放。
-- 用量由内核记账：`runtime.usage(runId)` 返回本次运行的 token 汇总（含可选的缓存 token）。
-- 预算是执法而不是建议：超过 `maxTokens`/`maxToolCalls`/`deadlineMs` 时，事件流以 `budget_exhausted` 结束。
-- 协议不进口内核：`ModelProvider` 是契约，适配器留在 bundle 或 SDK 的可选层。
-
-## 目录结构
+## 📁 目录结构
 
 ```text
-src/packages/  可复用的运行时契约与默认实现
-src/kernel/    Agent 实现：context、git、loop、platform、providers、tools、workspace 等领域
-src/server/    对应 Agent 的 BFF 服务
-src/client/desktop/ Electron 主进程、preload、renderer 与桌面 UI
+VibeHarness/
+├── src/
+│   ├── packages/          # 可复用内核契约与默认实现 (system, model, tool, context, loop, runtime, sdk)
+│   ├── kernel/            # Agent 运行时实现 (ReAct, context, providers, tools, subagents, git, mcp, lsp, platform)
+│   ├── server/            # Loopback BFF 服务 (HTTP/SSE 路由、审批、会话、工作流、市场、Git、工作区)
+│   └── client/desktop/    # Electron 主进程、Preload 与 React/Vite 桌面端工作区
+├── resources/             # 内置市场图标、内置 Skills 与 Well-known 配置
+├── docs/                  # 架构与设计文档
+├── scripts/               # 构建与源码洁净度校验脚本
+├── CONTRIBUTING.md        # 开发与贡献指南
+└── package.json
 ```
 
-产品代码按职责直接放在 `src/packages`、`src/kernel`、`src/server` 和 `src/client/desktop`。Agent 策略由 `src/kernel` 实现，BFF 编排该运行时，Electron 桌面端通过本地服务访问它。
+---
 
-## 学习路径
+## 📚 文档导航
 
-Agent 运行时的组成和开发约定见 [`src/kernel/README.md`](src/kernel/README.md)。内核契约位于 `src/packages`，服务端和桌面端分别位于 `src/server` 与 `src/client/desktop`。
+| 文档 | 内容说明 |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 四层架构详解、单向依赖守卫、事件/用量/审批/压缩/工作流核心数据流 |
+| [src/kernel/README.md](src/kernel/README.md) | Agent Runtime 内部模块、工具体系、`Spec/Enhance`、记忆与学习机制说明 |
+| [src/server/README.md](src/server/README.md) | Agent BFF 接口边界、SSE 流式运行、Steer 与 Git/Workspace 安全约束 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 本地环境搭建、代码与目录规范、测试要求及提交流程 |
 
-## 常用命令
+---
 
-```sh
-bun run build        # 编译内核包、Agent、服务端和桌面界面
-bun run check:types  # 构建 + 测试代码类型检查
-bun run test         # 上述检查 + 全量测试
-bun run test:watch   # 监听模式跑测试
-```
+## 🧭 设计原则
 
-## 设计原则
-
-- **契约优先**：内核只描述接口和生命周期，不做实现选择。
-- **策略即 token**：循环、模型、工具目录、上下文、审批与预算都能通过服务 token 替换。
-- **插件是生命周期单位**：校验、隔离、事务式替换与依赖重启由 system 负责。
-- **Agent 不能改实现**：演化只能通过 `ToolProgram` 提出候选，由宿主校验并提交；Agent 拿不到源码编辑器，也拿不到 reload manager。
+- **契约优先**：`src/packages/` 只定义接口、信封与生命周期，不绑定具体厂商协议或 UI 实现。
+- **策略即 Token**：模型、循环、工具目录、上下文、审批与记忆策略均通过服务 Token 装配与替换。
+- **宿主守门，安全优先**：危险操作审批、路径隔离、凭据加密与预算硬停由宿主与内核强制执行；`Spec` / `Enhance` 仅在受限 `ToolProgram` 契约内演进，绝不越权修改源码。
