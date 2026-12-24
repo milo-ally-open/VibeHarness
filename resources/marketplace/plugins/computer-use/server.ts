@@ -173,6 +173,20 @@ function stopSessionInterruptWatch() {
   }
 }
 
+async function ensureScreenMetrics(): Promise<void> {
+  if (lastScreenMetrics || !HOST_URL) return;
+  const res = await callDesktopHost("metrics", {}).catch(() => undefined);
+  if (res && typeof res.logicalWidth === "number" && typeof res.imageWidth === "number") {
+    lastScreenMetrics = {
+      logicalWidth: Number(res.logicalWidth),
+      logicalHeight: Number(res.logicalHeight),
+      imageWidth: Number(res.imageWidth),
+      imageHeight: Number(res.imageHeight),
+      scaleFactor: Number(res.scaleFactor) > 0 ? Number(res.scaleFactor) : 1,
+    };
+  }
+}
+
 async function ensureSessionAndCheckInterrupt(driver: ReturnType<typeof getDesktopDriver>): Promise<void> {
   if (!HOST_URL) {
     if (!sessionEntered) {
@@ -346,6 +360,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
       }
       case "mouse": {
         await ensureSessionAndCheckInterrupt(driver);
+        await ensureScreenMetrics();
         const coordinateSpace = args.coordinateSpace === "logical" ? "logical" : "image";
         const logical = toLogicalCoords(Number(args.x), Number(args.y), coordinateSpace);
         const physical = toDriverPoint(logical.x, logical.y, driver.usesPhysicalCoords);
@@ -402,6 +417,7 @@ async function handleToolCall(name: string, args: Record<string, unknown>) {
         };
       }
       case "windows": {
+        await ensureScreenMetrics();
         const action = String(args.action || "list");
         const factor = driver.usesPhysicalCoords ? (lastScreenMetrics?.scaleFactor || 1) : 1;
         if (action === "focus") {

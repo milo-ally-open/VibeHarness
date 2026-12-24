@@ -368,6 +368,19 @@ function createComputerHostController(options = {}) {
     switch (command.op) {
       case "screenshot":
         return await captureScreen(command);
+      case "metrics": {
+        const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
+        const imageWidth = Math.min(SCREENSHOT_MAX_WIDTH, Math.round(logicalWidth * scaleFactor));
+        const imageHeight = Math.max(1, Math.round(imageWidth * (logicalHeight / logicalWidth)));
+        return {
+          ok: true,
+          logicalWidth,
+          logicalHeight,
+          imageWidth,
+          imageHeight,
+          scaleFactor,
+        };
+      }
       case "session_enter":
         return enterComputerUseSession();
       case "session_exit":
