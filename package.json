@@ -24,7 +24,11 @@
     "server": "bun run gui:build && bun src/server/server.ts",
     "desktop": "bun run gui:build && bun src/client/desktop/launch.ts",
     "gui": "bun run desktop",
-    "dev": "bun src/client/desktop/launch.ts --dev"
+    "dev": "bun src/client/desktop/launch.ts --dev",
+    "package": "bun ./scripts/package.ts",
+    "package:win": "bun ./scripts/win/package.ts",
+    "package:linux": "bun ./scripts/linux/package.ts",
+    "package:mac": "bun ./scripts/mac/package.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.0",
@@ -35,6 +39,7 @@
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "44.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.0",
     "vite": "^8.4.2"
   },

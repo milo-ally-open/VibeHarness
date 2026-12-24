@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { homedir, tmpdir } = require("node:os");
+const { existsSync } = require("node:fs");
 const { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
 const http = require("node:http");
 const net = require("node:net");
@@ -234,17 +235,36 @@ async function waitForServer(url, child) {
   throw new Error(`Agent server did not become ready: ${String(lastError ?? "timeout")}`);
 }
 
+function resolveAgentBunExecutable() {
+  if (process.env.VIBEHARNESS_BUN_EXECUTABLE) return process.env.VIBEHARNESS_BUN_EXECUTABLE;
+  if (app.isPackaged && process.resourcesPath) {
+    const bundled = path.join(
+      process.resourcesPath,
+      "bin",
+      process.platform === "win32" ? "bun.exe" : "bun",
+    );
+    if (existsSync(bundled)) return bundled;
+  }
+  return "bun";
+}
+
 async function createAgentServer(workspace) {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
-  const bun = process.env.VIBEHARNESS_BUN_EXECUTABLE || "bun";
+  const bun = resolveAgentBunExecutable();
   const entry = path.join(root, "src", "server", "server.ts");
   const port = await availablePort();
   const mcpCredentials = await readMcpCredentials(
     path.join(app.getPath("userData"), "mcp-credentials.enc"),
     process.env.VIBEHARNESS_CREDENTIALS_KEY,
   );
+  const packagedMarketplace = app.isPackaged && process.resourcesPath
+    ? path.join(process.resourcesPath, "resources", "marketplace")
+    : undefined;
   const serverEnvironment = createTrustedAgentEnvironment(process.env, {
     ...(vibeHarnessHomeLayout ? { VIBEHARNESS_HOME: vibeHarnessHomeLayout.home } : {}),
+    ...(packagedMarketplace && existsSync(packagedMarketplace) && !process.env.VIBEHARNESS_MARKETPLACE_DIR
+      ? { VIBEHARNESS_MARKETPLACE_DIR: packagedMarketplace }
+      : {}),
     ...(applicationDataRoot && applicationDataRoot !== (process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA)
       ? {
           XDG_DATA_HOME: applicationDataRoot,
