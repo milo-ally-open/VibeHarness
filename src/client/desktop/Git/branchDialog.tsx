@@ -1,0 +1,54 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { LuCheck, LuGitBranch, LuLoaderCircle } from "react-icons/lu";
+import { translate } from "../I18n/i18n.js";
+import "./branchDialog.css";
+
+export function BranchDialog({ branches, onClose, onChange }: {
+  readonly branches: readonly { readonly name: string; readonly current: boolean; readonly upstream: string }[];
+  readonly onClose: () => void;
+  readonly onChange: (action: "create" | "switch", name: string) => Promise<boolean>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  const [name, setName] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  const change = async (action: "create" | "switch", target: string) => {
+    if (pending) return;
+    setPending(target);
+    setFailed(false);
+    try {
+      if (await onChange(action, target)) onClose();
+      else setFailed(true);
+    } finally {
+      setPending(null);
+    }
+  };
+  const filtered = branches.filter((branch) => branch.name.toLowerCase().includes(query.trim().toLowerCase()));
+  return createPortal(<dialog ref={dialog} className="git-branch-dialog" aria-labelledby="git-branch-dialog-title"
+    onCancel={(event) => { event.preventDefault(); if (!pending) onClose(); }}>
+    <h2 id="git-branch-dialog-title">{translate("main.currentBranch")}</h2>
+    <input autoFocus aria-label="搜索分支" placeholder="搜索分支" value={query} onChange={(event) => setQuery(event.target.value)} />
+    <div className="git-branch-dialog__list" role="listbox" aria-label="Git 分支">
+      {filtered.map((branch) => <button key={branch.name} type="button" role="option" aria-selected={branch.current}
+        disabled={pending !== null} onClick={() => branch.current ? onClose() : void change("switch", branch.name)}>
+        {pending === branch.name ? <LuLoaderCircle size={14} className="git-branch-dialog__spin" /> : <LuGitBranch size={14} />}
+        <span>{branch.name}</span>{branch.upstream && <small>{branch.upstream}</small>}{branch.current && <LuCheck size={14} />}
+      </button>)}
+    </div>
+    <form onSubmit={(event) => { event.preventDefault(); if (name.trim()) void change("create", name.trim()); }}>
+      <input aria-label={translate("main.newBranch")} placeholder={translate("main.newBranch")} value={name}
+        onChange={(event) => setName(event.target.value)} />
+      <button type="submit" className="btn-primary" disabled={!name.trim() || pending !== null}>{translate("main.newBranch")}</button>
+    </form>
+    {failed && <p role="alert" className="git-error">Git 操作失败，请检查 Git 视图中的错误信息。</p>}
+    <button type="button" className="btn-quiet" disabled={pending !== null} onClick={onClose}>{translate("confirm.cancel")}</button>
+  </dialog>, document.body);
+}

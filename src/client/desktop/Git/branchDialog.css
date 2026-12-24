@@ -1,0 +1,40 @@
+.git-branch-dialog {
+  width: min(480px, calc(100vw - 40px));
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--bg-panel);
+  color: var(--fg);
+  box-shadow: var(--shadow-lg);
+}
+.git-branch-dialog::backdrop { background: rgb(0 0 0 / 0.46); backdrop-filter: blur(5px); }
+.git-branch-dialog h2 { margin: 0 0 14px; font-size: var(--fs-lg); font-weight: 500; }
+.git-branch-dialog input {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+.git-branch-dialog > input { box-sizing: border-box; width: 100%; }
+.git-branch-dialog__list { max-height: 260px; overflow: auto; margin: 10px 0; }
+.git-branch-dialog__list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.git-branch-dialog__list button:hover, .git-branch-dialog__list button[aria-selected="true"] { background: var(--surface-hover); }
+.git-branch-dialog__list button span { flex: 1; overflow-wrap: anywhere; }
+.git-branch-dialog__list small { color: var(--fg-subtle); }
+.git-branch-dialog form { display: flex; gap: 8px; margin: 12px 0; }
+.git-branch-dialog form input { flex: 1; }

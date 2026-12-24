@@ -1,5 +1,6 @@
 import React, { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { GitDiffView } from "./Git/diffView.js";
+import { BranchDialog } from "./Git/branchDialog.js";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import {
@@ -823,6 +824,7 @@ function App() {
   const [gitCommitHash, setGitCommitHash] = useState("");
   const gitCommitRequest = useRef(0);
   const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
+  const [branchDialogOpen, setBranchDialogOpen] = useState(false);
   const [gitTab, setGitTab] = useState<"changes" | "history">("changes");
   const [commitMessage, setCommitMessage] = useState("");
   const [commitMessageGenerating, setCommitMessageGenerating] = useState(false);
@@ -4031,8 +4033,10 @@ function App() {
         body: JSON.stringify({ action, name }),
       });
       await refreshGit();
+      return true;
     } catch (error) {
       setGitError(error instanceof Error ? error.message : String(error));
+      return false;
     }
   }
 
@@ -5150,7 +5154,7 @@ function App() {
                               type="button"
                               onClick={() => {
                                 setBranchOpen(false);
-                                setView("git");
+                                setBranchDialogOpen(true);
                               }}
                             >
                               <LuGitBranch size={14} />
@@ -5607,10 +5611,7 @@ function App() {
                     {gitBranches.map((branch) => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
                   </select>
                 </label>
-                <button className="btn-quiet" onClick={() => {
-                  const name = window.prompt("新分支名称");
-                  if (name?.trim()) void changeGitBranch("create", name);
-                }}>{translate("main.newBranch")}</button>
+                <button className="btn-quiet" onClick={() => setBranchDialogOpen(true)}>{translate("main.newBranch")}</button>
               </div>
               {gitTab === "history" ? gitCommitHash ? <section className="git-diff">
                 <button className="btn-quiet" onClick={() => {
@@ -6150,6 +6151,8 @@ function App() {
         </>}
       </div>
     </div>
+    {branchDialogOpen && <BranchDialog branches={gitBranches} onClose={() => setBranchDialogOpen(false)}
+      onChange={changeGitBranch} />}
     {searchOpen && (
       <div
         className="mc-sesssearch-backdrop"

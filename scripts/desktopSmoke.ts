@@ -35,7 +35,6 @@ const env: NodeJS.ProcessEnv = {
   ...process.env,
   VIBEHARNESS_SMOKE_ROOT: profile,
   VIBEHARNESS_HOME: join(profile, "data"),
-  VIBEHARNESS_SKIP_LEGACY_MIGRATION: "1",
   VIBEHARNESS_SMOKE_PORT: String(port),
   VIBEHARNESS_PROJECT_ROOT: root,
   VIBEHARNESS_WORKSPACE_ROOT: join(profile, "workspace"),
@@ -301,6 +300,27 @@ try {
     await waitFor(`Boolean(document.querySelector('.git-history__open'))`, true);
     await click('.git-history__open');
     await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('original'))`, true);
+    const originalBranch = await desktop.evaluate<string>(`document.querySelector('.git-branch-select select').value`);
+    await click('.git-toolbar .btn-quiet');
+    await waitFor(`Boolean(document.querySelector('.git-branch-dialog[open]'))`, true);
+    await desktop.evaluate(`(() => {
+      const input = document.querySelector('.git-branch-dialog form input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'smoke-branch');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await click('.git-branch-dialog form button');
+    await waitFor(`!document.querySelector('.git-branch-dialog')`, true);
+    await waitFor(`document.querySelector('.git-branch-select select').value`, "smoke-branch");
+    await click('.git-toolbar .btn-quiet');
+    await waitFor(`Boolean(document.querySelector('.git-branch-dialog[open]'))`, true);
+    await desktop.evaluate(`(() => {
+      const input = document.querySelector('.git-branch-dialog > input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(originalBranch)});
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await waitFor(`document.querySelectorAll('.git-branch-dialog__list button').length`, 1);
+    await click('.git-branch-dialog__list button');
+    await waitFor(`document.querySelector('.git-branch-select select').value`, originalBranch);
     console.log("Electron staged, working-tree and commit diffs passed.");
   }
   if (process.argv.includes("--workflow")) {
