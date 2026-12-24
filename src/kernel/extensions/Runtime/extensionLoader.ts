@@ -27,8 +27,8 @@ import {
   createExtensionStorage,
   type ExtensionStorage,
 } from "../Storage/extensionStorage.js";
-import { createBrowserHostFromEnv } from "../../tools/BrowserTool/browserHost.js";
-import { createComputerHostFromEnv } from "../../tools/ComputerTool/computerHost.js";
+import { createBrowserHostFromEnv } from "../../platform/browserHost.js";
+import { createComputerHostFromEnv } from "../../platform/computerHost.js";
 
 export async function createExtensionPlugin(
   extension: DiscoveredExtension,

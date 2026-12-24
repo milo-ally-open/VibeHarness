@@ -56,7 +56,7 @@ export function isValidMemoryName(name: string): boolean {
 export function memoryDirectoryFor(
   scope: MemoryScope,
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
 ): string {
   return scope === "user"
     ? join(homeDirectory, ".vibeharness", "memory")
@@ -75,7 +75,7 @@ function isWithin(root: string, target: string): boolean {
 export async function resolveMemoryDirectory(
   scope: MemoryScope,
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   create = false,
 ): Promise<string | null> {
   const root = await realpath(resolve(scope === "user" ? homeDirectory : workspace));
@@ -369,7 +369,7 @@ const MEMORY_GUIDE = [
 
 export async function loadMemorySection(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
 ): Promise<string> {
   const scopes = [
     {

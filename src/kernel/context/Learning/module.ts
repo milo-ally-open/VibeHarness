@@ -94,7 +94,8 @@ export const learning = definePlugin({
   const workspace = context.config.workspaceRoot
     ?? process.env.VIBEHARNESS_WORKSPACE_ROOT
     ?? process.cwd();
-  const homeDirectory = context.config.homeDirectory ?? homedir();
+  const homeDirectory = context.config.homeDirectory
+    ?? (process.env.VIBEHARNESS_HOME?.trim() || homedir());
   const provider = context.get(ModelProviderToken);
   let busy = false;
   let enabled = context.config.enabled;

@@ -471,7 +471,7 @@ export const memoryExtraction = definePlugin({
   const workspace = context.config.workspaceRoot
     ?? process.env.VIBEHARNESS_WORKSPACE_ROOT
     ?? process.cwd();
-  const home = context.config.homeDirectory ?? homedir();
+  const home = context.config.homeDirectory ?? (process.env.VIBEHARNESS_HOME?.trim() || homedir());
   const cursors: MemoryExtractionCursorCache = new Map();
 
   context.provide(MemoryExtractionServiceToken, {

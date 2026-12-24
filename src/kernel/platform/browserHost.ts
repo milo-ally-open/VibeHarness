@@ -1,5 +1,5 @@
 import { createServiceToken } from "@vibeharness/sdk";
-import { configureDesktopBrowserHost } from "../../platform/module.js";
+import { configureDesktopBrowserHost } from "./module.js";
 
 export type BrowserHostCommand =
   | { readonly op: "navigate"; readonly url: string }

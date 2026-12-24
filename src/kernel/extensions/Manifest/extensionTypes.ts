@@ -5,8 +5,8 @@ import type {
   ToolResult,
 } from "@vibeharness/tool";
 
-import type { BrowserHostClient } from "../../tools/BrowserTool/browserHost.js";
-import type { ComputerHostClient } from "../../tools/ComputerTool/computerHost.js";
+import type { BrowserHostClient } from "../../platform/browserHost.js";
+import type { ComputerHostClient } from "../../platform/computerHost.js";
 
 export type ExtensionSource = "user" | "workspace" | "builtin";
 export type ExtensionPermission =

@@ -29,7 +29,7 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
     ?? process.cwd();
   const load = createWorkspaceInstructionLoader(
     workspace,
-    context.config.homeDirectory ?? homedir(),
+    context.config.homeDirectory ?? (process.env.VIBEHARNESS_HOME?.trim() || homedir()),
     context.config.builtinSkillsDirectory,
   );
   context.provide(WorkspaceInstructionProviderToken, {

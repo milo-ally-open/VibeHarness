@@ -147,7 +147,7 @@ function buildSkillIndex(skills: readonly SkillEntry[]): SkillIndex {
 /** Discovers authored, learned, and packaged entries in precedence order. */
 export async function listSkills(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
 ): Promise<SkillEntry[]> {
   const workspaceRoot = await realpath(workspace).catch(() => undefined);
@@ -210,7 +210,7 @@ export async function listSkills(
 /** Discovers skills and renders the bounded index used by workspace instructions. */
 export async function loadSkillIndex(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
 ): Promise<SkillIndex> {
   return buildSkillIndex(await listSkills(workspace, homeDirectory, builtinDirectory));
@@ -219,7 +219,7 @@ export async function loadSkillIndex(
 /** Returns names from user-authored skills so generated skills cannot shadow them. */
 export async function listAuthoredSkillNames(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
 ): Promise<Set<string>> {
   const workspaceRoot = await realpath(workspace).catch(() => undefined);
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
@@ -235,7 +235,7 @@ export async function listAuthoredSkillNames(
 
 /** Canonical roots the read tool may access for user-owned skill files. */
 export async function userSkillReadRoots(
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
 ): Promise<string[]> {
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);

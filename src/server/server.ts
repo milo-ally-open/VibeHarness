@@ -290,7 +290,8 @@ export async function startServer(options: {
     ],
     extensions: harness.extensions,
   });
-  const mcpHomeDirectory = options.mcpHomeDirectory ?? homedir();
+  const defaultHomeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir();
+  const mcpHomeDirectory = options.mcpHomeDirectory ?? defaultHomeDirectory;
   const marketplaceSkillsDirectory = join(mcpHomeDirectory, ".vibeharness", "skills");
   const mcpManager = new McpManager(
     runtime.get(ToolCatalogToken),
@@ -646,7 +647,7 @@ export async function startServer(options: {
         pathname: url.pathname,
         searchParams: url.searchParams,
         workspaceRoot,
-        homeDirectory: homedir(),
+        homeDirectory: mcpHomeDirectory,
         builtinSkillsDirectory: harness.builtinSkillsDirectory,
         discover: listSkills,
       })) return;

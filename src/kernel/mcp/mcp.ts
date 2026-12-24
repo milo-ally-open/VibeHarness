@@ -35,7 +35,7 @@ export class McpAuthRequiredError extends Error {
 export const createMcpClient: McpClientFactory = async (
   config,
   serverName,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   environment = process.env,
 ) => {
   if (config.url) {
@@ -134,7 +134,7 @@ export class McpManager {
   constructor(
     catalog: ToolCatalog,
     factory?: McpClientFactory,
-    homeDirectory = homedir(),
+    homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
     environment: Readonly<Record<string, string | undefined>> = {},
   ) {
     this.#catalog = catalog;

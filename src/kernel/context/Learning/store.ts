@@ -150,7 +150,7 @@ export function learningRootFor(
   homeDir?: string,
 ): string {
   if (scope === "user") {
-    return path.join(homeDir ?? os.homedir(), ".vibeharness", "learning");
+    return path.join(homeDir ?? (process.env.VIBEHARNESS_HOME?.trim() || os.homedir()), ".vibeharness", "learning");
   }
   return path.join(workspace, ".vibeharness", "learning");
 }

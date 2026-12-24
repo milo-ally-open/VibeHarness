@@ -1,5 +1,5 @@
 import { createServiceToken } from "@vibeharness/sdk";
-import { getDesktopBrowserHostConfig } from "../../platform/module.js";
+import { getDesktopBrowserHostConfig } from "./module.js";
 
 export type ComputerHostCommand =
   | {

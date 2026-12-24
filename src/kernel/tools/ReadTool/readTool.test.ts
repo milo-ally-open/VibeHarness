@@ -19,7 +19,7 @@ import {
   BrowserHostToken,
   unavailableBrowserHost,
   type BrowserHostClient,
-} from "../BrowserTool/browserHost.js";
+} from "../../platform/browserHost.js";
 
 const roots: string[] = [];
 

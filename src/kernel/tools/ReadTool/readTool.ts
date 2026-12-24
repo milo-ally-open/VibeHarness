@@ -22,7 +22,7 @@ import {
   BrowserHostToken,
   createBrowserHostFromEnv,
   type BrowserHostClient,
-} from "../BrowserTool/browserHost.js";
+} from "../../platform/browserHost.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
 
 const configSchema = z.object({

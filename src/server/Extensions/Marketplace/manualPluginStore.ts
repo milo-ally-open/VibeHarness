@@ -213,7 +213,8 @@ async function validatePackage(directory: string, id: string): Promise<void> {
     || manifest.permissions.length === 0
     || manifest.permissions.some((permission) => permission !== "tools"
       && permission !== "tool-hooks" && permission !== "commands"
-      && permission !== "storage" && permission !== "lifecycle-hooks")) {
+      && permission !== "storage" && permission !== "lifecycle-hooks"
+      && permission !== "browser" && permission !== "computer-use")) {
     throw new ManualPluginStoreError("Plugin manifest is incompatible with VibeHarness extensions.");
   }
   if (typeof manifest.main !== "string" || !pluginExtensions.has(extname(manifest.main).toLowerCase())) {
@@ -233,17 +234,18 @@ async function validatePackage(directory: string, id: string): Promise<void> {
 
 function normalizePermissions(
   value: unknown,
-): readonly ("tools" | "tool-hooks" | "commands" | "storage" | "lifecycle-hooks")[] {
+): readonly ("tools" | "tool-hooks" | "commands" | "storage" | "lifecycle-hooks" | "browser" | "computer-use")[] {
   if (value === undefined) return ["tools"];
   if (!Array.isArray(value) || value.length === 0
     || value.some((permission) => permission !== "tools"
       && permission !== "tool-hooks" && permission !== "commands"
-      && permission !== "storage" && permission !== "lifecycle-hooks")) {
+      && permission !== "storage" && permission !== "lifecycle-hooks"
+      && permission !== "browser" && permission !== "computer-use")) {
     throw new ManualPluginStoreError(
-      "Extensions may request only the 'tools', 'tool-hooks', 'commands', 'storage', and 'lifecycle-hooks' permissions.",
+      "Extensions may request only the 'tools', 'tool-hooks', 'commands', 'storage', 'lifecycle-hooks', 'browser', and 'computer-use' permissions.",
     );
   }
-  return [...new Set(value)] as ("tools" | "tool-hooks" | "commands" | "storage" | "lifecycle-hooks")[];
+  return [...new Set(value)] as ("tools" | "tool-hooks" | "commands" | "storage" | "lifecycle-hooks" | "browser" | "computer-use")[];
 }
 
 async function copyExtensionTree(source: string, destination: string): Promise<void> {

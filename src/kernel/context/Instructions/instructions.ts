@@ -173,7 +173,7 @@ async function loadReferencedFiles(
 /** Loads workspace guidance safely and keeps the root guidance inside a fixed token budget. */
 export async function loadWorkspaceInstructions(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
 ): Promise<string | undefined> {
   const workspaceParts: InstructionPart[] = [];
@@ -248,7 +248,7 @@ export async function loadWorkspaceInstructions(
 /** Builds a stable source fingerprint so instruction text is only rebuilt after an edit. */
 export async function instructionSourceSignature(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
 ): Promise<string> {
   const workspaceRoot = resolve(workspace);
@@ -346,7 +346,7 @@ export async function instructionSourceSignature(
 /** Creates the per-runtime instruction cache used by the ReAct loop. */
 export function createWorkspaceInstructionLoader(
   workspace: string,
-  homeDirectory = homedir(),
+  homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
 ): () => Promise<string | undefined> {
   let signature: string | undefined;
