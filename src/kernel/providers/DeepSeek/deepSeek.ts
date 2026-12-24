@@ -170,9 +170,11 @@ function toMessages(
     }
 
     const blocks: Record<string, unknown>[] = [];
-    if (message.content) blocks.push({ type: "text", text: message.content });
+    if (message.content.trim().length > 0) blocks.push({ type: "text", text: message.content });
     if (source.supportsVision) {
       blocks.push(...imageBlocks(message));
+    } else if (blocks.length === 0 && (message.images?.length ?? 0) > 0) {
+      blocks.push({ type: "text", text: "[Image attachment omitted]" });
     }
     for (const call of message.toolCalls ?? []) {
       blocks.push({
@@ -183,13 +185,19 @@ function toMessages(
       });
     }
     const previousMessages = message.metadata?.vibeharnessDeepSeekMessages;
-    const originalBlocks = isRecord(previousMessages)
+    const rawOriginalBlocks = isRecord(previousMessages)
       && previousMessages.model === source.model
       && previousMessages.providerId === source.providerId
       && previousMessages.endpoint === source.endpoint
       && Array.isArray(previousMessages.blocks)
       ? previousMessages.blocks.filter(isRecord)
       : undefined;
+    const originalBlocks = rawOriginalBlocks && rawOriginalBlocks.length > 0
+      ? rawOriginalBlocks
+      : undefined;
+    if (!originalBlocks && blocks.length === 0) {
+      continue;
+    }
     output.push({
       role: message.role === "assistant" ? "assistant" : "user",
       content: originalBlocks

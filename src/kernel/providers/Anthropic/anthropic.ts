@@ -19,6 +19,7 @@ import {
 import { z } from "zod";
 import { openExternal } from "../../platform/module.js";
 import { resolveModelReasoningCapabilities } from "../modelCapabilities.js";
+import { fetchWithOAuthRecovery, isRevokedOAuthGrant, OAuthGrantRevokedError } from "../oauthRefresh.js";
 import {
   EncryptedJsonStore,
   type BuiltInAccountProfile,
@@ -213,7 +214,7 @@ function toMessages(
     }
 
     const blocks: Record<string, unknown>[] = [];
-    if (message.content) blocks.push({ type: "text", text: message.content });
+    if (message.content.trim().length > 0) blocks.push({ type: "text", text: message.content });
     blocks.push(...imageBlocks(message));
     for (const call of message.toolCalls ?? []) {
       blocks.push({
@@ -224,13 +225,19 @@ function toMessages(
       });
     }
     const previous = message.metadata?.vibeharnessAnthropicMessages;
-    const originalBlocks = isRecord(previous)
+    const rawOriginalBlocks = isRecord(previous)
       && previous.model === source.model
       && previous.providerId === source.providerId
       && previous.endpoint === source.endpoint
       && Array.isArray(previous.blocks)
       ? previous.blocks.filter(isRecord)
       : undefined;
+    const originalBlocks = rawOriginalBlocks && rawOriginalBlocks.length > 0
+      ? rawOriginalBlocks
+      : undefined;
+    if (!originalBlocks && blocks.length === 0) {
+      continue;
+    }
     output.push({
       role: message.role === "assistant" ? "assistant" : "user",
       content: originalBlocks
@@ -427,7 +434,7 @@ export class AnthropicProvider implements AnthropicModelProvider {
 
     let models: ModelInfo[] = [];
     try {
-      const response = await this.#fetch(`${this.#baseUrl}/v1/models`, {
+      const response = await this.#fetchAuthorized(`${this.#baseUrl}/v1/models`, {
         headers: {
           "anthropic-version": "2023-06-01",
           ...auth.headers,
@@ -451,7 +458,8 @@ export class AnthropicProvider implements AnthropicModelProvider {
           }];
         });
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof OAuthGrantRevokedError) throw error;
       // Fall back to curated Claude model catalog when /v1/models is unreachable.
     }
 
@@ -519,7 +527,7 @@ export class AnthropicProvider implements AnthropicModelProvider {
       } : {}),
     };
 
-    const response = await this.#fetch(endpoint, {
+    const response = await this.#fetchAuthorized(endpoint, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -627,6 +635,16 @@ export class AnthropicProvider implements AnthropicModelProvider {
     if (!completed) throw new ProviderError("network", "Anthropic Messages stream ended before message_stop.");
   }
 
+  async #fetchAuthorized(input: RequestInfo | URL, init: RequestInit): Promise<Response> {
+    return fetchWithOAuthRecovery(this.#fetch, input, init, async (rejected) => {
+      const current = await this.#store.read();
+      if (current?.authMode !== "oauth" || !current.accessToken) return undefined;
+      if (current.accessToken !== rejected) return current.accessToken;
+      if (!current.refreshToken) return undefined;
+      return (await this.#refreshOAuth(current)).accessToken;
+    });
+  }
+
   async #resolveAuth(): Promise<{ headers: Record<string, string> } | undefined> {
     const stored = await this.#store.read();
     if (stored?.authMode === "oauth" && stored.accessToken) {
@@ -657,12 +675,28 @@ export class AnthropicProvider implements AnthropicModelProvider {
             refresh_token: profile.refreshToken!,
           }),
         });
+        if (await isRevokedOAuthGrant(response)) {
+          const current = await this.#store.read();
+          if (current?.authMode === "oauth" && (current.refreshToken !== profile.refreshToken || current.accessToken !== profile.accessToken)) return current;
+          if (current?.authMode === "oauth" && current.refreshToken === profile.refreshToken) {
+            await this.#store.write({
+              authMode: "api_key",
+              ...(current.apiKey === undefined ? {} : { apiKey: current.apiKey }),
+              ...(current.reasoningEffort === undefined ? {} : { reasoningEffort: current.reasoningEffort }),
+              ...(current.clientId === undefined ? {} : { clientId: current.clientId }),
+            });
+          }
+          throw new OAuthGrantRevokedError("The saved Anthropic grant is expired or revoked. Sign in again to reconnect.");
+        }
         if (!response.ok) throw new Error(`Anthropic token refresh failed (${response.status}).`);
         const tokens = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
         if (!tokens.access_token) throw new Error("Anthropic refresh response omitted access_token.");
         const nextRefresh = tokens.refresh_token ?? profile.refreshToken;
+        const current = await this.#store.read();
+        if (current?.authMode !== "oauth") throw new Error("Anthropic was disconnected during token refresh.");
+        if (current.refreshToken !== profile.refreshToken || current.accessToken !== profile.accessToken) return current;
         const updated: StoredAnthropicProfile = {
-          ...profile,
+          ...current,
           accessToken: tokens.access_token,
           ...(nextRefresh === undefined ? {} : { refreshToken: nextRefresh }),
           expiresAt: Date.now() + (tokens.expires_in ?? 3_600) * 1_000,

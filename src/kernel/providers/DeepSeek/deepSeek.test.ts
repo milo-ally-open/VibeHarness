@@ -272,3 +272,35 @@ test("classifies Messages context overflow so runtime compaction can recover", a
   expect(failure).toBeInstanceOf(ProviderError);
   expect(failure).toMatchObject({ kind: "overflow", status: 400 });
 });
+
+test("skips empty messages and omits unsupported image-only turns without sending empty content", async () => {
+  const capturedBodies: Array<Record<string, unknown>> = [];
+  const provider = new DeepSeekProvider({
+    apiKey: "test-key",
+    baseUrl: "https://api.deepseek.com/anthropic",
+    model: "deepseek-chat",
+    supportsImages: false,
+  }, async (_input, init) => {
+    capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    return new Response([
+      `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" } })}\n\n`,
+      `data: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+    ].join(""), { headers: { "content-type": "text/event-stream" } });
+  });
+
+  for await (const _event of provider.generate({
+    model: "deepseek-chat",
+    messages: [
+      { role: "user", content: "", images: [{ mimeType: "image/png", data: "Zm9v" }] },
+      { role: "assistant", content: "   " },
+      { role: "user", content: "Can you use the browser?" },
+    ],
+  })) {
+    // Drain stream.
+  }
+
+  expect(capturedBodies[0]?.messages).toEqual([
+    { role: "user", content: "[Image attachment omitted]" },
+    { role: "user", content: "Can you use the browser?" },
+  ]);
+});
