@@ -31,6 +31,7 @@ import {
 } from "./tools/AskUserTool/askUserTool.js";
 import {
   ExtensionHost,
+  ExtensionSkillRootsToken,
   type ExtensionHostOptions,
   type ExtensionRoot,
 } from "./extensions/module.js";
@@ -41,6 +42,7 @@ export interface AgentHarnessOptions {
   readonly builtinSkillsDirectory?: string;
   readonly extensionRoots?: readonly ExtensionRoot[];
   readonly extensionStorageRoot?: ExtensionHostOptions["storageRoot"];
+  readonly extensionStatePath?: ExtensionHostOptions["statePath"];
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
   readonly requestUserInput?: AskUserInteraction["request"];
@@ -131,13 +133,23 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
         throw new Error("The host does not provide an interactive user-input channel.");
       }),
     ));
+    let resolveExtensionSkillRoots: () => readonly string[] = () => [];
+    await bundle.runtime.addPlugin(definePlugin({
+      name: "@vibeharness/agent.extension-skill-roots",
+      version: "0.1.0",
+      provides: [ExtensionSkillRootsToken],
+    }, (context) => {
+      context.provide(ExtensionSkillRootsToken, () => resolveExtensionSkillRoots());
+    }));
     const extensions = new ExtensionHost(
       bundle.runtime,
       options.extensionRoots ?? [],
-      options.extensionStorageRoot === undefined
-        ? {}
-        : { storageRoot: options.extensionStorageRoot },
+      {
+        ...(options.extensionStorageRoot === undefined ? {} : { storageRoot: options.extensionStorageRoot }),
+        ...(options.extensionStatePath === undefined ? {} : { statePath: options.extensionStatePath }),
+      },
     );
+    resolveExtensionSkillRoots = () => extensions.activePluginPaths();
     await extensions.discover();
     return {
       runtime: bundle.runtime,

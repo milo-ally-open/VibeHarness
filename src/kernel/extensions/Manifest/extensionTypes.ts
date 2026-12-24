@@ -110,6 +110,7 @@ export type ExtensionRoot = {
 
 export type ExtensionHostOptions = {
   readonly storageRoot?: string;
+  readonly statePath?: string;
 };
 
 export type DiscoveredExtension = {

@@ -232,6 +232,7 @@ export async function startServer(options: {
   const harness = await createAgentHarness({
     learningEnabled,
     extensionStorageRoot: join(configRoot, "VibeHarness", "plugin-data"),
+    extensionStatePath: join(configRoot, "VibeHarness", "extensions-state.json"),
     extensionRoots: [
       { path: join(workspaceRoot, ".vibeharness", "extensions"), source: "workspace" },
       { path: userExtensionRoot, source: "user" },
@@ -308,9 +309,18 @@ export async function startServer(options: {
   });
   const communityCatalog = options.communityCatalog ?? createCommunityCatalog();
   const thirdPartyCatalog = options.thirdPartyCatalog ?? createThirdPartyCatalog();
+  const reloadAllMcp = async (): Promise<void> => {
+    const config = await readMcpConfig({
+      homeDirectory: mcpHomeDirectory,
+      workspaceRoot,
+      pluginRoots: harness.extensions.activePluginPaths(),
+    });
+    await mcpManager.restart(config.servers);
+  };
   const initialMcpConfig = await readMcpConfig({
     homeDirectory: mcpHomeDirectory,
     workspaceRoot,
+    pluginRoots: harness.extensions.activePluginPaths(),
   });
   await mcpManager.start(initialMcpConfig.servers);
   const fallbackPolicy = runtime.get(ModelFallbackPolicyToken);
@@ -558,6 +568,7 @@ export async function startServer(options: {
         host: harness.extensions,
         extensionRoot: userExtensionRoot,
         markerRoot: extensionMarkerRoot,
+        onPluginsChanged: reloadAllMcp,
       })) return;
       if (await handleCommandRoutes({
         method: request.method,
@@ -636,6 +647,8 @@ export async function startServer(options: {
         community: communityCatalog,
         thirdParty: thirdPartyCatalog,
         mcpManager,
+        extensions: harness.extensions,
+        onPluginsChanged: reloadAllMcp,
         homeDirectory: mcpHomeDirectory,
         skillsDirectory: marketplaceSkillsDirectory,
         markerDirectory: extensionMarkerRoot,
@@ -649,7 +662,8 @@ export async function startServer(options: {
         workspaceRoot,
         homeDirectory: mcpHomeDirectory,
         builtinSkillsDirectory: harness.builtinSkillsDirectory,
-        discover: listSkills,
+        discover: (workspace, home, builtin) =>
+          listSkills(workspace, home, builtin, harness.extensions.activePluginPaths()),
       })) return;
       const handledBySessionReads = await handleSessionReadRoutes({
         method: request.method,

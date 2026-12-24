@@ -8,6 +8,8 @@ import {
   ToolExecutionMiddlewareRegistryToken,
 } from "@vibeharness/sdk";
 import { createAgentHarness } from "../../harness.js";
+import { loadSkillIndex } from "../../context/Skills/skills.js";
+import { readMcpConfig } from "../../mcp/mcpConfig.js";
 
 test("extensions remain unloaded until enabled and register tools through their lifecycle", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-extension-host-"));
@@ -256,6 +258,95 @@ test("extensions cannot register slash commands without the commands permission"
     expect(harness.extensions.listCommands()).toEqual([]);
   } finally {
     await harness.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("enabled extensions persist across restarts and expose bundled skills, assets, and companion MCP", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-extension-unified-"));
+  const workspace = join(directory, "workspace");
+  const root = join(directory, "extensions");
+  const statePath = join(directory, "extensions-state.json");
+  const extensionDirectory = join(root, "unified-plugin");
+  await mkdir(join(extensionDirectory, "scripts"), { recursive: true });
+  await mkdir(join(extensionDirectory, "references"), { recursive: true });
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(extensionDirectory, "plugin.json"), JSON.stringify({
+    id: "unified-plugin",
+    name: "Unified Plugin",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+    main: "index.mjs",
+  }));
+  await writeFile(join(extensionDirectory, "index.mjs"), `
+    export default (api) => {
+      api.registerTool({
+        id: "unified.ping",
+        definition: {
+          name: "unified_ping",
+          description: "Ping from unified plugin",
+          inputSchema: { safeParse: (v) => ({ success: true, data: v }) },
+        },
+        program: {
+          describe: () => ({ toolId: "unified.ping", version: "1", capabilities: [], constraints: [] }),
+          inspect: () => ({}),
+          propose: async () => ({ toolId: "unified.ping", baseVersion: "1", candidateVersion: "1", state: {} }),
+          validate: async () => ({ valid: true, issues: [] }),
+        },
+        execute: async () => ({ content: "pong" }),
+      });
+    };
+  `);
+  await writeFile(join(extensionDirectory, "SKILL.md"), [
+    "---",
+    "name: unified-plugin",
+    "description: Unified plugin skill with scripts and references.",
+    "---",
+    "# Unified Plugin Skill",
+  ].join("\n"));
+  await writeFile(join(extensionDirectory, "mcp.json"), JSON.stringify({
+    mcpServers: {
+      companion: { command: "bun", args: ["--version"] },
+    },
+  }));
+
+  const first = await createAgentHarness({
+    watch: false,
+    extensionRoots: [{ path: root, source: "user" }],
+    extensionStatePath: statePath,
+  });
+  try {
+    expect(first.extensions.activePluginPaths()).toEqual([]);
+    await first.extensions.setEnabled("unified-plugin", true);
+    expect(first.extensions.activePluginPaths()).toHaveLength(1);
+    const index = await loadSkillIndex(workspace, directory, undefined, first.extensions.activePluginPaths());
+    expect(index.text).toContain("unified-plugin");
+    expect(index.text).toContain("[scripts/, references/]");
+    const mcp = await readMcpConfig({
+      homeDirectory: directory,
+      workspaceRoot: workspace,
+      pluginRoots: first.extensions.activePluginPaths(),
+    });
+    expect(mcp.servers.companion).toBeDefined();
+  } finally {
+    await first.dispose();
+  }
+
+  const second = await createAgentHarness({
+    watch: false,
+    extensionRoots: [{ path: root, source: "user" }],
+    extensionStatePath: statePath,
+  });
+  try {
+    expect(second.extensions.list().extensions).toContainEqual(expect.objectContaining({
+      id: "unified-plugin",
+      enabled: true,
+      state: "active",
+    }));
+    expect(second.runtime.get(ToolCatalogToken).list("task").some((tool) => tool.definition.name === "unified_ping")).toBe(true);
+  } finally {
+    await second.dispose();
     await rm(directory, { recursive: true, force: true });
   }
 });

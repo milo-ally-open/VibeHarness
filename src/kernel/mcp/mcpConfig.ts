@@ -43,10 +43,32 @@ export type McpServerUpdate = {
 export async function readMcpConfig(roots: {
   readonly homeDirectory: string;
   readonly workspaceRoot: string;
+  readonly pluginRoots?: readonly string[];
 }): Promise<{ readonly servers: McpServerMap; readonly errors: readonly string[] }> {
   const servers: McpServerMap = {};
   const errors: string[] = [];
   const paths: string[] = [];
+  for (const pluginRoot of roots.pluginRoots ?? []) {
+    try {
+      const candidate = join(pluginRoot, "mcp.json");
+      const info = await lstat(candidate).catch(() => undefined);
+      if (!info) continue;
+      if (!info.isFile() || info.isSymbolicLink()) {
+        errors.push(`${candidate}: plugin mcp.json must be a regular file.`);
+        continue;
+      }
+      const canonicalRoot = await realpath(pluginRoot);
+      const canonicalFile = await realpath(candidate);
+      const fileRelative = relative(canonicalRoot, canonicalFile);
+      if (fileRelative === ".." || fileRelative.startsWith(`..${sep}`) || isAbsolute(fileRelative)) {
+        errors.push(`${candidate}: plugin mcp.json escapes the plugin directory.`);
+        continue;
+      }
+      paths.push(canonicalFile);
+    } catch (error) {
+      errors.push(`${join(pluginRoot, "mcp.json")}: ${errorMessage(error)}`);
+    }
+  }
   for (const root of [roots.homeDirectory, roots.workspaceRoot]) {
     try {
       const path = await mcpConfigPath(root, false);

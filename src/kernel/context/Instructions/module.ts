@@ -2,6 +2,7 @@ import { createServiceToken, definePlugin, type ServiceToken } from "@vibeharnes
 import { homedir } from "node:os";
 import { z } from "zod";
 import { createWorkspaceInstructionLoader } from "./instructions.js";
+import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
 
 export interface WorkspaceInstructionProvider {
   readonly workspaceRoot?: string;
@@ -22,15 +23,20 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
   name: "@vibeharness/agent.workspace-instructions",
   version: "0.1.0",
   configSchema,
+  optionalInject: [ExtensionSkillRootsToken],
   provides: [WorkspaceInstructionProviderToken],
 }, (context) => {
   const workspace = context.config.workspaceRoot
     ?? process.env.VIBEHARNESS_WORKSPACE_ROOT
     ?? process.cwd();
+  const extensionSkillRoots = context.has(ExtensionSkillRootsToken)
+    ? context.get(ExtensionSkillRootsToken)
+    : undefined;
   const load = createWorkspaceInstructionLoader(
     workspace,
     context.config.homeDirectory ?? (process.env.VIBEHARNESS_HOME?.trim() || homedir()),
     context.config.builtinSkillsDirectory,
+    extensionSkillRoots,
   );
   context.provide(WorkspaceInstructionProviderToken, {
     workspaceRoot: workspace,

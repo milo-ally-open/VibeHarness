@@ -24,6 +24,7 @@ import {
   type BrowserHostClient,
 } from "../../platform/browserHost.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
+import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -296,7 +297,7 @@ export const read = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
-  optionalInject: [BrowserHostToken, ModelProviderToken],
+  optionalInject: [BrowserHostToken, ModelProviderToken, ExtensionSkillRootsToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -307,6 +308,9 @@ export const read = definePlugin({
   const browserHost = context.has(BrowserHostToken)
     ? context.get(BrowserHostToken)
     : createBrowserHostFromEnv();
+  const extensionSkillRoots = context.has(ExtensionSkillRootsToken)
+    ? context.get(ExtensionSkillRootsToken)
+    : undefined;
   const visionCache = new Map<string, boolean>();
   const lineLimitProgram = createNumericToolProgram({
     toolId: "read",
@@ -336,6 +340,7 @@ export const read = definePlugin({
       const additionalReadRoots = await userSkillReadRoots(
         context.config.homeDirectory,
         context.config.builtinSkillsDirectory,
+        extensionSkillRoots?.(),
       );
       const effectiveLimit = extname(path).toLowerCase() === ".pdf"
         ? limit ?? DEFAULT_READ_LINES

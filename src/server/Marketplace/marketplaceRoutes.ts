@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { McpManager } from "@vibeharness/agent";
+import type { ExtensionHost, McpManager } from "@vibeharness/agent";
 import { readMcpConfig } from "@vibeharness/agent";
 import { readJson, sendJson } from "../Http/module.js";
 import { type MarketType, MarketplaceStoreError } from "./marketplaceStore.js";
@@ -19,6 +19,8 @@ export async function handleMarketplaceRoutes(input: {
   readonly community: CommunityCatalog;
   readonly thirdParty: ThirdPartyCatalog;
   readonly mcpManager: McpManager;
+  readonly extensions?: ExtensionHost;
+  readonly onPluginsChanged?: () => Promise<void>;
   readonly homeDirectory: string;
   readonly skillsDirectory: string;
   readonly markerDirectory: string;
@@ -177,6 +179,13 @@ export async function handleMarketplaceRoutes(input: {
         })
         : await store.install(type, body.id);
       if (type === "mcp") await reloadMcp(input);
+      if (type === "plugin" && input.extensions) {
+        await input.extensions.discover();
+        const extension = await input.extensions.setEnabled(body.id, true);
+        await input.onPluginsChanged?.();
+        sendJson(response, extension.state === "failed" ? 422 : 200, { ...result, extension });
+        return true;
+      }
       sendJson(response, 200, result);
     } catch (error) {
       sendError(response, error);
@@ -191,8 +200,15 @@ export async function handleMarketplaceRoutes(input: {
       return true;
     }
     try {
+      if (type === "plugin" && input.extensions?.list().extensions.some((item) => item.id === body.id)) {
+        await input.extensions.setEnabled(body.id, false);
+      }
       await store.uninstall(type, body.id);
       if (type === "mcp") await reloadMcp(input);
+      if (type === "plugin" && input.extensions) {
+        await input.extensions.discover();
+        await input.onPluginsChanged?.();
+      }
       sendJson(response, 200, { removed: true });
     } catch (error) {
       sendError(response, error);

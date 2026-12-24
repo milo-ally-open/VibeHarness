@@ -1,6 +1,6 @@
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { listLearnedSkills, learningRoots } from "../Learning/store.js";
 
 const MAX_SKILL_INDEX_CHARS = 3_000;
@@ -10,6 +10,9 @@ export interface SkillEntry {
   readonly name: string;
   readonly description: string;
   readonly path: string;
+  readonly baseDir?: string;
+  readonly hasScripts?: boolean;
+  readonly hasReferences?: boolean;
   readonly always: boolean;
   readonly body: string;
   readonly source: "project" | "user" | "builtin";
@@ -52,6 +55,49 @@ function parseSkill(raw: string): {
   };
 }
 
+async function hasSubdirectory(directory: string, name: string): Promise<boolean> {
+  const info = await lstat(join(directory, name)).catch(() => undefined);
+  return Boolean(info?.isDirectory() && !info.isSymbolicLink());
+}
+
+async function readSkillDirectory(
+  directory: string,
+  boundary: string,
+  source: SkillEntry["source"],
+  fallbackName: string,
+): Promise<SkillEntry | undefined> {
+  const skillFile = join(directory, "SKILL.md");
+  try {
+    const directoryInfo = await lstat(directory);
+    const fileInfo = await lstat(skillFile);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink()) return undefined;
+    if (!fileInfo.isFile() || fileInfo.isSymbolicLink()) return undefined;
+    const actualDir = await realpath(directory);
+    const actualFile = await realpath(skillFile);
+    if (!within(boundary, actualDir) || !within(boundary, actualFile)) return undefined;
+    const parsed = parseSkill(await readFile(actualFile, "utf8"));
+    if (!parsed.description) return undefined;
+    const [hasScripts, hasReferences] = await Promise.all([
+      hasSubdirectory(actualDir, "scripts"),
+      hasSubdirectory(actualDir, "references"),
+    ]);
+    return {
+      name: parsed.name || fallbackName,
+      description: parsed.description,
+      path: actualFile,
+      baseDir: actualDir,
+      ...(hasScripts ? { hasScripts: true } : {}),
+      ...(hasReferences ? { hasReferences: true } : {}),
+      always: parsed.always,
+      body: parsed.body,
+      source,
+      origin: source === "builtin" ? "builtin" : "authored",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 async function discoverDirectory(
   owner: string,
   relativeDirectory: string,
@@ -75,28 +121,21 @@ async function discoverDirectory(
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
     const directory = join(root, entry.name);
-    const skillFile = join(directory, "SKILL.md");
-    try {
-      const directoryInfo = await lstat(directory);
-      const fileInfo = await lstat(skillFile);
-      if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink()) continue;
-      if (!fileInfo.isFile() || fileInfo.isSymbolicLink()) continue;
-      const actualFile = await realpath(skillFile);
-      if (!within(root, actualFile)) continue;
-      const parsed = parseSkill(await readFile(actualFile, "utf8"));
-      if (!parsed.description) continue;
-      skills.push({
-        name: parsed.name || basename(directory),
-        description: parsed.description,
-        path: actualFile,
-        always: parsed.always,
-        body: parsed.body,
-        source,
-        origin: source === "builtin" ? "builtin" : "authored",
-      });
-    } catch {
-      // A malformed or unreadable skill must not block the Agent turn.
-    }
+    const skill = await readSkillDirectory(directory, root, source, entry.name);
+    if (skill) skills.push(skill);
+  }
+  return skills;
+}
+
+async function discoverPluginSkills(pluginDirectories: readonly string[]): Promise<SkillEntry[]> {
+  const skills: SkillEntry[] = [];
+  for (const directory of pluginDirectories) {
+    const root = await realpath(directory).catch(() => undefined);
+    if (!root) continue;
+    const rootSkill = await readSkillDirectory(root, root, "user", root.split(sep).pop() || "plugin");
+    if (rootSkill) skills.push(rootSkill);
+    const nested = await discoverDirectory(root, "skills", "user");
+    skills.push(...nested);
   }
   return skills;
 }
@@ -121,7 +160,14 @@ function buildSkillIndex(skills: readonly SkillEntry[]): SkillIndex {
   let used = header.length;
   let omitted = 0;
   for (const skill of validSkills) {
-    const line = `- ${skill.name}: ${skill.description} (read ${skill.path})`;
+    const assets = [
+      ...(skill.hasScripts ? ["scripts/"] : []),
+      ...(skill.hasReferences ? ["references/"] : []),
+    ];
+    const baseNote = skill.baseDir
+      ? `; baseDir ${skill.baseDir}${assets.length ? ` [${assets.join(", ")}]` : ""}`
+      : "";
+    const line = `- ${skill.name}: ${skill.description} (read ${skill.path}${baseNote})`;
     if (used + line.length > MAX_SKILL_INDEX_CHARS && !skill.always) {
       omitted += 1;
       continue;
@@ -149,17 +195,19 @@ export async function listSkills(
   workspace: string,
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
+  extensionDirectories: readonly string[] = [],
 ): Promise<SkillEntry[]> {
   const workspaceRoot = await realpath(workspace).catch(() => undefined);
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
   if (!workspaceRoot) return [];
 
   const learning = learningRoots(workspaceRoot, homeRoot ?? workspaceRoot);
-  const [projectAuthored, projectLearned, userAuthored, userLearned] = await Promise.all([
+  const [projectAuthored, projectLearned, userAuthored, userLearned, pluginSkills] = await Promise.all([
     discoverDirectory(workspaceRoot, ".vibeharness/skills", "project"),
     listLearnedSkills(learning.project).catch(() => []),
     homeRoot ? discoverDirectory(homeRoot, ".vibeharness/skills", "user") : Promise.resolve([]),
     homeRoot ? listLearnedSkills(learning.user).catch(() => []) : Promise.resolve([]),
+    extensionDirectories.length > 0 ? discoverPluginSkills(extensionDirectories) : Promise.resolve([]),
   ]);
   const builtin = builtinDirectory
     ? await discoverDirectory(builtinDirectory, ".", "builtin")
@@ -169,6 +217,7 @@ export async function listSkills(
     ...projectAuthored.map((skill) => ({
       ...skill,
       path: projectPath(workspaceRoot, skill.path),
+      baseDir: projectPath(workspaceRoot, skill.baseDir ?? dirname(skill.path)),
       source: "project" as const,
       origin: "authored" as const,
     })),
@@ -184,6 +233,7 @@ export async function listSkills(
         origin: "learned" as const,
       })),
     ...userAuthored,
+    ...pluginSkills,
     ...userLearned
       .filter((skill) => skill.status !== "retired")
       .map((skill) => ({
@@ -212,8 +262,9 @@ export async function loadSkillIndex(
   workspace: string,
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
+  extensionDirectories: readonly string[] = [],
 ): Promise<SkillIndex> {
-  return buildSkillIndex(await listSkills(workspace, homeDirectory, builtinDirectory));
+  return buildSkillIndex(await listSkills(workspace, homeDirectory, builtinDirectory, extensionDirectories));
 }
 
 /** Returns names from user-authored skills so generated skills cannot shadow them. */
@@ -237,6 +288,7 @@ export async function listAuthoredSkillNames(
 export async function userSkillReadRoots(
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
+  extensionDirectories: readonly string[] = [],
 ): Promise<string[]> {
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
   const roots: string[] = [];
@@ -267,6 +319,11 @@ export async function userSkillReadRoots(
     const info = await lstat(builtinDirectory).catch(() => undefined);
     const builtinRoot = await realpath(builtinDirectory).catch(() => undefined);
     if (info?.isDirectory() && !info.isSymbolicLink() && builtinRoot) roots.push(builtinRoot);
+  }
+  for (const directory of extensionDirectories) {
+    const info = await lstat(directory).catch(() => undefined);
+    const extensionRoot = await realpath(directory).catch(() => undefined);
+    if (info?.isDirectory() && !info.isSymbolicLink() && extensionRoot) roots.push(extensionRoot);
   }
   return roots;
 }

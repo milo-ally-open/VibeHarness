@@ -1,4 +1,7 @@
-import type { AgentRuntime } from "@vibeharness/sdk";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { createServiceToken, type AgentRuntime } from "@vibeharness/sdk";
 import {
   createExtensionPlugin,
   extensionPluginName,
@@ -17,6 +20,10 @@ type ExtensionRecord = {
   readonly extension: DiscoveredExtension;
   descriptor: ExtensionDescriptor;
 };
+
+export const ExtensionSkillRootsToken = createServiceToken<() => readonly string[]>(
+  "vibeharness.agent.extension-skill-roots",
+);
 
 /** Discovers local extensions and activates them only after an explicit host request. */
 export class ExtensionHost {
@@ -44,6 +51,7 @@ export class ExtensionHost {
     const result = await discoverExtensions(this.#roots);
     this.#errors = result.errors;
     const discovered = new Set<string>();
+    const persistedEnabled = await this.readPersistedEnabled();
 
     for (const extension of result.extensions) {
       const id = extension.manifest.id;
@@ -82,6 +90,13 @@ export class ExtensionHost {
       }
       this.#records.delete(id);
     }
+
+    for (const id of persistedEnabled) {
+      const record = this.#records.get(id);
+      if (record && !record.descriptor.enabled) {
+        await this.setEnabled(id, true, { persist: false });
+      }
+    }
   }
 
   list(): { readonly extensions: readonly ExtensionDescriptor[]; readonly errors: readonly string[] } {
@@ -89,6 +104,12 @@ export class ExtensionHost {
       extensions: [...this.#records.values()].map(({ descriptor }) => ({ ...descriptor })),
       errors: [...this.#errors],
     };
+  }
+
+  activePluginPaths(): readonly string[] {
+    return [...this.#records.values()]
+      .filter((record) => record.descriptor.state === "active")
+      .map((record) => record.descriptor.path);
   }
 
   listCommands(): readonly ExtensionCommandInfo[] {
@@ -116,7 +137,11 @@ export class ExtensionHost {
     return result;
   }
 
-  async setEnabled(id: string, enabled: boolean): Promise<ExtensionDescriptor> {
+  async setEnabled(
+    id: string,
+    enabled: boolean,
+    options: { readonly persist?: boolean } = {},
+  ): Promise<ExtensionDescriptor> {
     const record = this.#records.get(id);
     if (!record) throw new Error(`Extension '${id}' was not found.`);
     const pluginName = extensionPluginName(id);
@@ -126,6 +151,7 @@ export class ExtensionHost {
         await this.#runtime.setPluginEnabled(pluginName, false);
       }
       record.descriptor = { ...record.descriptor, enabled: false, state: "disabled" };
+      if (options.persist !== false) await this.persistEnabled();
       return { ...record.descriptor };
     }
 
@@ -177,7 +203,37 @@ export class ExtensionHost {
         error: error instanceof Error ? error.message : String(error),
       };
     }
+    if (options.persist !== false) await this.persistEnabled();
     return { ...record.descriptor };
+  }
+
+  private async readPersistedEnabled(): Promise<Set<string>> {
+    if (!this.#options.statePath) return new Set();
+    try {
+      const parsed: unknown = JSON.parse(await readFile(this.#options.statePath, "utf8"));
+      if (typeof parsed === "object" && parsed !== null && "enabled" in parsed && Array.isArray(parsed.enabled)) {
+        return new Set(parsed.enabled.filter((value): value is string => typeof value === "string"));
+      }
+    } catch {
+      // Missing or invalid state file falls back to disabled extensions.
+    }
+    return new Set();
+  }
+
+  private async persistEnabled(): Promise<void> {
+    if (!this.#options.statePath) return;
+    const enabled = [...this.#records.values()]
+      .filter((record) => record.descriptor.enabled)
+      .map((record) => record.descriptor.id)
+      .sort();
+    await mkdir(dirname(this.#options.statePath), { recursive: true });
+    const temporary = `${this.#options.statePath}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temporary, JSON.stringify({ enabled }, null, 2), "utf8");
+      await rename(temporary, this.#options.statePath);
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
   }
 
   async dispose(): Promise<void> {

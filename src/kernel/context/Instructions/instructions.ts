@@ -175,6 +175,7 @@ export async function loadWorkspaceInstructions(
   workspace: string,
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
+  extensionSkillDirectories: readonly string[] = [],
 ): Promise<string | undefined> {
   const workspaceParts: InstructionPart[] = [];
   const memorySection = await loadMemorySection(workspace, homeDirectory).catch(() => undefined);
@@ -204,6 +205,7 @@ export async function loadWorkspaceInstructions(
     workspace,
     homeDirectory,
     builtinSkillsDirectory,
+    extensionSkillDirectories,
   ).catch(() => undefined);
   if (skillIndex?.text) {
     workspaceParts.push({
@@ -250,6 +252,7 @@ export async function instructionSourceSignature(
   workspace: string,
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
+  extensionSkillDirectories: readonly string[] = [],
 ): Promise<string> {
   const workspaceRoot = resolve(workspace);
   const homeRoot = resolve(homeDirectory);
@@ -264,6 +267,7 @@ export async function instructionSourceSignature(
     join(homeRoot, ".vibeharness", "memory"),
     join(homeRoot, ".vibeharness", "learning", "skills"),
     ...(builtinSkillsDirectory ? [resolve(builtinSkillsDirectory)] : []),
+    ...extensionSkillDirectories.map((directory) => resolve(directory)),
   ]);
   const candidates = [
     join(workspaceRoot, "AGENTS.md"),
@@ -348,20 +352,24 @@ export function createWorkspaceInstructionLoader(
   workspace: string,
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
+  extensionSkillRoots?: () => readonly string[],
 ): () => Promise<string | undefined> {
   let signature: string | undefined;
   let instructions: string | undefined;
   return async () => {
+    const extensionDirectories = extensionSkillRoots ? extensionSkillRoots() : [];
     const nextSignature = await instructionSourceSignature(
       workspace,
       homeDirectory,
       builtinSkillsDirectory,
+      extensionDirectories,
     );
     if (nextSignature === signature) return instructions;
     const nextInstructions = await loadWorkspaceInstructions(
       workspace,
       homeDirectory,
       builtinSkillsDirectory,
+      extensionDirectories,
     );
     signature = nextSignature;
     instructions = nextInstructions;

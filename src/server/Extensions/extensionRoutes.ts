@@ -16,6 +16,7 @@ export async function handleExtensionRoutes(input: {
   readonly host: ExtensionHost;
   readonly extensionRoot: string;
   readonly markerRoot: string;
+  readonly onPluginsChanged?: () => Promise<void>;
 }): Promise<boolean> {
   const { method, pathname, request, response, host, extensionRoot, markerRoot } = input;
   if (method === "GET" && pathname === "/api/extensions") {
@@ -42,7 +43,9 @@ export async function handleExtensionRoutes(input: {
         reservedIds: host.list().extensions.map((item) => item.id),
       });
       await host.discover();
-      sendJson(response, 201, { extension });
+      const activated = await host.setEnabled(extension.id, true);
+      await input.onPluginsChanged?.();
+      sendJson(response, 201, { extension: activated });
     } catch (error) {
       sendJson(response, error instanceof ManualPluginStoreError ? error.statusCode : 400, {
         error: error instanceof Error ? error.message : String(error),
@@ -65,6 +68,7 @@ export async function handleExtensionRoutes(input: {
       if (isLoaded) await host.setEnabled(id, false);
       await uninstallManualPlugin({ id, extensionRoot, markerRoot });
       await host.discover();
+      await input.onPluginsChanged?.();
       sendJson(response, 200, { removed: true });
     } catch (error) {
       sendJson(response, error instanceof ManualPluginStoreError ? error.statusCode : 404, {
@@ -84,6 +88,7 @@ export async function handleExtensionRoutes(input: {
   const id = decodeURIComponent(toggleMatch[1]!);
   try {
     const extension = await host.setEnabled(id, body.enabled);
+    await input.onPluginsChanged?.();
     sendJson(response, extension.state === "failed" ? 422 : 200, { extension });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

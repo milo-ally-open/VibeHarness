@@ -325,3 +325,103 @@ test("marketplace BFF serves, installs, and removes a third-party Skill", async 
     await server.close();
   }
 }, 20_000);
+
+test("marketplace BFF auto-enables installed plugins with tools and bundled skills, and unloads on uninstall", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-marketplace-plugin-e2e-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const bundles = join(root, "resources", "marketplace");
+  const pluginBundle = join(bundles, "plugins", "demo-plugin");
+  await mkdir(workspace, { recursive: true });
+  await mkdir(pluginBundle, { recursive: true });
+  await writeFile(join(pluginBundle, "plugin.json"), JSON.stringify({
+    id: "demo-plugin",
+    name: "Demo Plugin",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+    main: "index.mjs",
+  }));
+  await writeFile(join(pluginBundle, "index.mjs"), `
+    export default (api) => {
+      api.registerTool({
+        id: "demo.tool",
+        definition: {
+          name: "demo_plugin_tool",
+          description: "Demo tool",
+          inputSchema: { safeParse: (v) => ({ success: true, data: v }) },
+        },
+        program: {
+          describe: () => ({ toolId: "demo.tool", version: "1", capabilities: [], constraints: [] }),
+          inspect: () => ({}),
+          propose: async () => ({ toolId: "demo.tool", baseVersion: "1", candidateVersion: "1", state: {} }),
+          validate: async () => ({ valid: true, issues: [] }),
+        },
+        execute: async () => ({ content: "ok" }),
+      });
+    };
+  `);
+  await writeFile(join(pluginBundle, "SKILL.md"), [
+    "---",
+    "name: demo-plugin",
+    "description: Skill bundled inside demo-plugin.",
+    "---",
+    "# Demo Plugin Skill",
+  ].join("\n"));
+  await writeFile(join(bundles, "index.json"), JSON.stringify({
+    version: 1,
+    items: [{
+      id: "demo-plugin",
+      type: "plugin",
+      name: "Demo Plugin",
+      description: "Demo plugin",
+      category: "开发工具",
+      source: "builtin",
+      tags: [],
+      version: "1.0.0",
+      entry: "plugins/demo-plugin",
+      entryKind: "dir",
+    }],
+  }));
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  const server = await startServer({
+    port: 0,
+    mcpHomeDirectory: join(root, "home"),
+    marketplaceDirectory: bundles,
+  });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const installed = await fetch(baseUrl + "/api/marketplace/install", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "plugin", id: "demo-plugin" }),
+    });
+    expect(installed.status).toBe(200);
+    const installedBody = await installed.json() as { extension?: { id: string; state: string; tools: string[] } };
+    expect(installedBody.extension).toMatchObject({
+      id: "demo-plugin",
+      state: "active",
+      tools: ["demo_plugin_tool"],
+    });
+
+    const skillsRes = await fetch(baseUrl + "/api/skills")
+      .then((res) => res.json()) as { skills: Array<{ name: string }> };
+    expect(skillsRes.skills.some((skill) => skill.name === "demo-plugin")).toBe(true);
+
+    const uninstalled = await fetch(baseUrl + "/api/marketplace/uninstall", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "plugin", id: "demo-plugin" }),
+    });
+    expect(uninstalled.status).toBe(200);
+
+    const skillsAfter = await fetch(baseUrl + "/api/skills")
+      .then((res) => res.json()) as { skills: Array<{ name: string }> };
+    expect(skillsAfter.skills.some((skill) => skill.name === "demo-plugin")).toBe(false);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
