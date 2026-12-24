@@ -259,6 +259,7 @@ function createComputerHostController(options = {}) {
         return await captureScreen(command);
       case "hide_overlay":
         hideOverlay();
+        await new Promise((resolve) => setTimeout(resolve, 35));
         return { ok: true };
       case "overlay": {
         showOverlay(

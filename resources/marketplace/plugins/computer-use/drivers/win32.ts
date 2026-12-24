@@ -402,7 +402,7 @@ export function createWin32Driver(): DesktopDriver {
           sendKeyState(modifiers[i], true);
         }
       }
-      sleepSync(45);
+      sleepSync(100);
       const feedback = {
         ...readFeedbackSync(),
         sentEvents,
