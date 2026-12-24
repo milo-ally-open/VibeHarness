@@ -1038,17 +1038,15 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             firstOutputAt ??= performance.now();
             reasoning.push(event.text);
             const draft = activePartial;
-            if (!mayNeedPlanEndGate && draft && draft.reasoning.length < MAX_PARTIAL_RESPONSE_CHARS) {
+            if (draft && draft.reasoning.length < MAX_PARTIAL_RESPONSE_CHARS) {
               draft.reasoning = (draft.reasoning + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
               schedulePartialWrite();
             }
-            if (!mayNeedPlanEndGate) {
-              yield { type: "reasoning_delta", text: event.text };
-              if (performance.now() - lastEstimateAt >= 100) {
-                lastEstimateAt = performance.now();
-                estimatedOutputTokens = estimateCurrentOutputTokens();
-                yield* emitUsageEstimate();
-              }
+            yield { type: "reasoning_delta", text: event.text };
+            if (performance.now() - lastEstimateAt >= 100) {
+              lastEstimateAt = performance.now();
+              estimatedOutputTokens = estimateCurrentOutputTokens();
+              yield* emitUsageEstimate();
             }
           } else if (event.type === "tool_call") {
             firstOutputAt ??= performance.now();
@@ -1140,7 +1138,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           continue;
         }
         if (mayNeedPlanEndGate) {
-          for (const part of reasoning) yield { type: "reasoning_delta", text: part };
           for (const part of text) yield { type: "text_delta", text: part };
         }
         schedulePartialWrite(true);

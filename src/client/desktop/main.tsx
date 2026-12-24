@@ -72,6 +72,7 @@ import {
   ChatTimeline,
   combinePersistedAndLiveToolEvents,
   mergeToolLifecycleEvents,
+  appendCoalescedStreamEvents,
   createStreamDeltaBatch,
   toolPreparingLabel,
   toolProgressTarget,
@@ -874,7 +875,7 @@ function App() {
       batch = createStreamDeltaBatch((pending) => {
         updateSessionRun(sessionId, (current) => ({
           ...current,
-          events: [...current.events, ...pending],
+          events: appendCoalescedStreamEvents(current.events, pending),
         }));
       });
       textDeltaBatchesRef.current.set(sessionId, batch);

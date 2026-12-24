@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createStreamDeltaBatch } from "./streamDeltaBatch.js";
+import { appendCoalescedStreamEvents, createStreamDeltaBatch } from "./streamDeltaBatch.js";
 
 function fakeScheduler() {
   const callbacks = new Map<number, () => void>();
@@ -63,5 +63,24 @@ test("flushes at a non-delta boundary and discards on reset", () => {
     ["first"],
     ["before tool"],
     ["visible immediately"],
+  ]);
+});
+
+test("coalesces adjacent text_delta and reasoning_delta events without losing order", () => {
+  const merged = appendCoalescedStreamEvents(
+    [{ type: "reasoning_delta", text: "Think " }],
+    [
+      { type: "reasoning_delta", text: "more." },
+      { type: "text_delta", text: "Hello " },
+      { type: "text_delta", text: "world" },
+      { type: "tool_start", text: undefined },
+      { type: "text_delta", text: "!" },
+    ],
+  );
+  expect(merged).toEqual([
+    { type: "reasoning_delta", text: "Think more." },
+    { type: "text_delta", text: "Hello world" },
+    { type: "tool_start", text: undefined },
+    { type: "text_delta", text: "!" },
   ]);
 });

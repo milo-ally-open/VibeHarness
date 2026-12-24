@@ -11,7 +11,7 @@ export { groupChatTurns, type ChatTimelineItem, type ChatTurn } from "./messageT
 export { ChatTimeline } from "./messageTimeline.js";
 export { UserMessage } from "./userMessage.js";
 export { parseUserMessage, userMessagePlainText } from "./userReferences.js";
-export { createStreamDeltaBatch, type StreamDeltaBatch } from "./streamDeltaBatch.js";
+export { appendCoalescedStreamEvents, createStreamDeltaBatch, type StreamDeltaBatch } from "./streamDeltaBatch.js";
 export { parseSseFrame, type SseFrame } from "./sseFrame.js";
 export {
   toolPreparingLabel,

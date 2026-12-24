@@ -4,9 +4,35 @@ export interface StreamDeltaBatch<T> {
   discard(): void;
 }
 
+export function appendCoalescedStreamEvents<
+  T extends { readonly type?: string; readonly text?: unknown },
+>(
+  existing: readonly T[],
+  incoming: readonly T[],
+): T[] {
+  if (incoming.length === 0) return [...existing];
+  const next = [...existing];
+  for (const event of incoming) {
+    const last = next[next.length - 1];
+    if (last
+      && last.type === event.type
+      && (event.type === "text_delta" || event.type === "reasoning_delta")
+      && typeof last.text === "string"
+      && typeof event.text === "string") {
+      next[next.length - 1] = {
+        ...last,
+        text: `${last.text}${event.text}`,
+      };
+    } else {
+      next.push(event);
+    }
+  }
+  return next;
+}
+
 export function createStreamDeltaBatch<T>(
   onFlush: (events: readonly T[]) => void,
-  delayMs = 50,
+  delayMs = 16,
   schedule: (callback: () => void, delay: number) => unknown = setTimeout,
   cancel: (timer: unknown) => void = (timer) =>
     clearTimeout(timer as ReturnType<typeof setTimeout>),
