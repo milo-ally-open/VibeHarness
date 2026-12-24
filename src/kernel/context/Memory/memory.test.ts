@@ -38,6 +38,13 @@ async function readIndex(directory: string): Promise<string> {
   return readFile(join(directory, MEMORY_INDEX_NAME), "utf8");
 }
 
+test("concurrent memory directory creation tolerates another server creating it first", async () => {
+  const root = await makeDirectory();
+  const directories = await Promise.all(Array.from({ length: 12 }, () =>
+    resolveMemoryDirectory("user", root, root, true)));
+  expect(directories.every((directory) => directory === join(root, ".vibeharness", "memory"))).toBe(true);
+});
+
 test("memory names use lowercase kebab-case and avoid the index collision", () => {
   expect(isValidMemoryName("docker-cli")).toBe(true);
   expect(isValidMemoryName("a")).toBe(true);

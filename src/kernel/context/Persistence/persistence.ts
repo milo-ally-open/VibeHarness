@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { open, mkdir, readFile, rename, unlink } from "node:fs/promises";
-import { dirname } from "node:path";
-
-const WINDOWS_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
-const WINDOWS_RENAME_RETRIES = 5;
+import { dirname, join } from "node:path";
+import { retryWindowsFileOperation } from "./windowsFileRetry.js";
 
 export interface AtomicWriteOptions {
   readonly mode?: number;
@@ -22,9 +20,11 @@ export async function writeTextAtomic(
   const directory = dirname(filePath);
   await mkdir(directory, { recursive: true });
 
-  const temporaryPath = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+  const temporaryPath = join(directory, `.vibeharness-${randomUUID()}.tmp`);
+  let ownsTemporary = false;
   try {
-    const handle = await open(temporaryPath, "wx", options.mode ?? 0o666);
+    const handle = await retryWindowsFileOperation(() => open(temporaryPath, "wx", options.mode ?? 0o666));
+    ownsTemporary = true;
     try {
       await handle.writeFile(text, "utf8");
       await handle.datasync();
@@ -32,22 +32,10 @@ export async function writeTextAtomic(
       await handle.close();
     }
 
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await rename(temporaryPath, filePath);
-        return;
-      } catch (error) {
-        const code = errorCode(error);
-        if (process.platform !== "win32"
-          || !WINDOWS_RENAME_CODES.has(code)
-          || attempt >= WINDOWS_RENAME_RETRIES) {
-          throw error;
-        }
-        await delay(20 * (attempt + 1));
-      }
-    }
+    await retryWindowsFileOperation(() => rename(temporaryPath, filePath));
+    ownsTemporary = false;
   } catch (error) {
-    await unlink(temporaryPath).catch(() => undefined);
+    if (ownsTemporary) await unlink(temporaryPath).catch(() => undefined);
     throw error;
   }
 }
@@ -80,8 +68,4 @@ function errorCode(error: unknown): string {
     && typeof error.code === "string"
     ? error.code
     : "";
-}
-
-function delay(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }

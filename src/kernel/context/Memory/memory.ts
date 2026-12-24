@@ -91,9 +91,16 @@ export async function resolveMemoryDirectory(
     }
     if (!info && !create) return null;
     if (!info) {
-      await mkdir(target);
+      // Another desktop server may create the same memory directory first.
+      // Re-check its type and containment below even when it already exists.
+      await mkdir(target).catch((error: unknown) => {
+        if (!(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")) {
+          throw error;
+        }
+      });
       info = await lstat(target);
     }
+    if (info.isSymbolicLink()) throw new TypeError("Memory directories cannot be symbolic links.");
     if (!info.isDirectory()) throw new TypeError("Memory path is not a directory.");
     const actual = await realpath(target);
     if (!isWithin(root, actual)) {
@@ -135,8 +142,10 @@ export function renderIndexEntry(entry: MemoryEntry): string {
 async function readTextIfExists(path: string): Promise<string | null> {
   try {
     return await readFile(path, "utf8");
-  } catch {
-    return null;
+  } catch (error) {
+    if (isMissingPath(error)) return null;
+    // Treating an unreadable index as empty would overwrite existing memory metadata.
+    throw error;
   }
 }
 
