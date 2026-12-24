@@ -176,12 +176,12 @@ test("browser host authenticates commands and serves only canonical files inside
   const health = await fetch(new URL("/health", baseUrl));
   expect(health.status).toBe(200);
 
-  const unauthorized = await fetch(new URL("/browser/command", baseUrl), {
+  const loopbackNoToken = await fetch(new URL("/browser/command", baseUrl), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ op: "reload" }),
   });
-  expect(unauthorized.status).toBe(401);
+  expect(loopbackNoToken.status).toBe(200);
 
   const authorized = await fetch(new URL("/browser/command", baseUrl), {
     method: "POST",

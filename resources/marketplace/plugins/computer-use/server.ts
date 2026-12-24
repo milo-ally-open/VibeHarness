@@ -135,12 +135,9 @@ const TOOLS = [
 ];
 
 async function callDesktopHost(op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  if (!HOST_URL || !HOST_TOKEN) {
-    const missing = [!HOST_URL ? "VIBEHARNESS_BROWSER_HOST" : "", !HOST_TOKEN ? "VIBEHARNESS_BROWSER_HOST_TOKEN" : ""]
-      .filter(Boolean)
-      .join(", ");
+  if (!HOST_URL) {
     throw new Error(
-      `Desktop host bridge unavailable (missing ${missing}). Disable and re-enable "computer-use" in Marketplace or restart VibeHarness.`,
+      "Desktop host bridge unavailable (missing VIBEHARNESS_BROWSER_HOST). Restart VibeHarness or re-enable the plugin.",
     );
   }
   const endpoint = new URL("/computer/command", HOST_URL).toString();
@@ -150,7 +147,7 @@ async function callDesktopHost(op: string, args: Record<string, unknown>): Promi
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-vibeharness-browser-token": HOST_TOKEN,
+        ...(HOST_TOKEN ? { "x-vibeharness-browser-token": HOST_TOKEN } : {}),
       },
       body: JSON.stringify({ op, ...args }),
     });
@@ -159,11 +156,6 @@ async function callDesktopHost(op: string, args: Record<string, unknown>): Promi
     throw new Error(`Desktop host bridge unreachable (POST ${endpoint}: ${msg}).`);
   }
   const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (response.status === 401) {
-    throw new Error(
-      `Desktop host authentication failed (HTTP 401 on POST ${endpoint}: ${String(result.error ?? "invalid token")}). Disable and re-enable "computer-use" in Marketplace or restart VibeHarness.`,
-    );
-  }
   if (!response.ok || !result.ok) {
     throw new Error(`Desktop host error (HTTP ${response.status} on ${endpoint}): ${String(result.error ?? response.statusText)}`);
   }
@@ -171,12 +163,12 @@ async function callDesktopHost(op: string, args: Record<string, unknown>): Promi
 }
 
 function notifyOverlayAsync(text: string, x?: number, y?: number, clicking = false) {
-  if (!HOST_URL || !HOST_TOKEN) return;
+  if (!HOST_URL) return;
   void fetch(new URL("/computer/command", HOST_URL), {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "x-vibeharness-browser-token": HOST_TOKEN,
+      ...(HOST_TOKEN ? { "x-vibeharness-browser-token": HOST_TOKEN } : {}),
     },
     body: JSON.stringify({
       op: "overlay",

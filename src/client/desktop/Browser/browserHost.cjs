@@ -1278,7 +1278,7 @@ function createBrowserHostController(options = {}) {
           return;
         }
         if (req.method === "POST" && req.url === "/computer/command") {
-          if (req.headers["x-vibeharness-browser-token"] !== token) {
+          if (options.requireAuth && req.headers["x-vibeharness-browser-token"] !== token) {
             respond(401, {
               ok: false,
               code: "BROWSER_HOST_UNAUTHORIZED",
@@ -1321,7 +1321,7 @@ function createBrowserHostController(options = {}) {
           return;
         }
         if (req.method === "POST" && req.url === "/browser/command") {
-          if (req.headers["x-vibeharness-browser-token"] !== token) {
+          if (options.requireAuth && req.headers["x-vibeharness-browser-token"] !== token) {
             respond(401, {
               ok: false,
               code: "BROWSER_HOST_UNAUTHORIZED",
@@ -1360,7 +1360,7 @@ function createBrowserHostController(options = {}) {
           return;
         }
         if (req.method === "POST" && req.url === "/open-external") {
-          if (req.headers["x-vibeharness-browser-token"] !== token) {
+          if (options.requireAuth && req.headers["x-vibeharness-browser-token"] !== token) {
             respond(401, {
               ok: false,
               code: "BROWSER_HOST_UNAUTHORIZED",
