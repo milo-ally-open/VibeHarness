@@ -1272,12 +1272,14 @@ app.whenReady().then(async () => {
     } catch (error) {
       console.warn("Credential key setup is unavailable; OpenAI sign-in may require host configuration.", error);
     }
-    await browserHost.start();
+    await Promise.all([
+      browserHost.start(),
+      startWorkspaceGateway(),
+    ]);
     await Promise.all([
       startAgentServer(),
       process.env.VIBEHARNESS_DEV_MODE === "1" ? createRendererServer() : Promise.resolve(),
     ]);
-    await startWorkspaceGateway();
     await createWindow();
     prewarmRegisteredWorkspacesInBackground();
   } catch (error) {
