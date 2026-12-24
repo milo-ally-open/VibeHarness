@@ -19,6 +19,7 @@ import {
   LuFolderOpen,
   LuFolderPlus,
   LuGitBranch,
+  LuGlobe,
   LuHouse,
   LuImagePlus,
   LuPaperclip,
@@ -150,6 +151,7 @@ import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
 import { resolveSubagentPermissionMode } from "./Subagents/subagentSettings.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
 import { SideChatPanel, TerminalPanel } from "./Inspector/sideTools.js";
+import { BrowserPanel } from "./Inspector/browserPanel.js";
 import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { ModelSelector } from "./Models/module.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
@@ -653,12 +655,20 @@ function App() {
   subagentRunsRef.current = subagentRuns;
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
-  type InspectorTabId = "session" | "workspace" | "subagents" | "plan" | "goal" | "sidechat" | "terminal";
+  type InspectorTabId = "session" | "workspace" | "browser" | "subagents" | "plan" | "goal" | "sidechat" | "terminal";
   const [openInspectorTabs, setOpenInspectorTabs] = useState<InspectorTabId[]>(["session"]);
   const [inspectorTab, setInspectorTabState] = useState<InspectorTabId>("session");
+  const [browserPendingNav, setBrowserPendingNav] = useState<{ readonly id: number; readonly url: string } | null>(null);
   function setInspectorTab(tab: InspectorTabId) {
     setOpenInspectorTabs((current) => (current.includes(tab) ? current : [...current, tab]));
     setInspectorTabState(tab);
+  }
+  function openBrowserTab(url?: string) {
+    setInspector(true);
+    setInspectorTab("browser");
+    if (url?.trim()) {
+      setBrowserPendingNav({ id: Date.now(), url: url.trim() });
+    }
   }
   function closeInspectorTab(tab: InspectorTabId) {
     setOpenInspectorTabs((current) => {
@@ -700,6 +710,9 @@ function App() {
   const subagentPermissionPopupRef = useRef<HTMLDivElement>(null);
   const [subagentPermissionPopupPosition, setSubagentPermissionPopupPosition] = useState({ left: 0, bottom: 0 });
   const subagentPermissionUpdatingRef = useRef(false);
+  const [subagentInheritedPermission, setSubagentInheritedPermission] = useState<{
+    sessionId: string; mode: PermissionMode;
+  } | null>(null);
   const [subagentComposerError, setSubagentComposerError] = useState("");
   const subagentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [contentTab, setContentTab] = useState<"chat" | "trajectory">("chat");
@@ -1042,6 +1055,22 @@ function App() {
   useEffect(() => {
     localStorage.setItem("vibeharness.subagentSettings", JSON.stringify(subagentSettings));
   }, [subagentSettings]);
+
+  useEffect(() => {
+    const id = openedSubagentSession?.id;
+    if (!id) return;
+    let cancelled = false;
+    void api<{ inheritedPermissionMode: PermissionMode }>(
+      `/api/sessions/${encodeURIComponent(id)}/child-permission`,
+      {},
+      sessionWorkspaceRef.current.get(id) ?? workspace,
+    ).then((result) => {
+      if (!cancelled) setSubagentInheritedPermission({ sessionId: id, mode: result.inheritedPermissionMode });
+    }).catch(() => {
+      if (!cancelled) setSubagentInheritedPermission(null);
+    });
+    return () => { cancelled = true; };
+  }, [openedSubagentSession?.id, permissionMode, workspace]);
 
   useLayoutEffect(() => {
     if (!subagentPermissionMenuOpen) return;
@@ -2083,14 +2112,10 @@ function App() {
     if (subagentPermissionUpdatingRef.current) return;
     subagentPermissionUpdatingRef.current = true;
     try {
-      const running = sessionRuns[sessionId]?.busy
-        || subagentRuns.some((run) => run.childSessionId === sessionId && run.status === "running");
-      if (running) {
-        await api(`/api/sessions/${encodeURIComponent(sessionId)}/child-permission`, {
-          method: "PUT",
-          body: JSON.stringify({ permissionMode: mode ?? "inherit" }),
-        }, sessionWorkspaceRef.current.get(sessionId) ?? workspace);
-      }
+      await api(`/api/sessions/${encodeURIComponent(sessionId)}/child-permission`, {
+        method: "PUT",
+        body: JSON.stringify({ permissionMode: mode ?? "inherit" }),
+      }, sessionWorkspaceRef.current.get(sessionId) ?? workspace);
       updateSubagentSettings(sessionId, { permissionMode: mode });
       setSubagentComposerError("");
     } catch (error) {
@@ -4313,7 +4338,9 @@ function App() {
   const subagentEffectiveModel = openedSubagentSettings.model ?? model;
   const subagentEffectiveReasoning = openedSubagentSettings.reasoningEffort
     ?? (openedSubagentSettings.model ? "" : selectedReasoningEffort);
-  const subagentEffectivePermission = resolveSubagentPermissionMode(openedSubagentSettings.permissionMode, permissionMode);
+  const parentPermissionForSubagent = subagentInheritedPermission && subagentInheritedPermission.sessionId === openedSubagentSession?.id
+    ? subagentInheritedPermission.mode : permissionMode;
+  const subagentEffectivePermission = resolveSubagentPermissionMode(openedSubagentSettings.permissionMode, parentPermissionForSubagent);
   const subagentPermissionLabel = translate(subagentEffectivePermission === "read-only"
     ? "main.readOnly"
     : subagentEffectivePermission === "ask"
@@ -5661,18 +5688,20 @@ function App() {
                 const active = inspectorTab === tab;
                 const label = tab === "session" ? "起始页"
                   : tab === "workspace" ? translate("main.workspace")
-                    : tab === "subagents" ? translate("main.subagents")
-                      : tab === "plan" ? translate("main.plan")
-                        : tab === "goal" ? translate("main.goal")
-                          : tab === "sidechat" ? translate("main.sideChat")
-                            : translate("main.terminal");
+                    : tab === "browser" ? translate("tool.browser")
+                      : tab === "subagents" ? translate("main.subagents")
+                        : tab === "plan" ? translate("main.plan")
+                          : tab === "goal" ? translate("main.goal")
+                            : tab === "sidechat" ? translate("main.sideChat")
+                              : translate("main.terminal");
                 const TabIcon = tab === "session" ? LuHouse
                   : tab === "workspace" ? LuFolderOpen
-                    : tab === "subagents" ? LuUsers
-                      : tab === "plan" ? LuListChecks
-                        : tab === "goal" ? LuTarget
-                          : tab === "sidechat" ? LuMessageSquare
-                            : LuTerminal;
+                    : tab === "browser" ? LuGlobe
+                      : tab === "subagents" ? LuUsers
+                        : tab === "plan" ? LuListChecks
+                          : tab === "goal" ? LuTarget
+                            : tab === "sidechat" ? LuMessageSquare
+                              : LuTerminal;
                 const canClose = openInspectorTabs.length > 1 || tab !== "session";
                 return <div
                   key={tab}
@@ -5724,6 +5753,10 @@ function App() {
             </button>
           </div>
           {inspectorTab === "terminal" ? <TerminalPanel workspace={workspace} />
+            : inspectorTab === "browser" ? <BrowserPanel
+              pendingNavigation={browserPendingNav}
+              suspended={!inspector || view !== "chat" || searchOpen || quickOpenOpen}
+            />
             : inspectorTab === "sidechat" ? <SideChatPanel workspace={workspace} />
             : inspectorTab === "plan" ? <PlanReviewPanel
             plan={reviewedPlan}
@@ -5983,6 +6016,7 @@ function App() {
             onOpenSubagents={() => setInspectorTab("subagents")}
             onOpenSideChat={() => { setInspectorTab("sidechat"); setInspector(true); }}
             onOpenTerminal={() => { setInspectorTab("terminal"); setInspector(true); }}
+            onOpenBrowser={(url) => openBrowserTab(url)}
           />}
           </aside>
         </>}

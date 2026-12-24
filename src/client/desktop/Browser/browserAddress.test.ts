@@ -1,0 +1,17 @@
+import { expect, test } from "bun:test";
+import { normalizeBrowserAddress } from "./browserAddress.js";
+
+test("normalizes explicit URLs, domains, localhost, and search queries safely", () => {
+  expect(normalizeBrowserAddress("")).toBe("");
+  expect(normalizeBrowserAddress("https://example.com/docs")).toBe("https://example.com/docs");
+  expect(normalizeBrowserAddress("http://localhost:3000")).toBe("http://localhost:3000");
+  expect(normalizeBrowserAddress("localhost:5173/app")).toBe("http://localhost:5173/app");
+  expect(normalizeBrowserAddress("127.0.0.1:8080")).toBe("http://127.0.0.1:8080");
+  expect(normalizeBrowserAddress("github.com/milo-ally-open/VibeHarness")).toBe(
+    "https://github.com/milo-ally-open/VibeHarness",
+  );
+  expect(normalizeBrowserAddress("react 19 docs")).toBe(
+    "https://www.google.com/search?q=react%2019%20docs",
+  );
+  expect(normalizeBrowserAddress("javascript:alert(1)")).toBe("");
+});

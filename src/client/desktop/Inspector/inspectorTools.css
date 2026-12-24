@@ -14,31 +14,29 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--surface) 76%, transparent);
   color: var(--fg-subtle);
-  font: inherit;
-  font-size: var(--fs-caption);
-  text-align: left;
-  cursor: pointer;
   transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
-.inspector-tools__search:hover {
+.inspector-tools__search:hover,
+.inspector-tools__search:focus-within {
   border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
   background: var(--surface-hover);
   color: var(--fg);
 }
 
-.inspector-tools__search > span {
+.inspector-tools__search > input {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-caption);
+  outline: none;
 }
 
-.inspector-tools__search kbd {
-  color: var(--fg-subtlest);
-  font-family: var(--font-mono);
-  font-size: 11px;
+.inspector-tools__search > input::placeholder {
+  color: var(--fg-subtle);
 }
 
 .inspector-tools h3 {

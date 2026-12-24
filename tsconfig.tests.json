@@ -39,6 +39,7 @@
     "src/client/desktop/Chat/toolOutput.ts",
     "src/client/desktop/Chat/slashCommands.ts",
     "src/client/desktop/Chat/inputHistory.ts",
+    "src/client/desktop/Browser/browserAddress.ts",
     "src/client/desktop/Chat/contextCompaction.ts",
     "src/client/desktop/QuickOpen/quickOpen.ts",
     "src/client/desktop/Plugins/Marketplace/MCP/manualMcpConfig.ts",

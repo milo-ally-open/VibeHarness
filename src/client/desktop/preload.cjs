@@ -4,6 +4,7 @@ const listeners = new Set();
 const notificationListeners = new Set();
 const terminalDataListeners = new Set();
 const terminalExitListeners = new Set();
+const browserStateListeners = new Set();
 ipcRenderer.on("vibeharness:window-state", (_event, maximized) => {
   for (const listener of listeners) listener(Boolean(maximized));
 });
@@ -15,6 +16,9 @@ ipcRenderer.on("vibeharness:terminal-data", (_event, payload) => {
 });
 ipcRenderer.on("vibeharness:terminal-exit", (_event, payload) => {
   for (const listener of terminalExitListeners) listener(payload);
+});
+ipcRenderer.on("vibeharness:browser-state", (_event, payload) => {
+  for (const listener of browserStateListeners) listener(payload);
 });
 
 contextBridge.exposeInMainWorld("vibeHarness", {
@@ -104,6 +108,19 @@ contextBridge.exposeInMainWorld("vibeHarness", {
     onExit(listener) {
       terminalExitListeners.add(listener);
       return () => terminalExitListeners.delete(listener);
+    },
+  },
+  browser: {
+    navigate(url) { return ipcRenderer.invoke("vibeharness:browser-navigate", url); },
+    back() { return ipcRenderer.invoke("vibeharness:browser-back"); },
+    forward() { return ipcRenderer.invoke("vibeharness:browser-forward"); },
+    reload() { return ipcRenderer.invoke("vibeharness:browser-reload"); },
+    setBounds(bounds) { return ipcRenderer.invoke("vibeharness:browser-set-bounds", bounds); },
+    getState() { return ipcRenderer.invoke("vibeharness:browser-get-state"); },
+    openExternal(url) { return ipcRenderer.invoke("vibeharness:browser-open-external", url); },
+    onStateChange(listener) {
+      browserStateListeners.add(listener);
+      return () => browserStateListeners.delete(listener);
     },
   },
 });

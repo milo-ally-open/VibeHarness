@@ -1,0 +1,179 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  LuArrowLeft,
+  LuArrowRight,
+  LuExternalLink,
+  LuGlobe,
+  LuRefreshCw,
+  LuSearch,
+  LuX,
+} from "react-icons/lu";
+import { normalizeBrowserAddress } from "../Browser/browserAddress.js";
+import "./browserPanel.css";
+
+type EmbeddedBrowserState = {
+  readonly url: string;
+  readonly title: string;
+  readonly loading: boolean;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+  readonly error: string;
+};
+
+const EMPTY_STATE: EmbeddedBrowserState = {
+  url: "",
+  title: "",
+  loading: false,
+  canGoBack: false,
+  canGoForward: false,
+  error: "",
+};
+
+export function BrowserPanel({
+  pendingNavigation,
+  suspended = false,
+}: {
+  readonly pendingNavigation?: { readonly id: number; readonly url: string } | null;
+  readonly suspended?: boolean;
+}) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const lastNavIdRef = useRef<number>(0);
+  const [browserState, setBrowserState] = useState<EmbeddedBrowserState>(EMPTY_STATE);
+  const [addressDraft, setAddressDraft] = useState("");
+  const desktopBrowser = window.vibeHarness?.browser;
+
+  useEffect(() => {
+    if (!desktopBrowser) return;
+    void desktopBrowser.getState().then((next) => {
+      setBrowserState(next);
+      if (next.url) setAddressDraft(next.url);
+    }).catch(() => undefined);
+    return desktopBrowser.onStateChange((next) => {
+      setBrowserState(next);
+      if (next.url) setAddressDraft(next.url);
+    });
+  }, [desktopBrowser]);
+
+  useEffect(() => {
+    if (!desktopBrowser || !pendingNavigation || pendingNavigation.id === lastNavIdRef.current) return;
+    lastNavIdRef.current = pendingNavigation.id;
+    const normalized = normalizeBrowserAddress(pendingNavigation.url);
+    if (!normalized) return;
+    setAddressDraft(normalized);
+    void desktopBrowser.navigate(normalized);
+  }, [desktopBrowser, pendingNavigation]);
+
+  useEffect(() => {
+    if (!desktopBrowser) return;
+    const syncBounds = () => {
+      const element = viewportRef.current;
+      if (!element || suspended) {
+        void desktopBrowser.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
+        return;
+      }
+      const rect = element.getBoundingClientRect();
+      void desktopBrowser.setBounds({
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        visible: rect.width > 10 && rect.height > 10 && Boolean(browserState.url || browserState.loading),
+      });
+    };
+    syncBounds();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncBounds) : null;
+    if (observer && viewportRef.current) observer.observe(viewportRef.current);
+    window.addEventListener("resize", syncBounds);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncBounds);
+      void desktopBrowser.setBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
+    };
+  }, [desktopBrowser, suspended, browserState.url, browserState.loading]);
+
+  function submitAddress(event: React.FormEvent) {
+    event.preventDefault();
+    const target = normalizeBrowserAddress(addressDraft);
+    if (!target) return;
+    setAddressDraft(target);
+    void desktopBrowser?.navigate(target);
+  }
+
+  return (
+    <div className="mc-browser">
+      <div className="mc-browser__bar">
+        <div className="mc-browser__nav">
+          <button
+            type="button"
+            className="mc-browser__btn"
+            aria-label="后退"
+            title="后退"
+            disabled={!browserState.canGoBack}
+            onClick={() => void desktopBrowser?.back()}
+          >
+            <LuArrowLeft size={14} />
+          </button>
+          <button
+            type="button"
+            className="mc-browser__btn"
+            aria-label="前进"
+            title="前进"
+            disabled={!browserState.canGoForward}
+            onClick={() => void desktopBrowser?.forward()}
+          >
+            <LuArrowRight size={14} />
+          </button>
+          <button
+            type="button"
+            className="mc-browser__btn"
+            aria-label={browserState.loading ? "停止加载" : "刷新"}
+            title={browserState.loading ? "停止加载" : "刷新"}
+            disabled={!browserState.url && !browserState.loading}
+            onClick={() => void desktopBrowser?.reload()}
+          >
+            {browserState.loading ? <LuX size={14} /> : <LuRefreshCw size={14} />}
+          </button>
+        </div>
+
+        <form className="mc-browser__form" onSubmit={submitAddress}>
+          <LuSearch className="mc-browser__searchicon" size={13} aria-hidden="true" />
+          <input
+            className="mc-browser__input"
+            type="text"
+            value={addressDraft}
+            placeholder="Search or enter a URL"
+            aria-label="浏览器地址栏"
+            onChange={(event) => setAddressDraft(event.target.value)}
+          />
+        </form>
+
+        <button
+          type="button"
+          className="mc-browser__btn"
+          aria-label="在系统浏览器中打开"
+          title="在系统浏览器中打开"
+          disabled={!browserState.url}
+          onClick={() => void desktopBrowser?.openExternal(browserState.url)}
+        >
+          <LuExternalLink size={14} />
+        </button>
+      </div>
+
+      {browserState.error && (
+        <div className="mc-browser__error" role="status">
+          {browserState.error}
+        </div>
+      )}
+
+      <div className="mc-browser__viewport" ref={viewportRef}>
+        {!browserState.url && !browserState.loading && (
+          <div className="mc-browser__empty">
+            <LuGlobe size={28} aria-hidden="true" />
+            <strong>内置浏览器</strong>
+            <span>在上方输入网址（如 localhost:3000、github.com）或搜索关键词按 Enter 打开</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

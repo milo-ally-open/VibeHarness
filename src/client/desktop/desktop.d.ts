@@ -90,6 +90,37 @@ declare global {
         onData(listener: (payload: { id: string; data: string }) => void): () => void;
         onExit(listener: (payload: { id: string; exitCode: number }) => void): () => void;
       };
+      browser?: {
+        navigate(url: string): Promise<{
+          url: string;
+          title: string;
+          loading: boolean;
+          canGoBack: boolean;
+          canGoForward: boolean;
+          error: string;
+        }>;
+        back(): Promise<unknown>;
+        forward(): Promise<unknown>;
+        reload(): Promise<unknown>;
+        setBounds(bounds: { x: number; y: number; width: number; height: number; visible: boolean }): Promise<unknown>;
+        getState(): Promise<{
+          url: string;
+          title: string;
+          loading: boolean;
+          canGoBack: boolean;
+          canGoForward: boolean;
+          error: string;
+        }>;
+        openExternal(url?: string): Promise<void>;
+        onStateChange(listener: (state: {
+          url: string;
+          title: string;
+          loading: boolean;
+          canGoBack: boolean;
+          canGoForward: boolean;
+          error: string;
+        }) => void): () => void;
+      };
     };
   }
 }

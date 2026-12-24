@@ -3,6 +3,7 @@ import {
   LuFile,
   LuEllipsis,
   LuFolderOpen,
+  LuGlobe,
   LuListChecks,
   LuMessageSquare,
   LuSearch,
@@ -21,6 +22,7 @@ type InspectorToolsProps = {
   onOpenSubagents: () => void;
   onOpenSideChat: () => void;
   onOpenTerminal: () => void;
+  onOpenBrowser: (url?: string) => void;
 };
 
 const tools = [
@@ -28,12 +30,14 @@ const tools = [
   { id: "search", label: "tool.search", shortcut: "Ctrl+K", icon: LuSearch },
   { id: "sidechat", label: "tool.sideChat", shortcut: "Ctrl+Alt+S", icon: LuMessageSquare },
   { id: "terminal", label: "tool.terminal", shortcut: "Ctrl+`", icon: LuTerminal },
+  { id: "browser", label: "tool.browser", icon: LuGlobe },
   { id: "review", label: "tool.review", icon: LuListChecks },
   { id: "subagents", label: "tool.subagents", icon: LuUsers },
 ] as const;
 
 export function InspectorTools(props: InspectorToolsProps) {
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [addressDraft, setAddressDraft] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
   const actions = {
     workspace: props.onOpenWorkspace,
@@ -42,6 +46,7 @@ export function InspectorTools(props: InspectorToolsProps) {
     subagents: props.onOpenSubagents,
     sidechat: props.onOpenSideChat,
     terminal: props.onOpenTerminal,
+    browser: () => props.onOpenBrowser(),
   };
 
   useEffect(() => {
@@ -62,15 +67,25 @@ export function InspectorTools(props: InspectorToolsProps) {
 
   return (
     <section className="inspector-tools" aria-labelledby="inspector-tools-title">
-      <button
-        type="button"
+      <form
         className="inspector-tools__search"
-        onClick={props.onOpenQuickOpen}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const query = addressDraft.trim();
+          if (!query) return;
+          props.onOpenBrowser(query);
+          setAddressDraft("");
+        }}
       >
         <LuSearch size={14} aria-hidden="true" />
-        <span>{translate("tool.quickOpen")}</span>
-        <kbd>Ctrl+P</kbd>
-      </button>
+        <input
+          type="text"
+          value={addressDraft}
+          placeholder="Search or enter a URL"
+          aria-label="Search or enter a URL"
+          onChange={(event) => setAddressDraft(event.target.value)}
+        />
+      </form>
       <h3 id="inspector-tools-title">{translate("tool.title")}</h3>
       <div className="inspector-tools__grid">
         {tools.map((tool) => (

@@ -1,0 +1,126 @@
+.mc-browser {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mc-browser__bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-browser__nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mc-browser__btn {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-sm, 7px);
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.mc-browser__btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+
+.mc-browser__btn:disabled {
+  opacity: .35;
+  cursor: default;
+}
+
+.mc-browser__form {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+
+.mc-browser__searchicon {
+  position: absolute;
+  left: 11px;
+  color: var(--fg-subtlest);
+  pointer-events: none;
+}
+
+.mc-browser__input {
+  width: 100%;
+  height: 30px;
+  padding: 0 12px 0 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-xs);
+  outline: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.mc-browser__input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--surface);
+}
+
+.mc-browser__error {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 7px);
+  background: color-mix(in srgb, var(--danger, #ff776f) 14%, transparent);
+  color: var(--danger, #ff776f);
+  font-size: var(--fs-xs);
+}
+
+.mc-browser__viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 180px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+
+.mc-browser__empty {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--fg-subtle);
+  text-align: center;
+}
+
+.mc-browser__empty > svg {
+  opacity: .6;
+}
+
+.mc-browser__empty > strong {
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+}
+
+.mc-browser__empty > span {
+  max-width: 280px;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}

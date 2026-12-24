@@ -1,12 +1,13 @@
 const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
-const { homedir } = require("node:os");
+const { homedir, tmpdir } = require("node:os");
 const { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
+const { createEmbeddedBrowserController } = require("./Browser/embeddedBrowser.cjs");
 const {
   createTrustedAgentEnvironment,
   ensureCredentialsKey,
@@ -56,6 +57,7 @@ const agentHostToken = randomBytes(32).toString("base64url");
 const workspaceServers = new Map();
 const startingWorkspaceServers = new Map();
 const browserHost = createBrowserHostController({
+  scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
   getOAuthBrowserLaunchConfig: () => {
     if (!userDataFallbackActive) return undefined;
@@ -63,6 +65,10 @@ const browserHost = createBrowserHostController({
     const temporaryDirectory = path.join(profileDirectory, "Temp");
     return { profileDirectory, temporaryDirectory };
   },
+});
+const embeddedBrowser = createEmbeddedBrowserController({
+  getWindow: () => mainWindow,
+  openExternal: (targetUrl) => shell.openExternal(targetUrl),
 });
 
 async function probeWritableDirectory(directory) {
@@ -824,6 +830,34 @@ function exposeWindowControls() {
     if (!terminalSenderIsTrusted(event)) throw new Error("Only the VibeHarness window can close a terminal.");
     return terminalSessions.kill(id);
   });
+  ipcMain.handle("vibeharness:browser-navigate", (event, url) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.navigate(url);
+  });
+  ipcMain.handle("vibeharness:browser-back", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.back();
+  });
+  ipcMain.handle("vibeharness:browser-forward", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.forward();
+  });
+  ipcMain.handle("vibeharness:browser-reload", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.reload();
+  });
+  ipcMain.handle("vibeharness:browser-set-bounds", (event, bounds) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.setBounds(bounds);
+  });
+  ipcMain.handle("vibeharness:browser-get-state", (event) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.getState();
+  });
+  ipcMain.handle("vibeharness:browser-open-external", (event, url) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.openInExternal(url);
+  });
   ipcMain.handle("vibeharness:notify-agent-run-ended", (event, payload) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can create Agent notifications.");
@@ -1206,6 +1240,7 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", () => {
+  embeddedBrowser.dispose();
   terminalSessions?.close();
   for (const server of workspaceServers.values()) {
     if (server.child.exitCode === null) server.child.kill();
