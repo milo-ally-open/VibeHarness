@@ -21,6 +21,7 @@ import { deleteTurnHistory } from "../Turns/turnJournal.js";
 import { deleteCompactionSnapshot } from "../Window/compactionState.js";
 import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
+import { AsyncKeyedWriteQueue } from "../Persistence/writeQueue.js";
 
 const configSchema = z.object({ directory: z.string().min(1).optional() });
 type SessionConfig = z.infer<typeof configSchema>;
@@ -48,6 +49,196 @@ function defaultDirectory(): string {
 
 function fileKey(sessionId: string): string {
   return createHash("sha256").update(sessionId).digest("hex");
+}
+
+function sessionJsonlPath(directory: string, sessionId: string): string {
+  return join(resolve(directory), `${fileKey(sessionId)}.jsonl`);
+}
+
+function sessionJsonPath(directory: string, sessionId: string): string {
+  return join(resolve(directory), `${fileKey(sessionId)}.json`);
+}
+
+async function resolveSessionFiles(directory: string, files: readonly string[]): Promise<string[]> {
+  const jsonlByKey = new Map<string, string>();
+  const jsonByKey = new Map<string, string>();
+  for (const file of files) {
+    const jsonlMatch = /^([a-f0-9]{64})\.jsonl$/.exec(file);
+    if (jsonlMatch) {
+      jsonlByKey.set(jsonlMatch[1]!, file);
+      continue;
+    }
+    const jsonMatch = /^([a-f0-9]{64})\.json$/.exec(file);
+    if (jsonMatch) {
+      jsonByKey.set(jsonMatch[1]!, file);
+    }
+  }
+  const selected: string[] = [];
+  for (const [key, jsonlFile] of jsonlByKey) {
+    const jsonFile = jsonByKey.get(key);
+    if (!jsonFile) {
+      selected.push(jsonlFile);
+      continue;
+    }
+    const [jsonlStat, jsonStat] = await Promise.all([
+      open(join(directory, jsonlFile), "r").then(async (h) => {
+        try { return (await h.stat()).mtimeMs; } finally { await h.close().catch(() => undefined); }
+      }).catch(() => 0),
+      open(join(directory, jsonFile), "r").then(async (h) => {
+        try { return (await h.stat()).mtimeMs; } finally { await h.close().catch(() => undefined); }
+      }).catch(() => 0),
+    ]);
+    selected.push(jsonStat > jsonlStat ? jsonFile : jsonlFile);
+  }
+  for (const [key, jsonFile] of jsonByKey) {
+    if (!jsonlByKey.has(key)) selected.push(jsonFile);
+  }
+  return selected;
+}
+
+function serializeSessionJsonl(session: Session): string {
+  const header = {
+    type: "session",
+    id: session.id,
+    createdAt: session.createdAt.toISOString(),
+    updatedAt: session.updatedAt.toISOString(),
+    ...(session.plan === undefined ? {} : { plan: session.plan }),
+  };
+  const lines = [JSON.stringify(header)];
+  for (const message of session.messages) {
+    lines.push(JSON.stringify({ type: "message", message }));
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function parseSessionJsonl(
+  raw: string,
+  sessionId: string | undefined,
+  liveToolCallIds: ReadonlySet<string> = new Set(),
+): Session {
+  const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  if (lines.length === 0) {
+    throw new Error(`Session file for '${sessionId ?? "unknown"}' is malformed.`);
+  }
+  let headerRecord: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(lines[0]!) as unknown;
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new Error("invalid header");
+    }
+    headerRecord = parsed as Record<string, unknown>;
+  } catch {
+    throw new Error(`Session file for '${sessionId ?? "unknown"}' is malformed.`);
+  }
+  const resolvedId = typeof headerRecord.id === "string" ? headerRecord.id : undefined;
+  if (
+    headerRecord.type !== "session"
+    || !resolvedId
+    || (sessionId !== undefined && resolvedId !== sessionId)
+    || typeof headerRecord.createdAt !== "string"
+    || typeof headerRecord.updatedAt !== "string"
+  ) {
+    throw new Error(`Session file for '${sessionId ?? resolvedId ?? "unknown"}' has invalid metadata.`);
+  }
+  let updatedAt = headerRecord.updatedAt;
+  let plan = restoreSessionPlan(headerRecord.plan);
+  const messages: ConversationMessage[] = [];
+  for (let index = 1; index < lines.length; index += 1) {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(lines[index]!);
+    } catch {
+      // Tolerate a truncated trailing line caused by an unexpected crash.
+      if (index === lines.length - 1) break;
+      throw new Error(`Session file for '${resolvedId}' is malformed.`);
+    }
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.updatedAt === "string") updatedAt = record.updatedAt;
+    if (record.type === "message" && typeof record.message === "object" && record.message !== null) {
+      messages.push(record.message as ConversationMessage);
+    } else if (record.type === "plan") {
+      plan = record.plan === null ? undefined : restoreSessionPlan(record.plan);
+    }
+  }
+  return {
+    id: resolvedId,
+    createdAt: new Date(headerRecord.createdAt),
+    updatedAt: new Date(updatedAt),
+    messages: recoverSessionMessages(messages, liveToolCallIds),
+    ...(plan === undefined ? {} : { plan }),
+  };
+}
+
+async function statLatestSessionFile(
+  directory: string,
+  sessionId: string,
+): Promise<{ path: string; format: "jsonl" | "json"; mtimeMs: number; size: number } | undefined> {
+  const jsonl = sessionJsonlPath(directory, sessionId);
+  const json = sessionJsonPath(directory, sessionId);
+  const [jsonlStat, jsonStat] = await Promise.all([
+    open(jsonl, "r").then(async (h) => {
+      try {
+        const s = await h.stat();
+        return { path: jsonl, format: "jsonl" as const, mtimeMs: s.mtimeMs, size: s.size };
+      } finally {
+        await h.close().catch(() => undefined);
+      }
+    }).catch(() => undefined),
+    open(json, "r").then(async (h) => {
+      try {
+        const s = await h.stat();
+        return { path: json, format: "json" as const, mtimeMs: s.mtimeMs, size: s.size };
+      } finally {
+        await h.close().catch(() => undefined);
+      }
+    }).catch(() => undefined),
+  ]);
+  if (jsonlStat && jsonStat) {
+    return jsonStat.mtimeMs > jsonlStat.mtimeMs ? jsonStat : jsonlStat;
+  }
+  return jsonlStat ?? jsonStat;
+}
+
+async function readSessionById(
+  directory: string,
+  sessionId: string,
+  liveToolCallIds: ReadonlySet<string> = new Set(),
+  preferred?: { path: string; format: "jsonl" | "json" },
+): Promise<{ session: Session; format: "jsonl" | "json" } | undefined> {
+  if (preferred) {
+    try {
+      const raw = await readFile(preferred.path, "utf8");
+      return {
+        session: preferred.format === "jsonl"
+          ? parseSessionJsonl(raw, sessionId, liveToolCallIds)
+          : restoreSession(JSON.parse(raw) as unknown, sessionId, liveToolCallIds),
+        format: preferred.format,
+      };
+    } catch (error) {
+      if (!isMissingFile(error)) throw error;
+      return undefined;
+    }
+  }
+  try {
+    const raw = await readFile(sessionJsonlPath(directory, sessionId), "utf8");
+    return {
+      session: parseSessionJsonl(raw, sessionId, liveToolCallIds),
+      format: "jsonl",
+    };
+  } catch (error) {
+    if (!isMissingFile(error)) throw error;
+  }
+  try {
+    const raw = await readFile(sessionJsonPath(directory, sessionId), "utf8");
+    return {
+      session: restoreSession(JSON.parse(raw) as unknown, sessionId, liveToolCallIds),
+      format: "json",
+    };
+  } catch (error) {
+    if (isMissingFile(error)) return undefined;
+    throw error;
+  }
 }
 
 export function recoverSessionMessages(
@@ -232,10 +423,14 @@ export async function listPersistentSessions(directory: string): Promise<Session
     throw error;
   }
 
-  const sessionFiles = files.filter((file) => /^[a-f0-9]{64}\.json$/.test(file));
+  const sessionFiles = await resolveSessionFiles(directory, files);
   const sessions = await mapWithConcurrency(sessionFiles, 6, async (file) => {
     try {
-      const value: unknown = JSON.parse(await readFile(join(directory, file), "utf8"));
+      const raw = await readFile(join(directory, file), "utf8");
+      if (file.endsWith(".jsonl")) {
+        return parseSessionJsonl(raw, undefined);
+      }
+      const value: unknown = JSON.parse(raw);
       const sessionId = typeof value === "object" && value !== null
         ? (value as { id?: unknown }).id
         : undefined;
@@ -296,7 +491,7 @@ export async function listPersistentSessionSummaries(
     throw error;
   }
 
-  const sessionFiles = files.filter((file) => /^[a-f0-9]{64}\.json$/.test(file));
+  const sessionFiles = await resolveSessionFiles(directory, files);
   const summaries = await mapWithConcurrency(sessionFiles, 8, async (file) => {
     const filePath = join(directory, file);
     let handle: Awaited<ReturnType<typeof open>> | undefined;
@@ -307,8 +502,15 @@ export async function listPersistentSessionSummaries(
       const header = buffer.toString("utf8", 0, bytesRead);
       const id = readJsonStringProperty(header, "id");
       const createdAt = readJsonStringProperty(header, "createdAt");
-      const updatedAt = readJsonStringProperty(header, "updatedAt");
+      let updatedAt = readJsonStringProperty(header, "updatedAt");
       if (!id || !createdAt || !updatedAt || id.startsWith("subagent-")) return undefined;
+      if (file.endsWith(".jsonl")) {
+        const fileStat = await handle.stat();
+        const headerUpdatedMs = Date.parse(updatedAt);
+        if (!Number.isFinite(headerUpdatedMs) || fileStat.mtimeMs > headerUpdatedMs) {
+          updatedAt = new Date(fileStat.mtimeMs).toISOString();
+        }
+      }
       const metadata = await readSessionMetadataPath(sessionMetadataPath(directory, id));
       return {
         id,
@@ -1202,21 +1404,25 @@ export async function deletePersistentSession(
   directory: string,
   sessionId: string,
 ): Promise<boolean> {
-  try {
-    await unlink(join(resolve(directory), `${fileKey(sessionId)}.json`));
-    await unlink(sessionMetadataPath(directory, sessionId)).catch(() => undefined);
-    await unlink(sessionUsagePath(directory, sessionId)).catch(() => undefined);
-    await deleteWorkspaceCheckpoints(directory, sessionId);
-    await clearReadCoverage(sessionId, directory);
-    await clearMemoryExtractionCursor(sessionId, directory);
-    await deleteTurnHistory(directory, sessionId);
-    await deleteCompactionSnapshot(directory, sessionId);
-    await deleteChildContext(directory, sessionId);
-    return true;
-  } catch (error) {
-    if (isMissingFile(error)) return false;
-    throw error;
+  let deleted = false;
+  for (const candidate of [sessionJsonlPath(directory, sessionId), sessionJsonPath(directory, sessionId)]) {
+    try {
+      await unlink(candidate);
+      deleted = true;
+    } catch (error) {
+      if (!isMissingFile(error)) throw error;
+    }
   }
+  if (!deleted) return false;
+  await unlink(sessionMetadataPath(directory, sessionId)).catch(() => undefined);
+  await unlink(sessionUsagePath(directory, sessionId)).catch(() => undefined);
+  await deleteWorkspaceCheckpoints(directory, sessionId);
+  await clearReadCoverage(sessionId, directory);
+  await clearMemoryExtractionCursor(sessionId, directory);
+  await deleteTurnHistory(directory, sessionId);
+  await deleteCompactionSnapshot(directory, sessionId);
+  await deleteChildContext(directory, sessionId);
+  return true;
 }
 
 export async function branchPersistentSession(
@@ -1235,12 +1441,12 @@ export async function branchPersistentSession(
     messages: source.messages.slice(0, messageCount),
   };
   const root = resolve(directory);
-  const target = join(root, `${fileKey(branch.id)}.json`);
+  const target = sessionJsonlPath(root, branch.id);
   const temporary = `${target}.${randomUUID()}.tmp`;
 
   await mkdir(root, { recursive: true });
   try {
-    await writeFile(temporary, JSON.stringify(branch), {
+    await writeFile(temporary, serializeSessionJsonl(branch), {
       encoding: "utf8",
       mode: 0o600,
     });
@@ -1278,6 +1484,10 @@ function sessionUsagePath(directory: string, sessionId: string): string {
 class JsonSessionStore implements SessionStore {
   readonly #directory: string;
   readonly #tails = new Map<string, Promise<void>>();
+  readonly #writeQueue = new AsyncKeyedWriteQueue();
+  readonly #cache = new Map<string, Session>();
+  readonly #cacheStat = new Map<string, { path: string; mtimeMs: number; size: number }>();
+  readonly #jsonlInitialized = new Set<string>();
   // Call IDs in this set belong to tool calls currently executing in this
   // process. Recovery must leave them pending; a new process starts with an
   // empty set and correctly repairs calls interrupted by a restart.
@@ -1287,18 +1497,44 @@ class JsonSessionStore implements SessionStore {
     this.#directory = resolve(directory);
   }
 
+  async flush(sessionId?: string): Promise<void> {
+    await this.#writeQueue.flush(sessionId);
+  }
+
   async get(sessionId: string): Promise<Session | undefined> {
-    try {
-      const json = await readFile(this.#path(sessionId), "utf8");
-      return restoreSession(
-        JSON.parse(json) as unknown,
-        sessionId,
-        this.#liveToolCalls.get(sessionId),
-      );
-    } catch (error) {
-      if (isMissingFile(error)) return undefined;
-      throw error;
+    const cached = this.#cache.get(sessionId);
+    if (cached && this.#writeQueue.hasPending(sessionId)) {
+      return cached;
     }
+    const latest = await statLatestSessionFile(this.#directory, sessionId);
+    if (!latest) {
+      this.#cache.delete(sessionId);
+      this.#cacheStat.delete(sessionId);
+      this.#jsonlInitialized.delete(sessionId);
+      return undefined;
+    }
+    const cachedStat = this.#cacheStat.get(sessionId);
+    if (
+      cached
+      && cachedStat
+      && cachedStat.path === latest.path
+      && cachedStat.mtimeMs === latest.mtimeMs
+      && cachedStat.size === latest.size
+    ) {
+      return cached;
+    }
+    const loaded = await readSessionById(
+      this.#directory,
+      sessionId,
+      this.#liveToolCalls.get(sessionId),
+      latest,
+    );
+    if (!loaded) return undefined;
+    if (loaded.format === "jsonl") this.#jsonlInitialized.add(sessionId);
+    else this.#jsonlInitialized.delete(sessionId);
+    this.#cache.set(sessionId, loaded.session);
+    this.#cacheStat.set(sessionId, { path: latest.path, mtimeMs: latest.mtimeMs, size: latest.size });
+    return loaded.session;
   }
 
   async getOrCreate(sessionId: string): Promise<Session> {
@@ -1307,7 +1543,8 @@ class JsonSessionStore implements SessionStore {
       if (existing) return existing;
       const now = new Date();
       const session: Session = { id: sessionId, createdAt: now, updatedAt: now, messages: [] };
-      await this.#write(session);
+      this.#cache.set(sessionId, session);
+      await this.#writeFullJsonl(session);
       return session;
     });
   }
@@ -1325,6 +1562,7 @@ class JsonSessionStore implements SessionStore {
         createdAt: current?.createdAt ?? now,
         updatedAt: now,
         messages: [...(current?.messages ?? []), storedMessage],
+        ...(current?.plan === undefined ? {} : { plan: current.plan }),
       };
       const addedLiveCalls = message.role === "assistant"
         ? (message.toolCalls ?? []).map((call) => call.id)
@@ -1334,9 +1572,22 @@ class JsonSessionStore implements SessionStore {
         for (const callId of addedLiveCalls) liveCalls.add(callId);
         this.#liveToolCalls.set(sessionId, liveCalls);
       }
+      this.#cache.set(sessionId, session);
       try {
-        await this.#write(session);
+        await this.#writeQueue.enqueue(sessionId, async () => {
+          if (this.#jsonlInitialized.has(sessionId)) {
+            const line = `${JSON.stringify({
+              type: "message",
+              updatedAt: now.toISOString(),
+              message: storedMessage,
+            })}\n`;
+            await appendFile(this.#jsonlPath(sessionId), line, { encoding: "utf8", mode: 0o600 });
+          } else {
+            await this.#writeFullJsonl(session);
+          }
+        });
       } catch (error) {
+        this.#cache.delete(sessionId);
         if (addedLiveCalls.length > 0) {
           const liveCalls = this.#liveToolCalls.get(sessionId);
           for (const callId of addedLiveCalls) liveCalls?.delete(callId);
@@ -1364,22 +1615,35 @@ class JsonSessionStore implements SessionStore {
         messages: current?.messages ?? [],
         ...(plan === undefined ? {} : { plan }),
       };
-      await this.#write(session);
+      this.#cache.set(sessionId, session);
+      await this.#writeQueue.enqueue(sessionId, async () => {
+        if (this.#jsonlInitialized.has(sessionId)) {
+          const line = `${JSON.stringify({
+            type: "plan",
+            updatedAt: now.toISOString(),
+            plan: plan ?? null,
+          })}\n`;
+          await appendFile(this.#jsonlPath(sessionId), line, { encoding: "utf8", mode: 0o600 });
+        } else {
+          await this.#writeFullJsonl(session);
+        }
+      });
       return session;
     });
   }
 
-  #path(sessionId: string): string {
-    return join(this.#directory, `${fileKey(sessionId)}.json`);
+  #jsonlPath(sessionId: string): string {
+    return sessionJsonlPath(this.#directory, sessionId);
   }
 
-  async #write(session: Session): Promise<void> {
+  async #writeFullJsonl(session: Session): Promise<void> {
     await mkdir(this.#directory, { recursive: true });
-    const target = this.#path(session.id);
+    const target = this.#jsonlPath(session.id);
     const temporary = `${target}.${randomUUID()}.tmp`;
     try {
-      await writeFile(temporary, JSON.stringify(session), { encoding: "utf8", mode: 0o600 });
+      await writeFile(temporary, serializeSessionJsonl(session), { encoding: "utf8", mode: 0o600 });
       await rename(temporary, target);
+      this.#jsonlInitialized.add(session.id);
     } finally {
       await unlink(temporary).catch(() => undefined);
     }

@@ -424,6 +424,8 @@ export async function startServer(options: {
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
     try {
       if (request.method === "GET" && url.pathname === "/api/events") {
+        request.socket?.setNoDelay(true);
+        response.socket?.setNoDelay(true);
         response.writeHead(200, {
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache, no-transform",
@@ -1055,6 +1057,8 @@ export async function startServer(options: {
         response.once("close", () => {
           if (!response.writableEnded) controller.abort(new DOMException("Client disconnected.", "AbortError"));
         });
+        request.socket?.setNoDelay(true);
+        response.socket?.setNoDelay(true);
         response.writeHead(200, {
           "content-type": "text/event-stream; charset=utf-8",
           "cache-control": "no-cache, no-transform",
@@ -1165,6 +1169,8 @@ export async function startServer(options: {
               };
               finalCache = runtime.get(CacheDiagnosticsToken).getRun(segmentRunId) ?? finalCache;
               try {
+                const store = runtime.get(SessionStoreToken) as { flush?(id: string): Promise<void> };
+                await store.flush?.(sessionId);
                 await appendTurnEnded(sessionsDirectory, sessionId, {
                   runId: segmentRunId,
                   status: segmentStatus,
