@@ -6,7 +6,8 @@ export type EditHistory<T> = {
 };
 
 export type HistoryAction<T> =
-  | { type: "load" | "saved"; value: T }
+  | { type: "load"; value: T }
+  | { type: "saved"; value: T; submitted?: T }
   | { type: "edit"; update: T | null | ((current: T | null) => T | null) }
   | { type: "undo" | "redo" };
 
@@ -14,7 +15,12 @@ export function workflowHistory<T>(state: EditHistory<T>, action: HistoryAction<
   if (action.type === "load") {
     return { past: [], present: action.value, future: [], saved: action.value };
   }
-  if (action.type === "saved") return { ...state, present: action.value, saved: action.value };
+  if (action.type === "saved") {
+    // A save response may arrive after the user has made another edit.
+    const present = action.submitted === undefined || state.present === action.submitted
+      ? action.value : state.present;
+    return { ...state, present, saved: action.value };
+  }
   if (action.type === "edit") {
     const next = typeof action.update === "function"
       ? (action.update as (current: T | null) => T | null)(state.present) : action.update;

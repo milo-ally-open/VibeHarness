@@ -295,6 +295,19 @@ try {
   if (process.argv.includes("--workflow")) {
     await click('button[aria-label="Agent 架构"]');
     await waitFor(`Boolean(document.querySelector('.mc-workflow-editor__toolbar button:not(:disabled)')) && document.querySelectorAll('.mc-workflow-node').length > 0`, true);
+    const keyboardSelection = await desktop.evaluate<boolean>(`(() => {
+      const nodes = [...document.querySelectorAll('.mc-workflow-node')];
+      if (nodes.length < 2) return false;
+      nodes[0].focus();
+      nodes[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      return true;
+    })()`);
+    if (!keyboardSelection) throw new Error("Workflow keyboard selection could not be exercised.");
+    await waitFor(`document.querySelectorAll('.mc-workflow-node[aria-pressed="true"]').length === 1`, true);
+    await desktop.evaluate(`(() => { const node = document.querySelectorAll('.mc-workflow-node')[1];
+      node.focus(); node.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true })); return true; })()`);
+    await waitFor(`document.querySelectorAll('.mc-workflow-node[aria-pressed="true"]').length === 2`, true);
+    await desktop.evaluate(`document.querySelector('.mc-workflow-node').click(); true`);
     const nodes = `document.querySelectorAll('.mc-workflow-node').length`;
     const before = await desktop.evaluate<number>(nodes);
     await click('.mc-workflow-editor__toolbar button');

@@ -1197,6 +1197,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
   touch-action: none;
 }
 .mc-workflow-node[data-selected="true"] { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 24%, transparent); }
+.mc-workflow-node:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
 .mc-workflow-node[data-connecting="true"] { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 24%, transparent); }
 .mc-workflow-node__icon {
   display: flex;

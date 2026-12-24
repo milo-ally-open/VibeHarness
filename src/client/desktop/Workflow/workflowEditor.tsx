@@ -209,7 +209,9 @@ export function WorkflowEditor({
 
   useEffect(() => {
     if (selectedNodeId === undefined) return;
-    setSelected(selectedNodeId ? [selectedNodeId] : []);
+    setSelected((current) => selectedNodeId
+      ? current.includes(selectedNodeId) ? current : [selectedNodeId]
+      : current[0]?.startsWith("edge:") ? current : []);
   }, [selectedNodeId]);
 
   useEffect(() => {
@@ -460,7 +462,7 @@ export function WorkflowEditor({
         body: JSON.stringify(document),
       });
       if (version !== operationVersion.current) return;
-      dispatchHistory({ type: "saved", value: result.document });
+      dispatchHistory({ type: "saved", value: result.document, submitted: document });
       setError("");
       const deferred = result.deferredSessions ?? 0;
       const updated = result.updatedSessions ?? 0;
@@ -685,10 +687,11 @@ export function WorkflowEditor({
       onSelectNode?.(id);
       return;
     }
-    setSelected((current) => multi
-      ? current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-      : [id]);
-    onSelectNode?.(id);
+    const next = multi
+      ? selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]
+      : [id];
+    setSelected(next);
+    onSelectNode?.(next.at(-1) ?? null);
   };
 
   return <section className="mc-workflow-editor" onKeyDown={(event) => {
@@ -861,12 +864,22 @@ export function WorkflowEditor({
             return <div
               key={node.id}
               className="mc-workflow-node"
+              role="button"
+              tabIndex={0}
+              aria-label={node.data.name}
+              aria-pressed={selected.includes(node.id)}
               data-node-id={node.id}
               data-type={node.type}
               data-selected={selected.includes(node.id)}
               data-connecting={connectFrom === node.id}
               style={{ left: node.position?.x ?? 0, top: node.position?.y ?? 0 }}
               onPointerDown={(event) => startDrag(event, node)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  toggleSelected(node.id, event.shiftKey);
+                }
+              }}
               onClick={(event) => {
                 if (suppressNodeClickRef.current) {
                   suppressNodeClickRef.current = false;

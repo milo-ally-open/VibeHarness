@@ -26,3 +26,14 @@ test("loading a different workflow clears history and empty operations are harml
   expect(workflowHistory(state, { type: "undo" })).toBe(state);
   expect(workflowHistory(state, { type: "edit", update: null })).toBe(state);
 });
+
+test("a delayed save preserves edits made after submission", () => {
+  let state = workflowHistory(initial, { type: "load", value: { name: "initial" } });
+  state = workflowHistory(state, { type: "edit", update: { name: "submitted" } });
+  const submitted = state.present!;
+  state = workflowHistory(state, { type: "edit", update: { name: "newer edit" } });
+  state = workflowHistory(state, { type: "saved", submitted, value: { name: "submitted" } });
+  expect(state.present?.name).toBe("newer edit");
+  expect(state.saved?.name).toBe("submitted");
+  expect(workflowHistory(state, { type: "undo" }).present?.name).toBe("submitted");
+});
