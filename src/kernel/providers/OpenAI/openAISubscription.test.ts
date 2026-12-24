@@ -354,6 +354,7 @@ test("keeps the loopback callback response open while the browser receives it", 
     join(directory, "profile.enc"),
     async () => Response.json({
       access_token: "test-access-token",
+      refresh_token: "test-refresh-token",
       expires_in: 3_600,
       scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
     }),
@@ -374,4 +375,143 @@ test("keeps the loopback callback response open while the browser receives it", 
   );
   expect(callbackResponse?.status).toBe(200);
   expect(await callbackResponse?.text()).toContain("ChatGPT connected");
+});
+
+test("reauthorizes a saved ChatGPT account without sending its stale ID token hint", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "e".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-reauth-"));
+  directories.push(directory);
+  const credentialsPath = join(directory, "openai.enc");
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.VIBEHARNESS_CREDENTIALS_KEY, "hex"), nonce);
+  const profile = {
+    issuer: "https://auth.openai.com",
+    subject: "saved-account",
+    email: "saved@example.com",
+    clientId: "oaiapp_existing-client",
+    idToken: "expired-id-token-hint",
+    accessToken: "expired-access-token",
+    refreshToken: "revoked-refresh-token",
+    expiresAt: 0,
+    scopes: ["chatgpt.tokens.use.direct"],
+    hostId: "urn:uuid:saved-host",
+  };
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(profile), "utf8"), cipher.final()]);
+  await writeFile(credentialsPath, [
+    nonce.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join("."));
+  await writeFile(`${credentialsPath}.host-id`, profile.hostId, "utf8");
+
+  let authorizationUrl: URL | undefined;
+  const provider = new ChatGPTPlanProvider(
+    "VibeHarness",
+    credentialsPath,
+    fetch,
+    async (url) => {
+      authorizationUrl = new URL(url);
+      const callback = new URL(authorizationUrl.searchParams.get("redirect_uri")!);
+      callback.searchParams.set("state", authorizationUrl.searchParams.get("state")!);
+      callback.searchParams.set("error", "access_denied");
+      await fetch(callback);
+    },
+  );
+
+  await expect(provider.signIn()).rejects.toThrow("ChatGPT sign-in failed: access_denied.");
+  expect(authorizationUrl?.searchParams.get("client_id")).toBe(profile.clientId);
+  expect(authorizationUrl?.searchParams.get("ext_agent_host_id")).toBe(profile.hostId);
+  expect(authorizationUrl?.searchParams.has("id_token_hint")).toBe(false);
+  expect(authorizationUrl?.searchParams.has("agent_name_hint")).toBe(false);
+});
+
+test("does not reuse a revoked refresh token when a fresh authorization omits one", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "f".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-missing-refresh-"));
+  directories.push(directory);
+  const credentialsPath = join(directory, "openai.enc");
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.VIBEHARNESS_CREDENTIALS_KEY, "hex"), nonce);
+  const profile = {
+    issuer: "https://auth.openai.com",
+    subject: "saved-account",
+    clientId: "oaiapp_existing-client",
+    idToken: "stale-id-token",
+    accessToken: "stale-access-token",
+    refreshToken: "revoked-refresh-token",
+    expiresAt: 0,
+    scopes: ["chatgpt.tokens.use.direct"],
+    hostId: "urn:uuid:saved-host",
+  };
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(profile), "utf8"), cipher.final()]);
+  await writeFile(credentialsPath, [
+    nonce.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join("."));
+  await writeFile(`${credentialsPath}.host-id`, profile.hostId, "utf8");
+
+  const provider = new ChatGPTPlanProvider(
+    "VibeHarness",
+    credentialsPath,
+    async (input) => {
+      if (String(input) !== "https://auth.openai.com/api/accounts/oauth/token") {
+        throw new Error(`Unexpected OAuth request: ${String(input)}`);
+      }
+      return Response.json({
+        access_token: "new-access-token",
+        expires_in: 3600,
+        scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+      });
+    },
+    async (url) => {
+      const authorization = new URL(url);
+      const callback = new URL(authorization.searchParams.get("redirect_uri")!);
+      callback.search = new URLSearchParams({
+        code: "fresh-authorization-code",
+        state: authorization.searchParams.get("state")!,
+        client_id: profile.clientId,
+      }).toString();
+      await fetch(callback);
+    },
+  );
+
+  await expect(provider.signIn()).rejects.toThrow("did not return a new renewable session token");
+});
+
+test("clears revoked OAuth credentials and keeps the account disconnected after invalid_grant", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "9".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-invalid-grant-"));
+  directories.push(directory);
+  const credentialsPath = join(directory, "openai.enc");
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(process.env.VIBEHARNESS_CREDENTIALS_KEY, "hex"), nonce);
+  const profile = {
+    issuer: "https://auth.openai.com",
+    subject: "saved-account",
+    email: "saved@example.com",
+    clientId: "oaiapp_existing-client",
+    idToken: "stale-id-token",
+    accessToken: "stale-access-token",
+    refreshToken: "revoked-refresh-token",
+    expiresAt: 0,
+    scopes: ["chatgpt.tokens.use.direct"],
+    hostId: "urn:uuid:saved-host",
+  };
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(profile), "utf8"), cipher.final()]);
+  await writeFile(credentialsPath, [
+    nonce.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+    encrypted.toString("base64url"),
+  ].join("."));
+
+  const requests: string[] = [];
+  const provider = new ChatGPTPlanProvider("VibeHarness", credentialsPath, async (input) => {
+    requests.push(String(input));
+    return Response.json({ error: { code: "invalid_grant", message: "refresh token was revoked" } }, { status: 400 });
+  });
+
+  await expect(provider.listModels()).rejects.toThrow("expired or revoked. Sign in again");
+  expect(requests).toEqual(["https://auth.openai.com/api/accounts/oauth/token"]);
+  expect(await provider.getProfile()).toBeUndefined();
 });

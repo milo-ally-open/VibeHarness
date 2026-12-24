@@ -1,4 +1,5 @@
 import { createServiceToken } from "@vibeharness/sdk";
+import { configureDesktopBrowserHost } from "../../platform/module.js";
 
 export type BrowserHostCommand =
   | { readonly op: "navigate"; readonly url: string }
@@ -152,6 +153,9 @@ export function createBrowserHostFromEnv(
 ): BrowserHostClient | undefined {
   const baseUrl = env.VIBEHARNESS_BROWSER_HOST?.trim();
   const token = env.VIBEHARNESS_BROWSER_HOST_TOKEN?.trim();
+  if (env === process.env && baseUrl && token && parseLoopbackUrl(baseUrl)) {
+    configureDesktopBrowserHost({ baseUrl, token });
+  }
   delete env.VIBEHARNESS_BROWSER_HOST_TOKEN;
   if (!baseUrl || !parseLoopbackUrl(baseUrl)) return undefined;
 

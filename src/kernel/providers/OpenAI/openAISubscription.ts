@@ -270,7 +270,6 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       challenge,
       hostId,
       clientId: previous?.clientId ?? "dynamic_agent_client",
-      ...(previous?.idToken === undefined ? {} : { idTokenHint: previous.idToken }),
     });
     if (callback.searchParams.get("state") !== state) throw new Error("ChatGPT sign-in state did not match this authorization attempt.");
     const callbackError = callback.searchParams.get("error");
@@ -284,6 +283,9 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     const redirectUri = callback.searchParams.get("redirect_uri");
     if (!redirectUri) throw new Error("ChatGPT sign-in callback did not retain the loopback redirect URI.");
     const tokens = await this.#exchangeCode({ code, verifier, redirectUri, clientId: callbackClientId });
+    if (!tokens.refresh_token) {
+      throw new Error("ChatGPT did not return a new renewable session token. Sign in again and grant offline access.");
+    }
     const scopes = parseScopes(tokens.scope ?? callback.searchParams.get("scope") ?? undefined);
     if (!scopes.includes(requiredPlanScope)) {
       throw new Error("The ChatGPT account did not grant the optional ChatGPT plan usage permission.");
@@ -298,7 +300,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       clientId: callbackClientId,
       idToken: tokens.id_token,
       accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token ?? previous?.refreshToken ?? "",
+      refreshToken: tokens.refresh_token,
       expiresAt: Date.now() + tokens.expires_in * 1_000,
       scopes,
       hostId,
@@ -743,7 +745,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
     };
   }
 
-  async #authorize(options: { state: string; nonce: string; challenge: string; hostId: string; clientId: string; idTokenHint?: string }): Promise<URL> {
+  async #authorize(options: { state: string; nonce: string; challenge: string; hostId: string; clientId: string }): Promise<URL> {
     let resolveCallback: ((value: URL) => void) | undefined;
     let rejectCallback: ((reason: Error) => void) | undefined;
     const callbackPromise = new Promise<URL>((resolvePromise, reject) => {
@@ -777,7 +779,6 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       code_challenge: options.challenge,
       ext_agent_host_id: options.hostId,
       ...(options.clientId === "dynamic_agent_client" ? { agent_name_hint: this.appName } : {}),
-      ...(options.idTokenHint === undefined ? {} : { id_token_hint: options.idTokenHint }),
     }).toString();
     const timeout = setTimeout(() => rejectCallback?.(new Error("ChatGPT sign-in expired before the browser returned.")), 180_000);
     try {
@@ -861,8 +862,31 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       refresh_token: profile.refreshToken ?? "",
       resource,
     });
-    const response = await fetch(tokenEndpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
-    const tokens = await this.#readApiResponse<OAuthTokenResponse>(response);
+    let tokens: OAuthTokenResponse;
+    try {
+      const response = await this.#fetch(tokenEndpoint, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body,
+      });
+      tokens = await this.#readApiResponse<OAuthTokenResponse>(response);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/invalid_grant/i.test(message)) throw error;
+      // A revoked refresh token must not keep the UI in a false "connected" state.
+      // Keep the client/account binding so a fresh login can reauthorize the same account.
+      await this.#store.write({
+        ...(profile.issuer === undefined ? {} : { issuer: profile.issuer }),
+        ...(profile.subject === undefined ? {} : { subject: profile.subject }),
+        ...(profile.email === undefined ? {} : { email: profile.email }),
+        ...(profile.clientId === undefined ? {} : { clientId: profile.clientId }),
+        ...(profile.hostId === undefined ? {} : { hostId: profile.hostId }),
+        ...(profile.apiKey === undefined ? {} : { apiKey: profile.apiKey }),
+        ...(profile.reasoningEffort === undefined ? {} : { reasoningEffort: profile.reasoningEffort }),
+        ...(profile.reasoningSummary === undefined ? {} : { reasoningSummary: profile.reasoningSummary }),
+      });
+      throw new Error("The saved ChatGPT grant is expired or revoked. Sign in again to reconnect.", { cause: error });
+    }
     const refreshed: StoredProfile = {
       ...profile,
       accessToken: tokens.access_token,

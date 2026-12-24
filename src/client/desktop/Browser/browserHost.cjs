@@ -18,6 +18,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const electron = require("electron");
 
@@ -138,6 +139,48 @@ function createBrowserHostController(options = {}) {
   const scratchRoot = typeof options.scratchRoot === "string"
     ? options.scratchRoot
     : SCRATCH_ROOT;
+  const getOAuthBrowserLaunchConfig = options.getOAuthBrowserLaunchConfig;
+  const openExternal = options.openExternal || ((url) => {
+    const launchConfig = typeof getOAuthBrowserLaunchConfig === "function"
+      ? getOAuthBrowserLaunchConfig()
+      : undefined;
+    if (process.platform !== "win32" || !launchConfig?.profileDirectory) {
+      return shell.openExternal(url);
+    }
+    const edgeExecutable = path.join(
+      process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+      "Microsoft",
+      "Edge",
+      "Application",
+      "msedge.exe",
+    );
+    if (!fs.existsSync(edgeExecutable)) return shell.openExternal(url);
+    fs.mkdirSync(launchConfig.profileDirectory, { recursive: true });
+    if (launchConfig.temporaryDirectory) fs.mkdirSync(launchConfig.temporaryDirectory, { recursive: true });
+    return new Promise((resolve, reject) => {
+      const child = spawn(edgeExecutable, [
+        `--user-data-dir=${launchConfig.profileDirectory}`,
+        "--disable-features=RendererAppContainer",
+        "--new-window",
+        url,
+      ], {
+        detached: true,
+        env: {
+          ...process.env,
+          ...(launchConfig.temporaryDirectory
+            ? { TEMP: launchConfig.temporaryDirectory, TMP: launchConfig.temporaryDirectory }
+            : {}),
+        },
+        stdio: "ignore",
+        windowsHide: false,
+      });
+      child.once("error", reject);
+      child.once("spawn", () => {
+        child.unref();
+        resolve();
+      });
+    });
+  });
   /** 预览根目录（桌面端传当前工作区）：relative 路径都从这里解析 */
   const getWorkspaceRoot = options.getWorkspaceRoot;
   /** 预览路径里的随机段：不知道它就取不到工作区文件 */
@@ -796,9 +839,12 @@ function createBrowserHostController(options = {}) {
                 respond(400, { ok: false, error: "Only HTTP and HTTPS URLs can be opened externally." });
                 return;
               }
-              await shell.openExternal(target);
+              console.info("OAuth browser handoff received by the desktop host.");
+              await openExternal(target);
+              console.info("OAuth URL handed to the Windows browser handler.");
               respond(200, { ok: true });
             } catch (error) {
+              console.error("OAuth browser handoff failed in the desktop host:", error);
               respond(500, {
                 ok: false,
                 error: error instanceof Error ? error.message : String(error),

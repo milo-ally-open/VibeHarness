@@ -123,13 +123,13 @@ class FakeBrowserWindow extends EventEmitter {
 function createHost(
   workspaceRoot: string,
   scratchRoot: string,
-  shell?: { openExternal(url: string): Promise<void> },
+  openExternal?: (url: string) => Promise<void>,
 ): BrowserHostController {
   const host = browserHost.createBrowserHostController({
     getWorkspaceRoot: () => workspaceRoot,
     BrowserWindow: FakeBrowserWindow,
     scratchRoot,
-    ...(shell ? { shell } : {}),
+    ...(openExternal ? { openExternal } : {}),
   });
   hosts.push(host);
   return host;
@@ -139,9 +139,7 @@ test("browser host opens external OAuth URLs through the desktop shell", async (
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-test-"));
   temporaryDirectories.push(directory);
   const opened: string[] = [];
-  const host = createHost(directory, join(directory, "previews"), {
-    openExternal: async (url) => { opened.push(url); },
-  });
+  const host = createHost(directory, join(directory, "previews"), async (url) => { opened.push(url); });
   const { baseUrl, token } = await host.start();
   const response = await fetch(new URL("/open-external", baseUrl), {
     method: "POST",

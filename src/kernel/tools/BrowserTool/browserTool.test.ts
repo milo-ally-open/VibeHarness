@@ -8,6 +8,7 @@ import {
   browserTool,
   executeBrowserOperation,
 } from "./browserTool.js";
+import { configureDesktopBrowserHost } from "../../platform/module.js";
 import type {
   BrowserHostClient,
   BrowserHostCommand,
@@ -18,6 +19,7 @@ const originalHost = process.env.VIBEHARNESS_BROWSER_HOST;
 const originalToken = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN;
 
 afterEach(() => {
+  configureDesktopBrowserHost(undefined);
   if (originalHost === undefined) delete process.env.VIBEHARNESS_BROWSER_HOST;
   else process.env.VIBEHARNESS_BROWSER_HOST = originalHost;
   if (originalToken === undefined) delete process.env.VIBEHARNESS_BROWSER_HOST_TOKEN;

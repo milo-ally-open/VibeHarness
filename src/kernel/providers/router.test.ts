@@ -34,6 +34,8 @@ test("routes compaction replay identity to the selected provider model", async (
       yield { type: "done" };
     },
     async getProfile() { return undefined; },
+    async setApiKey() { throw new Error("Not used in this test."); },
+    async clearApiKey() { throw new Error("Not used in this test."); },
     async supportsWebSearch() { return false; },
     async signIn() { throw new Error("Not used in this test."); },
     async signOut() {},
@@ -87,6 +89,8 @@ test("fallback candidates respect provider order and model capabilities", async 
     async *generate() { yield { type: "done" }; },
     async compact() { return { messages: [] }; },
     async getProfile() { return undefined; },
+    async setApiKey() { throw new Error("Not used in this test."); },
+    async clearApiKey() { throw new Error("Not used in this test."); },
     async supportsWebSearch() { return true; },
     async searchWeb() { return { sources: [] }; },
     async signIn() { throw new Error("Not used in this test."); },
@@ -110,6 +114,10 @@ test("fallback candidates respect provider order and model capabilities", async 
     async resolveModel(modelId) {
       return { id: modelId, displayName: modelId, provider: "deepseek", contextWindow: 128_000, maxOutputTokens: 8_192, supportsTools: true, vision: false };
     },
+    async getProfile() { return { connected: false, authMode: "none", hasApiKey: false, supportsOAuth: false }; },
+    async setApiKey() { return { connected: true, authMode: "api_key", hasApiKey: true, supportsOAuth: false }; },
+    async clearApiKey() { return { connected: false, authMode: "none", hasApiKey: false, supportsOAuth: false }; },
+    async updateReasoningSettings() { return { connected: false, authMode: "none", hasApiKey: false, supportsOAuth: false }; },
     supportsWebSearch() { return true; },
     async searchWeb() { return { sources: [] }; },
     async *generate() { yield { type: "done" }; },
