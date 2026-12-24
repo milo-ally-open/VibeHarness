@@ -20,13 +20,11 @@ const inputSchema = z.discriminatedUnion("tier", [
   z.object({
     tier: z.literal("T0"),
     taskShape: z.string().trim().min(1).max(2_000),
-    lanes: z.unknown().optional(),
-  }).strict(),
+  }),
   z.object({
     tier: z.literal("T1"),
     taskShape: z.string().trim().min(1).max(2_000),
-    lanes: z.unknown().optional(),
-  }).strict(),
+  }),
   z.object({
     tier: z.literal("T2"),
     taskShape: z.string().trim().min(1).max(2_000),
@@ -59,7 +57,7 @@ export const admitTool = definePlugin({
       description: [
         "Classify a task before using any mutating or delegation tool.",
         "Choose T0 for trivial work, T1 for one governed lane, or T2 for independent lanes.",
-        "Omit lanes for T0 and T1. T1 always uses one implicit lane; if lanes are supplied with T1 they are ignored. T2 requires explicit lane ids and non-overlapping owned paths.",
+        "For T0 and T1, send only tier and taskShape; do not include lanes. T1 always has one implicit lane. Only T2 accepts lanes and requires explicit lane ids with non-overlapping owned paths.",
       ].join(" "),
       inputSchema,
       readOnly: false,
@@ -86,7 +84,7 @@ export const admitTool = definePlugin({
               : { verificationCommands: lane.verificationCommands }),
             ...(lane.dependsOn === undefined ? {} : { dependsOn: lane.dependsOn }),
           })),
-        } : input.lanes === undefined ? {} : { lanes: [] }),
+        } : {}),
       });
       return result.ok
         ? { content: result.report }

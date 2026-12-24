@@ -143,7 +143,7 @@ export const taskTool = definePlugin({
             maxToolCalls: resolveWorkflowLimit(workflowRole?.maxToolCalls, role.maxToolCalls) ?? null,
             deadlineMs: resolveWorkflowLimit(
               workflowRole?.deadlineMs,
-              resolveWorkflowLimit(role.deadlineMs, 5 * 60_000),
+              role.deadlineMs,
             ) ?? null,
           },
         }, { ...(execution.signal === undefined ? {} : { signal: execution.signal }) });

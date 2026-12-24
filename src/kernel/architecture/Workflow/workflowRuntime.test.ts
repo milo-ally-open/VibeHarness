@@ -37,7 +37,7 @@ test("admits T0/T1 workflows and rejects malformed tiers and lane modes", () => 
   });
   expect(t1WithModelGeneratedLanes.ok).toBe(true);
   if (t1WithModelGeneratedLanes.ok) {
-    expect(t1WithModelGeneratedLanes.report).toContain("supplied lanes were ignored");
+    expect(t1WithModelGeneratedLanes.report).not.toContain("supplied lanes were ignored");
   }
   expect(workflow.state?.lanes.map((lane) => lane.id)).toEqual([MAIN_WORKFLOW_LANE_ID]);
   workflow.reset();

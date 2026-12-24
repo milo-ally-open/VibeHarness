@@ -1222,13 +1222,17 @@ export async function deletePersistentSession(
 export async function branchPersistentSession(
   directory: string,
   source: Session,
+  messageCount = source.messages.length,
 ): Promise<Session> {
+  if (!Number.isSafeInteger(messageCount) || messageCount < 0 || messageCount > source.messages.length) {
+    throw new RangeError("A session branch message count must be within the source transcript.");
+  }
   const now = new Date();
   const branch: Session = {
     id: randomUUID(),
     createdAt: now,
     updatedAt: now,
-    messages: [...source.messages],
+    messages: source.messages.slice(0, messageCount),
   };
   const root = resolve(directory);
   const target = join(root, `${fileKey(branch.id)}.json`);

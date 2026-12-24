@@ -329,7 +329,7 @@ export class WorkflowRuntime {
       return {
         ok: true,
         report: this.withTierInstructions(
-          `Workflow admitted (T1, one lane): ${taskShape}${input.lanes === undefined ? "" : "\nT1 uses one implicit lane; the supplied lanes were ignored."}\nGates: ${sequence.map((step) => step.id).join(" → ")}`,
+          `Workflow admitted (T1, one lane): ${taskShape}\nGates: ${sequence.map((step) => step.id).join(" → ")}`,
           tier,
         ),
       };

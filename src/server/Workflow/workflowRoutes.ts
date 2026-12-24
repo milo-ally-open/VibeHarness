@@ -117,9 +117,7 @@ export async function handleWorkflowRoutes(input: {
       id,
       name,
       instructions,
-      maxTokens,
-      maxToolCalls,
-    }) => ({ id, name, instructions, maxTokens, maxToolCalls }));
+    }) => ({ id, name, instructions }));
     if (!roles.some((role) => role.id === "custom")) {
       const general = architecture.roles.find((role) => role.id === "general")
         ?? architecture.roles[0]!;
@@ -127,8 +125,6 @@ export async function handleWorkflowRoutes(input: {
         id: "custom",
         name: "自定义角色",
         instructions: "遵循当前工作流节点的角色指令，完成分配的任务并提交可验证结果。",
-        maxTokens: general.maxTokens,
-        maxToolCalls: general.maxToolCalls,
       });
     }
     sendJson(response, 200, { roles });

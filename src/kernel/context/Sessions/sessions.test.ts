@@ -444,6 +444,27 @@ test("branches a persistent session into an independent history copy", async () 
   expect(await readdir(directory)).toHaveLength(3);
 });
 
+test("branches a session from a message boundary without copying later turns", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-branch-at-message-"));
+  temporaryDirectories.push(directory);
+  const source = {
+    id: "source-message-branch",
+    createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    updatedAt: new Date("2026-01-01T00:01:00.000Z"),
+    messages: [
+      { role: "user" as const, content: "First request." },
+      { role: "assistant" as const, content: "First answer." },
+      { role: "user" as const, content: "Request to edit." },
+      { role: "assistant" as const, content: "Answer that must be left behind." },
+    ],
+  };
+
+  const branch = await branchPersistentSession(directory, source, 2);
+
+  expect(branch.messages).toEqual(source.messages.slice(0, 2));
+  expect(source.messages).toHaveLength(4);
+});
+
 test("trace identity defaults to the session id and can be shared by child sessions", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-trace-"));
   temporaryDirectories.push(directory);

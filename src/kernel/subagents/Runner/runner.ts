@@ -54,7 +54,6 @@ const DEFAULT_BACKGROUND_WAIT_MS = 30_000;
 // timeout. Retain only that platform boundary; callers may request longer
 // waits than one minute and can wait again after a timeout.
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
-const DEFAULT_CHILD_DEADLINE_MS = 5 * 60_000;
 
 export interface SubagentHostOptions {
   readonly linkSession?: (
@@ -241,28 +240,11 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         `Your assigned role is '${workflowRole?.name ?? role.name}'. ${workflowRole?.systemPrompt ?? role.instructions}`,
         ...(laneId ? [`You are assigned to governed workflow lane '${laneId}'.`] : []),
         "Complete only the assigned task and return a concise, evidence-based report to the parent Agent.",
-        "The host enforces tool permissions and a strict per-child budget.",
+        "The host enforces tool permissions. Do not impose token, tool-call, or elapsed-time budgets; the host may stop the run when needed.",
         ...(CHILD_RESULT_ROLES.has(role.id as WorkflowRole)
           ? [CHILD_RESULT_CONTRACT]
           : []),
       ].join(" ");
-      const budget = {
-        maxTokens: resolveWorkflowLimit(
-          request.budget?.maxTokens,
-          resolveWorkflowLimit(workflowRole?.maxTokens, role.maxTokens),
-        ),
-        maxToolCalls: resolveWorkflowLimit(
-          request.budget?.maxToolCalls,
-          resolveWorkflowLimit(workflowRole?.maxToolCalls, role.maxToolCalls),
-        ),
-        deadlineMs: resolveWorkflowLimit(
-          request.budget?.deadlineMs,
-          resolveWorkflowLimit(
-            workflowRole?.deadlineMs,
-            resolveWorkflowLimit(role.deadlineMs, DEFAULT_CHILD_DEADLINE_MS),
-          ),
-        ),
-      };
       const childContext: ChildExecutionContext = {
         parentSessionId: request.sessionId,
         ...(request.parentCallId === undefined
@@ -276,9 +258,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         ...(request.model === undefined ? {} : { model: request.model }),
         ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
         ...(maxIterations === undefined ? {} : { maxIterations }),
-        ...(budget.maxTokens === undefined ? {} : { maxTokens: budget.maxTokens }),
-        ...(budget.maxToolCalls === undefined ? {} : { maxToolCalls: budget.maxToolCalls }),
-        ...(budget.deadlineMs === undefined ? {} : { deadlineMs: budget.deadlineMs }),
         ...(workflowRole?.tools === undefined ? {} : { tools: workflowRole.tools }),
         depth,
       };
@@ -312,7 +291,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       }
       const summary: string[] = [];
       let toolCalls = 0;
-      let budgetNote = "";
       let turnStatus = "failed";
       let errorMessage: string | undefined;
       let errorName: string | undefined;
@@ -338,11 +316,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
           ...(maxIterations === undefined ? {} : { maxIterations }),
           instructions,
-          budget: {
-            ...(budget.maxTokens === undefined ? {} : { maxTokens: budget.maxTokens }),
-            ...(budget.maxToolCalls === undefined ? {} : { maxToolCalls: budget.maxToolCalls }),
-            ...(budget.deadlineMs === undefined ? {} : { deadlineMs: budget.deadlineMs }),
-          },
           signal,
         })) {
           notify(options.onProgress, {
@@ -354,9 +327,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           });
           if (event.type === "text_delta") summary.push(event.text);
           if (event.type === "tool_start") toolCalls += 1;
-          if (event.type === "budget_exhausted") {
-            budgetNote = `The child Agent stopped because its ${event.reason} budget was exhausted.`;
-          }
           if (event.type === "done") turnStatus = "completed";
           if (event.type === "error") throw event.error;
         }
@@ -386,7 +356,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       const result: AgentSubagentResult = {
         summary: [
           text,
-          budgetNote,
           ...(!childResult && errorMessage ? [`Subagent ${turnStatus}: ${errorMessage}`] : []),
           ...(childResult ? [renderChildResult(childResult)] : []),
         ].filter(Boolean).join("\n\n"),
@@ -540,7 +509,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       depthByRun.set(runId, child.depth);
       const summary: string[] = [];
       let toolCalls = 0;
-      let budgetNote = "";
       let turnStatus = "failed";
       let errorMessage: string | undefined;
       let errorName: string | undefined;
@@ -568,11 +536,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           ...(runOptions?.sessionMode === undefined ? {} : { sessionMode: runOptions.sessionMode }),
           ...(child.maxIterations === undefined ? {} : { maxIterations: child.maxIterations }),
           instructions: child.instructions,
-          budget: {
-            ...(child.maxTokens == null ? {} : { maxTokens: child.maxTokens }),
-            ...(child.maxToolCalls == null ? {} : { maxToolCalls: child.maxToolCalls }),
-            ...(child.deadlineMs == null ? {} : { deadlineMs: child.deadlineMs }),
-          },
           signal,
         })) {
           notify(options.onProgress, {
@@ -584,9 +547,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
           });
           if (event.type === "text_delta") summary.push(event.text);
           if (event.type === "tool_start") toolCalls += 1;
-          if (event.type === "budget_exhausted") {
-            budgetNote = `The child Agent stopped because its ${event.reason} budget was exhausted.`;
-          }
           if (event.type === "done") turnStatus = "completed";
           if (event.type === "error") throw event.error;
         }
@@ -615,7 +575,6 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
       const result: AgentSubagentResult = {
         summary: [
           text,
-          budgetNote,
           ...(!childResult && errorMessage ? [`Subagent ${turnStatus}: ${errorMessage}`] : []),
           ...(childResult ? [renderChildResult(childResult)] : []),
         ].filter(Boolean).join("\n\n"),

@@ -153,6 +153,7 @@ export const workflowSessions = definePlugin<{ workspaceRoot: string }>({
         return [
           "Workflow policy is active for this session.",
           "Before using any mutating or delegation tool, call admit to classify the task.",
+          "Call admit with tier and taskShape. For T0 and T1, omit lanes entirely; T1 has one implicit lane. Only T2 takes an explicit lanes array, with non-overlapping owned paths.",
           "Read-only tools remain available before admission.",
         ].join(" ");
       }

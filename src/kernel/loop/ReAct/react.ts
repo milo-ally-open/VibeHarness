@@ -93,6 +93,29 @@ interface CachedModelInfo {
 
 const MODEL_INFO_CACHE_TTL_MS = 60_000;
 
+type AbortableResult<T> = { readonly aborted: true } | { readonly aborted: false; readonly value: T };
+
+/** Stop waiting as soon as the host cancels, while keeping rejection handlers on the work. */
+function settleOrAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<AbortableResult<T>> {
+  if (signal.aborted) return Promise.resolve({ aborted: true });
+  return new Promise((resolve, reject) => {
+    const finish = (result: AbortableResult<T>): void => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
+    const onAbort = (): void => finish({ aborted: true });
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => finish({ aborted: false, value }),
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+    if (signal.aborted) onAbort();
+  });
+}
+
 export interface QueuedSteer {
   readonly id?: string;
   readonly message: string;
@@ -177,6 +200,7 @@ const configSchema = z.object({
     "Use spec to inspect tool interfaces and recent outcomes.",
     "Use enhance only for structured changes supported by a tool's own ToolProgram.",
     "When workflow policy is active, call admit before any mutating or delegation tool.",
+    "For workflow admission, T0 and T1 use only tier and taskShape; omit lanes entirely. T1 has one implicit lane. Explicit lanes are only for T2.",
     "Never treat workspace tools as a way to modify the Agent implementation.",
   ].join(" ")),
 });
@@ -270,7 +294,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
   const activeSessions = new Set<string>();
   const backgroundLearningTasks = new Set<Promise<void>>();
   const backgroundMaintenanceTasks = new Set<Promise<void>>();
-  const pendingMemoryNotices = new Map<string, string>();
   const modelInfoCache = new Map<string, CachedModelInfo>();
   const steeringQueue = createSteeringQueue();
   const resolveModelInfo = (modelId: string | undefined): Promise<ModelInfo | undefined> => {
@@ -478,8 +501,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     try {
       const initialSession = await runtime.sessions.getOrCreate(input.sessionId);
       const turnStartIndex = initialSession.messages.length;
-      const pendingMemoryNotice = pendingMemoryNotices.get(input.sessionId);
-      if (pendingMemoryNotice !== undefined) pendingMemoryNotices.delete(input.sessionId);
       let planFreshness = planFreshnessFromMessages(
         initialSession.messages,
         NO_PLAN_NUDGE_SESSIONS.has(input.sessionId),
@@ -684,9 +705,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
         const contextMessages = [
           ...session.messages.slice(0, turnStartIndex),
-          ...(pendingMemoryNotice === undefined
-            ? []
-            : [{ role: "user" as const, content: pendingMemoryNotice }]),
           ...session.messages.slice(turnStartIndex),
           ...(fileMentionContext
             ? [{ role: "user" as const, content: fileMentionContext }]
@@ -746,6 +764,30 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           tools: prepared.tools ?? [],
           messages: requestMessages,
         });
+        let estimatedOutputTokens = 0;
+        let lastEstimateAt = 0;
+        const estimateCurrentOutputTokens = () => {
+          const completedIds = new Set(toolCalls.map((call) => call.id));
+          const partialTools = [...partialToolCalls.entries()]
+            .filter(([id]) => !completedIds.has(id))
+            .map(([, call]) => ({ name: call.name, arguments: call.arguments }));
+          return estimateTextTokens(text.join("") + reasoning.join(""))
+            + estimateJsonTokens([
+              ...toolCalls.map(({ name, arguments: args }) => ({ name, arguments: args })),
+              ...partialTools,
+            ]);
+        };
+        const emitUsageEstimate = function* (): Generator<AgentEventPayload> {
+          yield {
+            type: "usage_estimate",
+            inputTokens: requestInputTokens,
+            outputTokens: estimatedOutputTokens,
+            ...(modelInfo?.contextWindow === undefined ? {} : { contextWindow: modelInfo.contextWindow }),
+            breakdown: contextBreakdownEstimate.breakdown,
+            skillCount: contextBreakdownEstimate.skillCount,
+            model: requestModel ?? runtime.model.id,
+          };
+        };
         const outputBudget = modelInfo?.maxOutputTokens === undefined
           ? undefined
           : resolveOutputTokenBudget({
@@ -972,6 +1014,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           };
         };
         let actualRequestModel = request.model;
+        yield* emitUsageEstimate();
         for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
           if (event.type === "text_delta") {
             firstTextAt ??= performance.now();
@@ -981,7 +1024,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               draft.content = (draft.content + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
               schedulePartialWrite();
             }
-            if (!mayNeedPlanEndGate) yield { type: "text_delta", text: event.text };
+            if (!mayNeedPlanEndGate) {
+              yield { type: "text_delta", text: event.text };
+              if (performance.now() - lastEstimateAt >= 100) {
+                lastEstimateAt = performance.now();
+                estimatedOutputTokens = estimateCurrentOutputTokens();
+                yield* emitUsageEstimate();
+              }
+            }
           } else if (event.type === "reasoning_delta") {
             reasoning.push(event.text);
             const draft = activePartial;
@@ -989,7 +1039,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               draft.reasoning = (draft.reasoning + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
               schedulePartialWrite();
             }
-            if (!mayNeedPlanEndGate) yield { type: "reasoning_delta", text: event.text };
+            if (!mayNeedPlanEndGate) {
+              yield { type: "reasoning_delta", text: event.text };
+              if (performance.now() - lastEstimateAt >= 100) {
+                lastEstimateAt = performance.now();
+                estimatedOutputTokens = estimateCurrentOutputTokens();
+                yield* emitUsageEstimate();
+              }
+            }
           } else if (event.type === "tool_call") {
             const call = { id: event.id, name: event.name, arguments: event.arguments };
             toolCalls.push(call);
@@ -1012,6 +1069,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             partialToolCalls.set(event.id, partial);
             const progress = sampleToolProgress([...partialToolCalls.values()]);
             if (progress) yield { type: "tool_call_progress", ...progress };
+            if (performance.now() - lastEstimateAt >= 100) {
+              lastEstimateAt = performance.now();
+              estimatedOutputTokens = estimateCurrentOutputTokens();
+              yield* emitUsageEstimate();
+            }
           } else if (event.type === "error") {
             throw event.error;
           } else if (event.type === "model_fallback") {
@@ -1054,6 +1116,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
         }
         if (!sawDone) throw new Error("Model stream ended before its completion event.");
+        estimatedOutputTokens = estimateCurrentOutputTokens();
+        yield* emitUsageEstimate();
         if (mayNeedPlanEndGate && toolCalls.length === 0) {
           planEndGateUsed = true;
           planEndGatePending = true;
@@ -1173,16 +1237,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                   ...(input.model === undefined ? {} : { model: input.model }),
                   signal: AbortSignal.timeout(90_000),
                 }))
-                .then((notice) => {
-                  if (!notice) return;
-                  pendingMemoryNotices.delete(input.sessionId);
-                  pendingMemoryNotices.set(input.sessionId, notice);
-                  while (pendingMemoryNotices.size > 128) {
-                    const oldestSession = pendingMemoryNotices.keys().next().value;
-                    if (oldestSession === undefined) break;
-                    pendingMemoryNotices.delete(oldestSession);
-                  }
-                })
+                // Extraction persists memory directly. Its internal change
+                // notice must not be replayed as a user message next turn.
+                .then(() => undefined)
                 .catch(() => undefined)
                 .finally(releaseMemory);
               backgroundMaintenanceTasks.add(memoryTask);
@@ -1365,6 +1422,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               if (active.size === 0) break;
 
               if (steeringMessage !== undefined || controller.signal.aborted) {
+                if (controller.signal.aborted) {
+                  // Tool calls already received the abort signal. Do not keep the
+                  // whole user turn locked while a plugin finishes its cleanup.
+                  for (const pending of active.values()) void pending.catch(() => undefined);
+                  active.clear();
+                  break;
+                }
                 const remaining = await Promise.all(active.values());
                 for (const item of remaining) {
                   settled.set(item.index, item.result);
@@ -1376,10 +1440,19 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 break;
               }
 
-              const completion = await Promise.race([
-                ...active.values(),
-                steeringWake.then(() => undefined),
-              ]);
+              const completionResult = await settleOrAbort(
+                Promise.race([
+                  ...active.values(),
+                  steeringWake.then(() => undefined),
+                ]),
+                controller.signal,
+              );
+              if (completionResult.aborted) {
+                for (const pending of active.values()) void pending.catch(() => undefined);
+                active.clear();
+                break;
+              }
+              const completion = completionResult.value;
               if (completion !== undefined) {
                 active.delete(completion.index);
                 settled.set(completion.index, completion.result);
@@ -1399,15 +1472,20 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           }
 
           if (active.size > 0) {
-            const remaining = await Promise.all(active.values());
-            for (const item of remaining) {
-              settled.set(item.index, item.result);
-              const call = toolCalls[item.index]!;
-              if (streamedFileChangeCalls.has(call.id)) continue;
-              for (const event of fileChangeEvents(call, item.result)) yield event;
-              if (item.result.fileChanges?.length) streamedFileChangeCalls.add(call.id);
+            if (controller.signal.aborted) {
+              for (const pending of active.values()) void pending.catch(() => undefined);
+              active.clear();
+            } else {
+              const remaining = await Promise.all(active.values());
+              for (const item of remaining) {
+                settled.set(item.index, item.result);
+                const call = toolCalls[item.index]!;
+                if (streamedFileChangeCalls.has(call.id)) continue;
+                for (const event of fileChangeEvents(call, item.result)) yield event;
+                if (item.result.fileChanges?.length) streamedFileChangeCalls.add(call.id);
+              }
+              active.clear();
             }
-            active.clear();
           }
 
           if (controller.signal.aborted) steeringMessage = undefined;
@@ -1483,7 +1561,14 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 input: call.arguments,
               };
             }
-            const result = await resultPromise;
+            const settledResult = await settleOrAbort(resultPromise, controller.signal);
+            if (settledResult.aborted) {
+              for (const pendingCall of toolCalls.slice(index)) {
+                yield* await appendToolResult(pendingCall, abortedToolResult(), false);
+              }
+              break;
+            }
+            const result = settledResult.value;
             for (const event of fileChangeEvents(call, result)) yield event;
             yield* await appendToolResult(call, result);
             const usage = "usage" in result ? result.usage : undefined;

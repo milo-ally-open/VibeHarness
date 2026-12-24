@@ -41,7 +41,7 @@ afterEach(async () => {
   );
 });
 
-test("session routes delete a chat and replace the active chat", async () => {
+test("session routes delete the active chat without creating a replacement", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-session-api-"));
   temporaryDirectories.push(root);
   process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
@@ -439,6 +439,26 @@ test("session routes delete a chat and replace the active chat", async () => {
     expect(exportResult.content).toContain("# Parser implementation");
     expect(exportResult.content).toContain("Please improve calculator behavior.");
 
+    const invalidBranch = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageCount: 999 }),
+    });
+    expect(invalidBranch.status).toBe(400);
+
+    const editedBranch = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ messageCount: 1 }),
+    });
+    expect(editedBranch.status).toBe(201);
+    const editedBranchResult = await editedBranch.json() as {
+      session: { id: string; messages: Array<{ role: string; content: string }> };
+    };
+    expect(editedBranchResult.session.messages).toEqual([
+      { role: "user", content: "Please improve calculator behavior." },
+    ]);
+
     const branched = await fetch(`${baseUrl}/api/sessions/${session.id}/branch`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -463,24 +483,49 @@ test("session routes delete a chat and replace the active chat", async () => {
     expect(branch.session.model).toBe("openai/gpt-6-luna");
     expect(branch.session.traceId).toBe(session.id);
 
+    const removedEditedBranch = await fetch(`${baseUrl}/api/sessions/${editedBranchResult.session.id}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(removedEditedBranch.status).toBe(200);
+    const removedBranch = await fetch(`${baseUrl}/api/sessions/${branch.session.id}`, {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(removedBranch.status).toBe(200);
+
     const deleted = await fetch(`${baseUrl}/api/sessions/${session.id}`, {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ activeSessionId: session.id }),
     });
     expect(deleted.status).toBe(200);
-    const result = await deleted.json() as { deleted: boolean; activeSessionId: string };
+    const result = await deleted.json() as { deleted: boolean; activeSessionId?: string };
     expect(result.deleted).toBe(true);
-    expect(result.activeSessionId).not.toBe(session.id);
+    expect(result).not.toHaveProperty("activeSessionId");
 
     const removedSession = await fetch(`${baseUrl}/api/sessions/${session.id}`);
     expect(removedSession.status).toBe(404);
-    const replacement = await fetch(`${baseUrl}/api/sessions/${result.activeSessionId}`);
-    expect(replacement.status).toBe(200);
+    const afterDelete = await fetch(`${baseUrl}/api/sessions`);
+    expect(afterDelete.status).toBe(200);
+    const remaining = await afterDelete.json() as { sessions: Array<{ id: string }> };
+    expect(remaining.sessions.some((item) => item.id === session.id)).toBe(false);
+    expect(remaining.sessions).toHaveLength(0);
+
+    const reopenedServer = await startServer({ port: 0 });
+    try {
+      const afterRestart = await fetch(`http://127.0.0.1:${reopenedServer.port}/api/sessions`);
+      expect(afterRestart.status).toBe(200);
+      expect(await afterRestart.json()).toEqual({ sessions: [] });
+    } finally {
+      await reopenedServer.close();
+    }
   } finally {
     await server.close();
   }
-});
+}, 15_000);
 
 test("subagent history route restores child run summaries for a parent session", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-subagent-history-api-"));
@@ -566,4 +611,4 @@ test("subagent history route restores child run summaries for a parent session",
   } finally {
     await server.close();
   }
-});
+}, 15_000);

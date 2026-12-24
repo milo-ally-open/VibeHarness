@@ -203,13 +203,19 @@ export async function handleSessionMutationRoutes(input: {
     }
     mutatingSessions.add(sourceId);
     try {
+      const body = await readJson(request) as { messageCount?: unknown };
       const source = await runtime.get(SessionStoreToken).get(sourceId);
       if (!source) {
         sendJson(response, 404, { error: "Session not found." });
         return true;
       }
+      if (body.messageCount !== undefined && (!Number.isSafeInteger(body.messageCount)
+        || (body.messageCount as number) < 0 || (body.messageCount as number) > source.messages.length)) {
+        sendJson(response, 400, { error: "messageCount must select a point inside the session transcript." });
+        return true;
+      }
       const directory = runtime.get(SessionDirectoryToken);
-      const session = await branchPersistentSession(directory, source);
+      const session = await branchPersistentSession(directory, source, body.messageCount as number | undefined);
       sendJson(response, 201, {
         session: {
           ...session,
@@ -420,13 +426,11 @@ export async function handleSessionMutationRoutes(input: {
         return true;
       }
 
-      const result: { deleted: true; activeSessionId?: string } = { deleted: true };
-      if (body.activeSessionId === sessionId) {
-        const replacementId = randomUUID();
-        await runtime.get(SessionStoreToken).getOrCreate(replacementId);
-        result.activeSessionId = replacementId;
-      }
-      sendJson(response, 200, result);
+      // Deleting the selected conversation must leave the session store empty
+      // when it was the last one. The renderer can select an existing session
+      // after refreshing, or show the empty state; creating a replacement here
+      // makes deletion look like it did nothing.
+      sendJson(response, 200, { deleted: true });
     } finally {
       mutatingSessions.delete(sessionId);
     }

@@ -57,7 +57,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
 
   const childBudgets: Array<{
     maxIterations?: number;
-    budget?: { maxTokens?: number | null; maxToolCalls?: number | null };
+    budget?: { maxTokens?: number | null; maxToolCalls?: number | null; deadlineMs?: number | null };
   }> = [];
   const parentCallIds: Array<string | undefined> = [];
   const childModels: Array<string | undefined> = [];
@@ -82,7 +82,10 @@ test("task tool applies a gate from the child's host-verified result", async () 
   }, (context) => {
     const runner: SubagentRunner = {
       async run(request) {
-        childBudgets.push({ maxIterations: request.maxIterations, budget: request.budget });
+        childBudgets.push({
+          ...(request.maxIterations === undefined ? {} : { maxIterations: request.maxIterations }),
+          ...(request.budget === undefined ? {} : { budget: request.budget }),
+        });
         childTasks.push(request.task);
         parentCallIds.push(request.parentCallId);
         childModels.push(request.model);
@@ -141,6 +144,7 @@ test("task tool applies a gate from the child's host-verified result", async () 
       maxIterations: 42,
       budget: { maxTokens: 11_000, maxToolCalls: 7 },
     });
+    expect(childBudgets[0]?.budget?.deadlineMs).toBeNull();
     expect(parentCallIds[0]).toBe("delegate-review-1");
     expect(childModels[0]).toBe("deepseek/deepseek-chat");
     const workflow = await runtime.get(WorkflowSessionToken).get("parent-session");

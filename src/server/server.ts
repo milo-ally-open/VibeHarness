@@ -13,6 +13,7 @@ import {
 import { ModelProviderToken } from "@vibeharness/model";
 import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
+  configureDesktopBrowserHost,
   createAgentHarness,
   generateCommitMessage,
   appendTurnEnded,
@@ -44,9 +45,8 @@ import {
   isSafeMcpCredentialName,
   listSkills,
 } from "@vibeharness/agent";
-import { ApprovalBroker, AskUserBroker } from "./Approvals/module.js";
+import { ApprovalBroker, AskUserBroker, sessionToolPermissionMode } from "./Approvals/module.js";
 import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
-import { resolveWorkflowLimit } from "@vibeharness/agent";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ActiveRuns } from "./Runtime/module.js";
 import { goalContinuationMessage, shouldContinueGoalSegment } from "./Sessions/goalContinuation.js";
@@ -128,6 +128,15 @@ export async function startServer(options: {
   readonly approvalBroker?: ApprovalBroker;
   readonly mcpClientFactory?: McpClientFactory;
 } = {}): Promise<RunningServer> {
+  const desktopBrowserHostUrl = process.env.VIBEHARNESS_BROWSER_HOST;
+  const desktopBrowserHostToken = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN;
+  if (desktopBrowserHostUrl && desktopBrowserHostToken) {
+    configureDesktopBrowserHost({
+      baseUrl: desktopBrowserHostUrl,
+      token: desktopBrowserHostToken,
+    });
+    console.info("Desktop OAuth browser bridge configured.");
+  }
   // This token is only for authenticated calls from the Electron host. Remove it
   // before tools or plugin-launched processes can inherit process.env.
   const hostControlToken = process.env.VIBEHARNESS_HOST_TOKEN;
@@ -231,10 +240,9 @@ export async function startServer(options: {
       broker: approvals,
       workspaceRoot,
       permissionModeForSession: (sessionId) => {
-        const parentSessionId = runtime.get(SubagentRunnerToken).parentSessionId?.(sessionId);
-        return permissionModes.get(sessionId)
-          ?? (parentSessionId ? permissionModes.get(parentSessionId) : undefined)
-          ?? "ask";
+        // Child Agents request host approval by default even when the parent
+        // has full access. The child can opt into another mode explicitly.
+        return sessionToolPermissionMode(sessionId, permissionModes);
       },
       sessionModeForSession: async (sessionId) => {
         const parentSessionId = runtime.get(SubagentRunnerToken).parentSessionId?.(sessionId);
@@ -319,7 +327,6 @@ export async function startServer(options: {
         runId: randomUUID(),
         message,
         signal: controller.signal,
-        budget: { maxTokens: 100_000, maxToolCalls: 100, deadlineMs: 30 * 60_000 },
       });
       for await (const event of stream) broadcast("agent", event);
     } catch {
@@ -984,18 +991,6 @@ export async function startServer(options: {
         const startedAt = Date.now();
         let firstTokenAt: number | undefined;
         let recoveredPromptDelivered = false;
-        const workflowLimits = await runtime.get(WorkflowSessionToken).get(sessionId)
-          .then((workflow) => workflow.agentLimits)
-          .catch(() => ({
-            maxTokens: 100_000,
-            maxToolCalls: 100,
-            deadlineMs: 30 * 60_000,
-          }));
-        const turnBudget = {
-          maxTokens: resolveWorkflowLimit(workflowLimits.maxTokens, 100_000),
-          maxToolCalls: resolveWorkflowLimit(workflowLimits.maxToolCalls, 100),
-          deadlineMs: resolveWorkflowLimit(workflowLimits.deadlineMs, 30 * 60_000),
-        };
         try {
           const storedSession = await runtime.get(SessionStoreToken).get(sessionId);
           const firstMessage = storedSession?.messages.find((message) => message.role === "user")?.content
@@ -1013,8 +1008,6 @@ export async function startServer(options: {
         let segmentMessage = message;
         let segmentMessageRole: "user" | "developer" = "user";
         let segmentIndex = 0;
-        let totalTokens = 0;
-        let totalToolCalls = 0;
         let lastGoal: PersistentSessionGoal | undefined;
         let finalCache: unknown = null;
         let finalUsage = {
@@ -1029,36 +1022,13 @@ export async function startServer(options: {
             lastGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
           }
           while (!response.writableEnded && !controller.signal.aborted) {
-            const elapsedMs = Date.now() - startedAt;
-            const remainingTokens = turnBudget.maxTokens === undefined
-              ? undefined
-              : Math.max(0, turnBudget.maxTokens - totalTokens);
-            const remainingToolCalls = turnBudget.maxToolCalls === undefined
-              ? undefined
-              : Math.max(0, turnBudget.maxToolCalls - totalToolCalls);
-            const remainingDeadline = turnBudget.deadlineMs === undefined
-              ? undefined
-              : Math.max(0, turnBudget.deadlineMs - elapsedMs);
-            const exhausted = remainingTokens === 0
-              ? { reason: "tokens", used: totalTokens, limit: turnBudget.maxTokens }
-              : remainingToolCalls === 0
-                ? { reason: "tool_calls", used: totalToolCalls, limit: turnBudget.maxToolCalls }
-                : remainingDeadline === 0
-                  ? { reason: "deadline", used: elapsedMs, limit: turnBudget.deadlineMs }
-                  : undefined;
-            if (exhausted) {
-              sse(response, "agent", { type: "budget_exhausted", ...exhausted, runId: segmentRunId });
-              terminalSent = true;
-              break;
-            }
             await appendTurnStarted(sessionsDirectory, sessionId, {
               runId: segmentRunId,
               mode: sessionMode,
               ...(selectedModel === undefined ? {} : { model: selectedModel }),
             });
-            let segmentToolCalls = 0;
             let userSteerDelivered = false;
-            let segmentStatus: "completed" | "aborted" | "error" | "budget_exhausted" = "completed";
+            let segmentStatus: "completed" | "aborted" | "error" = "completed";
             let segmentError: string | undefined;
             permissionBlockedRunEvents.set(segmentRunId, (event) => {
               if (!response.writableEnded) {
@@ -1078,11 +1048,6 @@ export async function startServer(options: {
                   : {}),
                 sessionMode,
                 signal: controller.signal,
-                budget: {
-                  ...(remainingTokens === undefined ? {} : { maxTokens: remainingTokens }),
-                  ...(remainingToolCalls === undefined ? {} : { maxToolCalls: remainingToolCalls }),
-                  ...(remainingDeadline === undefined ? {} : { deadlineMs: remainingDeadline }),
-                },
               })) {
                 if (queuedPromptId && !recoveredPromptDelivered) {
                   await settleQueuedPrompt(sessionsDirectory, sessionId, {
@@ -1092,22 +1057,20 @@ export async function startServer(options: {
                   recoveredPromptDelivered = true;
                 }
                 if (response.writableEnded) break;
-                if (event.type === "budget_exhausted") segmentStatus = "budget_exhausted";
                 if (event.type === "error") {
                   segmentStatus = "error";
                   segmentError = event.error.message;
                 }
-                if (event.type === "tool_start") segmentToolCalls += 1;
                 if (event.type === "steer_delivered") userSteerDelivered = true;
                 if (event.type === "text_delta" && firstTokenAt === undefined) {
                   firstTokenAt = Date.now();
                 }
                 if (event.type === "done" && sessionMode === "goal") continue;
                 sse(response, "agent", event);
-                if (event.type === "done" || event.type === "budget_exhausted" || event.type === "error") {
+                if (event.type === "done" || event.type === "error") {
                   terminalSent = true;
                 }
-                if (event.type === "error" || event.type === "budget_exhausted") break;
+                if (event.type === "error") break;
               }
             } catch (error) {
               segmentStatus = controller.signal.aborted ? "aborted" : "error";
@@ -1116,9 +1079,6 @@ export async function startServer(options: {
             } finally {
               if (controller.signal.aborted) segmentStatus = "aborted";
               const usage = runtime.usage(segmentRunId);
-              totalTokens += usage.inputTokens + usage.outputTokens
-                + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
-              totalToolCalls += segmentToolCalls;
               finalUsage = {
                 inputTokens: finalUsage.inputTokens + usage.inputTokens,
                 outputTokens: finalUsage.outputTokens + usage.outputTokens,

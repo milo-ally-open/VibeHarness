@@ -136,6 +136,22 @@ export interface SubagentRunner {
 export type AgentEventPayload =
   | { readonly type: "text_delta"; readonly text: string }
   | { readonly type: "reasoning_delta"; readonly text: string }
+  | {
+      /** Live, explicitly estimated token usage for the model request currently streaming. */
+      readonly type: "usage_estimate";
+      readonly inputTokens: number;
+      readonly outputTokens: number;
+      readonly contextWindow?: number;
+      readonly breakdown: {
+        readonly system: number;
+        readonly tools: number;
+        readonly skills: number;
+        readonly messages: number;
+        readonly other: number;
+      };
+      readonly skillCount: number;
+      readonly model: string;
+    }
   /** A queued user instruction has been appended to the session and will steer the next model request. */
   | { readonly type: "steer_delivered"; readonly queueId?: string; readonly text: string }
   | {

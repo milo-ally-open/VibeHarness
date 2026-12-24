@@ -1378,7 +1378,7 @@ it("persists plan and goal mode instructions as hidden session context without r
   }
 });
 
-it("finishes the visible turn before background memory extraction and injects its notice on the next turn", async () => {
+it("finishes the visible turn before background memory extraction without replaying its internal notice", async () => {
   let finishExtraction!: (notice: string | undefined) => void;
   const extraction = new Promise<string | undefined>((resolve) => {
     finishExtraction = resolve;
@@ -1422,7 +1422,7 @@ it("finishes the visible turn before background memory extraction and injects it
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     await runTurn(runtime);
-    expect(capturedMessages.some((message) => message.content === notice)).toBe(true);
+    expect(capturedMessages.some((message) => message.content === notice)).toBe(false);
     const updatedSession = await runtime.get(SessionStoreToken).get("react-loop-test-session");
     expect(updatedSession?.messages.some((message) => message.content === notice)).toBe(false);
   } finally {
@@ -2219,8 +2219,10 @@ it("gives cancellation priority over queued steering at a tool boundary", async 
     await toolStarted;
     queue.enqueue(sessionId, "This steer must not override cancellation.");
     await runtime.get(AgentLoopToken).cancel("cancelled-steer-run");
-    releaseTool();
-    const events = await eventsPromise;
+    const events = await Promise.race([
+      eventsPromise,
+      Bun.sleep(500).then(() => { throw new Error("Cancellation waited for the tool promise to settle."); }),
+    ]);
     const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
     const toolResults = session.messages.filter((message) => message.role === "tool");
 
@@ -2229,6 +2231,37 @@ it("gives cancellation priority over queued steering at a tool boundary", async 
     expect(toolResults.map((message) => message.content))
       .toContain("Tool call not executed: the turn was aborted.");
     expect(events.some((event) => event.type === "error")).toBe(true);
+  } finally {
+    releaseTool();
+    await runtime.dispose();
+  }
+});
+
+it("ends a parallel tool wave on cancellation without waiting for a slow tool", async () => {
+  const sessionId = "react-loop-cancel-parallel-tools";
+  let markStarted!: () => void;
+  let releaseTool!: () => void;
+  const toolStarted = new Promise<void>((resolve) => { markStarted = resolve; });
+  const toolGate = new Promise<void>((resolve) => { releaseTool = resolve; });
+  const runtime = await createLoopRuntime([
+    { id: "read-1", name: "read", arguments: { path: "a.txt" } },
+    { id: "read-2", name: "read", arguments: { path: "b.txt" } },
+  ], async () => {
+    markStarted();
+    await toolGate;
+  });
+
+  try {
+    const eventsPromise = collectEvents(runtime, sessionId, "cancel-parallel-run");
+    await toolStarted;
+    await runtime.get(AgentLoopToken).cancel("cancel-parallel-run");
+    const events = await Promise.race([
+      eventsPromise,
+      Bun.sleep(500).then(() => { throw new Error("Cancellation waited for a parallel tool promise to settle."); }),
+    ]);
+
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(events.filter((event) => event.type === "tool_result")).toHaveLength(2);
   } finally {
     releaseTool();
     await runtime.dispose();

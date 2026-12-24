@@ -34,6 +34,44 @@ import {
 import { readChildContext } from "../Contexts/childContextStore.js";
 
 describe("subagent delegation", () => {
+  it("does not impose token, tool-call, or time budgets on default child roles", async () => {
+    const previousWorkspace = process.env.VIBEHARNESS_WORKSPACE_ROOT;
+    const workspace = await mkdtemp(join(tmpdir(), "vibeharness-unlimited-child-"));
+    process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+    let childBudget: Record<string, number | null> | undefined;
+    let childInstructions = "";
+    const fakeRuntime = {
+      run(input: { readonly budget?: Record<string, number | null>; readonly instructions?: string }) {
+        childBudget = input.budget;
+        childInstructions = input.instructions ?? "";
+        return (async function* () {
+          yield { type: "text_delta", text: "done" };
+        })();
+      },
+      usage() {
+        return { inputTokens: 0, outputTokens: 0 };
+      },
+    } as unknown as AgentRuntime;
+    const runtime = await createRuntime({
+      plugins: [{ plugin: subagentRunnerPlugin(fakeRuntime) }],
+    });
+    try {
+      await runtime.get(SubagentRunnerToken).run({
+        parentRunId: "unlimited-parent",
+        sessionId: "unlimited-session",
+        task: "Do the assigned work.",
+        depth: 0,
+      });
+      expect(childBudget).toBeUndefined();
+      expect(childInstructions).toContain("Do not impose token, tool-call, or elapsed-time budgets");
+    } finally {
+      await runtime.dispose();
+      if (previousWorkspace === undefined) delete process.env.VIBEHARNESS_WORKSPACE_ROOT;
+      else process.env.VIBEHARNESS_WORKSPACE_ROOT = previousWorkspace;
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   it("allows the host to stop one child without cancelling its parent run", async () => {
     let runtime: AgentRuntime;
     let childController: AbortController | undefined;
@@ -197,11 +235,7 @@ describe("subagent delegation", () => {
       expect(runInputs[0]?.maxIterations).toBe(37);
       expect(runInputs[1]?.maxIterations).toBe(37);
       expect(runInputs[1]?.instructions).toBe(runInputs[0]?.instructions);
-      expect(runInputs[1]?.budget).toMatchObject({
-        maxTokens: 3_000,
-        maxToolCalls: 4,
-        deadlineMs: 18 * 60_000,
-      });
+      expect(runInputs[1]?.budget).toBeUndefined();
       expect(runInputs[1]?.runId).not.toBe(runInputs[0]?.runId);
       expect(activeToolSets).toEqual([["read"], ["read"]]);
       expect(activeToolSets[0]).toEqual(activeToolSets[1]);
@@ -323,11 +357,7 @@ describe("subagent delegation", () => {
       expect(inputs[1]?.instructions).toBe(original?.instructions);
       expect(inputs[1]?.model).toBe("openai/gpt-6-luna");
       expect(inputs[1]?.reasoningEffort).toBe("medium");
-      expect(inputs[1]?.budget).toEqual({
-        maxTokens: 3_000,
-        maxToolCalls: 4,
-        deadlineMs: 18 * 60_000,
-      });
+      expect(inputs[1]?.budget).toBeUndefined();
       expect(inputs[1]?.message).toBe("Check cancellation paths.");
     } finally {
       await activeRuntime?.dispose();
@@ -781,7 +811,7 @@ describe("subagent delegation", () => {
       expect(childInstructions).not.toContain("检查风险并给出可复现证据");
       expect(childTools).toEqual(["read"]);
       expect(childMaxIterations).toBe(42);
-      expect(childBudget).toEqual({});
+      expect(childBudget).toBeUndefined();
 
       childMessage = "";
       childInstructions = "";
@@ -800,7 +830,8 @@ describe("subagent delegation", () => {
       expect(childInstructions).toContain("Make a focused patch and report the evidence.");
       expect(childInstructions).not.toContain("检查风险并给出可复现证据");
       expect(childTools).toEqual(["read"]);
-      expect(childMaxIterations).toBe(0);
+      expect(childMaxIterations === 0).toBe(true);
+      expect(childBudget).toBeUndefined();
 
     } finally {
       await runtime.dispose();

@@ -122,7 +122,7 @@ test("mutating tools stay locked until admit records a valid task shape", async 
 
   expect(result.isError).toBeUndefined();
   expect(result.content).toContain("Workflow admitted (T1, one lane)");
-  expect(result.content).toContain("supplied lanes were ignored");
+  expect(result.content).not.toContain("supplied lanes were ignored");
   expect(workflow.needsAdmission).toBe(false);
   expect(await service.beforeToolCall("session-1", "write")).toBeUndefined();
   await runtime.dispose();

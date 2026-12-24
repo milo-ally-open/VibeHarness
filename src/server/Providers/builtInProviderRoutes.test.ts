@@ -50,12 +50,6 @@ test("builtInProviderRoutes exposes unified profile, api-key, sign-in/out, reaso
     async listModels() {
       return [{ id: "deepseek-flash", displayName: "DeepSeek Flash", provider: "deepseek" }];
     },
-    async resolveModel(id) {
-      return { id, displayName: id, provider: "deepseek" };
-    },
-    async *generate() {
-      yield { type: "done" };
-    },
   };
 
   // Save API key
