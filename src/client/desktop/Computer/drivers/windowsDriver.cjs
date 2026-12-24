@@ -12,6 +12,9 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+if ($env:VIBEHARNESS_NATIVE_DLL -and (Test-Path -LiteralPath $env:VIBEHARNESS_NATIVE_DLL)) {
+    [Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes($env:VIBEHARNESS_NATIVE_DLL)) | Out-Null
+} else {
 Add-Type -TypeDefinition @"
 using System;
 using System.Collections.Generic;
@@ -123,6 +126,7 @@ public static class VhDesktopNative {
     }
 }
 "@
+}
 
 [VhDesktopNative]::SetProcessDPIAware() | Out-Null
 
@@ -263,12 +267,26 @@ function createWindowsDriver(options = {}) {
     return scriptPath;
   }
 
+  function resolveNativeDllPath() {
+    const candidates = [
+      process.env.VIBEHARNESS_PROJECT_ROOT
+        ? path.join(process.env.VIBEHARNESS_PROJECT_ROOT, "resources", "win", "VhDesktopNative.dll")
+        : "",
+      process.resourcesPath
+        ? path.join(process.resourcesPath, "resources", "win", "VhDesktopNative.dll")
+        : "",
+      path.resolve(__dirname, "..", "..", "..", "..", "..", "resources", "win", "VhDesktopNative.dll"),
+    ].filter(Boolean);
+    return candidates.find((candidate) => fs.existsSync(candidate)) || "";
+  }
+
   function ensureWorker() {
     if (worker && !worker.killed && worker.exitCode === null && readyPromise) {
       return readyPromise;
     }
     const file = ensureScriptFile();
     const tempDir = writableTempDir();
+    const nativeDllPath = resolveNativeDllPath();
     const child = spawn("powershell.exe", [
       "-NoProfile",
       "-NonInteractive",
@@ -281,6 +299,7 @@ function createWindowsDriver(options = {}) {
         ...process.env,
         TEMP: tempDir,
         TMP: tempDir,
+        ...(nativeDllPath ? { VIBEHARNESS_NATIVE_DLL: nativeDllPath } : {}),
       },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
