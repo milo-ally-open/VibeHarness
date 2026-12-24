@@ -7,7 +7,7 @@ const USER_AGENT_MODES = new Set(["default", "desktop_chrome"]);
 
 const DEFAULT_BROWSER_SETTINGS = Object.freeze({
   openLinksInEmbeddedBrowser: true,
-  useEmbeddedBrowserForOAuth: true,
+  useEmbeddedBrowserForOAuth: false,
   persistCookiesAndStorage: true,
   searchEngine: "google",
   homeUrl: "https://www.google.com",

@@ -29,6 +29,8 @@ test("browserSettingsStore persists sanitized browser settings and reloads clean
 
   const store = createBrowserSettingsStore({ getFilePath: () => filePath });
   expect(store.getSettings()).toEqual(DEFAULT_BROWSER_SETTINGS);
+  // System browsers support provider OAuth policies that reject embedded user agents.
+  expect(store.getSettings().useEmbeddedBrowserForOAuth).toBe(false);
 
   const updated = store.updateSettings({
     openLinksInEmbeddedBrowser: false,
