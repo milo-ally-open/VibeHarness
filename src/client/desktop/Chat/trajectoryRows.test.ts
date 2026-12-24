@@ -152,6 +152,56 @@ test("rebuilds user, reasoning, assistant, and tool rows from saved conversation
   expect(rows[2]?.turnDurationMs).toBe(4250);
 });
 
+test("keeps later user rounds separate when an older session has no complete turn journal", () => {
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "First request" },
+    { role: "assistant", content: "First answer" },
+    { role: "user", content: "Second request" },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "Check the second request.",
+      toolCalls: [{ id: "second-tool", name: "read", arguments: { path: "second.txt" } }],
+    },
+    { role: "tool", name: "read", toolCallId: "second-tool", content: "second result" },
+    { role: "assistant", content: "Second answer" },
+    { role: "user", content: "Third request" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "third-tool", name: "grep", arguments: { pattern: "third" } }],
+    },
+    { role: "tool", name: "grep", toolCallId: "third-tool", content: "third result" },
+    { role: "assistant", content: "Third answer" },
+  ], [{
+    runId: "only-recent-journal-entry",
+    startedAt: "2026-12-14T10:00:00.000Z",
+    endedAt: "2026-12-14T10:00:04.000Z",
+    status: "completed",
+  }]);
+
+  expect(rows.filter((row) => row.lane === "input").map((row) => row.turnIndex)).toEqual([1, 2, 3]);
+  expect(rows.find((row) => row.event.callId === "second-tool" && row.lane === "tool")?.turnIndex).toBe(2);
+  expect(rows.find((row) => row.event.callId === "third-tool" && row.lane === "tool")?.turnIndex).toBe(3);
+});
+
+test("uses message turns for saved activity when the session has no turn journal", () => {
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "First" },
+    { role: "assistant", content: "First answer" },
+    { role: "user", content: "Second" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "legacy-tool", name: "read", arguments: { path: "legacy.txt" } }],
+    },
+    { role: "tool", name: "read", toolCallId: "legacy-tool", content: "contents" },
+    { role: "assistant", content: "Second answer" },
+  ]);
+
+  expect(rows.find((row) => row.event.callId === "legacy-tool" && row.lane === "tool")?.turnIndex).toBe(2);
+});
+
 test("places compaction and workspace checkpoints in their journal turns", () => {
   const turns = [
     {

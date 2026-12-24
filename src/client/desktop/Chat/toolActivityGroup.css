@@ -1,7 +1,6 @@
 .mc-toolactivity {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   min-width: 0;
   max-width: 100%;
 }
@@ -10,48 +9,110 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 26px;
-  padding: 2px 6px;
+  min-height: 27px;
+  max-width: 100%;
+  padding: 2px 7px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm, 7px);
   background: transparent;
   color: var(--fg-muted, #999);
   font: inherit;
+  font-size: var(--fs-caption, 13px);
   cursor: pointer;
+  transition: background-color var(--dur, 140ms) var(--ease, ease), color var(--dur, 140ms) var(--ease, ease);
 }
 
-.mc-toolactivity__head:hover {
-  color: var(--fg, #eee);
+.mc-toolactivity__head:hover,
+.mc-toolactivity__head:focus-visible {
   background: color-mix(in srgb, var(--surface-hover, #252525) 60%, transparent);
+  color: var(--fg, #eee);
+  outline: none;
 }
 
-.mc-toolactivity__chevron {
+.mc-toolactivity__head > svg:first-child { color: var(--accent, #70a7ff); }
+.mc-toolactivity__summary-icon { flex: none; }
+.mc-toolactivity__summary {
   display: inline-flex;
+  flex: 1 1 auto;
   align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 5px;
-  background: var(--surface, #151515);
+  gap: 7px;
+  min-width: 0;
+  max-width: min(700px, 72vw);
+  overflow: hidden;
+  color: var(--fg, #eee);
 }
+.mc-toolactivity__summary-label {
+  flex: none;
+  color: var(--fg, #eee);
+  font-weight: var(--fw-medium, 550);
+  white-space: nowrap;
+}
+.mc-toolactivity__summary-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-subtle, #bbb);
+}
+.mc-toolactivity__summary-status {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--border, #333);
+  border-radius: 999px;
+  background: var(--surface, #1d1d1d);
+  color: var(--fg-subtlest, #888);
+  font-size: var(--fs-sm, 12px);
+  white-space: nowrap;
+}
+.mc-toolactivity__summary-status[data-status="running"] {
+  border-color: color-mix(in srgb, var(--accent, #70a7ff) 22%, transparent);
+  background: color-mix(in srgb, var(--accent, #70a7ff) 9%, transparent);
+  color: var(--accent, #70a7ff);
+}
+.mc-toolactivity__summary-status[data-status="failed"] { color: var(--danger, #ff776f); }
+.mc-toolactivity__chevron { margin-left: 1px; opacity: .55; }
+.mc-toolactivity__chevron[data-open="true"] { transform: rotate(90deg); }
 
-.mc-toolactivity__chevron svg {
-  transition: transform 140ms ease;
-}
-
-.mc-toolactivity__chevron svg[data-open="true"] {
-  transform: rotate(90deg);
-}
+.mc-toolactivity__collapse[data-open="false"] { display: none; }
+.mc-toolactivity__collapse-inner { min-height: 0; }
 
 .mc-toolactivity__items {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 0;
+  gap: 3px;
   width: 100%;
   min-width: 0;
-  margin: 1px 0 0 9px;
+  margin: 1px 0 2px 9px;
   padding-left: 11px;
-  border-left: 1px solid var(--border, #333);
+  border-left: 1px solid color-mix(in srgb, var(--border, #333) 68%, transparent);
+}
+
+.mc-toolactivity__row {
+  position: relative;
+  min-width: 0;
+}
+
+.mc-toolactivity__row[data-current="true"] > .mc-toolrow .mc-toolrow__head {
+  background: color-mix(in srgb, var(--accent, #70a7ff) 8%, transparent);
+}
+
+.mc-toolactivity__row[data-current="true"]::before {
+  position: absolute;
+  top: 10px;
+  left: -15px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent, #70a7ff);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #70a7ff) 15%, transparent);
+  content: "";
+  animation: mc-toolactivity-current-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes mc-toolactivity-current-pulse {
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent, #70a7ff) 5%, transparent); }
 }
 
 .mc-toolactivity__plan {
@@ -60,7 +121,7 @@
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
-  padding: 2px 0 2px 23px;
+  padding: 4px 0 4px 8px;
   color: var(--fg-muted, #999);
   font-size: 12px;
 }
@@ -73,4 +134,9 @@
   color: var(--fg, #eee);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-toolactivity__row[data-current="true"]::before { animation: none; }
+  .mc-toolactivity__head, .mc-toolactivity__chevron { transition: none; }
 }

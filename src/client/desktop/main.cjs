@@ -2,7 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { homedir } = require("node:os");
-const { cp, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
+const { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
@@ -23,6 +23,7 @@ const {
   writeWallpaperSettings,
 } = require("./Background/wallpaper.cjs");
 const { createTerminalSessions } = require("./Inspector/terminalSessions.cjs");
+const { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce } = require("./Workspace/dataMigration.cjs");
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "vibe-media",
@@ -45,6 +46,8 @@ let workspaceRoot;
 let terminalSessions;
 let workspaceRegistryPath;
 let workspaceNamesPath;
+let applicationDataRoot;
+let userDataFallbackActive = false;
 let registeredWorkspaces = [];
 let workspaceActivationSequence = 0;
 const agentHostToken = randomBytes(32).toString("base64url");
@@ -54,6 +57,12 @@ const workspaceServers = new Map();
 const startingWorkspaceServers = new Map();
 const browserHost = createBrowserHostController({
   getWorkspaceRoot: () => workspaceRoot,
+  getOAuthBrowserLaunchConfig: () => {
+    if (!userDataFallbackActive) return undefined;
+    const profileDirectory = path.join(app.getPath("userData"), "oauth-browser-profile-v5");
+    const temporaryDirectory = path.join(profileDirectory, "Temp");
+    return { profileDirectory, temporaryDirectory };
+  },
 });
 
 async function probeWritableDirectory(directory) {
@@ -66,43 +75,33 @@ async function probeWritableDirectory(directory) {
   }
 }
 
-async function copyDirectoryWithoutOverwriting(source, destination, options = {}) {
-  try {
-    await cp(source, destination, {
-      recursive: true,
-      force: false,
-      errorOnExist: false,
-      filter: (sourcePath) => !/(?:^|[\\/])(?:Cache|Code Cache|GPUCache|DawnGraphiteCache)(?:[\\/]|$)/i.test(sourcePath),
-      ...options,
-    });
-  } catch (error) {
-    if (error?.code !== "ENOENT") {
-      console.warn(`Could not copy existing VibeHarness data from '${source}': ${error.message}`);
-    }
-  }
-}
-
 async function prepareWritableDataDirectories() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
   const originalDataRoot = process.env.XDG_DATA_HOME
     || process.env.LOCALAPPDATA
     || path.join(homedir(), ".local", "share");
+  applicationDataRoot = originalDataRoot;
   const fallbackRoot = path.join(root, ".vibeharness-cache", "data");
   try {
     await probeWritableDirectory(path.join(originalDataRoot, "VibeHarness"));
   } catch (error) {
     await probeWritableDirectory(fallbackRoot);
+    applicationDataRoot = fallbackRoot;
     const legacyLocalData = path.join(
       process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
       "VibeHarness",
     );
-    await copyDirectoryWithoutOverwriting(legacyLocalData, path.join(fallbackRoot, "VibeHarness"));
-    // The Agent server and its built-in providers resolve their durable data
-    // from these variables. Keep them aligned with the desktop fallback or
-    // OAuth credentials/settings keep targeting the denied AppData location.
-    process.env.XDG_DATA_HOME = fallbackRoot;
-    process.env.XDG_CONFIG_HOME = fallbackRoot;
-    process.env.LOCALAPPDATA = fallbackRoot;
+    const migration = await migrateLegacyDataOnce(
+      legacyLocalData,
+      path.join(fallbackRoot, "VibeHarness"),
+      path.join(fallbackRoot, ".legacy-vibeharness-data-migration-v1.json"),
+    );
+    if (migration.reason === "destination-already-populated") {
+      console.info("Keeping existing writable VibeHarness data; legacy migration will not re-add removed sessions.");
+    }
+    // Keep the fallback scoped to VibeHarness data. Mutating LOCALAPPDATA in
+    // the Electron process leaks the workspace path into external apps opened
+    // through shell.openExternal (including the user's browser).
     console.warn(`AppData is not writable (${error.message}); using '${fallbackRoot}' for VibeHarness data.`);
   }
 
@@ -113,6 +112,7 @@ async function prepareWritableDataDirectories() {
     const fallbackUserData = path.join(root, ".vibeharness-cache", "desktop-data");
     await probeWritableDirectory(fallbackUserData);
     app.setPath("userData", fallbackUserData);
+    userDataFallbackActive = true;
     await copyDirectoryWithoutOverwriting(previousUserData, fallbackUserData);
     await copyDirectoryWithoutOverwriting(
       path.join(app.getPath("appData"), "Electron"),
@@ -219,6 +219,13 @@ async function createAgentServer(workspace) {
     process.env.VIBEHARNESS_CREDENTIALS_KEY,
   );
   const serverEnvironment = createTrustedAgentEnvironment(process.env, {
+    ...(applicationDataRoot && applicationDataRoot !== (process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA)
+      ? {
+          XDG_DATA_HOME: applicationDataRoot,
+          XDG_CONFIG_HOME: applicationDataRoot,
+          LOCALAPPDATA: applicationDataRoot,
+        }
+      : {}),
     VIBEHARNESS_MCP_CREDENTIALS: JSON.stringify(mcpCredentials),
     VIBEHARNESS_HOST_TOKEN: agentHostToken,
     HOST: "127.0.0.1",
@@ -256,6 +263,7 @@ async function createAgentServer(workspace) {
   const url = `http://127.0.0.1:${port}`;
   try {
     await waitForServer(url, child);
+    console.info(`\u001b[32m✓ Agent service ready\u001b[0m ${workspace}: ${url}`);
     const server = { child, url, workspace };
     child.once("exit", (code, signal) => {
       if (workspaceServers.get(workspaceKey(workspace)) === server) {
@@ -717,7 +725,8 @@ async function listWorkspaceSessions(event, workspacePath) {
   )) {
     throw new Error("Only a registered workspace can be opened.");
   }
-  const dataRoot = process.env.XDG_DATA_HOME
+  const dataRoot = applicationDataRoot
+    ?? process.env.XDG_DATA_HOME
     ?? process.env.LOCALAPPDATA
     ?? path.join(homedir(), ".local", "share");
   const applicationRoot = path.resolve(process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath());
@@ -835,7 +844,7 @@ function exposeWindowControls() {
     const bodyByStatus = {
       completed: "Agent 已完成本轮回复。",
       failed: "Agent 运行失败。",
-      budget_exhausted: "本轮已达到运行预算上限。",
+      budget_exhausted: "Agent 运行失败。",
       aborted: "本轮已停止。",
     };
     const notification = new Notification({

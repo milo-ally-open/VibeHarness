@@ -32,8 +32,6 @@ type WorkflowRoleDefinition = {
   readonly id: string;
   readonly name: string;
   readonly instructions: string;
-  readonly maxTokens: number;
-  readonly maxToolCalls: number;
 };
 type CanvasInteraction = {
   readonly kind: "node" | "pan";
@@ -1079,70 +1077,6 @@ export function WorkflowEditor({
                   }}
                 />
               </label>
-              <label>{translate("workflow.maxTokens")}
-                <span className="mc-workflow-unlimited"><input
-                  type="checkbox"
-                  checked={selectedNode.data.maxTokens === null}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    maxTokens: event.target.checked ? null : 100_000,
-                  })}
-                />{translate("workflow.unlimited")}</span>
-                <input
-                  type="number"
-                  min={1_000}
-                  step={1_000}
-                  disabled={selectedNode.data.maxTokens === null}
-                  value={selectedNode.data.maxTokens ?? 100_000}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isSafeInteger(value) && value >= 1_000) {
-                      updateNode(selectedNode.id, { maxTokens: value });
-                    }
-                  }}
-                />
-              </label>
-              <label>{translate("workflow.maxToolCalls")}
-                <span className="mc-workflow-unlimited"><input
-                  type="checkbox"
-                  checked={selectedNode.data.maxToolCalls === null}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    maxToolCalls: event.target.checked ? null : 100,
-                  })}
-                />{translate("workflow.unlimited")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  disabled={selectedNode.data.maxToolCalls === null}
-                  value={selectedNode.data.maxToolCalls ?? 100}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isSafeInteger(value) && value >= 1) {
-                      updateNode(selectedNode.id, { maxToolCalls: value });
-                    }
-                  }}
-                />
-              </label>
-              <label>{translate("workflow.maxDuration")}
-                <span className="mc-workflow-unlimited"><input
-                  type="checkbox"
-                  checked={selectedNode.data.deadlineMs === null}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    deadlineMs: event.target.checked ? null : 30 * 60_000,
-                  })}
-                />{translate("workflow.unlimited")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  disabled={selectedNode.data.deadlineMs === null}
-                  value={Math.round((selectedNode.data.deadlineMs ?? 30 * 60_000) / 60_000)}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isSafeInteger(value) && value >= 1) {
-                      updateNode(selectedNode.id, { deadlineMs: value * 60_000 });
-                    }
-                  }}
-                />
-              </label>
               <small>{translate("workflow.iterationHelp")}</small>
               <small>{translate("workflow.delegationHelp")}</small>
             </div>
@@ -1207,7 +1141,6 @@ export function WorkflowEditor({
               </select>
             </label>
             <div className="mc-workflow-role-tools">
-              <strong>{translate("workflow.subagentBudget")}</strong>
               <label>{translate("workflow.roleMaxIterations")}
                 <input
                   type="number"
@@ -1226,71 +1159,7 @@ export function WorkflowEditor({
                   onClick={() => updateNode(selectedNode.id, { maxIterations: undefined })}
                 >{translate("workflow.restoreDefault")}</button>
               </label>
-              <label>{translate("workflow.roleMaxTokens")}
-                <span className="mc-workflow-unlimited"><input
-                  type="checkbox"
-                  checked={selectedNode.data.maxTokens === null}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    maxTokens: event.target.checked ? null : 20_000,
-                  })}
-                />{translate("workflow.unlimited")}</span>
-                <input
-                  type="number"
-                  min={1_000}
-                  step={1_000}
-                  disabled={selectedNode.data.maxTokens === null}
-                  value={selectedNode.data.maxTokens ?? 20_000}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isSafeInteger(value) && value >= 1_000) {
-                      updateNode(selectedNode.id, { maxTokens: value });
-                    }
-                  }}
-                />
-              </label>
-              <label>{translate("workflow.roleMaxTools")}
-                <span className="mc-workflow-unlimited"><input
-                  type="checkbox"
-                  checked={selectedNode.data.maxToolCalls === null}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    maxToolCalls: event.target.checked ? null : 16,
-                  })}
-                />{translate("workflow.unlimited")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  disabled={selectedNode.data.maxToolCalls === null}
-                  value={selectedNode.data.maxToolCalls ?? 16}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isSafeInteger(value) && value >= 1) {
-                      updateNode(selectedNode.id, { maxToolCalls: value });
-                    }
-                  }}
-                />
-              </label>
-              <label>{translate("workflow.roleMaxDuration")}
-                <span className="mc-workflow-unlimited"><input
-                  type="checkbox"
-                  checked={selectedNode.data.deadlineMs === null}
-                  onChange={(event) => updateNode(selectedNode.id, {
-                    deadlineMs: event.target.checked ? null : 5 * 60_000,
-                  })}
-                />{translate("workflow.unlimited")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  disabled={selectedNode.data.deadlineMs === null}
-                  value={Math.round((selectedNode.data.deadlineMs ?? 5 * 60_000) / 60_000)}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Number.isSafeInteger(value) && value >= 1) {
-                      updateNode(selectedNode.id, { deadlineMs: value * 60_000 });
-                    }
-                  }}
-                />
-              </label>
-              <small>{translate("workflow.roleBudgetHelp")}</small>
+              <small>{translate("workflow.iterationHelp")}</small>
             </div>
             <div className="mc-workflow-role-tools">
               <div className="mc-workflow-role-tools__heading">

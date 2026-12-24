@@ -11,6 +11,9 @@ import "monaco-editor/esm/vs/language/json/monaco.contribution.js";
 import "monaco-editor/esm/vs/language/css/monaco.contribution.js";
 import "monaco-editor/esm/vs/language/html/monaco.contribution.js";
 import "monaco-editor/esm/vs/language/typescript/monaco.contribution.js";
+// The slim editor API imports CodeLensContribution but does not register its
+// cache service. Register the singleton before any standalone editor is made.
+import "monaco-editor/esm/vs/editor/contrib/codelens/browser/codeLensCache.js";
 import "monaco-editor/esm/vs/languages/definitions/css/register.js";
 import "monaco-editor/esm/vs/languages/definitions/cpp/register.js";
 import "monaco-editor/esm/vs/languages/definitions/dockerfile/register.js";

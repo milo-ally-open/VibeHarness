@@ -13,7 +13,7 @@ mock.module("./markdown.js", () => ({
 }));
 const { ChatTimeline } = await import("./messageTimeline.js");
 
-test("renders persisted thinking and tool activity before the final answer", () => {
+test("renders one user-turn activity group and the final answer", () => {
   const markup = renderToStaticMarkup(createElement(ChatTimeline, {
     messages: [
       { role: "user", content: "Search for the release date.", createdAt: "2026-12-15T10:00:00.000Z" },
@@ -34,13 +34,56 @@ test("renders persisted thinking and tool activity before the final answer", () 
     renderEvent: (event) => createElement("span", null, String(event.text ?? event.tool ?? event.type)),
   }));
 
-  const thoughtIndex = markup.indexOf("I should check the official source.");
-  const toolIndex = markup.indexOf("web_search");
   const responseIndex = markup.indexOf("The release date is listed on the official page.");
-  expect(thoughtIndex).toBeGreaterThanOrEqual(0);
-  expect(toolIndex).toBeGreaterThan(thoughtIndex);
-  expect(responseIndex).toBeGreaterThan(toolIndex);
-  expect(markup.indexOf("Searching the official source now.")).toBeGreaterThan(toolIndex);
+  expect(markup).toContain("思考 1 次 · 工具 1 次");
+  expect(markup).toContain('aria-expanded="false"');
+  expect(responseIndex).toBeGreaterThan(markup.indexOf("本轮摘要"));
+  expect(markup).not.toContain("I should check the official source.");
+  expect(markup).not.toContain("Searching the official source now.");
+});
+
+test("renders persisted tools with their own user round when the turn journal is partial", () => {
+  const messages = [
+    { role: "user", content: "First request" },
+    { role: "assistant", content: "First answer" },
+    { role: "user", content: "Second request" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "second-tool", name: "read", arguments: { path: "second.txt" } }],
+    },
+    { role: "tool", name: "read", toolCallId: "second-tool", content: "second result" },
+    { role: "assistant", content: "Second answer" },
+    { role: "user", content: "Third request" },
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [{ id: "third-tool", name: "grep", arguments: { pattern: "third" } }],
+    },
+    { role: "tool", name: "grep", toolCallId: "third-tool", content: "third result" },
+    { role: "assistant", content: "Third answer" },
+  ];
+  const events = buildPersistedTrajectoryRows(messages, [{
+    runId: "only-recent-journal-entry",
+    startedAt: "2026-12-14T10:00:00.000Z",
+    endedAt: "2026-12-14T10:00:04.000Z",
+    status: "completed",
+  }]).map((row) => row.event).filter((event) => event.type === "tool_result");
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages,
+    events,
+    running: false,
+    renderEvent: (event) => createElement("span", null, `tool:${String(event.tool)}`),
+  }));
+  expect((markup.match(/class="mc-toolactivity"/g) ?? [])).toHaveLength(2);
+  const activityGroups = [...markup.matchAll(/<section class="mc-toolactivity"/g)]
+    .map((match) => match.index ?? -1);
+  const secondAnswer = markup.indexOf("Second answer");
+  const thirdAnswer = markup.indexOf("Third answer");
+  expect(activityGroups[0]).toBeGreaterThan(markup.indexOf("First answer"));
+  expect(activityGroups[0]).toBeLessThan(secondAnswer);
+  expect(activityGroups[1]).toBeGreaterThan(secondAnswer);
+  expect(activityGroups[1]).toBeLessThan(thirdAnswer);
 });
 
 test("keeps hidden runtime mode notes out of the visible conversation", () => {
@@ -89,7 +132,6 @@ test("renders one final answer when the finished live stream is reconciled with 
   const events = removePersistedAssistantDuplicates(messages, mergeToolLifecycleEvents(
     combinePersistedAndLiveToolEvents(persistedTools, live, {
       preferPersistedOutcomes: true,
-      discardUnmatchedLiveTools: true,
     }),
     { closeUnfinished: true },
   ));
@@ -100,9 +142,11 @@ test("renders one final answer when the finished live stream is reconciled with 
     renderEvent: (event) => createElement("span", null, String(event.text ?? event.tool ?? event.type)),
   }));
 
-  expect(markup.match(/The mode is persisted per session\./g)).toHaveLength(1);
-  expect(markup.match(/I will inspect the implementation first\./g)).toHaveLength(1);
   expect(markup.match(/class="mc-toolactivity"/g)).toHaveLength(1);
+  expect(markup).toContain("思考 1 次 · 工具 1 次");
+  expect(markup).toContain('aria-expanded="false"');
+  expect(markup).not.toContain("I will inspect the implementation first.");
+  expect(markup).toContain("The mode is persisted per session.");
   expect(events.filter((event) => event.type === "tool_result")).toHaveLength(1);
   expect(events.filter((event) => event.type === "tool_start")).toHaveLength(0);
 });
@@ -128,6 +172,7 @@ test("keeps plan state in the same ordered activity group before the final reply
         sessionId: "plan-session",
         steps: [{ title: "Inspect", status: "completed" }, { title: "Migrate", status: "pending" }],
       },
+      { type: "tool_start", callId: "plan-live", tool: "update_plan", input: { description: "Updating the plan" } },
     ],
     running: false,
     renderEvent: (event) => event.type === "plan_updated"
@@ -153,9 +198,8 @@ test("keeps interleaved thinking, tools, and a steer in one activity group befor
     { type: "tool_start", callId: "search-1", tool: "web_search", receivedAt: "2026-12-15T10:00:02.000Z" },
     { type: "tool_result", callId: "search-1", tool: "web_search", result: "First result", receivedAt: "2026-12-15T10:00:03.000Z" },
     { type: "steer_message", queueId: "steer-1", text: "Please verify the official title.", status: "delivered", receivedAt: "2026-12-15T10:00:04.000Z" },
-    { type: "assistant_reasoning_stream", text: "Verifying the title", receivedAt: "2026-12-15T10:00:05.000Z" },
+      { type: "assistant_reasoning_stream", text: "Verifying the title", streaming: true, receivedAt: "2026-12-15T10:00:05.000Z" },
     { type: "tool_start", callId: "search-2", tool: "web_fetch", receivedAt: "2026-12-15T10:00:06.000Z" },
-    { type: "tool_result", callId: "search-2", tool: "web_fetch", result: "Official page", receivedAt: "2026-12-15T10:00:07.000Z" },
   ]);
   const markup = renderToStaticMarkup(createElement(ChatTimeline, {
     messages: [
@@ -173,12 +217,13 @@ test("keeps interleaved thinking, tools, and a steer in one activity group befor
   }));
 
   expect((markup.match(/class="mc-toolactivity"/g) ?? [])).toHaveLength(1);
-  expect(markup).toContain("执行工具 2 次 · 思考 2 次");
-  const firstThought = markup.indexOf("Checking the official source");
-  const firstTool = markup.indexOf("web_search");
-  const steer = markup.indexOf("Please verify the official title.");
-  const secondThought = markup.indexOf("Verifying the title");
-  const secondTool = markup.indexOf("web_fetch");
+  expect(markup).not.toContain("思考 0 次");
+  const rowsStart = markup.indexOf("mc-toolactivity__items");
+  const firstThought = markup.indexOf("Checking the official source", rowsStart);
+  const firstTool = markup.indexOf("web_search", rowsStart);
+  const steer = markup.indexOf("Please verify the official title.", rowsStart);
+  const secondThought = markup.indexOf("Verifying the title", rowsStart);
+  const secondTool = markup.indexOf("web_fetch", rowsStart);
   const answer = markup.indexOf("The official page lists the release date.");
   expect(firstThought).toBeLessThan(firstTool);
   expect(firstTool).toBeLessThan(steer);
@@ -186,8 +231,6 @@ test("keeps interleaved thinking, tools, and a steer in one activity group befor
   expect(secondThought).toBeLessThan(secondTool);
   expect(secondTool).toBeLessThan(answer);
   expect(markup.match(/The official page lists the release date\./g)).toHaveLength(1);
-  expect(markup.match(/Checking the official source/g)).toHaveLength(1);
-  expect(markup.match(/Verifying the title/g)).toHaveLength(1);
   expect(markup.indexOf("Verifying the title", answer)).toBe(-1);
 });
 
@@ -207,15 +250,30 @@ test("places persisted-only reasoning inside the activity group before the answe
   }));
 
   const group = markup.indexOf("class=\"mc-toolactivity\"");
-  const thought = markup.indexOf("I should inspect the page details first.");
   const answer = markup.indexOf("The page is about space exploration.");
-  expect(markup).toContain("思考 1 次");
+  expect(markup).toContain("思考 1 次 · 工具 0 次");
+  expect(markup).toContain('aria-expanded="false"');
+  expect(markup).not.toContain("I should inspect the page details first.");
   expect(group).toBeGreaterThanOrEqual(0);
-  expect(group).toBeLessThan(thought);
-  expect(thought).toBeLessThan(answer);
-  expect(markup.match(/I should inspect the page details first\./g)).toHaveLength(1);
+  expect(group).toBeLessThan(answer);
   expect(markup.match(/The page is about space exploration\./g)).toHaveLength(1);
   expect(markup.indexOf("I should inspect the page details first.", answer)).toBe(-1);
+});
+
+test("does not render a zero-thinking group for a run that only completed", () => {
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages: [
+      { role: "user", content: "What can you do?" },
+      { role: "assistant", content: "I can help with many tasks." },
+    ],
+    events: [{ type: "done" }],
+    running: false,
+    renderEvent: (event) => createElement("span", null, String(event.type)),
+  }));
+
+  expect(markup).not.toContain("思考 0 次");
+  expect(markup).not.toContain("class=\"mc-toolactivity\"");
+  expect(markup).toContain("I can help with many tasks.");
 });
 
 test("keeps a final reply after same-run activity when persisted timestamps are stale", () => {
@@ -235,12 +293,10 @@ test("keeps a final reply after same-run activity when persisted timestamps are 
 
   expect((markup.match(/class="mc-toolactivity"/g) ?? [])).toHaveLength(1);
   const activity = markup.indexOf("class=\"mc-toolactivity\"");
-  const thought = markup.indexOf("Checking the workspace");
-  const tool = markup.indexOf("list_dir");
   const reply = markup.indexOf("I checked the workspace.");
   expect(activity).toBeGreaterThanOrEqual(0);
-  expect(activity).toBeLessThan(thought);
-  expect(thought).toBeLessThan(tool);
-  expect(tool).toBeLessThan(reply);
+  expect(markup).toContain("思考 1 次 · 工具 1 次");
+  expect(markup).toContain('aria-expanded="false"');
+  expect(activity).toBeLessThan(reply);
   expect(markup.match(/I checked the workspace\./g)).toHaveLength(1);
 });

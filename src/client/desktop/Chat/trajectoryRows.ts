@@ -196,10 +196,59 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
   }
 }
 
+function eventTime(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string") return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function userTurnAt(
+  timestamp: number | undefined,
+  messages: readonly TrajectoryMessage[],
+  fallbackTurn: number,
+): number {
+  const userCount = messages.reduce((count, message) => count + Number(message.role === "user"), 0);
+  if (timestamp !== undefined) {
+    let latestUserTurn = 0;
+    let userTurn = 0;
+    for (const message of messages) {
+      if (message.role !== "user") continue;
+      userTurn += 1;
+      const createdAt = eventTime(message.createdAt);
+      if (createdAt !== undefined && createdAt <= timestamp) latestUserTurn = userTurn;
+    }
+    if (latestUserTurn > 0) return latestUserTurn;
+  }
+  return Math.max(1, Math.min(fallbackTurn, Math.max(userCount, 1)));
+}
+
+function journalTurnAt(
+  timestamp: number | undefined,
+  turns: readonly TrajectoryTurn[],
+  userTurnIndex: number | undefined,
+  userTurnCount: number,
+): TrajectoryTurn | undefined {
+  if (timestamp !== undefined) {
+    const matching = turns.find((turn) => {
+      const startedAt = eventTime(turn.startedAt);
+      const endedAt = eventTime(turn.endedAt);
+      return startedAt !== undefined && startedAt <= timestamp
+        && (endedAt === undefined || timestamp <= endedAt);
+    });
+    if (matching) return matching;
+  }
+  // Index-based association is safe only for the common one-run-per-user-turn
+  // shape. For old/incomplete journals, an index can silently attach a later
+  // user turn to an unrelated earlier run.
+  return turns.length === userTurnCount && userTurnIndex !== undefined
+    ? turns[userTurnIndex - 1]
+    : undefined;
+}
+
 export function buildTrajectoryRows(events: readonly ToolLifecycleEvent[]): TrajectoryRow[] {
-  // ReAct emits iteration markers for its internal reasoning loop. They are
-  // useful to the runtime, but are not user-visible work and must not create
-  // an unassigned/phantom turn in the trajectory ledger.
+  // Internal model-loop markers are not user-visible work. The user turn is
+  // the conversation boundary; model requests and tool calls stay inside it.
   return mergeToolLifecycleEvents(events)
     .filter((event) => event.type !== "iteration" && event.type !== "plan_updated")
     .map((event, index) => {
@@ -241,7 +290,10 @@ export function buildPersistedTrajectoryRows(
     const timestamp = Number.isFinite(messageTime) ? messageTime : undefined;
     if (message.role === "user") {
       messageTurn += 1;
-      activeTurn = Math.min(messageTurn, Math.max(turns.length, 1));
+      // User messages are the authoritative conversation-round boundaries.
+      // The journal may be missing or shorter in older/recovered sessions;
+      // capping this index to its length collapses later activity into turn 1.
+      activeTurn = messageTurn;
       add({
         type: "user_message",
         text: message.content,
@@ -297,16 +349,20 @@ export function buildPersistedTrajectoryRows(
     const interrupted = turn.status === "interrupted" || turn.status === "aborted";
     const message = turn.error
       ?? (turn.status === "budget_exhausted"
-        ? "回合达到运行预算上限。"
+        ? "回合未能完成。"
         : interrupted
           ? "应用在回合完成前中断。"
           : "回合执行失败。");
     events.push({
-      type: interrupted ? "turn_interrupted" : turn.status === "budget_exhausted" ? "turn_budget" : "error",
+      type: interrupted ? "turn_interrupted" : "error",
       text: message,
       error: interrupted ? undefined : { message },
       ...(Number.isFinite(endedAt) ? { receivedAt: endedAt } : {}),
-      turnIndex: index + 1,
+      turnIndex: userTurnAt(
+        Number.isFinite(endedAt) ? endedAt : eventTime(turn.startedAt),
+        messages,
+        index + 1,
+      ),
     });
   }
 
@@ -335,7 +391,11 @@ export function buildPersistedTrajectoryRows(
       ...(compaction.endedAt && Number.isFinite(Date.parse(compaction.endedAt))
         ? { finishedAt: Date.parse(compaction.endedAt) }
         : {}),
-      ...(turnIndex < 0 ? {} : { turnIndex: turnIndex + 1 }),
+      turnIndex: userTurnAt(
+        Number.isFinite(startedAt) ? startedAt : undefined,
+        messages,
+        turnIndex < 0 ? 1 : turnIndex + 1,
+      ),
     });
   }
 
@@ -360,7 +420,11 @@ export function buildPersistedTrajectoryRows(
       ...(Number.isFinite(Date.parse(checkpoint.createdAt))
         ? { receivedAt: Date.parse(checkpoint.createdAt) }
         : {}),
-      ...(turnIndex < 0 ? {} : { turnIndex: turnIndex + 1 }),
+      turnIndex: userTurnAt(
+        eventTime(checkpoint.createdAt),
+        messages,
+        turnIndex < 0 ? 1 : turnIndex + 1,
+      ),
     });
   }
 
@@ -384,7 +448,12 @@ export function buildPersistedTrajectoryRows(
     : events;
 
   return buildTrajectoryRows(orderedEvents).map((row, index) => {
-    const turn = row.turnIndex === undefined ? undefined : turns[row.turnIndex - 1];
+    const turn = journalTurnAt(
+      eventTime(row.event.startedAt) ?? eventTime(row.event.receivedAt),
+      turns,
+      row.turnIndex,
+      messages.reduce((count, message) => count + Number(message.role === "user"), 0),
+    );
     const durationMs = turn?.endedAt
       ? Math.max(0, Date.parse(turn.endedAt) - Date.parse(turn.startedAt))
       : undefined;

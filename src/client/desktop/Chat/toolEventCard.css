@@ -854,7 +854,7 @@
 .mc-toolrow__head:focus-visible .mc-toolrow__chev,
 .mc-toolrow__chev[data-open="true"] { opacity: 1; }
 .mc-toolrow__chev[data-open="true"] { transform: rotate(90deg); }
-.mc-toolrow__collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--dur, 140ms) var(--ease, ease); }
+.mc-toolrow__collapse { display: grid; grid-template-rows: 0fr; transition: none; }
 .mc-toolrow__collapse[data-open="true"] { grid-template-rows: 1fr; }
 .mc-toolrow__collapse-inner { min-height: 0; overflow: hidden; }
 .mc-toolrow__body { display: flex; flex-direction: column; gap: 10px; padding: 2px 8px 10px 24px; }

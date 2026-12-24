@@ -19,6 +19,7 @@ type InspectorHomeProps = {
   readonly outputTokens: number | null;
   readonly cacheReadTokens: number | null;
   readonly cacheWriteTokens: number | null;
+  readonly estimated: boolean;
   readonly speedSamples: readonly number[];
   readonly onOpenWorkspace: () => void;
   readonly onOpenQuickOpen: () => void;
@@ -81,6 +82,7 @@ export function InspectorHome(props: InspectorHomeProps) {
           outputTokens={props.outputTokens}
           cacheReadTokens={props.cacheReadTokens}
           cacheWriteTokens={props.cacheWriteTokens}
+          estimated={props.estimated}
         />
 
         <article className="inspector-home__chart">

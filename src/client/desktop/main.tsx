@@ -1,5 +1,5 @@
 import React, { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import {
   LuAlarmClock,
   LuAtSign,
@@ -75,6 +75,8 @@ import {
 } from "./Chat/module.js";
 import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
+import { ApprovalDialog, type ApprovalPrompt } from "./Chat/approvalDialog.js";
+import { pendingChildApprovalSessionId, selectVisibleApproval } from "./Chat/approvalSelection.js";
 import { ConversationNavigator } from "./Chat/conversationNavigator.js";
 import { anchorRunEventsToLatestTurn } from "./Chat/messageTurns.js";
 import { ReasoningEventCard, ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
@@ -133,6 +135,7 @@ import {
 } from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
 import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
+import { resolveSubagentPermissionMode } from "./Subagents/subagentSettings.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
 import { SideChatPanel, TerminalPanel } from "./Inspector/sideTools.js";
 import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
@@ -367,6 +370,8 @@ type RunMetrics = {
   } | null;
   durationMs: number;
   timeToFirstTokenMs: number | null;
+  estimated?: boolean;
+  contextUsage?: NonNullable<Session["usage"]>["contextUsage"];
 };
 
 function cacheDiagnosticText(cache: NonNullable<RunMetrics["cache"]>): string {
@@ -393,34 +398,10 @@ type ProviderProfile = {
   models: Array<{ id: string; displayName?: string; reasoningEffort?: string; reasoningSummary?: "none" | "auto" | "concise" | "detailed"; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string }>;
   hasApiKey: boolean;
 };
-type Approval = {
-  approvalId: string;
-  tool: string;
-  arguments: unknown;
-  sourceSessionId?: string;
-  sessionId?: string;
-  workspacePath?: string;
-  preview?: string;
-  risk?: CommandRisk;
-  remember?: { kind: "command-exact" | "command-prefix"; value: string };
-};
+type Approval = ApprovalPrompt;
 
 function approvalSourceSessionId(approval: Approval): string | undefined {
   return approval.sourceSessionId ?? approval.sessionId;
-}
-
-function ApprovalDiff({ content }: { readonly content: string }) {
-  const lines = content.split("\n");
-  return <pre className="approval-diff">{lines.map((line, index) => (
-    <span
-      className={line.startsWith("+ ")
-        ? "approval-diff__added"
-        : line.startsWith("- ")
-          ? "approval-diff__removed"
-          : undefined}
-      key={`diff-${index}`}
-    >{line}{index < lines.length - 1 ? "\n" : ""}</span>
-  ))}</pre>;
 }
 
 type AskUserRequest = AskUserCardRequest & { readonly runId: string; readonly workspacePath?: string };
@@ -637,6 +618,7 @@ function App() {
     useState<SlashCommandSuggestion | null>(null);
   const [selectedSlashSkills, setSelectedSlashSkills] = useState<SlashSkillSuggestion[]>([]);
   const [sessionRuns, setSessionRuns] = useState<Record<string, SessionRunView>>({});
+  const [stoppingSessionIds, setStoppingSessionIds] = useState<Set<string>>(() => new Set());
   const currentRun = session ? sessionRuns[session.id] ?? EMPTY_SESSION_RUN : EMPTY_SESSION_RUN;
   const busy = currentRun.busy;
   const events = currentRun.events;
@@ -876,18 +858,17 @@ function App() {
   useEffect(() => setOpenedSubagentSession(null), [session?.id]);
   useEffect(() => setSubagentComposerMode(openedSubagentSession?.mode ?? "default"), [openedSubagentSession?.id]);
   useEffect(() => {
-    if (!session?.id || openedSubagentSession || openedSubagentLoading) return;
-    const pendingChild = approvals.find((approval) => !autoOpenedApprovalRef.current.has(approval.approvalId)
-      && approvalSourceSessionId(approval)
-      && subagentRuns.some((run) => run.childSessionId === approvalSourceSessionId(approval)
-        && run.parentSessionId === session.id));
-    const childSessionId = pendingChild ? approvalSourceSessionId(pendingChild) : undefined;
-    if (!pendingChild || !childSessionId) return;
+    if (!session?.id || openedSubagentLoading) return;
+    const childSessionId = pendingChildApprovalSessionId(approvals, session.id, autoOpenedApprovalRef.current);
+    if (!childSessionId || openedSubagentSession?.id === childSessionId) return;
+    const pendingChild = approvals.find((approval) => approval.sourceSessionId === childSessionId
+      && approval.sessionId === session.id);
+    if (!pendingChild) return;
     autoOpenedApprovalRef.current.add(pendingChild.approvalId);
     setInspectorTab("subagents");
     setInspector(true);
     void openSubagentSession(childSessionId);
-  }, [approvals, openedSubagentLoading, openedSubagentSession, session?.id, subagentRuns]);
+  }, [approvals, openedSubagentLoading, openedSubagentSession?.id, session?.id]);
   const openedSubagentRunning = Boolean(openedSubagentSession
     && subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running"));
   useEffect(() => {
@@ -1335,6 +1316,12 @@ function App() {
           } : {}),
         }));
       } else {
+        setStoppingSessionIds((current) => {
+          if (!current.has(progress.childSessionId)) return current;
+          const next = new Set(current);
+          next.delete(progress.childSessionId);
+          return next;
+        });
         updateSessionRun(progress.childSessionId, (current) => ({
           ...current,
           busy: false,
@@ -2267,13 +2254,27 @@ function App() {
   }
 
   async function stopSubagent(id: string) {
+    if (stoppingSessionIds.has(id)) return;
+    setStoppingSessionIds((current) => new Set(current).add(id));
     try {
       const result = await api<{ aborted: boolean }>(
         `/api/sessions/${encodeURIComponent(id)}/abort`,
         { method: "POST", body: "{}" },
       );
+      if (!result.aborted) {
+        setStoppingSessionIds((current) => {
+          const next = new Set(current);
+          next.delete(id);
+          return next;
+        });
+      }
       setStatus(result.aborted ? "正在停止子 Agent" : "子 Agent 已结束");
     } catch (error) {
+      setStoppingSessionIds((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
       setStatus(`无法停止子 Agent：${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -2297,7 +2298,7 @@ function App() {
         message,
         ...(effectiveModel ? { model: effectiveModel } : {}),
         ...(effectiveReasoning ? { reasoningEffort: effectiveReasoning } : {}),
-        permissionMode: settings.permissionMode ?? permissionMode,
+        permissionMode: resolveSubagentPermissionMode(settings.permissionMode),
       }),
     });
     setStatus("子 Agent 已继续运行");
@@ -3103,14 +3104,28 @@ function App() {
   }
 
   async function stopRun() {
-    if (!session || !busy) return;
+    if (!session || !busy || stoppingSessionIds.has(session.id)) return;
+    const targetSessionId = session.id;
+    setStoppingSessionIds((current) => new Set(current).add(targetSessionId));
     setStatus("正在停止本轮…");
     try {
-      await api(`/api/sessions/${encodeURIComponent(session.id)}/abort`, {
+      const result = await api<{ aborted: boolean }>(`/api/sessions/${encodeURIComponent(targetSessionId)}/abort`, {
         method: "POST",
         body: "{}",
-      }, sessionWorkspaceRef.current.get(session.id) ?? workspace);
+      }, sessionWorkspaceRef.current.get(targetSessionId) ?? workspace);
+      if (!result.aborted) {
+        setStoppingSessionIds((current) => {
+          const next = new Set(current);
+          next.delete(targetSessionId);
+          return next;
+        });
+      }
     } catch (error) {
+      setStoppingSessionIds((current) => {
+        const next = new Set(current);
+        next.delete(targetSessionId);
+        return next;
+      });
       setStatus(error instanceof Error ? error.message : String(error));
     }
   }
@@ -3171,6 +3186,12 @@ function App() {
     }
     if (completion) {
       completionTracker.terminal = true;
+      setStoppingSessionIds((current) => {
+        if (!current.has(runSessionId)) return current;
+        const next = new Set(current);
+        next.delete(runSessionId);
+        return next;
+      });
       const error = data.error && typeof data.error === "object"
         ? data.error as { message?: unknown; name?: unknown }
         : undefined;
@@ -3184,7 +3205,7 @@ function App() {
       const terminalStatus = completion.status === "completed"
         ? goalStopLabels[completionTracker.goalStopReason ?? ""] ?? "就绪"
         : completion.status === "budget_exhausted"
-          ? `已达到预算上限：${String(data.reason ?? "Agent budget exhausted")}`
+          ? translate("main.runError")
           : completion.status === "aborted"
             ? "本轮已停止"
             : String(error?.message ?? "Agent 错误");
@@ -3214,6 +3235,12 @@ function App() {
     if (data.type === "plan_documented") return;
     if (parsed.event === "server_error") {
       completionTracker.terminal = true;
+      setStoppingSessionIds((current) => {
+        if (!current.has(runSessionId)) return current;
+        const next = new Set(current);
+        next.delete(runSessionId);
+        return next;
+      });
       if (!completionTracker.notified) {
         completionTracker.notified = true;
         notifyAgentRunEnded(runSessionId, runWorkspace, "failed", `${runSessionId}:${data.receivedAt}`);
@@ -3232,6 +3259,32 @@ function App() {
       updateSessionRun(runSessionId, (current) => ({
         ...current,
         metrics: data as unknown as RunMetrics,
+      }));
+      return;
+    }
+    if (data.type === "usage_estimate") {
+      const inputTokens = typeof data.inputTokens === "number" ? data.inputTokens : 0;
+      const outputTokens = typeof data.outputTokens === "number" ? data.outputTokens : 0;
+      const breakdown = data.breakdown && typeof data.breakdown === "object"
+        ? data.breakdown as { system: number; tools: number; skills: number; messages: number; other: number }
+        : { system: 0, tools: 0, skills: 0, messages: 0, other: 0 };
+      const contextWindow = typeof data.contextWindow === "number" ? data.contextWindow : undefined;
+      updateSessionRun(runSessionId, (current) => ({
+        ...current,
+        metrics: {
+          usage: { inputTokens, outputTokens },
+          cache: null,
+          durationMs: current.metrics?.durationMs ?? 0,
+          timeToFirstTokenMs: current.metrics?.timeToFirstTokenMs ?? null,
+          estimated: true,
+          contextUsage: {
+            usedTokens: inputTokens,
+            source: "estimate",
+            ...(contextWindow === undefined ? {} : { contextWindow }),
+            breakdown,
+            skillCount: typeof data.skillCount === "number" ? data.skillCount : 0,
+          },
+        },
       }));
       return;
     }
@@ -4004,7 +4057,6 @@ function App() {
           session?.messages ?? [],
         ), {
           preferPersistedOutcomes: !busy,
-          discardUnmatchedLiveTools: !busy,
         }),
         { closeUnfinished: !busy },
       ),
@@ -4034,9 +4086,6 @@ function App() {
     ? (sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN).busy
       || subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running")
     : false;
-  const subagentApprovals = openedSubagentSession
-    ? approvals.filter((approval) => approvalSourceSessionId(approval) === openedSubagentSession.id)
-    : [];
   const openedSubagentRun = openedSubagentSession
     ? sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN
     : EMPTY_SESSION_RUN;
@@ -4049,16 +4098,20 @@ function App() {
           openedSubagentSession?.messages ?? [],
         ), {
           preferPersistedOutcomes: !openedSubagentRun.busy,
-          discardUnmatchedLiveTools: !openedSubagentRun.busy,
         }),
         { closeUnfinished: !openedSubagentRun.busy },
       ),
     ),
     [openedSubagentEvents, openedSubagentRun.busy, openedSubagentRun.events, openedSubagentSession?.messages],
   );
-  const currentSessionApprovals = session
-    ? approvals.filter((approval) => approvalSourceSessionId(approval) === session.id)
-    : [];
+  const approvalSelection = selectVisibleApproval({
+    approvals,
+    workspacePath: workspace,
+    ...(session?.id === undefined ? {} : { sessionId: session.id }),
+    ...(openedSubagentSession?.id === undefined ? {} : { childSessionId: openedSubagentSession.id }),
+    sameWorkspacePath,
+  });
+  const visibleApproval = approvalSelection.approval;
   const activeSubagentCount = subagentRuns.filter(
     (run) => run.parentSessionId === session?.id && run.status === "running",
   ).length;
@@ -4083,6 +4136,7 @@ function App() {
     }
   };
   const visualUsage = runMetrics?.usage ?? session?.usage?.latestChat ?? null;
+  const liveContextUsage = runMetrics?.contextUsage ?? session?.usage?.contextUsage ?? null;
   const selectedModel = models.find((item) => item.id === model);
   const customModelSelection = /^custom\/([^/]+)\/(.+)$/.exec(model);
   const customModelProfile = customModelSelection
@@ -4111,7 +4165,17 @@ function App() {
   const subagentEffectiveModel = openedSubagentSettings.model ?? model;
   const subagentEffectiveReasoning = openedSubagentSettings.reasoningEffort
     ?? (openedSubagentSettings.model ? "" : selectedReasoningEffort);
-  const subagentEffectivePermission = openedSubagentSettings.permissionMode ?? permissionMode;
+  const subagentEffectivePermission = resolveSubagentPermissionMode(openedSubagentSettings.permissionMode);
+  const subagentPermissionLabel = translate(subagentEffectivePermission === "read-only"
+    ? "main.readOnly"
+    : subagentEffectivePermission === "ask"
+      ? "main.askEveryTime"
+      : subagentEffectivePermission === "auto"
+        ? "main.workspaceAuto"
+        : "main.fullAccess");
+  const subagentPermissionSource = openedSubagentSettings.permissionMode
+    ? translate("main.customPermission")
+    : translate("main.askEveryTime");
   const hasAskRequest = askRequests.some((ask) => ask.sessionId === session?.id);
 
   const searchRows = useMemo(() => flattenSessionSearchRows(searchResults), [searchResults]);
@@ -4595,37 +4659,6 @@ function App() {
                   </div>
                 </div>
               </div>
-              {currentSessionApprovals.length > 0 && <div className="approval-stack">
-                {currentSessionApprovals.map((approval) => <section className="approval-card" key={approval.approvalId}>
-                  <div className="approval-title">
-                    <LuShieldAlert size={17} />
-                    <strong>{translate("main.approvalRequired", { tool: approval.tool })}</strong>
-                  </div>
-                  {approval.risk && <div className="approval-risk">
-                    <strong>{translate(approval.risk.level === "high" ? "main.highRisk" : "main.sensitive")}</strong>
-                    <span>{approval.risk.reasons.join("；")}</span>
-                  </div>}
-                  {approval.preview
-                    ? <ApprovalDiff content={approval.preview} />
-                    : <pre>{JSON.stringify(approval.arguments, null, 2)}</pre>}
-                  {approvalErrors[approval.approvalId] && <div className="approval-error" role="alert">
-                    审批未生效：{approvalErrors[approval.approvalId]}
-                  </div>}
-                  <div className="approval-actions">
-                    <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, false)}>
-                      拒绝
-                    </button>
-                    {approval.remember && <button
-                      className="btn-quiet"
-                      disabled={approvalActions.has(approval.approvalId)}
-                      onClick={() => void decide(approval, true, true)}
-                    >{translate("main.rememberCommand")}</button>}
-                    <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}>
-                      <LuCheck size={14} />允许一次
-                    </button>
-                  </div>
-                </section>)}
-              </div>}
               <div className="mc-composerwrap"><div className="mc-composerstack"><ComposerFrame
                 ask={hasAskRequest}
                 onDragOver={(event) => {
@@ -5178,10 +5211,10 @@ function App() {
                         title={translate("chat.contextUsageTitle")}
                         onClick={() => setContextMenuOpen((open) => !open)}
                       >
-                        <ContextMeterRing usage={session?.usage?.contextUsage ?? null} />
+                        <ContextMeterRing usage={liveContextUsage} />
                       </button>
                       {contextMenuOpen && <ContextPopover
-                        usage={session?.usage?.contextUsage ?? null}
+                        usage={liveContextUsage}
                         onClose={() => setContextMenuOpen(false)}
                         compacting={contextCompacting}
                         actionMessage={contextActionMessage}
@@ -5212,11 +5245,15 @@ function App() {
                       : <LuSparkles size={15} />}</button>
                     {busy && <button
                       className="mc-sendbtn"
-                      aria-label={translate("chat.stop")}
-                      title={translate("chat.stop")}
+                      aria-label={stoppingSessionIds.has(session?.id ?? "") ? "正在停止本轮" : translate("chat.stop")}
+                      title={stoppingSessionIds.has(session?.id ?? "") ? "正在停止本轮" : translate("chat.stop")}
+                      aria-busy={stoppingSessionIds.has(session?.id ?? "")}
+                      disabled={stoppingSessionIds.has(session?.id ?? "")}
                       onClick={() => void stopRun()}
                     >
-                      <LuSquare size={13} />
+                      {stoppingSessionIds.has(session?.id ?? "")
+                        ? <LuLoaderCircle size={15} className="mc-composer__polishspin" />
+                        : <LuSquare size={13} />}
                     </button>}
                     <button
                       className="mc-sendbtn"
@@ -5532,21 +5569,6 @@ function App() {
                 ><LuX size={15} /></button>
               </header>
               <div className="subagent-session-view__body">
-                {subagentApprovals.map((approval) => <section className="approval-card subagent-approval-card" key={approval.approvalId}>
-                  <div className="approval-title"><LuShieldAlert size={17} /><strong>{translate("main.approvalRequired", { tool: approval.tool })}</strong></div>
-                  {approval.risk && <div className="approval-risk">
-                    <strong>{translate(approval.risk.level === "high" ? "main.highRisk" : "main.sensitive")}</strong>
-                    <span>{approval.risk.reasons.join("；")}</span>
-                  </div>}
-                  {approval.preview ? <ApprovalDiff content={approval.preview} />
-                    : <pre>{JSON.stringify(approval.arguments, null, 2)}</pre>}
-                  {approvalErrors[approval.approvalId] && <div className="approval-error" role="alert">{translate("main.approvalError", { error: approvalErrors[approval.approvalId] })}</div>}
-                  <div className="approval-actions">
-                    <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, false)}>{translate("main.deny")}</button>
-                    {approval.remember && <button className="btn-quiet" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true, true)}>{translate("main.rememberCommand")}</button>}
-                    <button className="btn-primary" disabled={approvalActions.has(approval.approvalId)} onClick={() => void decide(approval, true)}><LuCheck size={14} />{translate("main.allowOnce")}</button>
-                  </div>
-                </section>)}
                 {askRequests.filter((ask) => ask.sessionId === openedSubagentSession.id).map((ask) => <AskUserCard
                   key={ask.callId}
                   request={ask}
@@ -5646,18 +5668,19 @@ function App() {
                     <div className="mc-composer__left">
                       <div className="mc-composer__accesswrap" ref={subagentPermissionMenuRef}>
                         <button className="mc-composer__access" type="button" data-mode={subagentEffectivePermission}
-                          aria-haspopup="menu" aria-expanded={subagentPermissionMenuOpen} title={translate("main.inheritParentDefault")}
+                          aria-haspopup="menu" aria-expanded={subagentPermissionMenuOpen}
+                          aria-label={`${translate("main.currentPermission", { permission: subagentPermissionLabel })} · ${subagentPermissionSource}`}
+                          title={`${translate("main.currentPermission", { permission: subagentPermissionLabel })} · ${subagentPermissionSource}`}
                           onClick={() => setSubagentPermissionMenuOpen((open) => !open)}>
                           <LuShieldAlert size={14} />
-                          <span className="mc-composer__pilllabel">{translate(subagentEffectivePermission === "read-only" ? "main.readOnly" : subagentEffectivePermission === "ask" ? "main.askEveryTime" : subagentEffectivePermission === "auto" ? "main.workspaceAuto" : "main.fullAccess")}</span>
+                          <span className="mc-composer__pilllabel">{subagentPermissionLabel}</span>
                           <LuChevronDown size={12} />
                         </button>
                         {subagentPermissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label="子 Agent 权限模式">
                           <button className="mc-permmenu__item" type="button" role="menuitemradio"
                             aria-checked={!openedSubagentSettings.permissionMode}
                             onClick={() => { updateSubagentSettings(openedSubagentSession.id, { permissionMode: undefined }); setSubagentPermissionMenuOpen(false); }}>
-                            <span className="mc-permmenu__label">{translate("main.inheritParent")}</span>
-                            <span className="mc-permmenu__desc">{translate("main.currentPermission", { permission: translate(permissionMode === "read-only" ? "main.readOnly" : permissionMode === "ask" ? "main.askEveryTime" : permissionMode === "auto" ? "main.workspaceAuto" : "main.fullAccess") })}</span>
+                            <span className="mc-permmenu__label">{translate("main.askEveryTime")}</span>
                             {!openedSubagentSettings.permissionMode && <LuCheck className="mc-permmenu__check" size={14} />}
                           </button>
                           {([ ["read-only", "只读"], ["ask", "每次询问"], ["auto", "工作区内自动"], ["full", "完全访问"] ] as const).map(([value, label]) =>
@@ -5669,7 +5692,7 @@ function App() {
                             </button>)}
                         </div>}
                       </div>
-                      <span className="subagent-composer__inherit">{translate(openedSubagentSettings.permissionMode ? "main.customPermission" : "main.inheritPermission")}</span>
+                          <span className="subagent-composer__inherit">{subagentPermissionSource}</span>
                     </div>
                     <div className="mc-composer__right">
                       {!openedSubagentSettings.model && !openedSubagentSettings.reasoningEffort && <span className="subagent-composer__inherit">{translate("main.inheritModelReasoning")}</span>}
@@ -5685,7 +5708,7 @@ function App() {
                         onReasoningEffortChange={(effort) => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: effort })}
                         onManage={() => { setSettingsSection("models"); setView("settings"); }}
                       />
-                      {subagentRunning && <button type="button" className="mc-sendbtn" title="停止子 Agent" aria-label="停止子 Agent" onClick={() => void stopSubagent(openedSubagentSession.id)}><LuSquare size={13} /></button>}
+                      {subagentRunning && <button type="button" className="mc-sendbtn" title={stoppingSessionIds.has(openedSubagentSession.id) ? "正在停止子 Agent" : "停止子 Agent"} aria-label={stoppingSessionIds.has(openedSubagentSession.id) ? "正在停止子 Agent" : "停止子 Agent"} aria-busy={stoppingSessionIds.has(openedSubagentSession.id)} disabled={stoppingSessionIds.has(openedSubagentSession.id)} onClick={() => void stopSubagent(openedSubagentSession.id)}>{stoppingSessionIds.has(openedSubagentSession.id) ? <LuLoaderCircle size={15} className="mc-composer__polishspin" /> : <LuSquare size={13} />}</button>}
                       <button type="button" className="mc-sendbtn" title={subagentRunning ? "Steer 子 Agent" : "发送给子 Agent"} aria-label={subagentRunning ? "Steer 子 Agent" : "发送给子 Agent"} disabled={!subagentDraft.trim() && !subagentSelectedCommand && subagentSelectedSkills.length === 0} onClick={() => void sendSubagentMessage()}><LuArrowUp size={17} /></button>
                     </div>
                   </div>
@@ -5716,14 +5739,15 @@ function App() {
               ? session.usage.bySource.chat.cacheReadTokens
                 / session.usage.bySource.chat.cacheInputTokens
               : null}
-            inputTokens={session?.usage?.bySource.chat.inputTokens ?? null}
-            outputTokens={session?.usage?.bySource.chat.outputTokens ?? null}
-            cacheReadTokens={session?.usage?.bySource.chat.cacheReported
+            inputTokens={runMetrics?.usage.inputTokens ?? session?.usage?.bySource.chat.inputTokens ?? null}
+            outputTokens={runMetrics?.usage.outputTokens ?? session?.usage?.bySource.chat.outputTokens ?? null}
+            cacheReadTokens={!runMetrics?.estimated && session?.usage?.bySource.chat.cacheReported
               ? session.usage.bySource.chat.cacheReadTokens
               : null}
-            cacheWriteTokens={session?.usage?.bySource.chat.cacheReported
+            cacheWriteTokens={!runMetrics?.estimated && session?.usage?.bySource.chat.cacheReported
               ? session.usage.bySource.chat.cacheWriteTokens
               : null}
+            estimated={runMetrics?.estimated ?? false}
             speedSamples={session?.usage?.bySource.chat.recentSpeed ?? []}
             onOpenWorkspace={() => setInspectorTab("workspace")}
             onOpenQuickOpen={() => setQuickOpenOpen(true)}
@@ -5964,6 +5988,15 @@ function App() {
         </section>
       </div>
     )}
+    {visibleApproval && <ApprovalDialog
+      approval={visibleApproval}
+      workspaceLabel={workspaceNames[visibleApproval.workspacePath ?? workspace]
+        ?? workspaceName(visibleApproval.workspacePath ?? workspace)}
+      queueCount={approvalSelection.queueCount}
+      error={approvalErrors[visibleApproval.approvalId]}
+      disabled={approvalActions.has(visibleApproval.approvalId)}
+      onDecide={(approved, remember) => void decide(visibleApproval, approved, remember)}
+    />}
   </div>;
 }
 
@@ -5991,9 +6024,7 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
         + (latest.cacheReadTokens ?? 0)
         + (latest.cacheWriteTokens ?? 0)
       : 0);
-  const contextWindow = contextUsage?.source === "estimate"
-    ? undefined
-    : contextUsage?.contextWindow ?? latest?.contextWindow;
+  const contextWindow = contextUsage?.contextWindow ?? latest?.contextWindow;
   const ratio = contextWindow
     ? Math.min(1, usedTokens / contextWindow)
     : undefined;
@@ -6025,7 +6056,7 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
         {contextUsage?.source === "usage"
           ? "以最近一次 Provider 用量为锚点，估算其后的新增消息"
           : contextUsage?.source === "estimate"
-            ? "按会话消息估算，不含系统提示和工具定义"
+            ? "当前模型请求实时估算，分类包含系统提示、工具、Skill 和消息；请求结束后由 Provider 用量校准"
             : "最近请求 Provider 用量"}
         {latest && ` · ${latest.model} · ${formatDate(new Date(latest.timestamp), { dateStyle: "short", timeStyle: "short" })}`}
       </p>
@@ -6122,7 +6153,9 @@ function ContextPopover({
         ? "根据模型最近一次请求用量统计。"
         : usage?.source === "usage"
           ? "压缩会把早期对话折叠成摘要，界面上的历史和会话文件都完整保留。"
-          : "根据当前会话消息估算；完成一次模型请求后会显示提示词、工具与消息分类。"}
+          : usage?.source === "estimate"
+            ? "当前模型请求实时估算；流式输出期间持续更新，收到 Provider 实报后自动校准。缓存用量仍以 Provider 报告为准。"
+            : "根据当前会话消息估算；运行模型请求后会显示提示词、工具与消息分类。"}
     </p>
     {actionMessage && <p className="mc-contextpop__action" role="status" aria-live="polite">{actionMessage}</p>}
     {hasBreakdown && <button className="mc-ctxpop__compact" type="button" onClick={onCompact} disabled={compacting}>
@@ -6211,7 +6244,11 @@ function EventCard({ event, compact = false }: { event: AgentEvent; compact?: bo
     if (phase === "recovered") return <div className="event-note">{translate("main.modelRecovered")}</div>;
     if (phase === "stopped") return <div className="event-note">{translate("main.modelRetryStopped")}</div>;
   }
-  return <div className="event-note">{type === "done" ? translate("main.turnComplete") : type === "budget_exhausted" ? translate("main.budgetReached") : type}</div>;
+  return <div className="event-note">{type === "done" ? translate("main.turnComplete") : type === "budget_exhausted" ? translate("main.runError") : type}</div>;
 }
 
-createRoot(document.getElementById("root")!).render(<React.StrictMode><AppErrorBoundary><App /></AppErrorBoundary></React.StrictMode>);
+const rendererContainer = document.getElementById("root")!;
+const hotData = import.meta.hot?.data as { rendererRoot?: Root } | undefined;
+const rendererRoot = hotData?.rendererRoot ?? createRoot(rendererContainer);
+if (import.meta.hot) import.meta.hot.dispose((data) => { data.rendererRoot = rendererRoot; });
+rendererRoot.render(<React.StrictMode><AppErrorBoundary><App /></AppErrorBoundary></React.StrictMode>);

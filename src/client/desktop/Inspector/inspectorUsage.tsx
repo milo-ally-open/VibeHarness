@@ -7,6 +7,7 @@ type InspectorUsageProps = {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
+  estimated: boolean;
 };
 
 function formatTokens(value: number | null) {
@@ -80,7 +81,9 @@ export function InspectorUsage(props: InspectorUsageProps) {
         <span className="inspector-usage__hint">{translate("usage.latest")}</span>
       </article>
       <article className="inspector-usage__card inspector-usage__tokens">
-        <span className="inspector-usage__label">{translate("usage.tokenBreakdown")}</span>
+        <span className="inspector-usage__label">
+          {translate("usage.tokenBreakdown")}{props.estimated ? ` · ${translate("usage.liveEstimate")}` : ""}
+        </span>
         <div className="inspector-usage__bar" aria-hidden="true">
           {segments.map(({ id, value }) => value !== null && value > 0 && (
             <span

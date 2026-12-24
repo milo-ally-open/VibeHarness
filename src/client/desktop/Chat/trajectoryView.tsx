@@ -59,7 +59,7 @@ function eventIdentity(event: ToolLifecycleEvent): string | undefined {
 function turnStatusLabel(status: string | undefined): string {
   if (status === "completed") return translate("chat.success");
   if (status === "aborted") return translate("chat.stopped");
-  if (status === "budget_exhausted") return translate("chat.budget");
+  if (status === "budget_exhausted") return translate("chat.failed");
   if (status === "interrupted") return translate("chat.interrupted");
   if (status === "error") return translate("chat.failed");
   return translate("chat.running");

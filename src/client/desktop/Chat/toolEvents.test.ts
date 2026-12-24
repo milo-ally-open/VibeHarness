@@ -7,31 +7,27 @@ import {
   removePersistedAssistantDuplicates,
 } from "./toolEvents.js";
 
-test("groups reasoning and tool events between assistant messages", () => {
+test("keeps all thought and tool activity for one user turn in a single group", () => {
   const groups = groupToolActivityEvents([
     { type: "assistant_reasoning_stream", text: "Inspecting the request." },
+    { type: "usage_estimate", inputTokens: 100, outputTokens: 2 },
+    { type: "tool_call_progress", count: 1, tool: "read_file", chars: 8 },
     { type: "tool_result", callId: "read-1", tool: "read_file", isError: false },
     { type: "plan_updated", callId: "read-1", steps: [{ title: "Inspect", status: "completed" }] },
     { type: "assistant_stream", text: "I found the relevant file." },
     { type: "assistant_reasoning_stream", text: "Checking another detail." },
   ]);
 
-  expect(groups.map((group) => group.kind)).toEqual(["activity", "event", "activity"]);
+  expect(groups.map((group) => group.kind)).toEqual(["activity"]);
   expect(groups[0]).toMatchObject({
     kind: "activity",
     events: [
       { type: "assistant_reasoning_stream" },
       { type: "tool_result", callId: "read-1" },
       { type: "plan_updated", callId: "read-1" },
+      { type: "assistant_stream" },
+      { type: "assistant_reasoning_stream" },
     ],
-  });
-  expect(groups[1]).toMatchObject({
-    kind: "event",
-    event: { type: "assistant_stream" },
-  });
-  expect(groups[2]).toMatchObject({
-    kind: "activity",
-    events: [{ type: "assistant_reasoning_stream" }],
   });
 });
 
@@ -54,21 +50,30 @@ test("keeps tool calls around a later thought in one chronological activity grou
 
 test("omits internal iteration markers from the visible tool timeline", () => {
   const groups = groupToolActivityEvents([
-    { type: "tool_result", callId: "read-1", tool: "read_file" },
+    { type: "assistant_reasoning_stream", text: "Reviewing the specification" },
     { type: "iteration", iteration: 2 },
-    { type: "tool_result", callId: "read-2", tool: "read_file" },
+    { type: "tool_result", callId: "spec-1", tool: "spec" },
   ]);
 
   expect(groups).toHaveLength(1);
   expect(groups[0]).toMatchObject({
     kind: "activity",
-    events: [{ callId: "read-1" }, { callId: "read-2" }],
+    events: [
+      { type: "assistant_reasoning_stream", text: "Reviewing the specification" },
+      { callId: "spec-1", tool: "spec" },
+    ],
   });
+});
+
+test("does not create an empty thinking summary for a completed run", () => {
+  expect(groupToolActivityEvents([{ type: "done" }])).toEqual([]);
 });
 
 test("merges tool start and result into one structured timeline row", () => {
   const rows = mergeToolLifecycleEvents([
     { type: "text_delta", text: "Checking " },
+    { type: "usage_estimate", inputTokens: 100, outputTokens: 1 },
+    { type: "tool_call_progress", count: 1, tool: "read_file", chars: 3 },
     { type: "text_delta", text: "the file." },
     {
       type: "tool_start",
@@ -96,21 +101,43 @@ test("merges tool start and result into one structured timeline row", () => {
 
 test("keeps persisted tool cards and uses live events only for calls not saved yet", () => {
   const persisted = [
-    { type: "tool_start", callId: "old", tool: "read", input: { path: "README.md" } },
-    { type: "tool_result", callId: "old", tool: "read", result: "saved result" },
-    { type: "tool_start", callId: "current", tool: "grep", input: { query: "todo" } },
+    { type: "tool_start", callId: "old", tool: "read", input: { path: "README.md" }, turnIndex: 1 },
+    { type: "tool_result", callId: "old", tool: "read", result: "saved result", turnIndex: 1 },
+    { type: "tool_start", callId: "current", tool: "grep", input: { query: "todo" }, turnIndex: 2 },
   ];
   const live = [
-    { type: "tool_start", callId: "current", tool: "grep", input: { query: "todo" } },
-    { type: "tool_result", callId: "current", tool: "grep", result: "live result" },
+    { type: "tool_start", callId: "current", tool: "grep", input: { query: "todo" }, turnIndex: 2 },
+    { type: "tool_result", callId: "current", tool: "grep", result: "live result", turnIndex: 2 },
   ];
-  const combined = combinePersistedAndLiveToolEvents(persisted, live);
+  const combined = combinePersistedAndLiveToolEvents(persisted, live, {
+    preferPersistedOutcomes: false,
+  });
 
   expect(combined.filter((event) => event.type === "tool_start" && event.callId === "current"))
     .toHaveLength(1);
   expect(mergeToolLifecycleEvents(combined).map((event) => [event.callId, event.result])).toEqual([
     ["old", "saved result"],
     ["current", "live result"],
+  ]);
+});
+
+test("does not hide a current tool call when a provider reuses a call id from an older turn", () => {
+  const persisted = [
+    { type: "tool_start", callId: "call_0", tool: "read", input: { path: "first.txt" }, turnIndex: 1 },
+    { type: "tool_result", callId: "call_0", tool: "read", input: { path: "first.txt" }, result: "first", turnIndex: 1 },
+  ];
+  const live = [
+    { type: "tool_start", callId: "call_0", tool: "read", input: { path: "second.txt" }, turnIndex: 2 },
+    { type: "tool_result", callId: "call_0", tool: "read", input: { path: "second.txt" }, result: "second", turnIndex: 2 },
+  ];
+
+  const combined = combinePersistedAndLiveToolEvents(persisted, live, {
+    preferPersistedOutcomes: false,
+  });
+
+  expect(mergeToolLifecycleEvents(combined).map((event) => [event.callId, event.result])).toEqual([
+    ["call_0", "first"],
+    ["call_0", "second"],
   ]);
 });
 
@@ -190,7 +217,7 @@ test("does not reconcile live tool calls against an older turn while a run is ac
   })).toEqual(live);
 });
 
-test("uses saved tool outcomes after a run ends and drops stale unmatched SSE tool errors", () => {
+test("uses saved outcomes for duplicates and preserves unmatched live tool events after a run ends", () => {
   const persisted = [
     {
       type: "tool_start",
@@ -228,10 +255,12 @@ test("uses saved tool outcomes after a run ends and drops stale unmatched SSE to
 
   const combined = combinePersistedAndLiveToolEvents(persisted, live, {
     preferPersistedOutcomes: true,
-    discardUnmatchedLiveTools: true,
   });
   expect(mergeToolLifecycleEvents(combined).filter((event) =>
-    event.type === "tool_result")).toEqual([persisted[1]!]);
+    event.type === "tool_result").map((event) => [event.callId, event.result, event.isError])).toEqual([
+    ["saved-call", "{}", undefined],
+    ["stale-call", "Tool call not executed: the app restarted before it completed.", true],
+  ]);
   expect(combined).toContainEqual({ type: "done" });
 });
 
@@ -245,8 +274,25 @@ test("keeps unmatched live tool events while a run is active", () => {
   }];
   expect(combinePersistedAndLiveToolEvents([], live, {
     preferPersistedOutcomes: false,
-    discardUnmatchedLiveTools: false,
   })).toEqual(live);
+});
+
+test("does not deduplicate identical tool signatures across different turns", () => {
+  const persisted = [
+    { type: "tool_start", callId: "old-call", tool: "read", input: { path: "README.md" }, turnIndex: 1 },
+    { type: "tool_result", callId: "old-call", tool: "read", input: { path: "README.md" }, result: "old", turnIndex: 1 },
+  ];
+  const live = [
+    { type: "tool_start", callId: "new-call", tool: "read", input: { path: "README.md" }, turnIndex: 2 },
+    { type: "tool_result", callId: "new-call", tool: "read", input: { path: "README.md" }, result: "new", turnIndex: 2 },
+  ];
+
+  expect(mergeToolLifecycleEvents(combinePersistedAndLiveToolEvents(persisted, live, {
+    preferPersistedOutcomes: true,
+  })).map((event) => [event.callId, event.result])).toEqual([
+    ["old-call", "old"],
+    ["new-call", "new"],
+  ]);
 });
 
 test("keeps parallel tool rows in start order and standalone results", () => {

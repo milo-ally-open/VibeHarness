@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import { Markdown } from "./markdown.js";
 import { ToolActivityGroup } from "./toolActivityGroup.js";
-import { groupChatTurns, latestActivityTurnIndex } from "./messageTurns.js";
+import { groupChatTurns } from "./messageTurns.js";
 import { UserMessage } from "./userMessage.js";
 import {
   groupToolActivityEvents,
@@ -24,7 +24,6 @@ export function ChatTimeline({
   readonly onEditUserMessage?: (messageIndex: number, content: string, images: readonly { readonly mimeType: string; readonly data: string }[]) => void | Promise<void>;
 }) {
   const turns = useMemo(() => groupChatTurns(messages, events), [messages, events]);
-  const latestActivityIndex = latestActivityTurnIndex(turns);
   const latestPlanCallId = [...events].reverse().find((event) =>
     event.type === "tool_result"
       && event.tool === "update_plan"
@@ -32,8 +31,8 @@ export function ChatTimeline({
       && typeof event.callId === "string",
   )?.callId;
 
-  return <div className="mc-stream__list">
-    {turns.map((turn, turnIndex) => {
+  return <div className="mc-stream__list" aria-busy={running}>
+    {turns.map((turn) => {
       const nodes: ReactNode[] = [];
       const deferredAssistantContent: ReactNode[] = [];
       let activity: ToolLifecycleEvent[] = [];
@@ -55,8 +54,6 @@ export function ChatTimeline({
             ? <ToolActivityGroup
               key={item.key}
               events={item.events}
-              running={running && turnIndex === turns.length - 1}
-              defaultOpen={turnIndex === latestActivityIndex}
               planCallId={typeof latestPlanCallId === "string" ? latestPlanCallId : undefined}
               renderEvent={(event) => event.type === "steer_message"
                 ? <div className="mc-steer-message">
@@ -80,7 +77,7 @@ export function ChatTimeline({
         nodes.push(...deferredAssistantContent.splice(0));
       };
 
-      for (const item of turn.items) {
+      for (const [turnItemIndex, item] of turn.items.entries()) {
         if (item.kind === "event") {
           if (item.event.type === "steer_message") {
             // A steer is part of this still-running Agent turn. Keep it inside
@@ -94,9 +91,15 @@ export function ChatTimeline({
           }
           if (item.event.type === "assistant_stream"
             && turnHasActivity) {
-            // Text emitted in the same model iteration as a tool call is a
-            // preamble. Keep it after the associated activity so the visible
-            // order remains thinking, tools, then assistant response.
+            const followedByAnotherToolCall = turn.items.slice(turnItemIndex + 1).some((later) =>
+              later.kind === "event"
+                ? later.event.type === "tool_start" || later.event.type === "tool_result"
+                : later.message.role === "assistant" && Boolean(later.message.toolCalls?.length));
+            if (followedByAnotherToolCall) {
+              // Intermediate text from a model request that is about to call
+              // tools is orchestration output, not another assistant answer.
+              continue;
+            }
             deferredAssistantContent.push(<div className="mc-timeline-event" key={`event:${item.index}`}>
               {renderEvent(item.event)}
             </div>);
@@ -123,15 +126,9 @@ export function ChatTimeline({
                 ...(message.createdAt ? { receivedAt: message.createdAt } : {}),
               });
             }
-            if (message.content) deferredAssistantContent.push(<div
-              className="message-turn-item"
-              data-message-index={index}
-              key={`message:${index}`}
-            >
-              <article className="message message--assistant">
-                <div className="message-content"><Markdown content={message.content} /></div>
-              </article>
-            </div>);
+            // Assistant messages carrying tool calls are internal steps in
+            // this user turn. Their content is often short/partial and used
+            // to appear as a cascade of extra child-Agent chat bubbles.
             continue;
           }
           // Older or recovered sessions may only have persisted reasoning and

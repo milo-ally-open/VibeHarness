@@ -19,8 +19,14 @@ const electronArgs = development ? ["--no-sandbox", entry] : [entry];
 const child = spawn(electronExecutable, electronArgs, {
   cwd: root,
   env: childEnvironment,
-  stdio: "inherit",
+  // Electron's stdout is not reliably inherited by Bun on Windows terminals.
+  // Pipe both streams explicitly so Agent and Vite startup diagnostics reach
+  // the terminal that launched `bun run dev`.
+  stdio: ["inherit", "pipe", "pipe"],
 });
+
+child.stdout?.on("data", (chunk: Buffer) => process.stdout.write(chunk));
+child.stderr?.on("data", (chunk: Buffer) => process.stderr.write(chunk));
 
 child.once("error", (error) => {
   console.error(`Unable to start the Electron desktop app: ${error.message}`);

@@ -2126,6 +2126,21 @@
   }
 }
 
+/* Child conversations must keep their effective permission mode visible.
+   The icon alone is ambiguous when a child inherits full access, where writes
+   intentionally do not open an approval card. */
+@container (max-width: 640px) {
+  .subagent-composer .mc-composer__access {
+    width: auto;
+    min-width: 34px;
+    padding: 0 9px;
+    gap: 6px;
+  }
+  .subagent-composer .mc-composer__access .mc-composer__pilllabel {
+    display: inline;
+  }
+}
+
 @container (max-width: 540px) {
   .mc-composer__effort {
     display: none;

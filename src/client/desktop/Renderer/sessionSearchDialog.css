@@ -11,6 +11,45 @@
   backdrop-filter: blur(5px);
 }
 
+.mc-approval-dialog-backdrop {
+  z-index: 1200;
+  align-items: center;
+}
+
+.mc-dialog.mc-approval-dialog {
+  width: min(560px, calc(100vw - 36px));
+  max-height: min(80vh, 760px);
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.mc-approval-dialog .approval-title {
+  align-items: flex-start;
+  font-size: var(--fs-md);
+}
+
+.mc-approval-dialog .approval-title strong { line-height: 1.45; }
+
+.mc-approval-dialog__scope,
+.mc-approval-dialog__workspace,
+.mc-approval-dialog__queue {
+  margin: 10px 0 0;
+  color: var(--fg-subtle);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.mc-approval-dialog__workspace { font-size: var(--fs-xs); }
+
+.mc-approval-dialog__queue {
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+}
+
 .mc-dialog.mc-sesssearch {
   width: min(92vw, 720px);
   max-height: min(70vh, 620px);

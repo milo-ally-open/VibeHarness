@@ -56,11 +56,15 @@ export function ReasoningEventCard({
   readonly streaming?: boolean;
 }) {
   const preview = text.split(/\s+/u).join(" ").replaceAll("**", "").trim().slice(-120);
-  const [open, setOpen] = useState(streaming);
+  const [open, setOpen] = useState(false);
   const detailId = useId();
   return <div className="mc-toolrow mc-toolrow--reasoning" data-status={streaming ? "running" : "ok"}>
     <button className="mc-toolrow__head" type="button" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}>
-      <span className="mc-toolrow__icon mc-reasoning-card__icon" aria-hidden="true"><LuSparkles size={14} /></span>
+      <span className="mc-toolrow__icon mc-reasoning-card__icon" aria-hidden="true">
+        {streaming
+          ? <LuLoaderCircle className="mc-toolrow__spin" size={14} />
+          : <LuSparkles size={14} />}
+      </span>
       <span className="mc-toolrow__label">{translate(streaming ? "toolCard.thinking" : "toolCard.reasoning")}</span>
       {preview && <span className="mc-toolrow__chip" title={preview}><span className="mc-toolrow__chiptext">{preview}</span></span>}
       <span className="mc-toolrow__meta"><span className="mc-toolrow__note">{streaming ? translate("toolCard.generating") : ""}</span></span>

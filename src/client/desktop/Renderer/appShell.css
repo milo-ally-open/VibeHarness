@@ -259,7 +259,6 @@
 }
 .subagent-session-view__body .mc-stream__list { gap: 16px; }
 .subagent-session-view__loading { padding: 12px; color: var(--fg-subtle); font-size: var(--fs-xs); }
-.subagent-approval-card { margin: 0 0 14px; }
 .subagent-composerwrap { padding: 8px 12px 14px; }
 .subagent-composer { width: 100%; }
 .subagent-composer .mc-composer__context {

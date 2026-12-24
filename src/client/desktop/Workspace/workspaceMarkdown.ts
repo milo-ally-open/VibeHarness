@@ -20,9 +20,11 @@ export function renderWorkspaceMarkdown(source: string): string {
 }
 
 export function resolveMarkdownAssetPath(documentPath: string, source: string): string | null {
+  const withoutFragment = source.split("#", 1)[0] ?? "";
+  const withoutQuery = withoutFragment.split("?", 1)[0] ?? "";
   let decoded: string;
-  try { decoded = decodeURI(source.split("#")[0].split("?")[0]); }
-  catch { decoded = source.split("#")[0].split("?")[0]; }
+  try { decoded = decodeURI(withoutQuery); }
+  catch { decoded = withoutQuery; }
   if (!decoded || /^(?:[a-z]+:|\/\/)/i.test(decoded)) return null;
   const base = decoded.startsWith("/") ? [] : documentPath.replace(/\\/g, "/").split("/").slice(0, -1);
   const parts = [...base, ...decoded.replace(/^\/+/, "").split("/")];

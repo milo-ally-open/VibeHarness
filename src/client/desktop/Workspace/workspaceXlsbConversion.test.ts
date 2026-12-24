@@ -11,5 +11,5 @@ test("XLSB workbooks convert to editable XLSX while keeping sheet values", async
   const reopened = XLSX.read(converted, { type: "array" });
 
   expect(reopened.SheetNames).toEqual(["Summary"]);
-  expect(XLSX.utils.sheet_to_json(reopened.Sheets.Summary, { header: 1 })).toEqual([["Revenue", 42]]);
+  expect(XLSX.utils.sheet_to_json(reopened.Sheets.Summary!, { header: 1 })).toEqual([["Revenue", 42]]);
 });

@@ -1,30 +1,92 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ToolActivityGroup } from "./toolActivityGroup.js";
+import { automaticActivityOpenState, ToolActivityGroup } from "./toolActivityGroup.js";
+import { ReasoningEventCard, ToolEventCard } from "./toolEventCard.js";
 
-test("keeps the latest completed tool activity expanded after the run ends", () => {
+test("starts completed activity folded with a compact turn summary", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
     events={[
+      { type: "assistant_reasoning_stream", text: "I will inspect the files." },
       { type: "tool_result", callId: "read-1", tool: "read", result: "content" },
     ]}
-    running={false}
-    defaultOpen
-    renderEvent={(event) => <span>{String(event.tool)}</span>}
+    renderEvent={(event) => <span>{String(event.tool ?? event.text)}</span>}
   />);
 
-  expect(markup).toContain('aria-expanded="true"');
-  expect(markup).toContain("read");
+  expect(markup).toContain("思考 1 次 · 工具 1 次");
+  expect(markup).toContain('aria-expanded="false"');
+  expect(markup).not.toContain("I will inspect the files.");
 });
 
-test("keeps older completed tool activity collapsed by default", () => {
+test("automatically folds a finished activity unless the user changed its state", () => {
+  expect(automaticActivityOpenState(2, false)).toBe(true);
+  expect(automaticActivityOpenState(-1, false)).toBe(false);
+  expect(automaticActivityOpenState(-1, true)).toBeUndefined();
+});
+
+test("keeps plan progress in the activity timeline", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
+    events={[{
+      type: "tool_start",
+      callId: "plan-1",
+      tool: "update_plan",
+      input: { steps: [{ title: "Inspect", status: "completed" }, { title: "Fix", status: "in_progress" }] },
+    }, {
+      type: "plan_updated",
+      callId: "plan-1",
+      steps: [{ title: "Inspect", status: "completed" }, { title: "Fix", status: "in_progress" }],
+    }]}
+    planCallId="plan-1"
+    renderEvent={() => null}
+  />);
+
+  expect(markup).toContain("1/2");
+  expect(markup).toContain("Fix");
+});
+
+test("marks only the current action while keeping thought and tool details expandable", () => {
+  const activity = renderToStaticMarkup(<ToolActivityGroup
     events={[
-      { type: "tool_result", callId: "read-1", tool: "read", result: "content" },
+      { type: "assistant_reasoning_stream", text: "Checking files.", streaming: false },
+      { type: "tool_start", callId: "read-1", tool: "read", input: { path: "src/app.ts" } },
     ]}
-    running={false}
-    renderEvent={(event) => <span>{String(event.tool)}</span>}
+    renderEvent={(event) => event.type === "assistant_reasoning_stream"
+      ? <ReasoningEventCard text={String(event.text)} />
+      : <ToolEventCard event={event} />}
+  />);
+
+  expect(activity.match(/data-current="true"/g)).toHaveLength(1);
+  expect(activity).toContain('aria-current="step"');
+  expect(activity).toContain('aria-expanded="true"');
+  expect(activity.match(/aria-expanded="false"/g)).toHaveLength(2);
+  expect(activity).toContain("mc-toolactivity__summary-label");
+  expect(activity).toContain("读取文件");
+  expect(activity).toContain("src/app.ts");
+  expect(activity).toContain("mc-toolrow__head");
+});
+
+test("shows live reasoning status without auto-expanding its details", () => {
+  const markup = renderToStaticMarkup(<ReasoningEventCard
+    text="Checking the current implementation."
+    streaming
   />);
 
   expect(markup).toContain('aria-expanded="false"');
-  expect(markup).not.toContain("<span>read</span>");
+  expect(markup).toContain("mc-toolrow__spin");
+  expect(markup).toContain("Checking the current implementation.");
+});
+
+test("shows the current thought and its live state in the fold title", () => {
+  const markup = renderToStaticMarkup(<ToolActivityGroup
+    events={[{
+      type: "assistant_reasoning_stream",
+      text: "Resuming sequential reads.",
+      streaming: true,
+    }]}
+    renderEvent={(event) => <ReasoningEventCard text={String(event.text)} streaming={event.streaming === true} />}
+  />);
+
+  expect(markup).toContain("思考中");
+  expect(markup).toContain("Resuming sequential reads.");
+  expect(markup).toContain("生成中");
+  expect(markup).toContain('aria-expanded="true"');
 });

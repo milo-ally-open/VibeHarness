@@ -1,39 +1,82 @@
-import { useState, type ReactNode } from "react";
-import { LuChevronRight, LuListChecks } from "react-icons/lu";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { LuChevronRight, LuListChecks, LuSparkles } from "react-icons/lu";
 import type { ToolLifecycleEvent } from "./toolEvents.js";
 import { translate } from "../I18n/i18n.js";
 import "./toolActivityGroup.css";
 
+function actionSummary(event: ToolLifecycleEvent | undefined) {
+  if (!event) return undefined;
+  if (event.type === "assistant_reasoning_stream") {
+    const detail = typeof event.text === "string"
+      ? event.text.replace(/\s+/gu, " ").replaceAll("**", "").trim()
+      : "";
+    return {
+      label: translate(event.streaming === true ? "toolCard.thinking" : "toolCard.reasoning"),
+      detail,
+      status: translate(event.streaming === true ? "toolCard.generating" : "toolCard.completed"),
+      statusKind: event.streaming === true ? "running" : "ok",
+    };
+  }
+  if (event.type !== "tool_start" && event.type !== "tool_result") return undefined;
+  const tool = typeof event.tool === "string" ? event.tool : "";
+  const translatedTool = translate(`tool.name.${tool}`);
+  const label = translatedTool === `tool.name.${tool}`
+    ? tool || translate("toolCard.tool")
+    : translatedTool;
+  const input = event.input && typeof event.input === "object" && !Array.isArray(event.input)
+    ? event.input as Record<string, unknown>
+    : {};
+  const detail = [input.command, input.path, input.pattern, input.query, input.url, input.description, input.task, input.name]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0)
+    ?.trim();
+  const running = event.type === "tool_start";
+  const failed = !running && event.isError === true;
+  return {
+    label,
+    detail,
+    status: translate(running ? "toolCard.running" : failed ? "toolCard.failure" : "toolCard.completed"),
+    statusKind: running ? "running" : failed ? "failed" : "ok",
+  };
+}
+
+export function automaticActivityOpenState(
+  currentEventIndex: number,
+  userToggled: boolean,
+): boolean | undefined {
+  return userToggled ? undefined : currentEventIndex >= 0;
+}
+
 export function ToolActivityGroup({
   events,
-  running,
-  defaultOpen = false,
   planCallId,
   renderEvent,
 }: {
   readonly events: readonly ToolLifecycleEvent[];
-  readonly running: boolean;
-  readonly defaultOpen?: boolean;
   readonly planCallId?: string;
   readonly renderEvent: (event: ToolLifecycleEvent) => ReactNode;
 }) {
-  const [userOpen, setUserOpen] = useState<boolean | null>(null);
-  const tools = events.filter((event) =>
-    event.type === "tool_start" || event.type === "tool_result");
-  const failed = tools.filter((event) => event.isError === true).length;
-  const thoughts = events.filter((event) =>
-    event.type === "assistant_reasoning_stream").length;
-  // Keep the last turn's cards visible after the Agent finishes. The previous
-  // running-only default made the whole group collapse on the terminal render,
-  // which looked like tool calls had disappeared from chat.
-  const open = userOpen ?? (running || defaultOpen);
-
-  const summary = tools.length > 0
-    ? `${translate("chat.executionTools", { count: tools.length })}${failed > 0 ? ` · ${translate("chat.failCount", { count: failed })}` : ""}`
-    : translate("chat.thoughtCount", { count: thoughts });
-  const label = thoughts > 0 && tools.length > 0
-    ? `${summary} · ${translate("chat.thoughtCount", { count: thoughts })}`
-    : summary;
+  const completedToolIds = new Set(events
+    .filter((event) => event.type === "tool_result" && typeof event.callId === "string")
+    .map((event) => String(event.callId)));
+  let currentEventIndex = -1;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    const runningTool = event?.type === "tool_start"
+      && (typeof event.callId !== "string" || !completedToolIds.has(event.callId));
+    if (event?.streaming === true || runningTool) {
+      currentEventIndex = index;
+      break;
+    }
+  }
+  // Keep a live run open so its current action is visible. Completed turns
+  // start folded, matching the compact summary used by other Agent clients.
+  const [open, setOpen] = useState(currentEventIndex >= 0);
+  const userToggledRef = useRef(false);
+  useEffect(() => {
+    const nextOpen = automaticActivityOpenState(currentEventIndex, userToggledRef.current);
+    if (nextOpen !== undefined) setOpen(nextOpen);
+  }, [currentEventIndex]);
+  const detailId = useId();
   const planEvent = planCallId
     ? events.find((event) => event.type === "plan_updated"
       && event.callId === planCallId)
@@ -57,33 +100,66 @@ export function ToolActivityGroup({
     : [];
   const planCompleted = planSteps.filter((step) => step.status === "completed").length;
   const activePlanStep = planSteps.find((step) => step.status === "in_progress");
+  let summaryEventIndex = currentEventIndex;
+  if (summaryEventIndex < 0) {
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const type = events[index]?.type;
+      if (type === "assistant_reasoning_stream" || type === "tool_start" || type === "tool_result") {
+        summaryEventIndex = index;
+        break;
+      }
+    }
+  }
+  const activeSummary = actionSummary(events[summaryEventIndex]);
+  const thoughts = events.filter((event) => event.type === "assistant_reasoning_stream").length;
+  const toolCalls = events.filter((event) => event.type === "tool_start" || event.type === "tool_result");
+  const toolCount = new Set(toolCalls.map((event, index) =>
+    typeof event.callId === "string" ? event.callId : `tool:${index}`)).size;
+  const failureCount = events.filter((event) => event.type === "tool_result" && event.isError === true).length;
+  const summary = currentEventIndex >= 0
+    ? activeSummary
+    : {
+        label: "本轮摘要",
+        detail: `思考 ${thoughts} 次 · 工具 ${toolCount} 次`,
+        status: failureCount > 0 ? `失败 ${failureCount} 项` : translate("toolCard.completed"),
+        statusKind: failureCount > 0 ? "failed" : "ok",
+      };
 
-  return (
-    <section className="mc-toolactivity">
-      <button
-        className="mc-toolactivity__head"
-        type="button"
-        aria-expanded={open}
-        onClick={() => setUserOpen(!open)}
-      >
-        <span className="mc-toolactivity__chevron" aria-hidden="true">
-          <LuChevronRight size={12} data-open={open} />
-        </span>
-        <span>{label}</span>
-      </button>
+  return <section className="mc-toolactivity" aria-label={translate("chat.timeline")}>
+    <button
+      className="mc-toolactivity__head"
+      type="button"
+      aria-expanded={open}
+      aria-controls={detailId}
+      onClick={() => {
+        userToggledRef.current = true;
+        setOpen((value) => !value);
+      }}
+    >
+      {summary ? <span className="mc-toolactivity__summary" title={[summary.label, summary.detail, summary.status].filter(Boolean).join(" · ")}>
+        <span className="mc-toolactivity__summary-label">{summary.label}</span>
+        {summary.detail ? <span className="mc-toolactivity__summary-detail">{summary.detail}</span> : null}
+        <span className="mc-toolactivity__summary-status" data-status={summary.statusKind}>{summary.status}</span>
+      </span> : <><LuSparkles className="mc-toolactivity__summary-icon" size={14} aria-hidden="true" /><span>{translate("chat.timeline")}</span></>}
+      <LuChevronRight className="mc-toolactivity__chevron" size={14} data-open={open} aria-hidden="true" />
+    </button>
+    <div className="mc-toolactivity__collapse" id={detailId} data-open={open}>
       {open ? <div className="mc-toolactivity__items">
-        {events.map((event, index) => (
-          <div key={`${String(event.callId ?? event.type)}:${index}`}>
+          {events.map((event, index) => <div
+            className="mc-toolactivity__row"
+            data-current={index === currentEventIndex || undefined}
+            aria-current={index === currentEventIndex ? "step" : undefined}
+            key={`${String(event.callId ?? event.type)}:${index}`}
+          >
             {renderEvent(event)}
-          </div>
-        ))}
-        {planSteps.length > 0 ? <div className="mc-toolactivity__plan" role="status">
-          <LuListChecks size={14} aria-hidden="true" />
-          <span>{translate(activePlanStep ? "chat.planCurrent" : "chat.planProgress")}</span>
-          <strong>{translate("chat.itemsCompleted", { done: planCompleted, total: planSteps.length })}</strong>
-          {activePlanStep ? <span className="mc-toolactivity__plan-step">{activePlanStep.title}</span> : null}
-        </div> : null}
+          </div>)}
+          {planSteps.length > 0 ? <div className="mc-toolactivity__plan" role="status">
+            <LuListChecks size={14} aria-hidden="true" />
+            <span>{translate(activePlanStep ? "chat.planCurrent" : "chat.planProgress")}</span>
+            <strong>{translate("chat.itemsCompleted", { done: planCompleted, total: planSteps.length })}</strong>
+            {activePlanStep ? <span className="mc-toolactivity__plan-step">{activePlanStep.title}</span> : null}
+          </div> : null}
       </div> : null}
-    </section>
-  );
+    </div>
+  </section>;
 }

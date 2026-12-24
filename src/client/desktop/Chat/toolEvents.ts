@@ -15,49 +15,32 @@ export type ToolActivityTimelineItem =
     readonly event: ToolLifecycleEvent;
   };
 
-/** Keep one run's thoughts and tool calls in a single activity summary. */
+/** Group the complete Agent execution for one user message, through its final reply. */
 export function groupToolActivityEvents(
   events: readonly ToolLifecycleEvent[],
 ): ToolActivityTimelineItem[] {
-  const items: ToolActivityTimelineItem[] = [];
-  let activity: ToolLifecycleEvent[] = [];
-
-  const flush = () => {
-    if (activity.length === 0) return;
-    items.push({
-      kind: "activity",
-      key: `activity:${String(activity[0]?.callId ?? items.length)}`,
-      events: activity,
-    });
-    activity = [];
-  };
-
-  for (const event of events) {
-    // ReAct emits one marker before each model iteration. Use it as a visual
-    // boundary so a later thought/tool batch does not get swallowed into the
-    // first collapsed activity card. The marker itself stays invisible.
-    if (event.type === "iteration") {
-      flush();
-      continue;
-    }
-    // Assistant text is rendered as the final reply by ChatTimeline. Keep it
-    // outside the collapsible activity block, but do not let auxiliary runtime
-    // events (retry, permission, completion, and similar markers) split the
-    // thought/tool summary into separate blocks.
-    if (event.type === "assistant_stream" || event.type === "text_delta") {
-      flush();
-      items.push({
-        kind: "event",
-        key: `event:${String(event.callId ?? event.type)}:${items.length}`,
-        event,
-      });
-      continue;
-    }
-    activity.push(event);
+  const internalTypes = new Set([
+    "iteration",
+    "usage",
+    "usage_estimate",
+    "tool_call_progress",
+    "done",
+  ]);
+  const visible = events.filter((event) => !internalTypes.has(String(event.type ?? "")));
+  if (visible.length === 0) return [];
+  const hasAgentActivity = visible.some((event) =>
+    event.type === "assistant_reasoning_stream"
+    || event.type === "tool_start"
+    || event.type === "tool_result"
+    || event.type === "steer_message");
+  if (hasAgentActivity) {
+    return [{ kind: "activity", key: "activity:user-turn", events: visible }];
   }
-
-  flush();
-  return items;
+  return visible.map((event, index) => ({
+    kind: "event",
+    key: `event:${String(event.callId ?? event.type)}:${index}`,
+    event,
+  }));
 }
 
 /** Fold a tool's start/result pair into one timeline row while preserving event order. */
@@ -69,6 +52,13 @@ export function mergeToolLifecycleEvents(
   const starts = new Map<string, number>();
 
   for (const event of events) {
+    // Token/progress telemetry can arrive between text chunks. It must not
+    // split one streamed assistant answer into many visible message bubbles.
+    if (event.type === "usage_estimate"
+      || event.type === "usage"
+      || event.type === "tool_call_progress"
+      || event.type === "iteration") continue;
+
     const previous = merged.at(-1);
     if (previous?.type === "assistant_reasoning_stream"
       && event.type !== "reasoning_delta") {
@@ -250,7 +240,6 @@ export function combinePersistedAndLiveToolEvents(
   live: readonly ToolLifecycleEvent[],
   options: {
     readonly preferPersistedOutcomes?: boolean;
-    readonly discardUnmatchedLiveTools?: boolean;
   } = {},
 ): ToolLifecycleEvent[] {
   return [...persisted, ...filterPersistedToolDuplicates(persisted, live, options)];
@@ -267,7 +256,6 @@ export function filterPersistedToolDuplicates(
   live: readonly ToolLifecycleEvent[],
   options: {
     readonly preferPersistedOutcomes?: boolean;
-    readonly discardUnmatchedLiveTools?: boolean;
   } = {},
 ): ToolLifecycleEvent[] {
   const latestTurn = persisted.reduce((latest, event) =>
@@ -275,31 +263,32 @@ export function filterPersistedToolDuplicates(
       && typeof event.turnIndex === "number"
       ? Math.max(latest, event.turnIndex)
       : latest, 0);
-  const authoritative = options.preferPersistedOutcomes === false
-    ? []
-    : options.preferPersistedOutcomes && latestTurn > 0
-      ? persisted.filter((event) => event.turnIndex === latestTurn)
-      : persisted;
-  const persistedKeys = new Set(authoritative
+  // Exact call IDs reconcile duplicate SSE and durable rows within one turn.
+  // Providers may reuse call IDs across turns, so include the user-turn index
+  // in the identity to keep an older match from hiding a new live tool call.
+  // Signature-based reconciliation still depends on persisted outcomes being final.
+  const persistedKeys = new Set(persisted
     .filter((event) => (event.type === "tool_start" || event.type === "tool_result")
       && typeof event.callId === "string")
-    .map((event) => `${event.type}:${event.callId}`));
+    .map((event) => `${event.turnIndex ?? latestTurn}:${event.type}:${event.callId}`));
+  const persistedCompletedCalls = new Set(persisted
+    .filter((event) => event.type === "tool_result" && typeof event.callId === "string")
+    .map((event) => `${event.turnIndex ?? latestTurn}:${event.callId}`));
   const currentLive = live.filter((event) => {
     if ((event.type !== "tool_start" && event.type !== "tool_result")
       || typeof event.callId !== "string") return true;
-    return !persistedKeys.has(`${event.type}:${event.callId}`);
+    const turnIndex = typeof event.turnIndex === "number" ? event.turnIndex : latestTurn;
+    if (event.type === "tool_start" && persistedCompletedCalls.has(`${turnIndex}:${event.callId}`)) {
+      return false;
+    }
+    return !persistedKeys.has(`${turnIndex}:${event.type}:${event.callId}`);
   });
 
   if (!options.preferPersistedOutcomes) return currentLive;
-  if (options.discardUnmatchedLiveTools) {
-    return currentLive.filter((event) =>
-      event.type !== "tool_start" && event.type !== "tool_result");
-  }
   const persistedToolEvents = persisted.filter((event) =>
     (event.type === "tool_start" || event.type === "tool_result")
       && typeof event.tool === "string"
       && event.input !== undefined);
-  if (latestTurn === 0) return currentLive;
 
   const signature = (event: ToolLifecycleEvent) => {
     if ((event.type !== "tool_start" && event.type !== "tool_result")
@@ -308,18 +297,25 @@ export function filterPersistedToolDuplicates(
   };
   const represented = new Map<string, number>();
   for (const event of persistedToolEvents) {
-    if (event.turnIndex !== latestTurn) continue;
+    const turnIndex = event.turnIndex ?? latestTurn;
+    if (turnIndex !== latestTurn) continue;
     const key = signature(event);
-    if (key) represented.set(key, (represented.get(key) ?? 0) + 1);
+    if (key) {
+      const turnKey = `${turnIndex}:${key}`;
+      represented.set(turnKey, (represented.get(turnKey) ?? 0) + 1);
+    }
   }
 
   return currentLive.filter((event) => {
     const key = signature(event);
     if (!key) return true;
-    const count = represented.get(key) ?? 0;
+    // Live events are anchored to the current user turn. A matching tool and
+    // input from an earlier turn must never consume the current turn's event.
+    const turnKey = `${event.turnIndex ?? latestTurn}:${key}`;
+    const count = represented.get(turnKey) ?? 0;
     if (count === 0) return true;
-    if (count === 1) represented.delete(key);
-    else represented.set(key, count - 1);
+    if (count === 1) represented.delete(turnKey);
+    else represented.set(turnKey, count - 1);
     return false;
   });
 }
