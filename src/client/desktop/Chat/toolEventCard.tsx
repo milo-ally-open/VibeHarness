@@ -35,14 +35,43 @@ import {
 } from "./toolOutput.js";
 import "./toolEventCard.css";
 
+type ToolEventImage = {
+  readonly data: string;
+  readonly mimeType: string;
+};
+
 type ToolEvent = Record<string, unknown> & {
   readonly type?: string;
   readonly tool?: string;
   readonly callId?: string;
   readonly input?: unknown;
   readonly result?: string;
+  readonly images?: readonly ToolEventImage[];
   readonly isError?: boolean;
 };
+
+function parseToolEventImages(value: unknown): ToolEventImage[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const item = record(entry);
+    const data = stringValue(item.data);
+    const mimeType = stringValue(item.mimeType) || "image/png";
+    return data && mimeType.startsWith("image/") ? [{ data, mimeType }] : [];
+  });
+}
+
+function renderToolEventImages(images: readonly ToolEventImage[]) {
+  if (images.length === 0) return null;
+  return <div className="tool-card__images">
+    {images.map((image, index) => <img
+      key={`${image.mimeType}-${index}`}
+      className="tool-card__image"
+      src={`data:${image.mimeType};base64,${image.data}`}
+      alt={`Screenshot ${index + 1}`}
+      loading="lazy"
+    />)}
+  </div>;
+}
 
 
 export function ReasoningEventCard({
@@ -797,6 +826,7 @@ export function ToolEventCard({ event, compact = false }: {
   const running = event.type === "tool_start";
   const failed = !running && event.isError === true;
   const result = stringValue(event.result);
+  const images = parseToolEventImages(event.images);
   const [open, setOpen] = useState(false);
   const detailId = useId();
 
@@ -839,7 +869,10 @@ export function ToolEventCard({ event, compact = false }: {
             {hasFailurePreview ? renderStructuredBody(tool, input, result) : null}
             <pre className="tool-card__output tool-card__output--error">{result}</pre>
           </>
-          : renderStructuredBody(tool, input, result, running)}
+          : <>
+            {renderStructuredBody(tool, input, result, running)}
+            {renderToolEventImages(images)}
+          </>}
         </div> : null}
         </div>
       </div>
