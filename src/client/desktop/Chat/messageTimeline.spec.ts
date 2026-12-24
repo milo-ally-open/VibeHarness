@@ -184,7 +184,7 @@ test("keeps plan state in the same ordered activity group before the final reply
   const taskCard = markup.indexOf("mc-taskcard");
   const inspectStep = markup.indexOf("Inspect");
   const migrateStep = markup.indexOf("Migrate");
-  const summary = markup.indexOf("1/2 步骤");
+  const summary = markup.indexOf("本轮摘要");
   const reply = markup.indexOf("The migration plan is ready.");
   expect(taskCard).toBeGreaterThanOrEqual(0);
   expect(inspectStep).toBeGreaterThan(taskCard);

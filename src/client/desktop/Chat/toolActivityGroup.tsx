@@ -136,13 +136,16 @@ export function ToolActivityGroup({
   // Keep a live run open so its current action is visible. Completed turns
   // start folded, matching the compact summary used by other Agent clients.
   const [open, setOpen] = useState(currentEventIndex >= 0);
+  const [taskOpen, setTaskOpen] = useState(true);
   const userToggledRef = useRef(false);
   useEffect(() => {
     const nextOpen = automaticActivityOpenState(currentEventIndex, userToggledRef.current);
     if (nextOpen !== undefined) setOpen(nextOpen);
   }, [currentEventIndex]);
   const detailId = useId();
+  const taskListId = useId();
   const planCompleted = planSteps.filter((step) => step.status === "completed").length;
+  const activePlanStep = planSteps.find((step) => step.status === "in_progress");
   let summaryEventIndex = currentEventIndex;
   if (summaryEventIndex < 0) {
     for (let index = visibleEvents.length - 1; index >= 0; index -= 1) {
@@ -173,24 +176,38 @@ export function ToolActivityGroup({
       };
 
   return <section className="mc-toolactivity" aria-label={translate("chat.timeline")}>
-    {planSteps.length > 0 ? <div className="mc-taskcard" role="status" aria-label={translate("chat.planProgress")}>
-      {planSteps.map((step, index) => <div
-        className="mc-taskcard__step"
-        data-status={step.status}
-        data-paused={step.status === "in_progress" && !running ? "true" : undefined}
-        key={`${index}:${step.title}`}
+    {planSteps.length > 0 ? <div className="mc-taskcard-wrap">
+      <button
+        className="mc-taskcard__head"
+        type="button"
+        aria-expanded={taskOpen}
+        aria-controls={taskListId}
+        onClick={() => setTaskOpen((value) => !value)}
       >
-        {step.status === "completed"
-          ? <LuCircleCheck size={15} aria-hidden="true" />
-          : step.status === "in_progress"
-            ? running
-              ? <LuLoaderCircle size={15} className="mc-toolrow__spin" aria-hidden="true" />
-              : <LuPause size={15} aria-hidden="true" />
-            : step.status === "cancelled"
-              ? <LuCircleX size={15} aria-hidden="true" />
-              : <LuCircle size={15} aria-hidden="true" />}
-        <span className="mc-taskcard__title">{step.title}</span>
-      </div>)}
+        <span className="mc-taskcard__ring" aria-hidden="true" />
+        <span className="mc-taskcard__progress">{`${planCompleted}/${planSteps.length} 步骤`}</span>
+        {!taskOpen && activePlanStep ? <span className="mc-taskcard__active">{activePlanStep.title}</span> : null}
+        <LuChevronRight className="mc-toolactivity__chevron" size={14} data-open={taskOpen} aria-hidden="true" />
+      </button>
+      {taskOpen ? <div className="mc-taskcard" id={taskListId} role="status" aria-label={translate("chat.planProgress")}>
+        {planSteps.map((step, index) => <div
+          className="mc-taskcard__step"
+          data-status={step.status}
+          data-paused={step.status === "in_progress" && !running ? "true" : undefined}
+          key={`${index}:${step.title}`}
+        >
+          {step.status === "completed"
+            ? <LuCircleCheck size={15} aria-hidden="true" />
+            : step.status === "in_progress"
+              ? running
+                ? <LuLoaderCircle size={15} className="mc-toolrow__spin" aria-hidden="true" />
+                : <LuPause size={15} aria-hidden="true" />
+              : step.status === "cancelled"
+                ? <LuCircleX size={15} aria-hidden="true" />
+                : <LuCircle size={15} aria-hidden="true" />}
+          <span className="mc-taskcard__title">{step.title}</span>
+        </div>)}
+      </div> : null}
     </div> : null}
     {visibleEvents.length > 0 ? <>
       <button

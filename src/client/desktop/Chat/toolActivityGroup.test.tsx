@@ -45,6 +45,8 @@ test("renders plan steps as a standalone card outside the tool list", () => {
   />);
 
   expect(markup).toContain("mc-taskcard");
+  expect(markup).toContain("mc-taskcard__head");
+  expect(markup).toContain('aria-expanded="true"');
   expect(markup).toContain("Inspect");
   expect(markup).toContain("Fix");
   expect(markup).toContain("1/2 步骤");

@@ -115,11 +115,65 @@
   50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent, #70a7ff) 5%, transparent); }
 }
 
+.mc-taskcard-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+
+.mc-taskcard__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-sm, 7px);
+  background: transparent;
+  color: var(--fg-subtle, #bbb);
+  font: inherit;
+  font-size: var(--fs-caption, 13px);
+  cursor: pointer;
+  transition: background-color var(--dur, 140ms) var(--ease, ease), color var(--dur, 140ms) var(--ease, ease);
+}
+
+.mc-taskcard__head:hover,
+.mc-taskcard__head:focus-visible {
+  background: color-mix(in srgb, var(--surface-hover, #252525) 60%, transparent);
+  color: var(--fg, #eee);
+  outline: none;
+}
+
+.mc-taskcard__ring {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  opacity: .85;
+}
+
+.mc-taskcard__progress {
+  flex: none;
+  font-weight: var(--fw-medium, 550);
+  white-space: nowrap;
+}
+
+.mc-taskcard__active {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted, #999);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mc-taskcard {
   display: grid;
   gap: 8px;
   min-width: 0;
-  margin-bottom: 6px;
   padding: 11px 14px;
   border: 1px solid color-mix(in srgb, var(--border, #333) 82%, transparent);
   border-radius: var(--radius-lg, 12px);
