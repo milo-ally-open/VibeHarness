@@ -437,7 +437,14 @@ try {
       throw new Error("Tool output media was rendered automatically.");
     }
     console.log("Electron tool media remains unrendered.");
+    if (process.argv.includes("--inspector")) {
+      await waitFor(`Boolean(document.querySelector('.inspector-speed__chart[width]:has(circle)'))`, true);
+    }
     await sendPrompt("SMOKE_MEDIA");
+    if (process.argv.includes("--inspector")) {
+      await waitFor(`Boolean(document.querySelector('.inspector-speed__line'))`, true);
+      console.log("Electron generation speed chart updated with multiple calls.");
+    }
     await waitFor(`document.querySelectorAll('.mc-inline-media__image img').length === 1`, true);
     await waitFor(`[...document.querySelectorAll('.mc-inline-media__image img')].every(i => i.complete && i.naturalWidth > 0)`, true);
     await click('.mc-inline-media__image');

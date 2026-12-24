@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useLayoutEffect, useId, useRef, useState } from "react";
 import { translate } from "../I18n/i18n.js";
 import "./inspectorSpeedCurve.css";
 
@@ -28,6 +28,7 @@ function niceMaximum(value: number) {
 export function InspectorSpeedCurve({ samples }: { samples: readonly number[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const hasSamples = samples.length > 0;
   const gradientId = `inspector-speed-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const values = samples.map((value) => Math.max(0, value));
   const maximum = niceMaximum(Math.max(...values, 1));
@@ -48,7 +49,7 @@ export function InspectorSpeedCurve({ samples }: { samples: readonly number[] })
     ? `${line} L${last.x.toFixed(1)} ${baseline} L${first.x.toFixed(1)} ${baseline} Z`
     : "";
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
@@ -57,7 +58,7 @@ export function InspectorSpeedCurve({ samples }: { samples: readonly number[] })
     const observer = new ResizeObserver(updateWidth);
     observer.observe(container);
     return () => observer.disconnect();
-  }, []);
+  }, [hasSamples]);
 
   if (samples.length === 0) {
     return <p className="inspector-speed__empty">{translate("inspector.speedEmpty")}</p>;
