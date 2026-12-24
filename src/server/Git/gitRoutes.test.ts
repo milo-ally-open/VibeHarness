@@ -39,7 +39,7 @@ test("commit message generation requires staged changes before requesting a mode
     });
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
-      error: "Stage at least one change before generating a commit message.",
+      error: "There are no changes to generate a commit message for.",
     });
   } finally {
     await server.close();

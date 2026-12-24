@@ -5645,8 +5645,7 @@ function App() {
                 <section className="git-commitbox">
                   <input aria-label="提交说明" value={commitMessage} maxLength={8_000}
                     onChange={(event) => setCommitMessage(event.target.value)} placeholder="提交说明" />
-                  <button className="btn-quiet" disabled={commitMessageGenerating || gitLoading
-                    || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
+                  <button className="btn-quiet" disabled={commitMessageGenerating || gitStatus.files.length === 0}
                     onClick={() => void generateGitCommitMessage()}>
                     {commitMessageGenerating ? "生成中…" : "AI 生成"}
                   </button>

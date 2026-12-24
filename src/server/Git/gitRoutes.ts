@@ -5,6 +5,7 @@ import {
   createGitBranch,
   discardGitPaths,
   generateCommitMessage,
+  getCommitMessageContext,
   getGitDiff,
   getGitCommitDetail,
   getGitStatus,
@@ -136,9 +137,9 @@ export async function handleGitRoutes(input: {
       return true;
     }
 
-    let context: Awaited<ReturnType<typeof getStagedCommitContext>>;
+    let context: Awaited<ReturnType<typeof getCommitMessageContext>>;
     try {
-      context = await getStagedCommitContext(workspaceRoot);
+      context = await getCommitMessageContext(workspaceRoot);
     } catch (error) {
       if (error instanceof GitUnavailableError) {
         sendJson(response, 409, { error: error.message });

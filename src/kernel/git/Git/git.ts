@@ -228,6 +228,31 @@ export async function getStagedCommitContext(workspace: string): Promise<StagedC
   };
 }
 
+export async function getCommitMessageContext(workspace: string): Promise<StagedCommitContext> {
+  const root = await resolveGitRoot(workspace);
+  const status = await getGitStatus(root);
+  if (status.files.length === 0) {
+    throw new GitUnavailableError("There are no changes to generate a commit message for.");
+  }
+  const hasStaged = status.files.some((file) => !file.untracked && Boolean(file.index.trim()));
+  if (hasStaged) return getStagedCommitContext(root);
+
+  const [statResult, patchResult, commits] = await Promise.all([
+    runGit(root, ["diff", "--no-ext-diff", "--no-textconv", "--stat"]),
+    runGit(root, ["diff", "--no-ext-diff", "--no-textconv", "-U1"]),
+    listGitCommits(root, 10),
+  ]);
+  const untracked = status.files
+    .filter((file) => file.untracked)
+    .map((file) => `untracked: ${file.path}`)
+    .join("\n");
+  return {
+    recentSubjects: commits.map((commit) => commit.subject),
+    statText: [statResult.stdout.trim(), untracked].filter(Boolean).join("\n"),
+    patchText: patchResult.stdout || untracked,
+  };
+}
+
 export async function listGitBranches(workspace: string): Promise<GitBranch[]> {
   const root = await resolveGitRoot(workspace);
   const current = (await runGit(root, ["branch", "--show-current"])).stdout.trim();
