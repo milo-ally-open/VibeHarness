@@ -21,6 +21,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const electron = require("electron");
+const { buildAgentCursorScript } = require("./agentCursor.cjs");
 
 const fsp = fs.promises;
 
@@ -211,6 +212,15 @@ function createBrowserHostController(options = {}) {
       } catch {
         // 通知桌面端展开浏览器标签页失败时不影响自动化本身
       }
+    }
+  }
+
+  async function updateAgentCursor(guest, cursorOptions) {
+    if (!guest || typeof guest.executeJavaScript !== "function") return;
+    try {
+      await guest.executeJavaScript(buildAgentCursorScript(cursorOptions), true);
+    } catch {
+      // 页面未就绪或非 HTML 文档时忽略，不影响主流程
     }
   }
 
@@ -447,6 +457,7 @@ function createBrowserHostController(options = {}) {
     const guest = ensureAgentWindow();
     notifyAgentBrowserActivity();
     await navigateGuest(guest, url);
+    await updateAgentCursor(guest, { action: "navigate", label: "Agent" });
     return { ok: true, ...pageMeta(guest) };
   }
 
@@ -484,6 +495,7 @@ function createBrowserHostController(options = {}) {
   async function snapshot() {
     const guest = requireGuest();
     const data = await guest.executeJavaScript(SNAPSHOT_SCRIPT, true);
+    void updateAgentCursor(guest, { action: "snapshot", label: "Scanning" });
     return {
       ok: true,
       url: data.url,
@@ -515,6 +527,7 @@ function createBrowserHostController(options = {}) {
     if (!box) {
       return { ok: false, error: `找不到元素 ${name}（页面可能已变化），请重新 browser_snapshot` };
     }
+    await updateAgentCursor(guest, { action: "click", x: box.x, y: box.y, label: "Clicking" });
     const sent = sendInputEventSafely(guest, [
       { type: "mouseMove", x: box.x, y: box.y },
       { type: "mouseDown", x: box.x, y: box.y, button: "left", clickCount: 1 },
@@ -562,12 +575,26 @@ function createBrowserHostController(options = {}) {
         } else {
           return { ok: false, error: "目标元素不可输入" };
         }
-        return { ok: true };
+        const r = el.getBoundingClientRect();
+        return {
+          ok: true,
+          box: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) },
+        };
       })()`,
       true,
     );
     if (!result?.ok) {
       return { ok: false, error: result?.error || "输入失败" };
+    }
+    if (result.box) {
+      await updateAgentCursor(guest, {
+        action: "type",
+        x: result.box.x,
+        y: result.box.y,
+        label: "Typing",
+      });
+    } else {
+      await updateAgentCursor(guest, { action: "type", label: "Typing" });
     }
     if (command.submit) {
       sendInputEventSafely(guest, [
@@ -582,16 +609,21 @@ function createBrowserHostController(options = {}) {
 
   async function screenshot() {
     const guest = requireGuest();
+    await updateAgentCursor(guest, { action: "hide" });
     let image = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        image = await guest.capturePage();
-        break;
-      } catch (error) {
-        // 隐藏窗口第一次合成常常还没出帧（UnknownVizError）：等一帧再重试
-        if (attempt === 2) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 350));
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          image = await guest.capturePage();
+          break;
+        } catch (error) {
+          // 隐藏窗口第一次合成常常还没出帧（UnknownVizError）：等一帧再重试
+          if (attempt === 2) throw error;
+          await new Promise((resolve) => setTimeout(resolve, 350));
+        }
       }
+    } finally {
+      void updateAgentCursor(guest, { action: "show", label: "Agent" });
     }
     const size = image.getSize();
     const final = size.width > SCREENSHOT_MAX_WIDTH ? image.resize({ width: SCREENSHOT_MAX_WIDTH }) : image;
@@ -703,6 +735,7 @@ function createBrowserHostController(options = {}) {
     }
     // 导航异步，给一点时间并容忍无 did-finish-load 的情况
     await waitForLoadBare(guest, op === "back" ? 8000 : 8000);
+    await updateAgentCursor(guest, { action: "navigate", label: "Agent" });
     return { ok: true, ...pageMeta(guest) };
   }
 
