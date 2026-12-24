@@ -159,7 +159,13 @@ export function createMcpTool(input: {
             images.push({ mimeType: block.mimeType, data: block.data });
           } else if (block.type === "resource_link" && block.uri) {
             text.push(`${block.name ?? "resource"}: ${block.uri}`);
+          } else if (block.type === "resource" && block.resource) {
+            if (typeof block.resource.text === "string") text.push(block.resource.text);
+            else if (block.resource.uri) text.push(block.resource.uri);
           }
+        }
+        if (text.length === 0 && result.structuredContent !== undefined) {
+          text.push(JSON.stringify(result.structuredContent, null, 2));
         }
         return {
           content: text.join("\n") || (images.length ? "(image result)" : "(empty response)"),

@@ -48,4 +48,16 @@ test("MCPTool adapts remote JSON Schema, result content, and a bounded ToolProgr
     args: { title: "Planning" },
     timeout: 75_000,
   }]);
+
+  const structuredTool = createMcpTool({
+    serverName: "shop",
+    tool: { name: "queryShopList" },
+    timeoutMs: 10_000,
+    call: async () => ({
+      content: [],
+      structuredContent: { shops: [{ name: "Zhuhai Store" }] },
+    }),
+  });
+  const structuredResult = await structuredTool.execute({}, { runId: "run", sessionId: "session" });
+  expect(structuredResult.content).toContain("Zhuhai Store");
 });

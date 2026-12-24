@@ -22,10 +22,16 @@ export type McpContent = {
   readonly mimeType?: string;
   readonly uri?: string;
   readonly name?: string;
+  readonly resource?: {
+    readonly uri?: string;
+    readonly text?: string;
+    readonly mimeType?: string;
+  };
 };
 
 export type McpCallResult = {
   readonly content?: readonly McpContent[];
+  readonly structuredContent?: Readonly<Record<string, unknown>>;
   readonly isError?: boolean;
 };
 

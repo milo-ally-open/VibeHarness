@@ -75,7 +75,7 @@ export const createMcpClient: McpClientFactory = async (
       }
       throw error;
     }
-    return client as unknown as McpClient;
+    return adaptSdkMcpClient(client);
   }
   if (config.command) {
     const configuredEnvironment: NodeJS.ProcessEnv = {};
@@ -90,10 +90,29 @@ export const createMcpClient: McpClientFactory = async (
       env,
     });
     await client.connect(transport);
-    return client as unknown as McpClient;
+    return adaptSdkMcpClient(client);
   }
   throw new Error("MCP server requires a command or url transport.");
 };
+
+export function adaptSdkMcpClient(client: Client): McpClient {
+  const adapted: McpClient = {
+    listTools: () => client.listTools() as ReturnType<McpClient["listTools"]>,
+    callTool: (input, options) =>
+      // SDK Client.callTool expects (params, resultSchema?, requestOptions?).
+      client.callTool(input, undefined, options) as ReturnType<McpClient["callTool"]>,
+    close: () => client.close(),
+  };
+  Object.defineProperty(adapted, "onclose", {
+    get: () => client.onclose,
+    set: (handler) => {
+      client.onclose = handler;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  return adapted;
+}
 type ServerEntry = {
   readonly config: McpServerConfig;
   readonly client: McpClient;

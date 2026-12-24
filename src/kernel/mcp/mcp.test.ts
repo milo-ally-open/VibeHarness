@@ -15,6 +15,7 @@ import { mcpToolName } from "../tools/MCPTool/mcpTool.js";
 import {
   McpAuthRequiredError,
   McpManager,
+  adaptSdkMcpClient,
 } from "./mcp.js";
 import {
   readMcpConfigFile,
@@ -268,6 +269,32 @@ test("MCP OAuth configuration is persisted and rejected for stdio servers", asyn
   await expect(writeWorkspaceMcpConfig(root, {
     local: { command: "bunx", auth: { type: "oauth" } },
   })).rejects.toThrow("OAuth authentication requires an HTTP MCP server");
+});
+
+test("adaptSdkMcpClient passes timeout/signal as the third RequestOptions argument", async () => {
+  const sdkCalls: Array<{ params: unknown; schema: unknown; options: unknown }> = [];
+  const fakeSdkClient = {
+    async listTools() {
+      return { tools: [] };
+    },
+    async callTool(params: unknown, schema?: unknown, options?: unknown) {
+      sdkCalls.push({ params, schema, options });
+      return { content: [{ type: "text", text: "ok" }] };
+    },
+    async close() {},
+  };
+  const adapted = adaptSdkMcpClient(fakeSdkClient as unknown as Parameters<typeof adaptSdkMcpClient>[0]);
+  const controller = new AbortController();
+  const result = await adapted.callTool(
+    { name: "queryShopList", arguments: { address: "Zhuhai" } },
+    { timeout: 45_000, signal: controller.signal },
+  );
+  expect(result).toEqual({ content: [{ type: "text", text: "ok" }] });
+  expect(sdkCalls).toEqual([{
+    params: { name: "queryShopList", arguments: { address: "Zhuhai" } },
+    schema: undefined,
+    options: { timeout: 45_000, signal: controller.signal },
+  }]);
 });
 
 class FakeMcpClient implements McpClient {
