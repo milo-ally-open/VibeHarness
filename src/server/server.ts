@@ -1406,9 +1406,42 @@ export async function startServer(options: {
       resolveListen();
     });
   });
+  let workspaceChangeTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingWorkspaceChange: {
+    root: string;
+    paths: Set<string>;
+    git: boolean;
+    degraded: boolean;
+  } | undefined;
   const workspaceWatcher = createWorkspaceWatcher({
     root: workspaceRoot,
-    onChange: (change) => broadcast("workspace-changed", change),
+    onChange: (change) => {
+      if (!pendingWorkspaceChange) {
+        pendingWorkspaceChange = {
+          root: change.root,
+          paths: new Set(change.paths),
+          git: change.git,
+          degraded: change.degraded,
+        };
+      } else {
+        for (const changedPath of change.paths) pendingWorkspaceChange.paths.add(changedPath);
+        pendingWorkspaceChange.git = pendingWorkspaceChange.git || change.git;
+        pendingWorkspaceChange.degraded = pendingWorkspaceChange.degraded || change.degraded;
+      }
+      if (workspaceChangeTimer) return;
+      workspaceChangeTimer = setTimeout(() => {
+        workspaceChangeTimer = undefined;
+        const flushed = pendingWorkspaceChange;
+        pendingWorkspaceChange = undefined;
+        if (!flushed) return;
+        broadcast("workspace-changed", {
+          root: flushed.root,
+          paths: [...flushed.paths],
+          git: flushed.git,
+          degraded: flushed.degraded,
+        });
+      }, 120);
+    },
   });
   automationScheduler.start();
   const address = server.address();
@@ -1421,6 +1454,11 @@ export async function startServer(options: {
     port: actualPort,
     close: async () => {
       automationScheduler.stop();
+      if (workspaceChangeTimer) {
+        clearTimeout(workspaceChangeTimer);
+        workspaceChangeTimer = undefined;
+      }
+      pendingWorkspaceChange = undefined;
       workspaceWatcher.close();
       unsubscribeApprovals();
       unsubscribeApprovalSettled();
