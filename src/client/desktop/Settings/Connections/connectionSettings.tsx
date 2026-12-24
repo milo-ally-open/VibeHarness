@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { LuChevronDown, LuExternalLink, LuKeyRound, LuLogIn, LuLogOut, LuRefreshCw, LuSave, LuTrash2 } from "react-icons/lu";
+import { LuCheck, LuChevronDown, LuExternalLink, LuKeyRound, LuLogIn, LuLogOut, LuRefreshCw, LuSave, LuTrash2 } from "react-icons/lu";
 import { translate, translateReasoningEffort } from "../../I18n/i18n.js";
+import { ProviderIcon } from "../../Models/providerIcon.js";
 import { CustomSelect } from "../customSelect";
 import "./connections.css";
 
@@ -71,6 +72,9 @@ function ProviderAccordion({
       aria-controls={`${id}-content`}
       onClick={() => setOpen((current) => !current)}
     >
+      <span className="mc-connection-provider__brand">
+        <ProviderIcon provider={id} size={20} />
+      </span>
       <span className="mc-connection-provider__heading">
         <strong>{name}</strong>
         <span>{summary}</span>
@@ -264,17 +268,29 @@ function BuiltInProviderAccordion({
           <LuChevronDown size={16} aria-hidden="true" />
         </summary>
         {models.length > 0 ? <div className="mc-connection-models__list">
-          {models.map((model) => <button
-            key={model.id}
-            type="button"
-            className="mc-connection-models__item"
-            data-active={selectedModel === model.id}
-            aria-pressed={selectedModel === model.id}
-            onClick={() => onModel(model.id)}
-          >
-            <span>{model.displayName}</span>
-            {selectedModel === model.id && <span className="mc-connection-models__active">{translate("models.current")}</span>}
-          </button>)}
+          {models.map((model) => {
+            const active = selectedModel === model.id;
+            return <button
+              key={model.id}
+              type="button"
+              className="mc-connection-models__item"
+              data-active={active}
+              aria-pressed={active}
+              onClick={() => onModel(model.id)}
+            >
+              <span className="mc-connection-models__icon">
+                <ProviderIcon provider={model.provider || id} size={18} />
+              </span>
+              <span className="mc-connection-models__info">
+                <span className="mc-connection-models__name">{model.displayName}</span>
+                {model.id !== model.displayName && <span className="mc-connection-models__id">{model.id}</span>}
+              </span>
+              {active && <span className="mc-connection-models__active">
+                <LuCheck size={12} aria-hidden="true" />
+                {translate("models.current")}
+              </span>}
+            </button>;
+          })}
         </div> : <p className="mc-connection-models__empty">{profile.connected
           ? translate("models.noModels")
           : translate("models.connectFirst")}</p>}
@@ -384,7 +400,7 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
 
         <BuiltInProviderAccordion
           id="google"
-          name="Google (Gemini)"
+          name="Google"
           summary={translate("models.googleSummary")}
           oauthTitle={translate("models.googleOAuthTitle")}
           oauthConnectedDesc={translate("models.googleConnected")}
@@ -402,7 +418,7 @@ export function ConnectionSettings(props: ConnectionSettingsProps) {
 
         <BuiltInProviderAccordion
           id="anthropic"
-          name="Anthropic (Claude)"
+          name="Anthropic"
           summary={translate("models.anthropicSummary")}
           oauthTitle={translate("models.anthropicOAuthTitle")}
           oauthConnectedDesc={translate("models.anthropicConnected")}

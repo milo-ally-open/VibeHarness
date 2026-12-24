@@ -65,10 +65,10 @@ VibeHarness 通过 [`src/kernel/providers/`](src/kernel/providers/) 统一接入
 
 | 供应商 | 图标 | 接入方式 | 能力亮点 |
 | --- | :---: | --- | --- |
-| **OpenAI (GPT / Codex)** | <img src="src/client/desktop/Models/assets/model-provider-openai.webp" width="24" alt="OpenAI" /> | ChatGPT OAuth 订阅 / API Key / 自定义 Responses | Responses API、上下文压缩、推理档位控制、`invalid_grant` 自动恢复 |
-| **Anthropic (Claude)** | <img src="src/client/desktop/Models/assets/model-provider-claude.svg" width="24" alt="Claude" /> | Claude OAuth / API Key | Anthropic Messages 协议、工具调用与扩展推理支持 |
-| **Google (Gemini)** | <img src="src/client/desktop/Models/assets/model-provider-gemini.svg" width="24" alt="Gemini" /> | Google OAuth / Gemini API Key | Gemini 系列模型接入、视觉附件与工具调用支持 |
-| **DeepSeek** | <img src="src/client/desktop/Models/assets/model-provider-deepseek.webp" width="24" alt="DeepSeek" /> | 官方 API Key | Anthropic Messages 兼容接入、推理模式与视觉支持 |
+| **OpenAI** | <img src="src/client/desktop/Models/assets/model-provider-openai.svg" width="24" alt="OpenAI" /> | ChatGPT OAuth 订阅 / API Key / 自定义 Responses | Responses API、上下文压缩、推理档位控制、`invalid_grant` 自动恢复 |
+| **Anthropic** | <img src="src/client/desktop/Models/assets/model-provider-anthropic.svg" width="24" alt="Anthropic" /> | Claude OAuth / API Key | Anthropic Messages 协议、工具调用与扩展推理支持 |
+| **Google** | <img src="src/client/desktop/Models/assets/model-provider-gemini.svg" width="24" alt="Google" /> | Google OAuth / Gemini API Key | Gemini 系列模型接入、视觉附件与工具调用支持 |
+| **DeepSeek** | <img src="src/client/desktop/Models/assets/model-provider-deepseek.svg" width="24" alt="DeepSeek" /> | 官方 API Key | Anthropic Messages 兼容接入、推理模式与视觉支持 |
 
 ---
 

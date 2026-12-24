@@ -23,7 +23,7 @@
 .mc-model-trigger__provider,
 .mc-model-popover__provider-mark {
   flex: none;
-  color: var(--accent);
+  color: var(--fg);
   font-size: 17px;
   line-height: 1;
 }
