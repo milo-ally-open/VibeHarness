@@ -1,4 +1,5 @@
 import { createServiceToken } from "@vibeharness/sdk";
+import { getDesktopBrowserHostConfig } from "../../platform/module.js";
 
 export type ComputerHostCommand =
   | {
@@ -158,9 +159,10 @@ export function createHttpComputerHostClient(options: {
 export function createComputerHostFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): ComputerHostClient | undefined {
-  const baseUrl = env.VIBEHARNESS_BROWSER_HOST?.trim();
+  const configured = env === process.env ? getDesktopBrowserHostConfig() : undefined;
+  const baseUrl = (configured?.baseUrl ?? env.VIBEHARNESS_BROWSER_HOST)?.trim();
   if (!baseUrl) return undefined;
-  const token = env.VIBEHARNESS_BROWSER_HOST_TOKEN?.trim();
+  const token = (configured?.token ?? env.VIBEHARNESS_BROWSER_HOST_TOKEN)?.trim();
   return createHttpComputerHostClient({
     baseUrl,
     ...(token ? { token } : {}),

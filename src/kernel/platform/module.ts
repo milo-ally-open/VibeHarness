@@ -19,6 +19,12 @@ export function configureDesktopBrowserHost(
   else delete sharedGlobal[DESKTOP_BROWSER_HOST_GLOBAL];
 }
 
+export function getDesktopBrowserHostConfig():
+  | { readonly baseUrl: string; readonly token: string }
+  | undefined {
+  return desktopBrowserHost ?? (globalThis as BrowserHostGlobal)[DESKTOP_BROWSER_HOST_GLOBAL];
+}
+
 export async function openExternal(url: string): Promise<void> {
   const configuredHost = desktopBrowserHost
     ?? (globalThis as BrowserHostGlobal)[DESKTOP_BROWSER_HOST_GLOBAL];
