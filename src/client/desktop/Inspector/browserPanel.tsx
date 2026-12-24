@@ -37,10 +37,17 @@ export function BrowserPanel({
   readonly suspended?: boolean;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const addressInputRef = useRef<HTMLInputElement>(null);
   const lastNavIdRef = useRef<number>(0);
   const [browserState, setBrowserState] = useState<EmbeddedBrowserState>(EMPTY_STATE);
   const [addressDraft, setAddressDraft] = useState("");
   const desktopBrowser = window.vibeHarness?.browser;
+
+  useEffect(() => {
+    if (!browserState.url && !pendingNavigation) {
+      addressInputRef.current?.focus();
+    }
+  }, []);
 
   useEffect(() => {
     if (!desktopBrowser) return;
@@ -55,12 +62,20 @@ export function BrowserPanel({
   }, [desktopBrowser]);
 
   useEffect(() => {
-    if (!desktopBrowser || !pendingNavigation || pendingNavigation.id === lastNavIdRef.current) return;
+    if (!pendingNavigation || pendingNavigation.id === lastNavIdRef.current) return;
     lastNavIdRef.current = pendingNavigation.id;
     const normalized = normalizeBrowserAddress(pendingNavigation.url);
     if (!normalized) return;
     setAddressDraft(normalized);
-    void desktopBrowser.navigate(normalized);
+    if (desktopBrowser) {
+      void desktopBrowser.navigate(normalized);
+    } else {
+      setBrowserState((current) => ({
+        ...current,
+        url: normalized,
+        error: "桌面端主进程尚未加载内置浏览器桥接，请重启 VibeHarness 应用以启用完整原生浏览器。",
+      }));
+    }
   }, [desktopBrowser, pendingNavigation]);
 
   useEffect(() => {
@@ -96,7 +111,15 @@ export function BrowserPanel({
     const target = normalizeBrowserAddress(addressDraft);
     if (!target) return;
     setAddressDraft(target);
-    void desktopBrowser?.navigate(target);
+    if (desktopBrowser) {
+      void desktopBrowser.navigate(target);
+    } else {
+      setBrowserState((current) => ({
+        ...current,
+        url: target,
+        error: "桌面端主进程尚未加载内置浏览器桥接，请重启 VibeHarness 应用以启用完整原生浏览器。",
+      }));
+    }
   }
 
   return (
@@ -138,6 +161,7 @@ export function BrowserPanel({
         <form className="mc-browser__form" onSubmit={submitAddress}>
           <LuSearch className="mc-browser__searchicon" size={13} aria-hidden="true" />
           <input
+            ref={addressInputRef}
             className="mc-browser__input"
             type="text"
             value={addressDraft}
@@ -153,7 +177,10 @@ export function BrowserPanel({
           aria-label="在系统浏览器中打开"
           title="在系统浏览器中打开"
           disabled={!browserState.url}
-          onClick={() => void desktopBrowser?.openExternal(browserState.url)}
+          onClick={() => {
+            if (desktopBrowser) void desktopBrowser.openExternal(browserState.url);
+            else if (browserState.url) window.open(browserState.url, "_blank", "noopener,noreferrer");
+          }}
         >
           <LuExternalLink size={14} />
         </button>
@@ -166,7 +193,13 @@ export function BrowserPanel({
       )}
 
       <div className="mc-browser__viewport" ref={viewportRef}>
-        {!browserState.url && !browserState.loading && (
+        {!desktopBrowser && browserState.url ? (
+          <iframe
+            src={browserState.url}
+            title={browserState.url}
+            style={{ width: "100%", height: "100%", border: 0, background: "#fff" }}
+          />
+        ) : !browserState.url && !browserState.loading && (
           <div className="mc-browser__empty">
             <LuGlobe size={28} aria-hidden="true" />
             <strong>内置浏览器</strong>
