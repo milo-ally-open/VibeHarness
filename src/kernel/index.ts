@@ -1,6 +1,10 @@
 export * from "./harness.js";
 export * from "./architecture/module.js";
 export * from "./context/Sessions/sessions.js";
+export {
+  releaseWorkspaceIndexDb,
+  retainWorkspaceIndexDb,
+} from "./context/Persistence/sqliteIndex.js";
 export * from "./context/Sessions/sessionModeContext.js";
 export * from "./context/Sessions/titleGenerator.js";
 export * from "./context/Checkpoints/checkpoints.js";

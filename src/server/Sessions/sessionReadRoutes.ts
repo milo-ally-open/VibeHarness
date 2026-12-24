@@ -11,11 +11,8 @@ import {
   readChildContexts,
   readCompactionHistory,
   readPartialResponse,
-  readPersistentSessionModel,
-  readPersistentSessionMode,
-  readPersistentSessionGoal,
+  readPersistentSessionMetadataBundle,
   readPersistentSessionTitle,
-  readPersistentSessionTraceId,
   readQueuedPrompts,
   readTurnHistory,
   recoverInterruptedTurns,
@@ -58,7 +55,11 @@ export async function handleSessionReadRoutes(input: {
   const sessionStore = runtime.get(SessionStoreToken);
 
   if (method === "GET" && pathname === "/api/sessions") {
-    const sessionsWithTitles = await listPersistentSessionSummaries(sessionsDirectory);
+    const requestedLimit = Number(searchParams.get("limit") ?? 500);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.max(1, Math.min(1000, Math.trunc(requestedLimit)))
+      : 500;
+    const sessionsWithTitles = await listPersistentSessionSummaries(sessionsDirectory, { limit });
     sendJson(response, 200, { sessions: sessionsWithTitles });
     return true;
   }
@@ -216,28 +217,38 @@ export async function handleSessionReadRoutes(input: {
         }
       }
     }
-    const compactions = await readCompactionHistory(sessionsDirectory, sessionId);
-    const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
-    const selectedModel = await readPersistentSessionModel(sessionsDirectory, sessionId);
-    const mode = await readPersistentSessionMode(sessionsDirectory, sessionId);
-    const goal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+    const [compactions, queuedPrompts, metadata] = await Promise.all([
+      readCompactionHistory(sessionsDirectory, sessionId),
+      readQueuedPrompts(sessionsDirectory, sessionId),
+      readPersistentSessionMetadataBundle(sessionsDirectory, sessionId),
+    ]);
     const usage = await summarizePersistentSessionUsage(
       sessionsDirectory,
       sessionId,
       {
         messages: session.messages,
-        ...(selectedModel === undefined ? {} : { selectedModel }),
+        ...(metadata.model === undefined ? {} : { selectedModel: metadata.model }),
       },
     );
+    const filteredMessages = session.messages.filter((message) => !isSessionModeContextNote(message));
+    const requestedTail = Number(searchParams.get("tail") ?? 0);
+    const tailCount = Number.isFinite(requestedTail) && requestedTail > 0
+      ? Math.trunc(requestedTail)
+      : 0;
+    const visibleMessages = tailCount > 0 && filteredMessages.length > tailCount
+      ? filteredMessages.slice(-tailCount)
+      : filteredMessages;
     sendJson(response, 200, {
       session: {
         ...session,
-        messages: session.messages.filter((message) => !isSessionModeContextNote(message)),
-        title: await readPersistentSessionTitle(sessionsDirectory, sessionId),
-        model: selectedModel,
-        mode,
-        goal,
-        traceId: await readPersistentSessionTraceId(sessionsDirectory, sessionId),
+        messages: visibleMessages,
+        totalMessageCount: filteredMessages.length,
+        hasMoreBefore: tailCount > 0 && filteredMessages.length > tailCount,
+        title: metadata.title,
+        model: metadata.model,
+        mode: metadata.mode,
+        goal: metadata.goal,
+        traceId: metadata.traceId,
         turns,
         compactions,
         queuedPrompts,

@@ -27,6 +27,8 @@ import {
   readPersistentSessionMode,
   readPersistentSessionGoal,
   readPersistentSessionTitle,
+  releaseWorkspaceIndexDb,
+  retainWorkspaceIndexDb,
   SessionDirectoryToken,
   CacheDiagnosticsToken,
   SteeringQueueToken,
@@ -1411,6 +1413,8 @@ export async function startServer(options: {
   automationScheduler.start();
   const address = server.address();
   const actualPort = typeof address === "object" && address ? address.port : port;
+  const serverSessionsDirectory = runtime.get(SessionDirectoryToken);
+  retainWorkspaceIndexDb(serverSessionsDirectory);
   console.log(`VibeHarness server listening at http://${host}:${actualPort}`);
 
   return {
@@ -1432,6 +1436,7 @@ export async function startServer(options: {
         server.close((error) => error ? reject(error) : resolveClose());
       });
       await harness.dispose();
+      releaseWorkspaceIndexDb(serverSessionsDirectory);
     },
   };
 }

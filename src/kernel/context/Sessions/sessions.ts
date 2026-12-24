@@ -22,6 +22,15 @@ import { deleteCompactionSnapshot } from "../Window/compactionState.js";
 import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
 import { AsyncKeyedWriteQueue } from "../Persistence/writeQueue.js";
+import {
+  deleteIndexedSession,
+  getIndexedSession,
+  hasWorkspaceIndexDb,
+  listIndexedSessionMtimes,
+  listIndexedSessionSummaries,
+  replaceIndexedSessionMetadata,
+  upsertIndexedSession,
+} from "../Persistence/sqliteIndex.js";
 
 const configSchema = z.object({ directory: z.string().min(1).optional() });
 type SessionConfig = z.infer<typeof configSchema>;
@@ -482,6 +491,7 @@ function readSessionPreview(header: string): string {
 /** Read only session headers and sidecar metadata for fast workspace/session lists. */
 export async function listPersistentSessionSummaries(
   directory: string,
+  options: { readonly limit?: number } = {},
 ): Promise<PersistentSessionSummary[]> {
   let files: string[];
   try {
@@ -491,45 +501,81 @@ export async function listPersistentSessionSummaries(
     throw error;
   }
 
+  const limit = Math.max(1, Math.min(1000, Math.trunc(options.limit ?? 500)));
   const sessionFiles = await resolveSessionFiles(directory, files);
-  const summaries = await mapWithConcurrency(sessionFiles, 8, async (file) => {
+  const indexedMtimes = listIndexedSessionMtimes(directory);
+  const seenIds = new Set<string>();
+
+  await mapWithConcurrency(sessionFiles, 8, async (file) => {
     const filePath = join(directory, file);
     let handle: Awaited<ReturnType<typeof open>> | undefined;
     try {
       handle = await open(filePath, "r");
+      const fileStat = await handle.stat();
       const buffer = Buffer.allocUnsafe(SESSION_SUMMARY_HEADER_BYTES);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
       const header = buffer.toString("utf8", 0, bytesRead);
       const id = readJsonStringProperty(header, "id");
       const createdAt = readJsonStringProperty(header, "createdAt");
       let updatedAt = readJsonStringProperty(header, "updatedAt");
-      if (!id || !createdAt || !updatedAt || id.startsWith("subagent-")) return undefined;
+      if (!id || !createdAt || !updatedAt) return;
+      seenIds.add(id);
+
+      let metaMtime = 0;
+      try {
+        const metaHandle = await open(sessionMetadataPath(directory, id), "r");
+        try {
+          metaMtime = (await metaHandle.stat()).mtimeMs;
+        } finally {
+          await metaHandle.close().catch(() => undefined);
+        }
+      } catch {
+        // No sidecar metadata file
+      }
+      const combinedMtime = Math.max(fileStat.mtimeMs, metaMtime);
+      if ((indexedMtimes.get(id) ?? -1) === combinedMtime) return;
+
       if (file.endsWith(".jsonl")) {
-        const fileStat = await handle.stat();
         const headerUpdatedMs = Date.parse(updatedAt);
         if (!Number.isFinite(headerUpdatedMs) || fileStat.mtimeMs > headerUpdatedMs) {
           updatedAt = new Date(fileStat.mtimeMs).toISOString();
         }
       }
       const metadata = await readSessionMetadataPath(sessionMetadataPath(directory, id));
-      return {
+      upsertIndexedSession(directory, {
         id,
-        createdAt: new Date(createdAt),
-        updatedAt: new Date(updatedAt),
-        ...(metadata.title ? { title: metadata.title } : {}),
+        ...(metadata.title === undefined ? {} : { title: metadata.title }),
         preview: readSessionPreview(header),
         mode: metadata.mode ?? "default",
-      } satisfies PersistentSessionSummary;
+        ...(metadata.model === undefined ? {} : { model: metadata.model }),
+        ...(metadata.traceId === undefined ? {} : { traceId: metadata.traceId }),
+        ...(metadata.goal === undefined ? {} : { goalJson: JSON.stringify(metadata.goal) }),
+        isSubagent: id.startsWith("subagent-"),
+        createdAt: Date.parse(createdAt),
+        updatedAt: Date.parse(updatedAt),
+        indexedMtime: combinedMtime,
+      });
     } catch {
-      return undefined;
+      // Ignore corrupt session file
     } finally {
       await handle?.close().catch(() => undefined);
     }
   });
 
-  return summaries
-    .filter((summary): summary is PersistentSessionSummary => summary !== undefined)
-    .sort((left, right) => right.updatedAt.getTime() - left.updatedAt.getTime());
+  for (const indexedId of indexedMtimes.keys()) {
+    if (!seenIds.has(indexedId)) {
+      deleteIndexedSession(directory, indexedId);
+    }
+  }
+
+  return listIndexedSessionSummaries(directory, limit).map((row) => ({
+    id: row.id,
+    createdAt: new Date(row.created_at),
+    updatedAt: new Date(row.updated_at),
+    ...(row.title ? { title: row.title } : {}),
+    preview: row.preview,
+    mode: (row.mode === "plan" || row.mode === "goal" ? row.mode : "default"),
+  }));
 }
 
 export interface PersistentSessionSearchSnippet {
@@ -1177,6 +1223,15 @@ async function updateSessionMetadata(
         mode: 0o600,
       });
       await rename(temporary, target);
+      if (hasWorkspaceIndexDb(directory)) {
+        replaceIndexedSessionMetadata(directory, sessionId, {
+          ...(next.title === undefined ? {} : { title: next.title }),
+          ...(next.mode === undefined ? {} : { mode: next.mode }),
+          ...(next.model === undefined ? {} : { model: next.model }),
+          ...(next.traceId === undefined ? {} : { traceId: next.traceId }),
+          ...(next.goal === undefined ? {} : { goalJson: JSON.stringify(next.goal) }),
+        });
+      }
     } finally {
       await unlink(temporary).catch(() => undefined);
     }
@@ -1400,6 +1455,46 @@ export async function writePersistentSessionTraceId(
   await updateSessionMetadata(directory, sessionId, { traceId: normalized });
 }
 
+export async function readPersistentSessionMetadataBundle(
+  directory: string,
+  sessionId: string,
+): Promise<{
+  readonly title?: string;
+  readonly model?: string;
+  readonly mode: "default" | "plan" | "goal";
+  readonly goal?: PersistentSessionGoal;
+  readonly traceId: string;
+}> {
+  const indexed = hasWorkspaceIndexDb(directory)
+    ? getIndexedSession(directory, sessionId)
+    : undefined;
+  if (indexed) {
+    let parsedGoal: PersistentSessionGoal | undefined;
+    if (indexed.goal_json) {
+      try {
+        parsedGoal = JSON.parse(indexed.goal_json) as PersistentSessionGoal;
+      } catch {
+        parsedGoal = undefined;
+      }
+    }
+    return {
+      ...(indexed.title ? { title: indexed.title } : {}),
+      ...(indexed.model ? { model: indexed.model } : {}),
+      mode: indexed.mode === "plan" || indexed.mode === "goal" ? indexed.mode : "default",
+      ...(parsedGoal === undefined ? {} : { goal: parsedGoal }),
+      traceId: indexed.trace_id || sessionId,
+    };
+  }
+  const metadata = await readSessionMetadataPath(sessionMetadataPath(directory, sessionId));
+  return {
+    ...(metadata.title ? { title: metadata.title } : {}),
+    ...(metadata.model ? { model: metadata.model } : {}),
+    mode: metadata.mode ?? "default",
+    ...(metadata.goal === undefined ? {} : { goal: metadata.goal }),
+    traceId: metadata.traceId ?? sessionId,
+  };
+}
+
 export async function deletePersistentSession(
   directory: string,
   sessionId: string,
@@ -1414,6 +1509,7 @@ export async function deletePersistentSession(
     }
   }
   if (!deleted) return false;
+  if (hasWorkspaceIndexDb(directory)) deleteIndexedSession(directory, sessionId);
   await unlink(sessionMetadataPath(directory, sessionId)).catch(() => undefined);
   await unlink(sessionUsagePath(directory, sessionId)).catch(() => undefined);
   await deleteWorkspaceCheckpoints(directory, sessionId);
