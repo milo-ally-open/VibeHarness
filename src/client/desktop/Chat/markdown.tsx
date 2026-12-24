@@ -159,16 +159,17 @@ function renderMarkdown(source: string, mediaPreviews = true): string {
 
 const stableBlockHtml = new Map<string, string>();
 
-function renderStableBlock(block: string): string {
-  const cached = stableBlockHtml.get(block);
+function renderStableBlock(block: string, mediaPreviews: boolean): string {
+  const key = `${mediaPreviews ? "preview" : "text"}:${block}`;
+  const cached = stableBlockHtml.get(key);
   if (cached !== undefined) {
-    stableBlockHtml.delete(block);
-    stableBlockHtml.set(block, cached);
+    stableBlockHtml.delete(key);
+    stableBlockHtml.set(key, cached);
     return cached;
   }
 
-  const html = renderMarkdown(block);
-  stableBlockHtml.set(block, html);
+  const html = renderMarkdown(block, mediaPreviews);
+  stableBlockHtml.set(key, html);
   if (stableBlockHtml.size > 160) {
     const oldest = stableBlockHtml.keys().next().value;
     if (oldest !== undefined) stableBlockHtml.delete(oldest);
@@ -204,8 +205,8 @@ export function Markdown({
     [content, streaming],
   );
   const stableBlocks = useMemo(
-    () => parts ? splitMarkdownBlocks(parts.stable).map(renderStableBlock) : [],
-    [parts, locale],
+    () => parts ? splitMarkdownBlocks(parts.stable).map((block) => renderStableBlock(block, mediaPreviews)) : [],
+    [parts, locale, mediaPreviews],
   );
   const tailHtml = useMemo(() => {
     if (!parts) return "";
@@ -215,8 +216,8 @@ export function Markdown({
         : "";
       return `<pre><code${language}>${escapeHtml(parts.openFence.body)}</code></pre>`;
     }
-    return parts.tail ? renderMarkdown(parts.tail) : "";
-  }, [parts, locale]);
+    return parts.tail ? renderMarkdown(parts.tail, mediaPreviews) : "";
+  }, [parts, locale, mediaPreviews]);
   const html = useMemo(
     () => streaming && parts ? "" : renderMarkdown(content, mediaPreviews),
     [content, streaming, parts, locale, mediaPreviews],

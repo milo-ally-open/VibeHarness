@@ -69,7 +69,7 @@ export function ReasoningEventCard({
     </button>
     <div className="mc-toolrow__collapse" id={detailId} data-open={open}>
       <div className="mc-toolrow__collapse-inner">
-        {open && <div className="mc-toolrow__body mc-reasoning-card__body"><Markdown content={text} /></div>}
+        {open && <div className="mc-toolrow__body mc-reasoning-card__body"><Markdown content={text} mediaPreviews={false} /></div>}
       </div>
     </div>
   </div>;
