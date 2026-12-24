@@ -517,6 +517,35 @@ function prewarmWorkspaceServer(workspace) {
   return true;
 }
 
+const STARTUP_PREWARM_LIMIT = 6;
+const STARTUP_PREWARM_CONCURRENCY = 2;
+
+function prewarmRegisteredWorkspacesInBackground() {
+  const activeKey = workspaceKey(workspaceRoot);
+  const targets = registeredWorkspaces
+    .filter((ws) => workspaceKey(ws) !== activeKey)
+    .slice(0, STARTUP_PREWARM_LIMIT);
+  if (targets.length === 0) return;
+
+  let index = 0;
+  const workers = Array.from(
+    { length: Math.min(STARTUP_PREWARM_CONCURRENCY, targets.length) },
+    async () => {
+      while (index < targets.length) {
+        const ws = targets[index++];
+        const key = workspaceKey(ws);
+        if (workspaceServers.has(key) || startingWorkspaceServers.has(key)) continue;
+        try {
+          await getOrCreateWorkspaceServer(ws);
+        } catch (error) {
+          console.warn(`Could not prewarm Agent server for '${ws}':`, error);
+        }
+      }
+    },
+  );
+  void Promise.all(workers);
+}
+
 async function prewarmWorkspace(event, workspacePath) {
   if (event.sender !== mainWindow?.webContents) {
     throw new Error("Only the VibeHarness window can prewarm a workspace.");
@@ -1223,13 +1252,14 @@ app.whenReady().then(async () => {
     } catch (error) {
       console.warn("Credential key setup is unavailable; OpenAI sign-in may require host configuration.", error);
     }
-    await browserHost.start();
-    await startAgentServer();
+    await Promise.all([
+      browserHost.start(),
+      startAgentServer(),
+      process.env.VIBEHARNESS_DEV_MODE === "1" ? createRendererServer() : Promise.resolve(),
+    ]);
     await startWorkspaceGateway();
-    if (process.env.VIBEHARNESS_DEV_MODE === "1") {
-      await createRendererServer();
-    }
     await createWindow();
+    prewarmRegisteredWorkspacesInBackground();
   } catch (error) {
     browserHost.stop();
     dialog.showErrorBox("VibeHarness failed to start", error instanceof Error ? error.message : String(error));
