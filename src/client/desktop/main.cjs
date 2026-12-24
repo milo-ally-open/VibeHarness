@@ -27,6 +27,7 @@ const {
 } = require("./Background/wallpaper.cjs");
 const { createTerminalSessions } = require("./Inspector/terminalSessions.cjs");
 const { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce } = require("./Workspace/dataMigration.cjs");
+const { resolveVibeHarnessHome } = require("./Workspace/vibeharnessHome.cjs");
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "vibe-media",
@@ -50,6 +51,7 @@ let terminalSessions;
 let workspaceRegistryPath;
 let workspaceNamesPath;
 let applicationDataRoot;
+let vibeHarnessHomeLayout;
 let userDataFallbackActive = false;
 let registeredWorkspaces = [];
 let workspaceActivationSequence = 0;
@@ -67,7 +69,10 @@ const embeddedBrowser = createEmbeddedBrowserController({
   getSettings: () => browserSettingsStore.getSettings(),
 });
 const computerHost = createComputerHostController({
-  getTempDir: () => path.join(app.getPath("userData"), "computer-use-temp"),
+  getTempDir: () => path.join(
+    vibeHarnessHomeLayout?.tempDir || path.join(app.getPath("userData"), "tmp"),
+    "computer-use",
+  ),
 });
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
@@ -100,49 +105,45 @@ async function probeWritableDirectory(directory) {
 
 async function prepareWritableDataDirectories() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
-  const originalDataRoot = process.env.XDG_DATA_HOME
-    || process.env.LOCALAPPDATA
-    || path.join(homedir(), ".local", "share");
-  applicationDataRoot = originalDataRoot;
-  const fallbackRoot = path.join(root, ".vibeharness-cache", "data");
-  try {
-    await probeWritableDirectory(path.join(originalDataRoot, "VibeHarness"));
-  } catch (error) {
-    await probeWritableDirectory(fallbackRoot);
-    applicationDataRoot = fallbackRoot;
-    const legacyLocalData = path.join(
-      process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
-      "VibeHarness",
-    );
-    const migration = await migrateLegacyDataOnce(
-      legacyLocalData,
-      path.join(fallbackRoot, "VibeHarness"),
-      path.join(fallbackRoot, ".legacy-vibeharness-data-migration-v1.json"),
-    );
-    if (migration.reason === "destination-already-populated") {
-      console.info("Keeping existing writable VibeHarness data; legacy migration will not re-add removed sessions.");
-    }
-    // Keep the fallback scoped to VibeHarness data. Mutating LOCALAPPDATA in
-    // the Electron process leaks the workspace path into external apps opened
-    // through shell.openExternal (including the user's browser).
-    console.warn(`AppData is not writable (${error.message}); using '${fallbackRoot}' for VibeHarness data.`);
+  const previousUserData = app.getPath("userData");
+  vibeHarnessHomeLayout = await resolveVibeHarnessHome({
+    env: process.env,
+    homeDir: homedir(),
+    projectRoot: root,
+    probeWritable: probeWritableDirectory,
+  });
+  process.env.VIBEHARNESS_HOME = vibeHarnessHomeLayout.home;
+  applicationDataRoot = vibeHarnessHomeLayout.dataRoot;
+
+  const legacyLocalData = path.join(
+    process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"),
+    "VibeHarness",
+  );
+  const legacyCacheData = path.join(root, ".vibeharness-cache", "data", "VibeHarness");
+  const migrationMarker = path.join(vibeHarnessHomeLayout.home, ".legacy-vibeharness-home-migration-v1.json");
+  const migration = await migrateLegacyDataOnce(
+    legacyLocalData,
+    vibeHarnessHomeLayout.vibeHarnessDataDir,
+    migrationMarker,
+  );
+  if (migration.reason === "destination-already-populated") {
+    console.info("Keeping existing VIBEHARNESS_HOME data; legacy migration will not re-add removed sessions.");
+  } else {
+    await copyDirectoryWithoutOverwriting(legacyCacheData, vibeHarnessHomeLayout.vibeHarnessDataDir);
   }
 
-  const previousUserData = app.getPath("userData");
-  try {
-    await probeWritableDirectory(previousUserData);
-  } catch (error) {
-    const fallbackUserData = path.join(root, ".vibeharness-cache", "desktop-data");
-    await probeWritableDirectory(fallbackUserData);
-    app.setPath("userData", fallbackUserData);
-    userDataFallbackActive = true;
-    await copyDirectoryWithoutOverwriting(previousUserData, fallbackUserData);
-    await copyDirectoryWithoutOverwriting(
-      path.join(app.getPath("appData"), "Electron"),
-      fallbackUserData,
-    );
-    console.warn(`Electron user data is not writable (${error.message}); using '${fallbackUserData}'.`);
-  }
+  app.setPath("userData", vibeHarnessHomeLayout.userDataDir);
+  userDataFallbackActive = vibeHarnessHomeLayout.source === "workspace-fallback";
+  await copyDirectoryWithoutOverwriting(
+    path.join(root, ".vibeharness-cache", "desktop-data"),
+    vibeHarnessHomeLayout.userDataDir,
+  );
+  await copyDirectoryWithoutOverwriting(previousUserData, vibeHarnessHomeLayout.userDataDir);
+  await copyDirectoryWithoutOverwriting(
+    path.join(app.getPath("appData"), "Electron"),
+    vibeHarnessHomeLayout.userDataDir,
+  );
+  console.info(`Using VIBEHARNESS_HOME (${vibeHarnessHomeLayout.source}): '${vibeHarnessHomeLayout.home}'.`);
 }
 
 function workspaceKey(value) {
@@ -242,6 +243,7 @@ async function createAgentServer(workspace) {
     process.env.VIBEHARNESS_CREDENTIALS_KEY,
   );
   const serverEnvironment = createTrustedAgentEnvironment(process.env, {
+    ...(vibeHarnessHomeLayout ? { VIBEHARNESS_HOME: vibeHarnessHomeLayout.home } : {}),
     ...(applicationDataRoot && applicationDataRoot !== (process.env.XDG_DATA_HOME || process.env.LOCALAPPDATA)
       ? {
           XDG_DATA_HOME: applicationDataRoot,
@@ -255,7 +257,8 @@ async function createAgentServer(workspace) {
     PORT: String(port),
     VIBEHARNESS_PROJECT_ROOT: root,
     VIBEHARNESS_WORKSPACE_ROOT: workspace,
-    VIBEHARNESS_RUNTIME_TEMP_DIR: path.join(app.getPath("userData"), "runtime-tmp"),
+    VIBEHARNESS_RUNTIME_TEMP_DIR: vibeHarnessHomeLayout?.tempDir || path.join(app.getPath("userData"), "runtime-tmp"),
+    ...(vibeHarnessHomeLayout?.tempDir ? { TEMP: vibeHarnessHomeLayout.tempDir, TMP: vibeHarnessHomeLayout.tempDir } : {}),
     VIBEHARNESS_BROWSER_HOST: browserHost.baseUrl,
     VIBEHARNESS_BROWSER_HOST_TOKEN: browserHost.token,
   });
