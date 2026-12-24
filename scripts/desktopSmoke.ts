@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { startApprovalSmokeProvider } from "../test/desktop/approvalSmokeProvider.js";
 import { smokeMarketplace } from "../test/desktop/marketplaceSmoke.js";
+import { smokeComposer } from "../test/desktop/composerSmoke.js";
 import { startOAuthSmokeFixture } from "../test/desktop/oauthSmokeFixture.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -163,7 +164,7 @@ try {
   }
   desktop = await startDesktop();
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
-  if (!oauthFixture && !process.argv.includes("--media") && !process.argv.includes("--marketplace")) {
+  if (!oauthFixture && !process.argv.includes("--media") && !process.argv.includes("--marketplace") && !process.argv.includes("--composer")) {
   await waitFor(rowCount, 0);
   await click(newChat);
   await waitFor(rowCount, 1);
@@ -196,6 +197,7 @@ try {
   await waitFor(rowCount, 0);
   console.log("Electron conversation creation, switching, deletion and restart passed.");
   }
+  if (process.argv.includes("--composer")) await smokeComposer(desktop);
   if (process.argv.includes("--sidebar")) {
     await click('button[aria-label="在 other-workspace 新建对话"]');
     const otherGroup = '.mc-convpanel__group:has(button[title$="other-workspace"])';
