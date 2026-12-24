@@ -32,6 +32,15 @@ async function seedExpiredProfile() {
 }
 
 for (const [name, Provider] of [["Google", GoogleProvider], ["Anthropic", AnthropicProvider]] as const) {
+  test(`${name} reports model permission denial without deleting the API key`, async () => {
+    const credentialsPath = await seedExpiredProfile();
+    await rm(credentialsPath);
+    const provider = new Provider({ credentialsPath }, async () => new Response(null, { status: 403 }));
+    await provider.setApiKey("test-key");
+    await expect(provider.listModels()).rejects.toThrow("403");
+    expect(await provider.getProfile()).toMatchObject({ connected: true, authMode: "api_key", hasApiKey: true });
+  });
+
   test(`${name} clears a revoked OAuth grant while preserving its API key`, async () => {
     const credentialsPath = await seedExpiredProfile();
     const provider = new Provider({ credentialsPath }, async () => Response.json({ error: "invalid_grant" }, { status: 400 }));

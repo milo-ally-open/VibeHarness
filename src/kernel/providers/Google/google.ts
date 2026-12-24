@@ -479,6 +479,9 @@ export class GoogleProvider implements GoogleModelProvider {
         const response = await this.#fetch(`${this.#baseUrl}/models?pageSize=100`, {
           headers: auth.headers,
         });
+        if (response.status === 401 || response.status === 403) {
+          throw providerError(response.status, `Google model access denied (${response.status}). Check the API key and project permissions.`);
+        }
         if (response.ok) {
           const payload = await response.json() as { models?: Array<Record<string, unknown>> };
           models = (payload.models ?? []).flatMap((entry) => {
@@ -500,7 +503,8 @@ export class GoogleProvider implements GoogleModelProvider {
             }];
           });
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof ProviderError && error.kind === "auth") throw error;
         // Fall back to curated Gemini model catalog when /models is unreachable.
       }
     }

@@ -440,6 +440,9 @@ export class AnthropicProvider implements AnthropicModelProvider {
           ...auth.headers,
         },
       });
+      if (response.status === 401 || response.status === 403) {
+        throw providerError(response.status, `Anthropic model access denied (${response.status}). Check the account or API key permissions.`);
+      }
       if (response.ok) {
         const payload = await response.json() as { data?: Array<Record<string, unknown>> };
         models = (payload.data ?? []).flatMap((entry) => {
@@ -459,7 +462,7 @@ export class AnthropicProvider implements AnthropicModelProvider {
         });
       }
     } catch (error) {
-      if (error instanceof OAuthGrantRevokedError) throw error;
+      if (error instanceof OAuthGrantRevokedError || (error instanceof ProviderError && error.kind === "auth")) throw error;
       // Fall back to curated Claude model catalog when /v1/models is unreachable.
     }
 
