@@ -23,7 +23,10 @@ function createComputerHostController(options = {}) {
         execute: options.executeNative,
         dispose() {},
       }
-    : createPlatformDriver(platform);
+    : createPlatformDriver(platform, {
+        ...(typeof options.getTempDir === "function" ? { get tempDir() { return options.getTempDir(); } } : {}),
+        ...(typeof options.tempDir === "string" ? { tempDir: options.tempDir } : {}),
+      });
 
   let overlayWindow = null;
   let cursorWindow = null;

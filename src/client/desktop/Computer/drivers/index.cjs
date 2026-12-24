@@ -1,8 +1,8 @@
-function createPlatformDriver(platform = process.platform) {
+function createPlatformDriver(platform = process.platform, options = {}) {
   switch (platform) {
     case "win32": {
       const { createWindowsDriver } = require("./windowsDriver.cjs");
-      return createWindowsDriver();
+      return createWindowsDriver(options);
     }
     case "darwin": {
       const { createMacosDriver } = require("./macosDriver.cjs");

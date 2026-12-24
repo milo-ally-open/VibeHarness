@@ -66,7 +66,9 @@ const embeddedBrowser = createEmbeddedBrowserController({
   openExternal: (targetUrl) => shell.openExternal(targetUrl),
   getSettings: () => browserSettingsStore.getSettings(),
 });
-const computerHost = createComputerHostController({});
+const computerHost = createComputerHostController({
+  getTempDir: () => path.join(app.getPath("userData"), "computer-use-temp"),
+});
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,

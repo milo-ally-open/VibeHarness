@@ -239,16 +239,20 @@ while ($true) {
 }
 `;
 
-function createWindowsDriver() {
+function createWindowsDriver(options = {}) {
   let worker = null;
   let readyPromise = null;
   let scriptPath = null;
   let seq = 0;
   const pending = new Map();
 
+  function writableTempDir() {
+    return options.tempDir || path.join(os.tmpdir(), "vibeharness-computer-use");
+  }
+
   function ensureScriptFile() {
     if (scriptPath && fs.existsSync(scriptPath)) return scriptPath;
-    const dir = path.join(os.tmpdir(), "vibeharness-computer-use");
+    const dir = writableTempDir();
     fs.mkdirSync(dir, { recursive: true });
     scriptPath = path.join(dir, "win32-input-worker.ps1");
     fs.writeFileSync(scriptPath, `\uFEFF${WIN32_INPUT_BRIDGE}`, "utf8");
@@ -260,6 +264,7 @@ function createWindowsDriver() {
       return readyPromise;
     }
     const file = ensureScriptFile();
+    const tempDir = writableTempDir();
     const child = spawn("powershell.exe", [
       "-NoProfile",
       "-NonInteractive",
@@ -267,7 +272,15 @@ function createWindowsDriver() {
       "Bypass",
       "-File",
       file,
-    ], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    ], {
+      env: {
+        ...process.env,
+        TEMP: tempDir,
+        TMP: tempDir,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
 
     let stderrBuffer = "";
     child.stderr.on("data", (chunk) => {
