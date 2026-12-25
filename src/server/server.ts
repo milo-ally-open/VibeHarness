@@ -782,6 +782,20 @@ export async function startServer(options: {
         sendJson(response, 200, { removed: true });
         return;
       }
+      if (request.method === "POST" && url.pathname === "/api/runs/abort") {
+        let body: { reason?: unknown } = {};
+        try {
+          body = await readJson(request) as { reason?: unknown };
+        } catch {
+          body = {};
+        }
+        const reason = typeof body.reason === "string" && body.reason.trim()
+          ? body.reason.trim()
+          : "Run cancelled by user.";
+        activeRuns.abortAll(reason);
+        sendJson(response, 202, { aborted: true });
+        return;
+      }
       if (request.method === "POST" && abortMatch) {
         const sessionId = decodeURIComponent(abortMatch[1]!);
         const aborted = activeRuns.abort(sessionId, "Run cancelled by the user.");

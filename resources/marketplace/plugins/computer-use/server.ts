@@ -1,9 +1,14 @@
 /**
- * Computer Use Official MCP Server (Native TypeScript + stdio JSON-RPC 2.0)
+ * Computer Use Official MCP Server (Unified Host Bridge + Cross-Platform Fallback)
  *
- * - mouse / keyboard / windows / wait: executed natively in TypeScript via platform drivers
- *   (e.g. bun:ffi user32.dll + dwmapi.dll on Windows — zero PowerShell/C# compilation).
- * - screenshot & Agent visual cursor overlay: served via the Electron desktop host bridge.
+ * When running inside VibeHarness Desktop (VIBEHARNESS_BROWSER_HOST set):
+ * - All Computer Use operations (session, screenshot, mouse, keyboard, windows, wait)
+ *   execute through the Electron main-process ComputerHostController so cursor takeover,
+ *   glowing borders, Esc interrupt detection, modifier cleanup, and active-run abort
+ *   share a single authoritative state machine with zero split-brain races.
+ *
+ * When running standalone without a desktop host (!VIBEHARNESS_BROWSER_HOST):
+ * - Executes input/window actions directly via native TypeScript drivers (`drivers/`).
  */
 import * as readline from "node:readline";
 import { getDesktopDriver } from "./drivers/index.ts";
@@ -33,7 +38,7 @@ const TOOLS = [
   {
     name: "screenshot",
     description:
-      "Capture the desktop screen (or a cropped region). Returns image dimensions and logical dimensions; mouse accepts screenshot pixel coordinates directly by default (coordinateSpace='image').",
+      "Capture the desktop screen (or a cropped region). Auto-enters Computer Use takeover mode with glowing borders and Esc interrupt support. Pass screenshot pixel coordinates directly to mouse (default coordinateSpace='image').",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
@@ -91,7 +96,7 @@ const TOOLS = [
   {
     name: "keyboard",
     description:
-      "Type Unicode text, press keys/hotkeys (e.g. ['ctrl', 'c'], ['enter'], ['esc']), or hold/release keys (key_down/key_up). Returns foregroundWindow feedback.",
+      "Type Unicode text, press keys/hotkeys (e.g. ['ctrl', 'c'], ['enter'], ['esc']), or hold/release keys (key_down/key_up). Automatically guards against stuck modifier keys and returns foregroundWindow feedback.",
     inputSchema: {
       type: "object",
       properties: {
@@ -120,7 +125,7 @@ const TOOLS = [
   {
     name: "wait",
     description:
-      "Wait a fixed duration (ms) or poll until a visible window matching windowTitle appears (wait_for_window).",
+      "Wait a fixed duration (ms) or poll until a visible window matching windowTitle appears. Cancels immediately if the user presses Esc.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
@@ -135,7 +140,7 @@ const TOOLS = [
   {
     name: "session",
     description:
-      "Enter or exit Codex-style Computer Use takeover mode (displays glowing screen border + Agent cursor and enables user Esc interrupt), or check session status.",
+      "Enter or exit Codex-style Computer Use takeover mode (glowing screen border + Agent cursor + user Esc interrupt), or inspect session status.",
     inputSchema: {
       type: "object",
       properties: {
@@ -146,73 +151,6 @@ const TOOLS = [
     },
   },
 ];
-
-let sessionEntered = false;
-let sessionWatchTimer: ReturnType<typeof setInterval> | undefined;
-
-function startSessionInterruptWatch(driver: ReturnType<typeof getDesktopDriver>) {
-  if (sessionWatchTimer || !HOST_URL) return;
-  sessionWatchTimer = setInterval(async () => {
-    if (!sessionEntered) {
-      stopSessionInterruptWatch();
-      return;
-    }
-    const status = await callDesktopHost("session_status", {}).catch(() => undefined);
-    if (status?.interrupted) {
-      driver.exitTakeoverCursor?.();
-      sessionEntered = false;
-      stopSessionInterruptWatch();
-    }
-  }, 300);
-}
-
-function stopSessionInterruptWatch() {
-  if (sessionWatchTimer) {
-    clearInterval(sessionWatchTimer);
-    sessionWatchTimer = undefined;
-  }
-}
-
-async function ensureScreenMetrics(): Promise<void> {
-  if (lastScreenMetrics || !HOST_URL) return;
-  const res = await callDesktopHost("metrics", {}).catch(() => undefined);
-  if (res && typeof res.logicalWidth === "number" && typeof res.imageWidth === "number") {
-    lastScreenMetrics = {
-      logicalWidth: Number(res.logicalWidth),
-      logicalHeight: Number(res.logicalHeight),
-      imageWidth: Number(res.imageWidth),
-      imageHeight: Number(res.imageHeight),
-      scaleFactor: Number(res.scaleFactor) > 0 ? Number(res.scaleFactor) : 1,
-    };
-  }
-}
-
-async function ensureSessionAndCheckInterrupt(driver: ReturnType<typeof getDesktopDriver>): Promise<void> {
-  if (!HOST_URL) {
-    if (!sessionEntered) {
-      driver.enterTakeoverCursor?.();
-      sessionEntered = true;
-    }
-    return;
-  }
-  if (!sessionEntered) {
-    driver.enterTakeoverCursor?.();
-    await callDesktopHost("session_enter", {}).catch(() => undefined);
-    sessionEntered = true;
-    startSessionInterruptWatch(driver);
-    return;
-  }
-  const status = await callDesktopHost("session_status", {}).catch(() => undefined);
-  if (status?.interrupted) {
-    driver.exitTakeoverCursor?.();
-    sessionEntered = false;
-    stopSessionInterruptWatch();
-    await callDesktopHost("session_exit", {}).catch(() => undefined);
-    throw new Error(
-      "Computer Use was paused because the user pressed Esc. Stop the current action; when the user asks to continue, you can call screenshot/mouse/session(action='enter') again to resume.",
-    );
-  }
-}
 
 async function callDesktopHost(op: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   if (!HOST_URL) {
@@ -237,254 +175,184 @@ async function callDesktopHost(op: string, args: Record<string, unknown>): Promi
   }
   const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok || !result.ok) {
-    throw new Error(`Desktop host error (HTTP ${response.status} on ${endpoint}): ${String(result.error ?? response.statusText)}`);
+    throw new Error(String(result.error ?? response.statusText ?? `HTTP ${response.status}`));
   }
   return result;
 }
 
-async function hideOverlayBeforeInput(): Promise<void> {
-  if (!HOST_URL) return;
-  try {
-    await fetch(new URL("/computer/command", HOST_URL), {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(HOST_TOKEN ? { "x-vibeharness-browser-token": HOST_TOKEN } : {}),
-      },
-      body: JSON.stringify({ op: "hide_overlay" }),
-    });
-  } catch {
-    // Best-effort hide
+async function handleToolCallViaHost(name: string, args: Record<string, unknown>) {
+  switch (name) {
+    case "session": {
+      const action = String(args.action || "status");
+      const op = action === "enter" ? "session_enter" : action === "exit" ? "session_exit" : "session_status";
+      const res = await callDesktopHost(op, {});
+      return { content: [{ type: "text", text: JSON.stringify(res) }] };
+    }
+    case "screenshot": {
+      const result = await callDesktopHost("screenshot", args);
+      if (!args.region && typeof result.imageWidth === "number" && typeof result.logicalWidth === "number") {
+        lastScreenMetrics = {
+          logicalWidth: Number(result.logicalWidth),
+          logicalHeight: Number(result.logicalHeight),
+          imageWidth: Number(result.imageWidth),
+          imageHeight: Number(result.imageHeight),
+          scaleFactor: Number(result.scaleFactor) > 0 ? Number(result.scaleFactor) : 1,
+        };
+      }
+      return {
+        content: [
+          {
+            type: "text",
+            text: `Desktop screenshot captured. Image: ${String(result.imageWidth ?? "?")}x${String(result.imageHeight ?? "?")} (logical screen: ${String(result.logicalWidth ?? "?")}x${String(result.logicalHeight ?? "?")}, scaleFactor: ${String(result.scaleFactor ?? 1)}). Pass screenshot pixel coordinates directly to mouse (default coordinateSpace="image").`,
+          },
+          {
+            type: "image",
+            data: String(result.screenshotBase64),
+            mimeType: String(result.mimeType ?? "image/png"),
+          },
+        ],
+      };
+    }
+    case "mouse": {
+      const result = await callDesktopHost("mouse", {
+        ...args,
+        coordinateSpace: args.coordinateSpace === "logical" ? "logical" : "image",
+      });
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    }
+    case "keyboard": {
+      const result = await callDesktopHost("keyboard", args);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    }
+    case "windows": {
+      const action = String(args.action || "list");
+      if (action === "focus" && !String(args.title || "").trim()) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "ComputerUse error: title is required for windows(action='focus')." }],
+        };
+      }
+      const result = await callDesktopHost("windows", args);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    }
+    case "wait": {
+      const result = await callDesktopHost("wait", args);
+      return { content: [{ type: "text", text: JSON.stringify(result) }] };
+    }
+    default:
+      return { isError: true, content: [{ type: "text", text: `Unknown ComputerUse tool: ${name}` }] };
   }
 }
 
-function notifyOverlayAsync(text: string, x?: number, y?: number, clicking = false) {
-  if (!HOST_URL) return;
-  void fetch(new URL("/computer/command", HOST_URL), {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(HOST_TOKEN ? { "x-vibeharness-browser-token": HOST_TOKEN } : {}),
-    },
-    body: JSON.stringify({
-      op: "overlay",
-      text,
-      ...(typeof x === "number" && typeof y === "number" ? { x, y, clicking } : {}),
-    }),
-  }).catch(() => undefined);
-}
-
-function toLogicalCoords(rawX: number, rawY: number, coordinateSpace: string): { x: number; y: number } {
-  const metrics = lastScreenMetrics;
-  let x = Number(rawX) || 0;
-  let y = Number(rawY) || 0;
-  if (coordinateSpace !== "logical" && metrics && metrics.imageWidth > 0 && metrics.imageHeight > 0) {
-    x = (x * metrics.logicalWidth) / metrics.imageWidth;
-    y = (y * metrics.logicalHeight) / metrics.imageHeight;
-  }
-  if (metrics) {
-    x = Math.max(0, Math.min(metrics.logicalWidth - 1, Math.round(x)));
-    y = Math.max(0, Math.min(metrics.logicalHeight - 1, Math.round(y)));
-  } else {
-    x = Math.max(0, Math.round(x));
-    y = Math.max(0, Math.round(y));
-  }
-  return { x, y };
-}
-
-function toDriverPoint(logicalX: number, logicalY: number, usesPhysical: boolean): { x: number; y: number } {
-  const factor = usesPhysical ? (lastScreenMetrics?.scaleFactor || 1) : 1;
-  return {
-    x: Math.round(logicalX * factor),
-    y: Math.round(logicalY * factor),
-  };
-}
-
-async function handleToolCall(name: string, args: Record<string, unknown>) {
+async function handleToolCallStandalone(name: string, args: Record<string, unknown>) {
   const driver = getDesktopDriver();
-  try {
-    switch (name) {
-      case "session": {
-        const action = String(args.action || "status");
-        if (!HOST_URL) {
-          return {
-            content: [{ type: "text", text: JSON.stringify({ ok: true, active: false, interrupted: false, headless: true }) }],
-          };
+  switch (name) {
+    case "session":
+      return {
+        content: [{ type: "text", text: JSON.stringify({ ok: true, active: false, interrupted: false, headless: true }) }],
+      };
+    case "screenshot":
+      throw new Error(
+        "Desktop host bridge unavailable (missing VIBEHARNESS_BROWSER_HOST). Restart VibeHarness or re-enable the plugin.",
+      );
+    case "mouse": {
+      const action = String(args.action || "left_click") as MouseOptions["action"];
+      const res = await driver.mouse({
+        action,
+        x: Math.round(Number(args.x) || 0),
+        y: Math.round(Number(args.y) || 0),
+        ...(args.toX !== undefined ? { toX: Math.round(Number(args.toX) || 0) } : {}),
+        ...(args.toY !== undefined ? { toY: Math.round(Number(args.toY) || 0) } : {}),
+        ...(args.deltaX !== undefined ? { deltaX: Math.round(Number(args.deltaX) || 0) } : {}),
+        ...(args.deltaY !== undefined ? { deltaY: Math.round(Number(args.deltaY) || 0) } : {}),
+        ...(typeof args.button === "string" ? { button: args.button as MouseOptions["button"] } : {}),
+        ...(Array.isArray(args.modifiers) ? { modifiers: args.modifiers.map(String) } : {}),
+      });
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({ ok: true, action, feedback: res.feedback }),
+        }],
+      };
+    }
+    case "keyboard": {
+      const res = await driver.keyboard({
+        action: String(args.action || "type") as KeyboardOptions["action"],
+        ...(typeof args.text === "string" ? { text: args.text } : {}),
+        ...(Array.isArray(args.keys) ? { keys: args.keys.map(String) } : {}),
+      });
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({ ok: true, action: args.action, feedback: res.feedback }),
+        }],
+      };
+    }
+    case "windows": {
+      const action = String(args.action || "list");
+      if (action === "focus") {
+        const title = typeof args.title === "string" ? args.title : "";
+        if (!title.trim()) {
+          return { isError: true, content: [{ type: "text", text: "ComputerUse error: title is required for windows(action='focus')." }] };
         }
-        if (action === "enter") {
-          driver.enterTakeoverCursor?.();
-          const res = await callDesktopHost("session_enter", {});
-          sessionEntered = true;
-          startSessionInterruptWatch(driver);
-          return { content: [{ type: "text", text: JSON.stringify(res) }] };
-        }
-        if (action === "exit") {
-          driver.exitTakeoverCursor?.();
-          stopSessionInterruptWatch();
-          const res = await callDesktopHost("session_exit", {});
-          sessionEntered = false;
-          return { content: [{ type: "text", text: JSON.stringify(res) }] };
-        }
-        const res = await callDesktopHost("session_status", {});
-        if (res.interrupted) {
-          driver.exitTakeoverCursor?.();
-          sessionEntered = false;
+        const res = await driver.focusWindow(title);
+        if (!res.ok) {
+          return { isError: true, content: [{ type: "text", text: `ComputerUse error: ${res.error}` }] };
         }
         return { content: [{ type: "text", text: JSON.stringify(res) }] };
       }
-      case "screenshot": {
-        await ensureSessionAndCheckInterrupt(driver);
-        const result = await callDesktopHost("screenshot", args);
-        if (!args.region && typeof result.imageWidth === "number" && typeof result.logicalWidth === "number") {
-          lastScreenMetrics = {
-            logicalWidth: Number(result.logicalWidth),
-            logicalHeight: Number(result.logicalHeight),
-            imageWidth: Number(result.imageWidth),
-            imageHeight: Number(result.imageHeight),
-            scaleFactor: Number(result.scaleFactor) > 0 ? Number(result.scaleFactor) : 1,
-          };
-        }
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Desktop screenshot captured. Image: ${String(result.imageWidth ?? "?")}x${String(result.imageHeight ?? "?")} (logical screen: ${String(result.logicalWidth ?? "?")}x${String(result.logicalHeight ?? "?")}, scaleFactor: ${String(result.scaleFactor ?? 1)}). Pass screenshot pixel coordinates directly to mouse (default coordinateSpace="image").`,
-            },
-            {
-              type: "image",
-              data: String(result.screenshotBase64),
-              mimeType: String(result.mimeType ?? "image/png"),
-            },
-          ],
-        };
-      }
-      case "mouse": {
-        await ensureSessionAndCheckInterrupt(driver);
-        await ensureScreenMetrics();
-        const coordinateSpace = args.coordinateSpace === "logical" ? "logical" : "image";
-        const logical = toLogicalCoords(Number(args.x), Number(args.y), coordinateSpace);
-        const physical = toDriverPoint(logical.x, logical.y, driver.usesPhysicalCoords);
-        let toPhysical: { toX?: number; toY?: number } = {};
-        if (args.toX !== undefined && args.toY !== undefined) {
-          const toLogical = toLogicalCoords(Number(args.toX), Number(args.toY), coordinateSpace);
-          const mapped = toDriverPoint(toLogical.x, toLogical.y, driver.usesPhysicalCoords);
-          toPhysical = { toX: mapped.x, toY: mapped.y };
-        }
-        const action = String(args.action || "left_click") as MouseOptions["action"];
-        await hideOverlayBeforeInput();
-        const res = await driver.mouse({
-          action,
-          x: physical.x,
-          y: physical.y,
-          ...toPhysical,
-          ...(args.deltaX !== undefined ? { deltaX: Math.round(Number(args.deltaX) || 0) } : {}),
-          ...(args.deltaY !== undefined ? { deltaY: Math.round(Number(args.deltaY) || 0) } : {}),
-          ...(typeof args.button === "string" ? { button: args.button as MouseOptions["button"] } : {}),
-          ...(Array.isArray(args.modifiers) ? { modifiers: args.modifiers.map(String) } : {}),
-        });
-        notifyOverlayAsync(
-          "Agent 正在操作桌面鼠标",
-          logical.x,
-          logical.y,
-          action !== "move" && action !== "scroll",
-        );
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              ok: true,
-              action,
-              logicalPos: logical,
-              coordinateSpace,
-              feedback: res.feedback,
-            }),
-          }],
-        };
-      }
-      case "keyboard": {
-        await ensureSessionAndCheckInterrupt(driver);
-        const res = await driver.keyboard({
-          action: String(args.action || "type") as KeyboardOptions["action"],
-          ...(typeof args.text === "string" ? { text: args.text } : {}),
-          ...(Array.isArray(args.keys) ? { keys: args.keys.map(String) } : {}),
-        });
-        notifyOverlayAsync("Agent 正在输入桌面按键");
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({ ok: true, action: args.action, feedback: res.feedback }),
-          }],
-        };
-      }
-      case "windows": {
-        await ensureScreenMetrics();
-        const action = String(args.action || "list");
-        const factor = driver.usesPhysicalCoords ? (lastScreenMetrics?.scaleFactor || 1) : 1;
-        if (action === "focus") {
-          const title = typeof args.title === "string" ? args.title : "";
-          if (!title.trim()) {
-            return { isError: true, content: [{ type: "text", text: "ComputerUse error: title is required for windows(action='focus')." }] };
-          }
-          const res = await driver.focusWindow(title);
-          if (!res.ok) {
-            return { isError: true, content: [{ type: "text", text: `ComputerUse error: ${res.error}` }] };
-          }
-          return { content: [{ type: "text", text: JSON.stringify(res) }] };
-        }
-        const listRes = await driver.listWindows();
-        const windows = listRes.windows.map((w) => ({
-          ...w,
-          ...(typeof w.x === "number" ? { x: Math.round(w.x / factor) } : {}),
-          ...(typeof w.y === "number" ? { y: Math.round(w.y / factor) } : {}),
-          ...(typeof w.width === "number" ? { width: Math.round(w.width / factor) } : {}),
-          ...(typeof w.height === "number" ? { height: Math.round(w.height / factor) } : {}),
-        }));
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({ ok: true, foregroundWindow: listRes.foregroundWindow, windows }),
-          }],
-        };
-      }
-      case "wait": {
-        const windowTitle = typeof args.windowTitle === "string" ? args.windowTitle.trim() : "";
-        if (windowTitle) {
-          const needle = windowTitle.toLowerCase();
-          const timeoutMs = Math.min(Math.max(Math.round(Number(args.timeoutMs) || 10_000), 200), 30_000);
-          const startedAt = Date.now();
-          while (Date.now() - startedAt < timeoutMs) {
-            const listRes = await driver.listWindows();
-            const matched = listRes.windows.find((w) => w.title.toLowerCase().includes(needle));
-            if (matched) {
-              return {
-                content: [{
-                  type: "text",
-                  text: JSON.stringify({
-                    ok: true,
-                    waitedMs: Date.now() - startedAt,
-                    matchedWindow: matched,
-                    foregroundWindow: listRes.foregroundWindow,
-                  }),
-                }],
-              };
-            }
-            await new Promise((resolve) => setTimeout(resolve, 250));
-          }
-          return {
-            isError: true,
-            content: [{ type: "text", text: `Timed out after ${timeoutMs}ms waiting for window matching "${windowTitle}".` }],
-          };
-        }
-        const ms = Math.min(Math.max(Math.round(Number(args.ms) || 500), 50), 30_000);
-        await new Promise((resolve) => setTimeout(resolve, ms));
-        const feedback = await driver.getFeedback();
-        return {
-          content: [{ type: "text", text: JSON.stringify({ ok: true, waitedMs: ms, feedback }) }],
-        };
-      }
-      default:
-        return { isError: true, content: [{ type: "text", text: `Unknown ComputerUse tool: ${name}` }] };
+      const listRes = await driver.listWindows();
+      return {
+        content: [{
+          type: "text",
+          text: JSON.stringify({ ok: true, foregroundWindow: listRes.foregroundWindow, windows: listRes.windows }),
+        }],
+      };
     }
+    case "wait": {
+      const windowTitle = typeof args.windowTitle === "string" ? args.windowTitle.trim() : "";
+      if (windowTitle) {
+        const needle = windowTitle.toLowerCase();
+        const timeoutMs = Math.min(Math.max(Math.round(Number(args.timeoutMs) || 10_000), 200), 30_000);
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < timeoutMs) {
+          const listRes = await driver.listWindows();
+          const matched = listRes.windows.find((w) => w.title.toLowerCase().includes(needle));
+          if (matched) {
+            return {
+              content: [{
+                type: "text",
+                text: JSON.stringify({
+                  ok: true,
+                  waitedMs: Date.now() - startedAt,
+                  matchedWindow: matched,
+                  foregroundWindow: listRes.foregroundWindow,
+                }),
+              }],
+            };
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        return {
+          isError: true,
+          content: [{ type: "text", text: `Timed out after ${timeoutMs}ms waiting for window matching "${windowTitle}".` }],
+        };
+      }
+      const ms = Math.min(Math.max(Math.round(Number(args.ms) || 500), 50), 30_000);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      const feedback = await driver.getFeedback();
+      return { content: [{ type: "text", text: JSON.stringify({ ok: true, waitedMs: ms, feedback }) }] };
+    }
+    default:
+      return { isError: true, content: [{ type: "text", text: `Unknown ComputerUse tool: ${name}` }] };
+  }
+}
+
+async function handleToolCall(name: string, args: Record<string, unknown>) {
+  try {
+    return HOST_URL
+      ? await handleToolCallViaHost(name, args)
+      : await handleToolCallStandalone(name, args);
   } catch (error) {
     return {
       isError: true,
@@ -516,7 +384,7 @@ rl.on("line", async (line) => {
           result: {
             protocolVersion: "2024-11-05",
             capabilities: { tools: {} },
-            serverInfo: { name: "computer_use", version: "2.0.0" },
+            serverInfo: { name: "computer_use", version: "2.1.0" },
           },
         });
         break;

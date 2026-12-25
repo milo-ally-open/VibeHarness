@@ -32,6 +32,31 @@ const SM_XVIRTUALSCREEN = 76;
 const SM_YVIRTUALSCREEN = 77;
 const SM_CXVIRTUALSCREEN = 78;
 const SM_CYVIRTUALSCREEN = 79;
+const VK_LSHIFT = 0xa0;
+const VK_RSHIFT = 0xa1;
+const VK_SHIFT = 0x10;
+const VK_LCONTROL = 0xa2;
+const VK_RCONTROL = 0xa3;
+const VK_CONTROL = 0x11;
+const VK_LMENU = 0xa4;
+const VK_RMENU = 0xa5;
+const VK_MENU = 0x12;
+const VK_LWIN = 0x5b;
+const VK_RWIN = 0x5c;
+const ALL_MODIFIER_VKS = [
+  { vk: VK_LSHIFT, ext: false },
+  { vk: VK_RSHIFT, ext: false },
+  { vk: VK_SHIFT, ext: false },
+  { vk: VK_LCONTROL, ext: false },
+  { vk: VK_RCONTROL, ext: true },
+  { vk: VK_CONTROL, ext: false },
+  { vk: VK_LMENU, ext: false },
+  { vk: VK_RMENU, ext: true },
+  { vk: VK_MENU, ext: false },
+  { vk: VK_LWIN, ext: true },
+  { vk: VK_RWIN, ext: true },
+];
+const VIBEHARNESS_EXTRA_INFO = 0x56484355n;
 
 const kernel32 = dlopen("kernel32.dll", {
   GetLastError: { args: [], returns: FFIType.u32 },
@@ -59,6 +84,8 @@ const user32 = dlopen("user32.dll", {
   FindWindowW: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
   FindWindowExW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.ptr },
   MapVirtualKeyW: { args: [FFIType.u32, FFIType.u32], returns: FFIType.u32 },
+  GetAsyncKeyState: { args: [FFIType.i32], returns: FFIType.i16 },
+  VkKeyScanW: { args: [FFIType.u16], returns: FFIType.i16 },
   CreateIconFromResourceEx: {
     args: [FFIType.ptr, FFIType.u32, FFIType.bool, FFIType.u32, FFIType.i32, FFIType.i32, FFIType.u32],
     returns: FFIType.ptr,
@@ -164,10 +191,10 @@ function toVirtualNormalized(x: number, y: number): { normX: number; normY: numb
 }
 
 const VK_MAP: Record<string, { vk: number; ext?: boolean }> = {
-  ctrl: { vk: 0x11 }, control: { vk: 0x11 },
-  shift: { vk: 0x10 },
-  alt: { vk: 0x12 }, menu: { vk: 0x12 },
-  win: { vk: 0x5b, ext: true }, meta: { vk: 0x5b, ext: true }, super: { vk: 0x5b, ext: true }, cmd: { vk: 0x5b, ext: true },
+  ctrl: { vk: VK_LCONTROL }, control: { vk: VK_LCONTROL }, lctrl: { vk: VK_LCONTROL }, rctrl: { vk: VK_RCONTROL, ext: true },
+  shift: { vk: VK_LSHIFT }, lshift: { vk: VK_LSHIFT }, rshift: { vk: VK_RSHIFT },
+  alt: { vk: VK_LMENU }, menu: { vk: VK_LMENU }, lalt: { vk: VK_LMENU }, ralt: { vk: VK_RMENU, ext: true },
+  win: { vk: VK_LWIN, ext: true }, meta: { vk: VK_LWIN, ext: true }, super: { vk: VK_LWIN, ext: true }, cmd: { vk: VK_LWIN, ext: true },
   enter: { vk: 0x0d }, return: { vk: 0x0d },
   tab: { vk: 0x09 },
   esc: { vk: 0x1b }, escape: { vk: 0x1b },
@@ -185,17 +212,26 @@ const VK_MAP: Record<string, { vk: number; ext?: boolean }> = {
   f9: { vk: 0x78 }, f10: { vk: 0x79 }, f11: { vk: 0x7a }, f12: { vk: 0x7b },
 };
 
-function resolveVk(name: string): { vk: number; ext: boolean } {
+function resolveVk(name: string): { vk: number; ext: boolean; needsShift?: boolean } {
   const k = name.trim().toLowerCase();
   if (VK_MAP[k]) return { vk: VK_MAP[k].vk, ext: Boolean(VK_MAP[k].ext) };
-  if (k.length === 1) {
-    const code = k.toUpperCase().charCodeAt(0);
-    if ((code >= 65 && code <= 90) || (code >= 48 && code <= 57)) {
-      return { vk: code, ext: false };
+  if (name.length === 1) {
+    const code = name.charCodeAt(0);
+    const upper = name.toUpperCase().charCodeAt(0);
+    if ((upper >= 65 && upper <= 90) || (upper >= 48 && upper <= 57)) {
+      return { vk: upper, ext: false };
+    }
+    const scanResult = user32.symbols.VkKeyScanW(code);
+    if (scanResult !== -1) {
+      const vk = scanResult & 0xff;
+      const shiftState = (scanResult >> 8) & 0xff;
+      return { vk, ext: false, needsShift: (shiftState & 1) !== 0 };
     }
   }
   throw new Error(`Unsupported key name: ${name}`);
 }
+
+const heldKeyVks = new Set<number>();
 
 function sendKeyInput(vk: number, scan: number, flags: number): void {
   const buf = new ArrayBuffer(40);
@@ -204,6 +240,7 @@ function sendKeyInput(vk: number, scan: number, flags: number): void {
   view.setUint16(8, vk, true);
   view.setUint16(10, scan, true);
   view.setUint32(12, flags, true);
+  view.setBigUint64(24, VIBEHARNESS_EXTRA_INFO, true);
   const sent = user32.symbols.SendInput(1, ptr(buf), 40);
   if (sent === 0) {
     const err = kernel32.symbols.GetLastError();
@@ -212,10 +249,39 @@ function sendKeyInput(vk: number, scan: number, flags: number): void {
 }
 
 function sendKeyState(name: string, keyUp: boolean): void {
-  const { vk, ext } = resolveVk(name);
+  const { vk, ext, needsShift } = resolveVk(name);
+  if (!keyUp && needsShift) {
+    const sScan = user32.symbols.MapVirtualKeyW(VK_LSHIFT, 0);
+    sendKeyInput(VK_LSHIFT, sScan, 0);
+    heldKeyVks.add(VK_LSHIFT);
+  }
   const scan = user32.symbols.MapVirtualKeyW(vk, 0);
   const flags = (ext ? KEYEVENTF_EXTENDEDKEY : 0) | (keyUp ? KEYEVENTF_KEYUP : 0);
+  if (keyUp) heldKeyVks.delete(vk);
+  else heldKeyVks.add(vk);
   sendKeyInput(vk, scan, flags);
+  if (keyUp && needsShift && heldKeyVks.has(VK_LSHIFT)) {
+    const sScan = user32.symbols.MapVirtualKeyW(VK_LSHIFT, 0);
+    sendKeyInput(VK_LSHIFT, sScan, KEYEVENTF_KEYUP);
+    heldKeyVks.delete(VK_LSHIFT);
+  }
+}
+
+function releaseStuckModifiers(): void {
+  for (const vk of [...heldKeyVks].reverse()) {
+    const isExt = vk === VK_RCONTROL || vk === VK_RMENU || vk === VK_LWIN || vk === VK_RWIN;
+    const scan = user32.symbols.MapVirtualKeyW(vk, 0);
+    try { sendKeyInput(vk, scan, (isExt ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP); } catch {}
+    heldKeyVks.delete(vk);
+  }
+  for (const mod of ALL_MODIFIER_VKS) {
+    if ((user32.symbols.GetAsyncKeyState(mod.vk) & 0x8000) !== 0) {
+      const scan = user32.symbols.MapVirtualKeyW(mod.vk, 0);
+      try {
+        sendKeyInput(mod.vk, scan, (mod.ext ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP);
+      } catch {}
+    }
+  }
 }
 
 function buttonFlags(button?: string): { down: number; up: number } {
@@ -412,6 +478,7 @@ function installTakeoverCursor(): void {
 }
 
 function restoreTakeoverCursor(): void {
+  releaseStuckModifiers();
   if (!takeoverCursorActive) return;
   try {
     user32.symbols.SystemParametersInfoW(SPI_SETCURSORS, 0, null, 0);
@@ -533,12 +600,13 @@ export function createWin32Driver(): DesktopDriver {
     async keyboard(options: KeyboardOptions) {
       switch (options.action) {
         case "type": {
+          releaseStuckModifiers();
           const text = options.text ?? "";
           for (const ch of text) {
             if (ch === "\r") continue;
             if (ch === "\n") {
-              sendKeyInput(0x0d, 0, 0);
-              sendKeyInput(0x0d, 0, KEYEVENTF_KEYUP);
+              sendKeyInput(0x0d, 0x1c, 0);
+              sendKeyInput(0x0d, 0x1c, KEYEVENTF_KEYUP);
               continue;
             }
             const code = ch.charCodeAt(0);
@@ -549,10 +617,17 @@ export function createWin32Driver(): DesktopDriver {
         }
         case "key":
         case "hotkey": {
+          releaseStuckModifiers();
           const keys = options.keys ?? [];
-          for (const k of keys) sendKeyState(k, false);
-          sleepSync(15);
-          for (let i = keys.length - 1; i >= 0; i -= 1) sendKeyState(keys[i], true);
+          try {
+            for (const k of keys) sendKeyState(k, false);
+            sleepSync(15);
+          } finally {
+            for (let i = keys.length - 1; i >= 0; i -= 1) {
+              try { sendKeyState(keys[i], true); } catch {}
+            }
+            releaseStuckModifiers();
+          }
           break;
         }
         case "key_down":

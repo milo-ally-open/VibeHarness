@@ -1,580 +1,881 @@
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const readline = require("node:readline");
+/**
+ * Native Windows desktop input & window driver built directly on Win32 APIs via koffi.
+ *
+ * Replaces the legacy PowerShell + C# Add-Type bridge:
+ * - Zero PowerShell subprocesses, zero runtime C# compilation, zero temporary scripts.
+ * - Non-blocking async delays with immediate abort-epoch cancellation.
+ * - Automatic modifier tracking and stuck-key cleanup (prevents Ctrl/Alt/Shift/Win hijacking).
+ * - Non-intrusive physical Esc detection via GetAsyncKeyState(VK_ESCAPE).
+ */
+const INPUT_MOUSE = 0;
+const INPUT_KEYBOARD = 1;
+const KEYEVENTF_EXTENDEDKEY = 0x0001;
+const KEYEVENTF_KEYUP = 0x0002;
+const KEYEVENTF_UNICODE = 0x0004;
 
-const WORKER_READY_TIMEOUT_MS = 15_000;
-const WORKER_COMMAND_TIMEOUT_MS = 10_000;
+const MOUSEEVENTF_MOVE = 0x0001;
+const MOUSEEVENTF_LEFTDOWN = 0x0002;
+const MOUSEEVENTF_LEFTUP = 0x0004;
+const MOUSEEVENTF_RIGHTDOWN = 0x0008;
+const MOUSEEVENTF_RIGHTUP = 0x0010;
+const MOUSEEVENTF_MIDDLEDOWN = 0x0020;
+const MOUSEEVENTF_MIDDLEUP = 0x0040;
+const MOUSEEVENTF_WHEEL = 0x0800;
+const MOUSEEVENTF_HWHEEL = 0x1000;
+const MOUSEEVENTF_VIRTUALDESK = 0x4000;
+const MOUSEEVENTF_ABSOLUTE = 0x8000;
 
-const WIN32_INPUT_BRIDGE = String.raw`
-$ErrorActionPreference = 'Stop'
-[Console]::InputEncoding = [System.Text.Encoding]::UTF8
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+const DWMWA_CLOAKED = 14;
+const GA_ROOT = 2;
+const SW_RESTORE = 9;
+const SPI_SETCURSORS = 0x0057;
+const OCR_NORMAL = 32512;
+const OCR_IBEAM = 32513;
+const OCR_HAND = 32649;
+const SM_CXSCREEN = 0;
+const SM_CYSCREEN = 1;
+const SM_XVIRTUALSCREEN = 76;
+const SM_YVIRTUALSCREEN = 77;
+const SM_CXVIRTUALSCREEN = 78;
+const SM_CYVIRTUALSCREEN = 79;
+const VK_ESCAPE = 0x1b;
+const VIBEHARNESS_EXTRA_INFO = 0x56484355n;
 
-if ($env:VIBEHARNESS_NATIVE_DLL -and (Test-Path -LiteralPath $env:VIBEHARNESS_NATIVE_DLL)) {
-    [Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes($env:VIBEHARNESS_NATIVE_DLL)) | Out-Null
-} else {
-Add-Type -TypeDefinition @"
-using System;
-using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Threading;
+const ALL_MODIFIER_VKS = [
+  { vk: 0xa0, ext: false }, // VK_LSHIFT
+  { vk: 0xa1, ext: false }, // VK_RSHIFT
+  { vk: 0x10, ext: false }, // VK_SHIFT
+  { vk: 0xa2, ext: false }, // VK_LCONTROL
+  { vk: 0xa3, ext: true },  // VK_RCONTROL
+  { vk: 0x11, ext: false }, // VK_CONTROL
+  { vk: 0xa4, ext: false }, // VK_LMENU (Left Alt)
+  { vk: 0xa5, ext: true },  // VK_RMENU (Right Alt)
+  { vk: 0x12, ext: false }, // VK_MENU
+  { vk: 0x5b, ext: true },  // VK_LWIN
+  { vk: 0x5c, ext: true },  // VK_RWIN
+];
 
-public static class VhDesktopNative {
-    [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-    [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-    [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
-    [DllImport("user32.dll")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
-    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-    [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
-    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT lpPoint);
-    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT Point);
-    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
-    [DllImport("user32.dll")] public static extern uint GetDoubleClickTime();
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
-    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+const VK_MAP = {
+  ctrl: { vk: 0xa2, ext: false },
+  control: { vk: 0xa2, ext: false },
+  lctrl: { vk: 0xa2, ext: false },
+  rctrl: { vk: 0xa3, ext: true },
+  shift: { vk: 0xa0, ext: false },
+  lshift: { vk: 0xa0, ext: false },
+  rshift: { vk: 0xa1, ext: false },
+  alt: { vk: 0xa4, ext: false },
+  menu: { vk: 0xa4, ext: false },
+  lalt: { vk: 0xa4, ext: false },
+  ralt: { vk: 0xa5, ext: true },
+  win: { vk: 0x5b, ext: true },
+  meta: { vk: 0x5b, ext: true },
+  super: { vk: 0x5b, ext: true },
+  cmd: { vk: 0x5b, ext: true },
+  enter: { vk: 0x0d, ext: false },
+  return: { vk: 0x0d, ext: false },
+  tab: { vk: 0x09, ext: false },
+  esc: { vk: 0x1b, ext: false },
+  escape: { vk: 0x1b, ext: false },
+  space: { vk: 0x20, ext: false },
+  backspace: { vk: 0x08, ext: false },
+  delete: { vk: 0x2e, ext: true },
+  del: { vk: 0x2e, ext: true },
+  insert: { vk: 0x2d, ext: true },
+  home: { vk: 0x24, ext: true },
+  end: { vk: 0x23, ext: true },
+  pageup: { vk: 0x21, ext: true },
+  pagedown: { vk: 0x22, ext: true },
+  left: { vk: 0x25, ext: true },
+  up: { vk: 0x26, ext: true },
+  right: { vk: 0x27, ext: true },
+  down: { vk: 0x28, ext: true },
+  apps: { vk: 0x5d, ext: true },
+  menu_key: { vk: 0x5d, ext: true },
+  capslock: { vk: 0x14, ext: false },
+  printscreen: { vk: 0x2c, ext: true },
+  f1: { vk: 0x70, ext: false },
+  f2: { vk: 0x71, ext: false },
+  f3: { vk: 0x72, ext: false },
+  f4: { vk: 0x73, ext: false },
+  f5: { vk: 0x74, ext: false },
+  f6: { vk: 0x75, ext: false },
+  f7: { vk: 0x76, ext: false },
+  f8: { vk: 0x77, ext: false },
+  f9: { vk: 0x78, ext: false },
+  f10: { vk: 0x79, ext: false },
+  f11: { vk: 0x7a, ext: false },
+  f12: { vk: 0x7b, ext: false },
+};
 
-    [StructLayout(LayoutKind.Sequential)]
-    public struct POINT { public int X; public int Y; }
+function buildAgentCursorDib(size = 32) {
+  const xorBytes = size * size * 4;
+  const andStride = Math.ceil(size / 32) * 4;
+  const andBytes = andStride * size;
+  const headerSize = 40;
+  const buf = new ArrayBuffer(headerSize + xorBytes + andBytes);
+  const view = new DataView(buf);
+  view.setUint32(0, headerSize, true);
+  view.setInt32(4, size, true);
+  view.setInt32(8, size * 2, true);
+  view.setUint16(12, 1, true);
+  view.setUint16(14, 32, true);
+  view.setUint32(16, 0, true);
 
-    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct INPUT { public uint type; public InputUnion u; }
-
-    [StructLayout(LayoutKind.Explicit)]
-    public struct InputUnion {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
+  const poly = [
+    [2, 2],
+    [21, 12],
+    [13, 15],
+    [9, 24],
+  ];
+  const inside = (px, py) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i];
+      const [xj, yj] = poly[j];
+      if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi)) {
+        c = !c;
+      }
     }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
-
-    public const uint INPUT_MOUSE = 0;
-    public const uint INPUT_KEYBOARD = 1;
-    public const uint KEYEVENTF_KEYUP = 0x0002;
-    public const uint KEYEVENTF_UNICODE = 0x0004;
-    public const uint MOUSEEVENTF_MOVE = 0x0001;
-    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
-    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
-    public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
-    public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
-    public const uint MOUSEEVENTF_MIDDLEDOWN = 0x0020;
-    public const uint MOUSEEVENTF_MIDDLEUP = 0x0040;
-    public const uint MOUSEEVENTF_WHEEL = 0x0800;
-    public const uint MOUSEEVENTF_HWHEEL = 0x01000;
-
-    private static INPUT MouseInput(uint flags, int dx = 0, int dy = 0, uint mouseData = 0) {
-        return new INPUT {
-            type = INPUT_MOUSE,
-            u = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = mouseData, dwFlags = flags, time = 0, dwExtraInfo = IntPtr.Zero } }
-        };
+    return c;
+  };
+  const nearEdge = (px, py) => {
+    for (let d = -1.6; d <= 1.6; d += 0.8) {
+      for (let e = -1.6; e <= 1.6; e += 0.8) {
+        if (inside(px + d, py + e)) return true;
+      }
     }
+    return false;
+  };
 
-    public static void MoveMouse(int x, int y) {
-        SetCursorPos(x, y);
-        var move = new INPUT[] { MouseInput(MOUSEEVENTF_MOVE) };
-        SendInput(1, move, Marshal.SizeOf(typeof(INPUT)));
+  for (let y = 0; y < size; y += 1) {
+    const dibRow = size - 1 - y;
+    for (let x = 0; x < size; x += 1) {
+      const offset = headerSize + (dibRow * size + x) * 4;
+      const inFill = inside(x + 0.5, y + 0.5);
+      const inBorder = !inFill && nearEdge(x + 0.5, y + 0.5);
+      if (inFill) {
+        const t = Math.min(1, (x + y) / 36);
+        const r = Math.round(56 + t * (139 - 56));
+        const g = Math.round(189 + t * (92 - 189));
+        const b = Math.round(248 + t * (246 - 248));
+        view.setUint8(offset, b);
+        view.setUint8(offset + 1, g);
+        view.setUint8(offset + 2, r);
+        view.setUint8(offset + 3, 255);
+      } else if (inBorder) {
+        view.setUint8(offset, 255);
+        view.setUint8(offset + 1, 255);
+        view.setUint8(offset + 2, 255);
+        view.setUint8(offset + 3, 255);
+      }
     }
+  }
 
-    private static void ResolveMouseFlags(string button, out uint downFlag, out uint upFlag) {
-        string b = (button ?? "left").ToLowerInvariant();
-        if (b == "right") { downFlag = MOUSEEVENTF_RIGHTDOWN; upFlag = MOUSEEVENTF_RIGHTUP; return; }
-        if (b == "middle") { downFlag = MOUSEEVENTF_MIDDLEDOWN; upFlag = MOUSEEVENTF_MIDDLEUP; return; }
-        downFlag = MOUSEEVENTF_LEFTDOWN; upFlag = MOUSEEVENTF_LEFTUP;
-    }
-
-    public static void SendMouseClick(int x, int y, string button, int clickCount) {
-        uint downFlag, upFlag;
-        ResolveMouseFlags(button, out downFlag, out upFlag);
-        int count = clickCount < 1 ? 1 : clickCount;
-        MoveMouse(x, y);
-        Thread.Sleep(40);
-        int sz = Marshal.SizeOf(typeof(INPUT));
-        for (int i = 0; i < count; i++) {
-            if (i > 0) Thread.Sleep(80);
-            SendInput(1, new INPUT[] { MouseInput(downFlag) }, sz);
-            Thread.Sleep(25);
-            SendInput(1, new INPUT[] { MouseInput(upFlag) }, sz);
-        }
-        Thread.Sleep(40);
-    }
-
-    public static void SendMouseButtonState(int x, int y, string button, bool up) {
-        uint downFlag, upFlag;
-        ResolveMouseFlags(button, out downFlag, out upFlag);
-        MoveMouse(x, y);
-        Thread.Sleep(15);
-        SendInput(1, new INPUT[] { MouseInput(up ? upFlag : downFlag) }, Marshal.SizeOf(typeof(INPUT)));
-    }
-
-    public static void SendMouseDrag(int x, int y, int toX, int toY) {
-        int sz = Marshal.SizeOf(typeof(INPUT));
-        MoveMouse(x, y);
-        Thread.Sleep(25);
-        SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_LEFTDOWN) }, sz);
-        Thread.Sleep(60);
-        MoveMouse(toX, toY);
-        Thread.Sleep(60);
-        SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_LEFTUP) }, sz);
-    }
-
-    public static void SendMouseScroll(int x, int y, int deltaX, int deltaY) {
-        int sz = Marshal.SizeOf(typeof(INPUT));
-        MoveMouse(x, y);
-        Thread.Sleep(15);
-        if (deltaY != 0) SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)deltaY)) }, sz);
-        if (deltaX != 0) SendInput(1, new INPUT[] { MouseInput(MOUSEEVENTF_HWHEEL, 0, 0, unchecked((uint)deltaX)) }, sz);
-    }
-
-    public static void SendUnicodeText(string text) {
-        if (string.IsNullOrEmpty(text)) return;
-        var list = new List<INPUT>(text.Length * 2);
-        foreach (char ch in text) {
-            if (ch == '\r') continue;
-            if (ch == '\n') {
-                list.Add(KeyInput(0x0D, 0, 0));
-                list.Add(KeyInput(0x0D, 0, KEYEVENTF_KEYUP));
-                continue;
-            }
-            list.Add(KeyInput(0, (ushort)ch, KEYEVENTF_UNICODE));
-            list.Add(KeyInput(0, (ushort)ch, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
-        }
-        if (list.Count > 0) SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
-    }
-
-    public static void SendVirtualKeys(ushort[] keys) {
-        if (keys == null || keys.Length == 0) return;
-        var list = new List<INPUT>(keys.Length * 2);
-        for (int i = 0; i < keys.Length; i++) list.Add(KeyInput(keys[i], 0, 0));
-        for (int i = keys.Length - 1; i >= 0; i--) list.Add(KeyInput(keys[i], 0, KEYEVENTF_KEYUP));
-        SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(INPUT)));
-    }
-
-    private static INPUT KeyInput(ushort vk, ushort scan, uint flags) {
-        return new INPUT {
-            type = INPUT_KEYBOARD,
-            u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = flags, time = 0, dwExtraInfo = IntPtr.Zero } }
-        };
-    }
-
-    private static string ReadWindowTitle(IntPtr hWnd) {
-        int len = GetWindowTextLength(hWnd);
-        if (len <= 0) return "";
-        var sb = new StringBuilder(len + 1);
-        GetWindowText(hWnd, sb, sb.Capacity);
-        return sb.ToString().Trim();
-    }
-
-    private static string ReadWindowClass(IntPtr hWnd) {
-        var sb = new StringBuilder(128);
-        int len = GetClassName(hWnd, sb, sb.Capacity);
-        return len > 0 ? sb.ToString() : "";
-    }
-
-    private static bool IsWindowCloaked(IntPtr hWnd) {
-        int cloaked = 0;
-        int hr = DwmGetWindowAttribute(hWnd, 14, out cloaked, Marshal.SizeOf(typeof(int)));
-        return hr == 0 && cloaked != 0;
-    }
-
-    public static Dictionary<string, object> DescribeWindow(IntPtr hWnd) {
-        if (hWnd == IntPtr.Zero) return null;
-        return new Dictionary<string, object> {
-            { "handle", hWnd.ToInt64().ToString() },
-            { "title", ReadWindowTitle(hWnd) },
-            { "className", ReadWindowClass(hWnd) }
-        };
-    }
-
-    public static Dictionary<string, object> GetInputFeedback() {
-        POINT pt;
-        GetCursorPos(out pt);
-        IntPtr fg = GetForegroundWindow();
-        IntPtr under = WindowFromPoint(pt);
-        IntPtr rootUnder = under != IntPtr.Zero ? GetAncestor(under, 2) : IntPtr.Zero;
-        return new Dictionary<string, object> {
-            { "foregroundWindow", DescribeWindow(fg) },
-            { "windowUnderCursor", DescribeWindow(rootUnder != IntPtr.Zero ? rootUnder : under) },
-            { "cursorPos", new Dictionary<string, object> { { "x", pt.X }, { "y", pt.Y } } },
-            { "doubleClickTimeMs", (int)GetDoubleClickTime() }
-        };
-    }
-
-    public static bool FocusDesktop() {
-        IntPtr progman = FindWindow("Progman", null);
-        IntPtr defView = progman != IntPtr.Zero ? FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null) : IntPtr.Zero;
-        IntPtr target = progman;
-        if (defView == IntPtr.Zero) {
-            IntPtr worker = IntPtr.Zero;
-            while ((worker = FindWindowEx(IntPtr.Zero, worker, "WorkerW", null)) != IntPtr.Zero) {
-                defView = FindWindowEx(worker, IntPtr.Zero, "SHELLDLL_DefView", null);
-                if (defView != IntPtr.Zero) { target = worker; break; }
-            }
-        }
-        if (target == IntPtr.Zero) return false;
-        SetForegroundWindow(target);
-        if (defView != IntPtr.Zero) {
-            IntPtr listView = FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
-            if (listView != IntPtr.Zero) SetForegroundWindow(listView);
-        }
-        return true;
-    }
-
-    public static List<object> ListVisibleWindows() {
-        var result = new List<object>();
-        IntPtr fg = GetForegroundWindow();
-        int zOrder = 0;
-        EnumWindows((hWnd, lParam) => {
-            if (!IsWindowVisible(hWnd)) return true;
-            if (IsIconic(hWnd)) return true;
-            if (IsWindowCloaked(hWnd)) return true;
-            string title = ReadWindowTitle(hWnd);
-            if (string.IsNullOrEmpty(title)) return true;
-            string cls = ReadWindowClass(hWnd);
-            if (cls == "Windows.UI.Core.CoreWindow" && title == "Windows 输入体验") return true;
-            RECT rect;
-            if (!GetWindowRect(hWnd, out rect)) return true;
-            if (rect.Left <= -10000 || rect.Top <= -10000) return true;
-            int w = rect.Right - rect.Left;
-            int h = rect.Bottom - rect.Top;
-            if (w <= 10 || h <= 10) return true;
-            result.Add(new Dictionary<string, object> {
-                { "zOrder", zOrder++ },
-                { "isForeground", hWnd == fg },
-                { "handle", hWnd.ToInt64().ToString() },
-                { "title", title },
-                { "className", cls },
-                { "x", rect.Left },
-                { "y", rect.Top },
-                { "width", w },
-                { "height", h }
-            });
-            return result.Count < 60;
-        }, IntPtr.Zero);
-        return result;
-    }
-}
-"@
+  const curBuf = new Uint8Array(4 + buf.byteLength);
+  const curView = new DataView(curBuf.buffer);
+  curView.setUint16(0, 2, true);
+  curView.setUint16(2, 2, true);
+  curBuf.set(new Uint8Array(buf), 4);
+  return curBuf;
 }
 
-[VhDesktopNative]::SetProcessDPIAware() | Out-Null
+function createWindowsDriver() {
+  let api = null;
+  let takeoverCursorActive = false;
+  let exitHookRegistered = false;
+  const heldVirtualKeys = new Set();
+  const heldMouseButtons = new Set();
 
-$vkMap = @{
-    'ctrl' = 0x11; 'control' = 0x11; 'shift' = 0x10; 'alt' = 0x12; 'menu' = 0x12;
-    'win' = 0x5B; 'meta' = 0x5B; 'super' = 0x5B; 'cmd' = 0x5B;
-    'enter' = 0x0D; 'return' = 0x0D; 'tab' = 0x09; 'esc' = 0x1B; 'escape' = 0x1B;
-    'space' = 0x20; 'backspace' = 0x08; 'delete' = 0x2E; 'del' = 0x2E;
-    'home' = 0x24; 'end' = 0x23; 'pageup' = 0x21; 'pagedown' = 0x22;
-    'left' = 0x25; 'up' = 0x26; 'right' = 0x27; 'down' = 0x28;
-    'apps' = 0x5D; 'menu_key' = 0x5D; 'capslock' = 0x14; 'insert' = 0x2D; 'printscreen' = 0x2C;
-    'f1' = 0x70; 'f2' = 0x71; 'f3' = 0x72; 'f4' = 0x73; 'f5' = 0x74; 'f6' = 0x75;
-    'f7' = 0x76; 'f8' = 0x77; 'f9' = 0x78; 'f10' = 0x79; 'f11' = 0x7A; 'f12' = 0x7B;
-}
+  function ensureApi() {
+    if (api) return api;
+    const koffi = require("koffi");
+    const POINT = koffi.struct("VH_POINT", { x: "int", y: "int" });
+    const RECT = koffi.struct("VH_RECT", { left: "int", top: "int", right: "int", bottom: "int" });
+    const EnumWindowsProc = koffi.proto("bool __stdcall VH_EnumWindowsProc(uintptr_t hwnd, intptr_t lParam)");
 
-function Resolve-Vk([string]$name) {
-    $k = $name.Trim().ToLowerInvariant()
-    if ($vkMap.ContainsKey($k)) { return [uint16]$vkMap[$k] }
-    if ($k.Length -eq 1) {
-        $ch = $k[0]
-        if ($ch -ge 'a' -and $ch -le 'z') { return [uint16]([int][char]::ToUpperInvariant($ch)) }
-        if ($ch -ge '0' -and $ch -le '9') { return [uint16]([int]$ch) }
-    }
-    throw "Unsupported key: $name"
-}
+    const user32 = koffi.load("user32.dll");
+    const kernel32 = koffi.load("kernel32.dll");
+    const dwmapi = koffi.load("dwmapi.dll");
 
-[Console]::Out.WriteLine('{"ready":true}')
-[Console]::Out.Flush()
+    const fn = {
+      GetLastError: kernel32.func("uint32 __stdcall GetLastError()"),
+      SetProcessDpiAwarenessContext: user32.func("bool __stdcall SetProcessDpiAwarenessContext(intptr_t value)"),
+      SetProcessDPIAware: user32.func("bool __stdcall SetProcessDPIAware()"),
+      GetSystemMetrics: user32.func("int __stdcall GetSystemMetrics(int nIndex)"),
+      SendInput: user32.func("uint32 __stdcall SendInput(uint32 cInputs, void *pInputs, int cbSize)"),
+      GetDoubleClickTime: user32.func("uint32 __stdcall GetDoubleClickTime()"),
+      GetCursorPos: user32.func("bool __stdcall GetCursorPos(_Out_ VH_POINT *lpPoint)"),
+      GetAsyncKeyState: user32.func("int16 __stdcall GetAsyncKeyState(int vKey)"),
+      VkKeyScanW: user32.func("int16 __stdcall VkKeyScanW(uint16 ch)"),
+      MapVirtualKeyW: user32.func("uint32 __stdcall MapVirtualKeyW(uint32 uCode, uint32 uMapType)"),
+      GetForegroundWindow: user32.func("uintptr_t __stdcall GetForegroundWindow()"),
+      SetForegroundWindow: user32.func("bool __stdcall SetForegroundWindow(uintptr_t hWnd)"),
+      ShowWindow: user32.func("bool __stdcall ShowWindow(uintptr_t hWnd, int nCmdShow)"),
+      WindowFromPoint: user32.func("uintptr_t __stdcall WindowFromPoint(int64 Point)"),
+      GetAncestor: user32.func("uintptr_t __stdcall GetAncestor(uintptr_t hwnd, uint32 gaFlags)"),
+      EnumWindows: user32.func("bool __stdcall EnumWindows(VH_EnumWindowsProc *lpEnumFunc, intptr_t lParam)"),
+      IsWindowVisible: user32.func("bool __stdcall IsWindowVisible(uintptr_t hWnd)"),
+      IsIconic: user32.func("bool __stdcall IsIconic(uintptr_t hWnd)"),
+      GetWindowTextLengthW: user32.func("int __stdcall GetWindowTextLengthW(uintptr_t hWnd)"),
+      GetWindowTextW: user32.func("int __stdcall GetWindowTextW(uintptr_t hWnd, _Out_ uint16 *lpString, int nMaxCount)"),
+      GetClassNameW: user32.func("int __stdcall GetClassNameW(uintptr_t hWnd, _Out_ uint16 *lpClassName, int nMaxCount)"),
+      GetWindowRect: user32.func("bool __stdcall GetWindowRect(uintptr_t hWnd, _Out_ VH_RECT *lpRect)"),
+      FindWindowW: user32.func("uintptr_t __stdcall FindWindowW(uint16 *lpClassName, uint16 *lpWindowName)"),
+      FindWindowExW: user32.func("uintptr_t __stdcall FindWindowExW(uintptr_t hWndParent, uintptr_t hWndChildAfter, uint16 *lpszClass, uint16 *lpszWindow)"),
+      CreateIconFromResourceEx: user32.func("uintptr_t __stdcall CreateIconFromResourceEx(uint8 *presbits, uint32 dwResSize, bool fIcon, uint32 dwVer, int cxDesired, int cyDesired, uint32 Flags)"),
+      CopyIcon: user32.func("uintptr_t __stdcall CopyIcon(uintptr_t hIcon)"),
+      SetSystemCursor: user32.func("bool __stdcall SetSystemCursor(uintptr_t hcur, uint32 id)"),
+      SystemParametersInfoW: user32.func("bool __stdcall SystemParametersInfoW(uint32 uiAction, uint32 uiParam, void *pvParam, uint32 fWinIni)"),
+      DwmGetWindowAttribute: dwmapi.func("int32 __stdcall DwmGetWindowAttribute(uintptr_t hwnd, uint32 dwAttribute, _Out_ int32 *pvAttribute, uint32 cbAttribute)"),
+      koffi,
+      EnumWindowsProc,
+      POINT,
+      RECT,
+    };
 
-while ($true) {
-    $line = [Console]::In.ReadLine()
-    if ($null -eq $line) { break }
-    if ([string]::IsNullOrWhiteSpace($line)) { continue }
-    $id = $null
     try {
-        $cmd = $line | ConvertFrom-Json
-        $id = $cmd.id
-        switch ($cmd.op) {
-            'mouse' {
-                $x = [int]$cmd.x
-                $y = [int]$cmd.y
-                $modVks = @()
-                if ($null -ne $cmd.modifiers) {
-                    foreach ($m in $cmd.modifiers) { $modVks += (Resolve-Vk ([string]$m)) }
-                }
-                foreach ($vk in $modVks) { [VhDesktopNative]::SendKeyState($vk, $false) }
-                try {
-                switch ($cmd.action) {
-                    'move' {
-                        [VhDesktopNative]::MoveMouse($x, $y)
-                    }
-                    'left_click' {
-                        [VhDesktopNative]::SendMouseClick($x, $y, 'left', 1)
-                    }
-                    'double_click' {
-                        [VhDesktopNative]::SendMouseClick($x, $y, 'left', 2)
-                    }
-                    'triple_click' {
-                        [VhDesktopNative]::SendMouseClick($x, $y, 'left', 3)
-                    }
-                    'right_click' {
-                        [VhDesktopNative]::SendMouseClick($x, $y, 'right', 1)
-                    }
-                    'middle_click' {
-                        [VhDesktopNative]::SendMouseClick($x, $y, 'middle', 1)
-                    }
-                    'mouse_down' {
-                        $btn = if ($null -ne $cmd.button) { [string]$cmd.button } else { 'left' }
-                        [VhDesktopNative]::SendMouseButtonState($x, $y, $btn, $false)
-                    }
-                    'mouse_up' {
-                        $btn = if ($null -ne $cmd.button) { [string]$cmd.button } else { 'left' }
-                        [VhDesktopNative]::SendMouseButtonState($x, $y, $btn, $true)
-                    }
-                    'drag' {
-                        $toX = [int]$cmd.toX; $toY = [int]$cmd.toY
-                        [VhDesktopNative]::SendMouseDrag($x, $y, $toX, $toY)
-                    }
-                    'scroll' {
-                        $dy = if ($null -ne $cmd.deltaY) { [int]$cmd.deltaY } else { 0 }
-                        $dx = if ($null -ne $cmd.deltaX) { [int]$cmd.deltaX } else { 0 }
-                        [VhDesktopNative]::SendMouseScroll($x, $y, $dx, $dy)
-                    }
-                    default { throw "Unsupported mouse action: $($cmd.action)" }
-                }
-                } finally {
-                    for ($i = $modVks.Count - 1; $i -ge 0; $i--) { [VhDesktopNative]::SendKeyState($modVks[$i], $true) }
-                }
-                $fb = [VhDesktopNative]::GetInputFeedback()
-                [Console]::Out.WriteLine((@{ id = $id; ok = $true; feedback = $fb } | ConvertTo-Json -Compress -Depth 5))
-            }
-            'keyboard' {
-                if ($cmd.action -eq 'type') { [VhDesktopNative]::SendUnicodeText([string]$cmd.text) }
-                elseif ($cmd.action -eq 'key' -or $cmd.action -eq 'hotkey') {
-                    $vks = @()
-                    foreach ($k in $cmd.keys) { $vks += (Resolve-Vk ([string]$k)) }
-                    [VhDesktopNative]::SendVirtualKeys([uint16[]]$vks)
-                } elseif ($cmd.action -eq 'key_down' -or $cmd.action -eq 'key_up') {
-                    $isUp = $cmd.action -eq 'key_up'
-                    foreach ($k in $cmd.keys) { [VhDesktopNative]::SendKeyState((Resolve-Vk ([string]$k)), $isUp) }
-                } else { throw "Unsupported keyboard action: $($cmd.action)" }
-                Start-Sleep -Milliseconds 30
-                $fb = [VhDesktopNative]::GetInputFeedback()
-                [Console]::Out.WriteLine((@{ id = $id; ok = $true; feedback = $fb } | ConvertTo-Json -Compress -Depth 5))
-            }
-            'windows' {
-                $wins = [VhDesktopNative]::ListVisibleWindows()
-                $fb = [VhDesktopNative]::GetInputFeedback()
-                if ($cmd.action -eq 'focus') {
-                    $needle = ([string]$cmd.title).Trim().ToLowerInvariant()
-                    if ($needle -eq 'desktop' -or $needle -eq '桌面') {
-                        $focusedDesktop = [VhDesktopNative]::FocusDesktop()
-                        Start-Sleep -Milliseconds 40
-                        $fbAfter = [VhDesktopNative]::GetInputFeedback()
-                        if (-not $focusedDesktop) {
-                            [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = 'Failed to focus desktop window.' } | ConvertTo-Json -Compress))
-                        } else {
-                            [Console]::Out.WriteLine((@{ id = $id; ok = $true; focused = $fbAfter.foregroundWindow; feedback = $fbAfter } | ConvertTo-Json -Compress -Depth 5))
-                        }
-                    } else {
-                        $matched = $wins | Where-Object { $_.title.ToLowerInvariant().Contains($needle) -or $_.handle -eq $needle } | Select-Object -First 1
-                        if ($null -eq $matched) {
-                            [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = "Window not found: $($cmd.title)"; foregroundWindow = $fb.foregroundWindow; windows = $wins } | ConvertTo-Json -Compress -Depth 5))
-                        } else {
-                            $hwnd = [IntPtr][int64]$matched.handle
-                            [VhDesktopNative]::ShowWindow($hwnd, 9) | Out-Null
-                            [VhDesktopNative]::SetForegroundWindow($hwnd) | Out-Null
-                            Start-Sleep -Milliseconds 40
-                            $fbAfter = [VhDesktopNative]::GetInputFeedback()
-                            [Console]::Out.WriteLine((@{ id = $id; ok = $true; focused = $matched; feedback = $fbAfter } | ConvertTo-Json -Compress -Depth 5))
-                        }
-                    }
-                } else {
-                    [Console]::Out.WriteLine((@{ id = $id; ok = $true; foregroundWindow = $fb.foregroundWindow; windows = $wins } | ConvertTo-Json -Compress -Depth 5))
-                }
-            }
-            default { [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = "Unsupported op: $($cmd.op)" } | ConvertTo-Json -Compress)) }
-        }
-        [Console]::Out.Flush()
+      if (!fn.SetProcessDpiAwarenessContext(-4)) {
+        fn.SetProcessDPIAware();
+      }
     } catch {
-        [Console]::Out.WriteLine((@{ id = $id; ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress))
-        [Console]::Out.Flush()
+      try { fn.SetProcessDPIAware(); } catch {}
     }
-}
-`;
 
-function createWindowsDriver(options = {}) {
-  let worker = null;
-  let readyPromise = null;
-  let scriptPath = null;
-  let seq = 0;
-  const pending = new Map();
-
-  function writableTempDir() {
-    if (typeof options.getTempDir === "function") {
-      const resolved = options.getTempDir();
-      if (resolved) return resolved;
-    }
-    return options.tempDir || path.join(os.tmpdir(), "vibeharness-computer-use");
+    api = fn;
+    return api;
   }
 
-  function ensureScriptFile() {
-    if (scriptPath && fs.existsSync(scriptPath)) return scriptPath;
-    const dir = writableTempDir();
-    fs.mkdirSync(dir, { recursive: true });
-    scriptPath = path.join(dir, "win32-input-worker.ps1");
-    fs.writeFileSync(scriptPath, `\uFEFF${WIN32_INPUT_BRIDGE}`, "utf8");
-    return scriptPath;
+  function encodeMouseInput(flags, dx = 0, dy = 0, mouseData = 0) {
+    return { kind: INPUT_MOUSE, flags, dx, dy, mouseData };
   }
 
-  function resolveNativeDllPath() {
-    const candidates = [
-      process.env.VIBEHARNESS_PROJECT_ROOT
-        ? path.join(process.env.VIBEHARNESS_PROJECT_ROOT, "resources", "win", "VhDesktopNative.dll")
-        : "",
-      process.resourcesPath
-        ? path.join(process.resourcesPath, "resources", "win", "VhDesktopNative.dll")
-        : "",
-      path.resolve(__dirname, "..", "..", "..", "..", "..", "resources", "win", "VhDesktopNative.dll"),
-    ].filter(Boolean);
-    return candidates.find((candidate) => fs.existsSync(candidate)) || "";
+  function encodeKeyboardInput(vk, scan, flags) {
+    return { kind: INPUT_KEYBOARD, vk, scan, flags };
   }
 
-  function ensureWorker() {
-    if (worker && !worker.killed && worker.exitCode === null && readyPromise) {
-      return readyPromise;
-    }
-    const file = ensureScriptFile();
-    const tempDir = writableTempDir();
-    const nativeDllPath = resolveNativeDllPath();
-    const child = spawn("powershell.exe", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      file,
-    ], {
-      env: {
-        ...process.env,
-        TEMP: tempDir,
-        TMP: tempDir,
-        ...(nativeDllPath ? { VIBEHARNESS_NATIVE_DLL: nativeDllPath } : {}),
-      },
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    });
-
-    let stderrBuffer = "";
-    child.stderr.on("data", (chunk) => {
-      stderrBuffer = `${stderrBuffer}${chunk.toString()}`.slice(-2000);
-    });
-
-    const rl = readline.createInterface({ input: child.stdout });
-    let resolveReady;
-    let rejectReady;
-    let settled = false;
-    const readyTimer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        rejectReady(new Error(`Windows input worker startup timed out.${stderrBuffer ? ` ${stderrBuffer.trim()}` : ""}`));
+  function sendInputBatch(items) {
+    if (!items.length) return 0;
+    const { SendInput, GetLastError } = ensureApi();
+    const stride = 40;
+    const buffer = new Uint8Array(items.length * stride);
+    const view = new DataView(buffer.buffer);
+    for (let i = 0; i < items.length; i += 1) {
+      const base = i * stride;
+      const item = items[i];
+      if (item.kind === INPUT_MOUSE) {
+        view.setUint32(base, INPUT_MOUSE, true);
+        view.setInt32(base + 8, item.dx | 0, true);
+        view.setInt32(base + 12, item.dy | 0, true);
+        view.setInt32(base + 16, item.mouseData | 0, true);
+        view.setUint32(base + 20, item.flags >>> 0, true);
+        view.setBigUint64(base + 32, VIBEHARNESS_EXTRA_INFO, true);
+      } else {
+        view.setUint32(base, INPUT_KEYBOARD, true);
+        view.setUint16(base + 8, item.vk & 0xffff, true);
+        view.setUint16(base + 10, item.scan & 0xffff, true);
+        view.setUint32(base + 12, item.flags >>> 0, true);
+        view.setBigUint64(base + 24, VIBEHARNESS_EXTRA_INFO, true);
       }
-    }, WORKER_READY_TIMEOUT_MS);
+    }
+    const sent = SendInput(items.length, buffer, stride);
+    if (sent === 0) {
+      const err = GetLastError();
+      throw new Error(
+        `Win32 SendInput failed (sent=0, GetLastError=${err}). If targeting an elevated/Administrator window, UIPI may be blocking input injection from VibeHarness.`,
+      );
+    }
+    return sent;
+  }
 
-    readyPromise = new Promise((resolve, reject) => {
-      resolveReady = resolve;
-      rejectReady = reject;
-    });
+  function toVirtualNormalized(x, y) {
+    const { GetSystemMetrics } = ensureApi();
+    const vWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    const vHeight = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if (vWidth > 1 && vHeight > 1) {
+      const vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
+      const vTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
+      return {
+        normX: Math.round(((x - vLeft) * 65535) / (vWidth - 1)),
+        normY: Math.round(((y - vTop) * 65535) / (vHeight - 1)),
+      };
+    }
+    const sw = Math.max(2, GetSystemMetrics(SM_CXSCREEN));
+    const sh = Math.max(2, GetSystemMetrics(SM_CYSCREEN));
+    return {
+      normX: Math.round((x * 65535) / (sw - 1)),
+      normY: Math.round((y * 65535) / (sh - 1)),
+    };
+  }
 
-    rl.on("line", (line) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(line);
-      } catch {
-        return;
+  function resolveKeyDescriptor(name) {
+    const { VkKeyScanW, MapVirtualKeyW } = ensureApi();
+    const normalized = String(name || "").trim().toLowerCase();
+    const mapped = VK_MAP[normalized];
+    if (mapped) {
+      return {
+        vk: mapped.vk,
+        ext: mapped.ext,
+        scan: MapVirtualKeyW(mapped.vk, 0),
+        needsShift: false,
+      };
+    }
+    if (name.length === 1) {
+      const code = name.charCodeAt(0);
+      const upper = name.toUpperCase().charCodeAt(0);
+      if (upper >= 65 && upper <= 90) {
+        return { vk: upper, ext: false, scan: MapVirtualKeyW(upper, 0), needsShift: false };
       }
-      if (parsed.ready) {
-        if (!settled) {
-          settled = true;
-          clearTimeout(readyTimer);
-          resolveReady(child);
+      if (upper >= 48 && upper <= 57) {
+        return { vk: upper, ext: false, scan: MapVirtualKeyW(upper, 0), needsShift: false };
+      }
+      const scanResult = VkKeyScanW(code);
+      if (scanResult !== -1) {
+        const vk = scanResult & 0xff;
+        const shiftState = (scanResult >> 8) & 0xff;
+        return {
+          vk,
+          ext: false,
+          scan: MapVirtualKeyW(vk, 0),
+          needsShift: (shiftState & 1) !== 0,
+        };
+      }
+    }
+    throw new Error(`Unsupported key name: ${name}`);
+  }
+
+  function releaseHeldInputs() {
+    if (!api) return;
+    const inputs = [];
+    for (const btn of [...heldMouseButtons].reverse()) {
+      const upFlag = btn === "right" ? MOUSEEVENTF_RIGHTUP : btn === "middle" ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP;
+      inputs.push(encodeMouseInput(upFlag));
+      heldMouseButtons.delete(btn);
+    }
+    const { MapVirtualKeyW, GetAsyncKeyState } = ensureApi();
+    for (const vk of [...heldVirtualKeys].reverse()) {
+      const isExt = vk === 0x5b || vk === 0x5c || vk === 0xa3 || vk === 0xa5
+        || (vk >= 0x21 && vk <= 0x28) || vk === 0x2d || vk === 0x2e || vk === 0x5d;
+      inputs.push(encodeKeyboardInput(
+        vk,
+        MapVirtualKeyW(vk, 0),
+        (isExt ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP,
+      ));
+      heldVirtualKeys.delete(vk);
+    }
+    for (const mod of ALL_MODIFIER_VKS) {
+      if ((GetAsyncKeyState(mod.vk) & 0x8000) !== 0) {
+        inputs.push(encodeKeyboardInput(
+          mod.vk,
+          MapVirtualKeyW(mod.vk, 0),
+          (mod.ext ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP,
+        ));
+      }
+    }
+    if (inputs.length > 0) {
+      try { sendInputBatch(inputs); } catch {}
+    }
+  }
+
+  function releaseStuckModifiersBeforeInput() {
+    if (!api) return;
+    const { GetAsyncKeyState, MapVirtualKeyW } = ensureApi();
+    const releaseInputs = [];
+    for (const mod of ALL_MODIFIER_VKS) {
+      if (heldVirtualKeys.has(mod.vk) || (GetAsyncKeyState(mod.vk) & 0x8000) !== 0) {
+        releaseInputs.push(encodeKeyboardInput(
+          mod.vk,
+          MapVirtualKeyW(mod.vk, 0),
+          (mod.ext ? KEYEVENTF_EXTENDEDKEY : 0) | KEYEVENTF_KEYUP,
+        ));
+        heldVirtualKeys.delete(mod.vk);
+      }
+    }
+    if (releaseInputs.length > 0) {
+      try { sendInputBatch(releaseInputs); } catch {}
+    }
+  }
+
+  function sendKeyDescriptorState(desc, keyUp) {
+    const flags = (desc.ext ? KEYEVENTF_EXTENDEDKEY : 0) | (keyUp ? KEYEVENTF_KEYUP : 0);
+    if (keyUp) {
+      heldVirtualKeys.delete(desc.vk);
+    } else {
+      heldVirtualKeys.add(desc.vk);
+    }
+    sendInputBatch([encodeKeyboardInput(desc.vk, desc.scan, flags)]);
+  }
+
+  function wideStr(text) {
+    const buf = new Uint16Array(text.length + 1);
+    for (let i = 0; i < text.length; i += 1) buf[i] = text.charCodeAt(i);
+    return buf;
+  }
+
+  function readWindowTitle(hwnd) {
+    if (!hwnd) return "";
+    const { GetWindowTextLengthW, GetWindowTextW } = ensureApi();
+    const len = GetWindowTextLengthW(hwnd);
+    if (len <= 0) return "";
+    const buf = new Uint16Array(len + 1);
+    const copied = GetWindowTextW(hwnd, buf, buf.length);
+    if (copied <= 0) return "";
+    return String.fromCharCode(...buf.subarray(0, copied)).trim();
+  }
+
+  function readWindowClass(hwnd) {
+    if (!hwnd) return "";
+    const { GetClassNameW } = ensureApi();
+    const buf = new Uint16Array(128);
+    const copied = GetClassNameW(hwnd, buf, buf.length);
+    if (copied <= 0) return "";
+    return String.fromCharCode(...buf.subarray(0, copied));
+  }
+
+  function isWindowCloaked(hwnd) {
+    const { DwmGetWindowAttribute } = ensureApi();
+    const out = [0];
+    const hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out, 4);
+    return hr === 0 && out[0] !== 0;
+  }
+
+  function describeWindow(hwnd) {
+    if (!hwnd) return null;
+    return {
+      handle: String(hwnd),
+      title: readWindowTitle(hwnd),
+      className: readWindowClass(hwnd),
+    };
+  }
+
+  function readFeedback() {
+    const {
+      GetCursorPos,
+      GetForegroundWindow,
+      WindowFromPoint,
+      GetAncestor,
+      GetDoubleClickTime,
+    } = ensureApi();
+    const pt = {};
+    GetCursorPos(pt);
+    const cx = pt.x ?? 0;
+    const cy = pt.y ?? 0;
+    const packedPoint = (BigInt(cy) << 32n) | BigInt(cx >>> 0);
+    const fg = Number(GetForegroundWindow() || 0);
+    const under = Number(WindowFromPoint(packedPoint) || 0);
+    const rootUnder = under ? Number(GetAncestor(under, GA_ROOT) || 0) : 0;
+    return {
+      foregroundWindow: describeWindow(fg),
+      windowUnderCursor: describeWindow(rootUnder || under),
+      cursorPos: { x: cx, y: cy },
+      doubleClickTimeMs: GetDoubleClickTime(),
+    };
+  }
+
+  function listVisibleWindows() {
+    const {
+      koffi,
+      EnumWindows,
+      EnumWindowsProc,
+      GetForegroundWindow,
+      IsWindowVisible,
+      IsIconic,
+      GetWindowRect,
+    } = ensureApi();
+    const fg = Number(GetForegroundWindow() || 0);
+    const windows = [];
+    let zOrder = 0;
+    const rect = {};
+    const cb = koffi.register((hwnd) => {
+      const h = Number(hwnd);
+      if (!IsWindowVisible(h)) return true;
+      if (IsIconic(h)) return true;
+      if (isWindowCloaked(h)) return true;
+      const title = readWindowTitle(h);
+      if (!title) return true;
+      const className = readWindowClass(h);
+      if (className === "Windows.UI.Core.CoreWindow" && title === "Windows 输入体验") return true;
+      if (!GetWindowRect(h, rect)) return true;
+      if (rect.left <= -10000 || rect.top <= -10000) return true;
+      const width = rect.right - rect.left;
+      const height = rect.bottom - rect.top;
+      if (width <= 10 || height <= 10) return true;
+      windows.push({
+        zOrder: zOrder++,
+        isForeground: h === fg,
+        handle: String(h),
+        title,
+        className,
+        x: rect.left,
+        y: rect.top,
+        width,
+        height,
+      });
+      return windows.length < 60;
+    }, koffi.pointer(EnumWindowsProc));
+    try {
+      EnumWindows(cb, 0);
+    } finally {
+      koffi.unregister(cb);
+    }
+    return {
+      foregroundWindow: describeWindow(fg),
+      windows,
+    };
+  }
+
+  function focusDesktop() {
+    const { FindWindowW, FindWindowExW, SetForegroundWindow } = ensureApi();
+    const progmanCls = wideStr("Progman");
+    const defViewCls = wideStr("SHELLDLL_DefView");
+    const listViewCls = wideStr("SysListView32");
+    const workerCls = wideStr("WorkerW");
+
+    const progman = Number(FindWindowW(progmanCls, null) || 0);
+    let defView = progman ? Number(FindWindowExW(progman, 0, defViewCls, null) || 0) : 0;
+    let target = progman;
+    if (!defView) {
+      let worker = 0;
+      while ((worker = Number(FindWindowExW(0, worker, workerCls, null) || 0)) !== 0) {
+        defView = Number(FindWindowExW(worker, 0, defViewCls, null) || 0);
+        if (defView) {
+          target = worker;
+          break;
         }
+      }
+    }
+    if (!target) return false;
+    SetForegroundWindow(target);
+    if (defView) {
+      const lv = Number(FindWindowExW(defView, 0, listViewCls, null) || 0);
+      if (lv) SetForegroundWindow(lv);
+    }
+    return true;
+  }
+
+  function delayAbortable(ms, shouldAbort) {
+    if (ms <= 0) return Promise.resolve();
+    if (typeof shouldAbort !== "function") {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    return new Promise((resolve, reject) => {
+      if (shouldAbort()) {
+        reject(new Error("Computer Use interrupted by user (Esc)."));
         return;
       }
-      const entry = pending.get(parsed.id);
-      if (!entry) return;
-      pending.delete(parsed.id);
-      clearTimeout(entry.timer);
-      entry.resolve(parsed);
+      const step = Math.min(20, ms);
+      const started = Date.now();
+      const timer = setInterval(() => {
+        if (shouldAbort()) {
+          clearInterval(timer);
+          reject(new Error("Computer Use interrupted by user (Esc)."));
+          return;
+        }
+        if (Date.now() - started >= ms) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, step);
     });
+  }
 
-    child.on("exit", (code) => {
-      rl.close();
-      clearTimeout(readyTimer);
-      if (!settled) {
-        settled = true;
-        rejectReady(new Error(`Windows input worker exited (${code}).${stderrBuffer ? ` ${stderrBuffer.trim()}` : ""}`));
-      }
-      if (worker === child) {
-        worker = null;
-        readyPromise = null;
-      }
-      for (const [id, entry] of pending) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error("Windows input worker exited unexpectedly."));
-        pending.delete(id);
-      }
-    });
+  function buttonFlags(button) {
+    if (button === "right") return { down: MOUSEEVENTF_RIGHTDOWN, up: MOUSEEVENTF_RIGHTUP, name: "right" };
+    if (button === "middle") return { down: MOUSEEVENTF_MIDDLEDOWN, up: MOUSEEVENTF_MIDDLEUP, name: "middle" };
+    return { down: MOUSEEVENTF_LEFTDOWN, up: MOUSEEVENTF_LEFTUP, name: "left" };
+  }
 
-    worker = child;
-    return readyPromise;
+  function enterTakeoverCursor() {
+    try {
+      const { CreateIconFromResourceEx, CopyIcon, SetSystemCursor } = ensureApi();
+      const dib = buildAgentCursorDib(32);
+      const hCur = CreateIconFromResourceEx(dib, dib.byteLength, false, 0x00030000, 32, 32, 0);
+      if (!hCur) return;
+      for (const id of [OCR_NORMAL, OCR_IBEAM, OCR_HAND]) {
+        const copy = CopyIcon(hCur);
+        if (copy) SetSystemCursor(copy, id);
+      }
+      takeoverCursorActive = true;
+      if (!exitHookRegistered) {
+        exitHookRegistered = true;
+        process.once("exit", () => exitTakeoverCursor());
+      }
+    } catch {
+      // Best-effort OS cursor visual swap
+    }
+  }
+
+  function exitTakeoverCursor() {
+    releaseHeldInputs();
+    if (!takeoverCursorActive) return;
+    try {
+      const { SystemParametersInfoW } = ensureApi();
+      SystemParametersInfoW(SPI_SETCURSORS, 0, null, 0);
+    } catch {}
+    takeoverCursorActive = false;
+  }
+
+  function resetEscLatch() {
+    try {
+      const { GetAsyncKeyState } = ensureApi();
+      GetAsyncKeyState(VK_ESCAPE);
+    } catch {}
+  }
+
+  function pollEscPressed() {
+    try {
+      const { GetAsyncKeyState } = ensureApi();
+      const state = GetAsyncKeyState(VK_ESCAPE);
+      return (state & 0x8000) !== 0 || (state & 1) !== 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async function execute(command, context = {}) {
+    const shouldAbort = context.shouldAbort;
+    const assertActive = () => {
+      if (typeof shouldAbort === "function" && shouldAbort()) {
+        throw new Error("Computer Use interrupted by user (Esc).");
+      }
+    };
+
+    switch (command.op) {
+      case "mouse": {
+        assertActive();
+        const modDescs = (Array.isArray(command.modifiers) ? command.modifiers : [])
+          .map((m) => resolveKeyDescriptor(String(m)));
+        for (const desc of modDescs) sendKeyDescriptorState(desc, false);
+        let sentEvents = 0;
+        let clickIntervalMs;
+        const absFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        try {
+          const x = Math.round(Number(command.x) || 0);
+          const y = Math.round(Number(command.y) || 0);
+          const { normX, normY } = toVirtualNormalized(x, y);
+          sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY)]);
+          await delayAbortable(45, shouldAbort);
+
+          switch (command.action) {
+            case "move":
+              break;
+            case "left_click":
+            case "right_click":
+            case "middle_click": {
+              const btn = buttonFlags(
+                command.action === "right_click" ? "right" : command.action === "middle_click" ? "middle" : "left",
+              );
+              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+              await delayAbortable(25, shouldAbort);
+              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+              break;
+            }
+            case "double_click": {
+              const preFb = readFeedback();
+              const underCls = preFb.windowUnderCursor?.className;
+              if ((underCls === "Progman" || underCls === "WorkerW")
+                && preFb.foregroundWindow?.handle !== preFb.windowUnderCursor?.handle) {
+                focusDesktop();
+                await delayAbortable(35, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY)]);
+                await delayAbortable(20, shouldAbort);
+              }
+              const btn = buttonFlags("left");
+              clickIntervalMs = 75;
+              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+              await delayAbortable(25, shouldAbort);
+              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+              await delayAbortable(clickIntervalMs, shouldAbort);
+              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+              await delayAbortable(25, shouldAbort);
+              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+              break;
+            }
+            case "triple_click": {
+              const btn = buttonFlags("left");
+              for (let i = 0; i < 3; i += 1) {
+                if (i > 0) await delayAbortable(60, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+                await delayAbortable(20, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+              }
+              break;
+            }
+            case "mouse_down": {
+              const btn = buttonFlags(command.button);
+              heldMouseButtons.add(btn.name);
+              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+              break;
+            }
+            case "mouse_up": {
+              const btn = buttonFlags(command.button);
+              heldMouseButtons.delete(btn.name);
+              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+              break;
+            }
+            case "drag": {
+              const toX = Math.round(command.toX ?? x);
+              const toY = Math.round(command.toY ?? y);
+              const toNorm = toVirtualNormalized(toX, toY);
+              heldMouseButtons.add("left");
+              try {
+                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_LEFTDOWN)]);
+                await delayAbortable(55, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY)]);
+                await delayAbortable(55, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_LEFTUP)]);
+              } finally {
+                heldMouseButtons.delete("left");
+              }
+              break;
+            }
+            case "scroll": {
+              const dy = Math.round(Number(command.deltaY) || 0);
+              const dx = Math.round(Number(command.deltaX) || 0);
+              if (dy !== 0) sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy)]);
+              if (dx !== 0) sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx)]);
+              break;
+            }
+            default:
+              return { ok: false, error: `Unsupported mouse action: ${command.action}` };
+          }
+        } finally {
+          for (let i = modDescs.length - 1; i >= 0; i -= 1) {
+            try { sendKeyDescriptorState(modDescs[i], true); } catch {}
+          }
+        }
+        await delayAbortable(80, shouldAbort);
+        return {
+          ok: true,
+          feedback: {
+            ...readFeedback(),
+            sentEvents,
+            ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
+          },
+        };
+      }
+
+      case "keyboard": {
+        assertActive();
+        const action = String(command.action || "type");
+        switch (action) {
+          case "type": {
+            // Ensure no stuck Ctrl/Alt/Shift/Win turns typed text into accidental hotkeys.
+            releaseStuckModifiersBeforeInput();
+            const text = String(command.text ?? "");
+            const batch = [];
+            for (let i = 0; i < text.length; i += 1) {
+              const code = text.charCodeAt(i);
+              if (code === 0x0d) continue;
+              if (code === 0x0a) {
+                batch.push(encodeKeyboardInput(0x0d, 0x1c, 0));
+                batch.push(encodeKeyboardInput(0x0d, 0x1c, KEYEVENTF_KEYUP));
+              } else {
+                batch.push(encodeKeyboardInput(0, code, KEYEVENTF_UNICODE));
+                batch.push(encodeKeyboardInput(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+              }
+              if (batch.length >= 64) {
+                assertActive();
+                sendInputBatch(batch.splice(0, batch.length));
+                await delayAbortable(2, shouldAbort);
+              }
+            }
+            if (batch.length > 0) {
+              assertActive();
+              sendInputBatch(batch);
+            }
+            break;
+          }
+          case "key":
+          case "hotkey": {
+            releaseStuckModifiersBeforeInput();
+            const keys = Array.isArray(command.keys) ? command.keys.map(String) : [];
+            const descs = keys.map(resolveKeyDescriptor);
+            const pressed = [];
+            try {
+              for (const desc of descs) {
+                if (desc.needsShift && !pressed.some((p) => p.vk === 0xa0)) {
+                  const shiftDesc = resolveKeyDescriptor("shift");
+                  sendKeyDescriptorState(shiftDesc, false);
+                  pressed.push(shiftDesc);
+                }
+                sendKeyDescriptorState(desc, false);
+                pressed.push(desc);
+              }
+              await delayAbortable(15, shouldAbort);
+            } finally {
+              for (let i = pressed.length - 1; i >= 0; i -= 1) {
+                try { sendKeyDescriptorState(pressed[i], true); } catch {}
+              }
+              releaseStuckModifiersBeforeInput();
+            }
+            break;
+          }
+          case "key_down": {
+            const keys = Array.isArray(command.keys) ? command.keys.map(String) : [];
+            const descs = keys.map(resolveKeyDescriptor);
+            for (const desc of descs) sendKeyDescriptorState(desc, false);
+            break;
+          }
+          case "key_up": {
+            const keys = Array.isArray(command.keys) ? command.keys.map(String) : [];
+            const descs = keys.map(resolveKeyDescriptor);
+            for (const desc of descs) sendKeyDescriptorState(desc, true);
+            break;
+          }
+          default:
+            return { ok: false, error: `Unsupported keyboard action: ${action}` };
+        }
+        await delayAbortable(25, shouldAbort);
+        return { ok: true, feedback: readFeedback() };
+      }
+
+      case "windows": {
+        const list = listVisibleWindows();
+        if (command.action === "focus") {
+          const needle = String(command.title || "").trim().toLowerCase();
+          if (needle === "desktop" || needle === "桌面") {
+            const ok = focusDesktop();
+            if (!ok) return { ok: false, error: "Failed to focus desktop window." };
+            await delayAbortable(35, shouldAbort);
+            const fb = readFeedback();
+            return { ok: true, focused: fb.foregroundWindow, feedback: fb };
+          }
+          const matched = list.windows.find(
+            (w) => w.title.toLowerCase().includes(needle) || w.handle === String(command.title || "").trim(),
+          );
+          if (!matched) {
+            return {
+              ok: false,
+              error: `Window not found: ${command.title}`,
+              foregroundWindow: list.foregroundWindow,
+              windows: list.windows,
+            };
+          }
+          const { ShowWindow, SetForegroundWindow } = ensureApi();
+          const hwnd = Number(matched.handle);
+          ShowWindow(hwnd, SW_RESTORE);
+          SetForegroundWindow(hwnd);
+          await delayAbortable(35, shouldAbort);
+          return { ok: true, focused: matched, feedback: readFeedback() };
+        }
+        return { ok: true, ...list };
+      }
+
+      default:
+        return { ok: false, error: `Unsupported computer op: ${command.op}` };
+    }
   }
 
   return {
     usesPhysicalCoords: true,
-    async execute(payload) {
-      const child = await ensureWorker();
-      return new Promise((resolve, reject) => {
-        const id = ++seq;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error("Windows input operation timed out."));
-        }, WORKER_COMMAND_TIMEOUT_MS);
-        pending.set(id, { resolve, reject, timer });
-        child.stdin.write(`${JSON.stringify({ id, ...payload })}\n`);
-      });
-    },
+    execute,
+    enterTakeoverCursor,
+    exitTakeoverCursor,
+    releaseAllModifiers: releaseHeldInputs,
+    resetEscLatch,
+    pollEscPressed,
     dispose() {
-      if (worker && !worker.killed) {
-        try {
-          worker.kill();
-        } catch {}
-      }
-      worker = null;
-      readyPromise = null;
-      for (const [id, entry] of pending) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error("Windows driver stopped."));
-        pending.delete(id);
-      }
+      exitTakeoverCursor();
     },
   };
 }

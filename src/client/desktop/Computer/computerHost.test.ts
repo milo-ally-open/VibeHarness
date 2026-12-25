@@ -232,8 +232,80 @@ test("computerHost manages session_enter, Esc interrupt, and session_exit", asyn
     const afterEsc = await controller.handleCommand({ op: "session_status" });
     expect(afterEsc).toEqual({ ok: true, active: false, interrupted: true });
 
+    const blocked = await controller.handleCommand({ op: "mouse", action: "left_click", x: 10, y: 10 });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.interrupted).toBe(true);
+
     const exit = await controller.handleCommand({ op: "session_exit" });
     expect(exit).toEqual({ ok: true, active: false, interrupted: false });
+  } finally {
+    controller.stop();
+  }
+});
+
+test("computerHost detects native Esc poll, releases modifiers, restores cursor, aborts active runs, and ignores Agent-sent esc", async () => {
+  let escDown = false;
+  let latchResetCalls = 0;
+  let cursorEntered = 0;
+  let cursorExited = 0;
+  let modifiersReleased = 0;
+  let interruptCount = 0;
+  const controller = (createComputerHostController as (opts: Record<string, unknown>) => {
+    handleCommand(command: Record<string, unknown>): Promise<Record<string, unknown>>;
+    clearInterrupt(): void;
+    stop(): void;
+  })({
+    disableOverlay: true,
+    platform: "win32",
+    screen: {
+      getPrimaryDisplay: () => ({ size: { width: 1920, height: 1080 }, scaleFactor: 1 }),
+    },
+    executeNative: async (payload: Record<string, unknown>) => {
+      if (payload.op === "keyboard" && Array.isArray(payload.keys) && payload.keys.includes("esc")) {
+        escDown = true; // Simulate OS seeing Agent's injected Esc briefly.
+      }
+      return { ok: true };
+    },
+    resetEscLatch: () => {
+      latchResetCalls += 1;
+      escDown = false;
+    },
+    pollEscPressed: () => escDown,
+    enterTakeoverCursor: () => { cursorEntered += 1; },
+    exitTakeoverCursor: () => { cursorExited += 1; },
+    releaseAllModifiers: () => { modifiersReleased += 1; },
+    onInterrupt: () => { interruptCount += 1; },
+  });
+
+  try {
+    const entered = await controller.handleCommand({ op: "session_enter" });
+    expect(entered).toEqual({ ok: true, active: true, interrupted: false });
+    expect(latchResetCalls).toBe(1);
+    expect(cursorEntered).toBe(1);
+
+    // Agent-sent esc suppresses user-interrupt detection briefly.
+    const agentEsc = await controller.handleCommand({ op: "keyboard", action: "key", keys: ["esc"] });
+    expect(agentEsc.ok).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(interruptCount).toBe(0);
+
+    // After suppression window expires, physical user Esc triggers immediate abort + cleanup.
+    await new Promise((resolve) => setTimeout(resolve, 240));
+    escDown = true;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(interruptCount).toBe(1);
+    expect(cursorExited).toBeGreaterThanOrEqual(1);
+    expect(modifiersReleased).toBeGreaterThanOrEqual(1);
+
+    const reenterBlocked = await controller.handleCommand({ op: "session_enter" });
+    expect(reenterBlocked.ok).toBe(false);
+    expect(reenterBlocked.interrupted).toBe(true);
+
+    // Next user turn clears interrupt state cleanly.
+    controller.clearInterrupt();
+    escDown = false;
+    const resumed = await controller.handleCommand({ op: "session_enter" });
+    expect(resumed).toEqual({ ok: true, active: true, interrupted: false });
   } finally {
     controller.stop();
   }

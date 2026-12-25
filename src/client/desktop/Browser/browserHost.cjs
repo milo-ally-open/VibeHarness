@@ -1307,11 +1307,14 @@ function createBrowserHostController(options = {}) {
               ok: false,
               error: error instanceof Error ? error.message : String(error),
             }));
+            const timeoutMs = command.op === "wait"
+              ? Math.min(40_000, Math.max(OP_TIMEOUT_MS, (Number(command.timeoutMs ?? command.ms) || 0) + 5_000))
+              : OP_TIMEOUT_MS;
             let guardTimer;
             const guard = new Promise((resolveGuard) => {
               guardTimer = setTimeout(
                 () => resolveGuard({ ok: false, error: "操作超时" }),
-                OP_TIMEOUT_MS,
+                timeoutMs,
               );
             });
             const result = await Promise.race([run, guard]);
@@ -1346,11 +1349,14 @@ function createBrowserHostController(options = {}) {
               ok: false,
               error: error instanceof Error ? error.message : String(error),
             }));
+            const timeoutMs = command.op === "wait"
+              ? Math.min(40_000, Math.max(OP_TIMEOUT_MS, (Number(command.timeoutMs ?? command.ms) || 0) + 5_000))
+              : OP_TIMEOUT_MS;
             let guardTimer;
             const guard = new Promise((resolveGuard) => {
               guardTimer = setTimeout(
                 () => resolveGuard({ ok: false, error: "操作超时" }),
-                OP_TIMEOUT_MS,
+                timeoutMs,
               );
             });
             const result = await Promise.race([run, guard]);

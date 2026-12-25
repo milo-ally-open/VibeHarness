@@ -1,16 +1,21 @@
 /**
- * 跨平台桌面级 ComputerUse 控制桥（Electron 主进程）。
+ * Cross-platform Desktop ComputerUse Host Controller (Electron Main Process).
  *
- * 100% 平台无关核心：
- * - screenshot: 通过 Electron desktopCapturer 抓取主屏并缩放到 <= 1568px 宽（Windows/macOS/Linux 通用）。
- * - mouse / keyboard / windows: 委托给按平台懒加载的原生驱动（drivers/index.cjs）。
- * - Agent 专用桌面鼠标 + 状态胶囊：透明穿透悬浮窗随鼠标操作移动并播放点击波纹，截图前自动隐藏。
+ * Single Source of Truth for:
+ * - Takeover session lifecycle (`session_enter` / `session_exit` / `session_status` / `clearInterrupt`)
+ * - Codex-style glowing screen borders + non-focus-stealing top pill with clickable "Stop (Esc)"
+ * - Non-intrusive physical Esc detection on Windows (GetAsyncKeyState) + globalShortcut fallback on macOS/Linux
+ * - Instant modifier cleanup + OS cursor restoration + active Agent run abort on Esc
+ * - Screen capture (`desktopCapturer`) and native input execution via `drivers/index.cjs`
  */
 const electron = require("electron");
 const { createPlatformDriver } = require("./drivers/index.cjs");
 
 const SCREENSHOT_MAX_WIDTH = 1568;
 const SCREENSHOT_MAX_BASE64 = 3_000_000;
+const ESC_POLL_INTERVAL_MS = 25;
+const INTERRUPT_ERROR =
+  "Computer Use was interrupted because the user pressed Esc. Stop current desktop actions and wait for the user's next instruction.";
 
 function createComputerHostController(options = {}) {
   const BrowserWindow = options.BrowserWindow || electron.BrowserWindow;
@@ -18,10 +23,16 @@ function createComputerHostController(options = {}) {
   const screen = options.screen || electron.screen;
   const globalShortcut = options.globalShortcut || electron.globalShortcut;
   const platform = options.platform || process.platform;
+  const shouldUseGlobalShortcut = Boolean(options.globalShortcut) || platform !== "win32";
   const driver = options.executeNative
     ? {
         usesPhysicalCoords: platform === "win32",
         execute: options.executeNative,
+        ...(typeof options.pollEscPressed === "function" ? { pollEscPressed: options.pollEscPressed } : {}),
+        ...(typeof options.resetEscLatch === "function" ? { resetEscLatch: options.resetEscLatch } : {}),
+        ...(typeof options.releaseAllModifiers === "function" ? { releaseAllModifiers: options.releaseAllModifiers } : {}),
+        ...(typeof options.enterTakeoverCursor === "function" ? { enterTakeoverCursor: options.enterTakeoverCursor } : {}),
+        ...(typeof options.exitTakeoverCursor === "function" ? { exitTakeoverCursor: options.exitTakeoverCursor } : {}),
         dispose() {},
       }
     : createPlatformDriver(platform, {
@@ -30,79 +41,35 @@ function createComputerHostController(options = {}) {
       });
 
   let overlayWindow = null;
-  let cursorWindow = null;
   let borderWindows = [];
-  let overlayHideTimer = null;
+  let toastHideTimer = null;
+  let escPollTimer = null;
   let lastFullScreenshot = null;
   let sessionActive = false;
   let sessionInterrupted = false;
+  let abortEpoch = 0;
+  let suppressEscUntil = 0;
   let escRegistered = false;
 
-  function ensureCursorOverlay(logicalX, logicalY, clicking = false) {
-    if (!BrowserWindow || !screen || options.disableOverlay) return;
-    try {
-      const x = Math.round(logicalX) + 1;
-      const y = Math.round(logicalY) + 1;
-      if (!cursorWindow || cursorWindow.isDestroyed()) {
-        cursorWindow = new BrowserWindow({
-          x,
-          y,
-          width: 120,
-          height: 52,
-          frame: false,
-          transparent: true,
-          alwaysOnTop: true,
-          skipTaskbar: true,
-          resizable: false,
-          focusable: false,
-          hasShadow: false,
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-          },
-        });
-        cursorWindow.setIgnoreMouseEvents(true);
-        const cursorHtml = `<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden;">
-          <style>
-            @keyframes r { 0% { transform: scale(0.35); opacity: 0.9; } 100% { transform: scale(1.9); opacity: 0; } }
-            .ring { position:absolute; left:-6px; top:-7px; width:20px; height:20px; border-radius:999px; border:2px solid #38bdf8; background:rgba(99,102,241,0.22); opacity:0; }
-            .ring.active { animation: r 460ms ease-out; }
-          </style>
-          <div style="position:relative;display:inline-flex;align-items:flex-start;gap:4px;padding:0;">
-            <div id="vh-ring" class="ring"></div>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" style="filter:drop-shadow(0 3px 8px rgba(99,102,241,0.55));">
-              <defs><linearGradient id="g" x1="3" y1="2" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38bdf8"/><stop offset="55%" stop-color="#6366f1"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs>
-              <path d="M4.2 2.6L19.4 10.7C20.2 11.1 20.1 12.3 19.2 12.6L13.1 14.5L10.3 20.3C9.9 21.1 8.7 21.0 8.5 20.1L3.1 3.7C2.9 2.9 3.5 2.2 4.2 2.6Z" fill="url(#g)" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>
-            </svg>
-            <span style="margin-top:14px;margin-left:-4px;padding:1px 7px;border-radius:999px;background:rgba(15,23,42,0.88);border:1px solid rgba(129,140,248,0.55);color:#f8fafc;font-family:-apple-system,Segoe UI,sans-serif;font-size:10.5px;font-weight:600;">Agent</span>
-          </div>
-          <script>window.__pulse = () => { const el = document.getElementById('vh-ring'); if (!el) return; el.classList.remove('active'); void el.offsetWidth; el.classList.add('active'); };</script>
-        </body></html>`;
-        void cursorWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(cursorHtml)}`);
-      } else {
-        cursorWindow.setPosition(x, y);
-        cursorWindow.showInactive();
-      }
-      if (clicking) {
-        void cursorWindow.webContents.executeJavaScript("window.__pulse && window.__pulse()").catch(() => undefined);
-      }
-    } catch {
-      // Best-effort visual indicator
-    }
+  function setStatusPillText(text, showStop = true) {
+    if (!overlayWindow || overlayWindow.isDestroyed()) return;
+    const escapedText = JSON.stringify(String(text));
+    void overlayWindow.webContents
+      .executeJavaScript(`window.__vhSetStatus && window.__vhSetStatus(${escapedText}, ${Boolean(showStop)})`)
+      .catch(() => undefined);
   }
 
-  function showOverlay(statusText = "Agent 正在操作桌面", cursorPoint) {
+  function showOverlay(statusText = "Agent 正在操作桌面 · 按 Esc 退出", showStop = true) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
     try {
-      if (overlayHideTimer) {
-        clearTimeout(overlayHideTimer);
-        overlayHideTimer = null;
+      if (toastHideTimer) {
+        clearTimeout(toastHideTimer);
+        toastHideTimer = null;
       }
       if (!overlayWindow || overlayWindow.isDestroyed()) {
         const display = screen.getPrimaryDisplay();
-        const width = 260;
-        const height = 36;
+        const width = 320;
+        const height = 40;
         const x = Math.round(display.workArea.x + (display.workArea.width - width) / 2);
         const y = Math.round(display.workArea.y + 8);
         overlayWindow = new BrowserWindow({
@@ -123,22 +90,36 @@ function createComputerHostController(options = {}) {
             sandbox: true,
           },
         });
-        overlayWindow.setIgnoreMouseEvents(true);
-        const html = `<!doctype html><html><body style="margin:0;background:transparent;display:flex;justify-content:center;align-items:center;font-family:-apple-system,Segoe UI,sans-serif;">
-          <div style="display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:rgba(15,23,42,0.88);border:1px solid rgba(99,102,241,0.6);color:#f8fafc;font-size:12px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,0.35);">
-            <span style="width:7px;height:7px;border-radius:999px;background:#38bdf8;box-shadow:0 0 8px #38bdf8;"></span>
+        overlayWindow.setAlwaysOnTop(true, "screen-saver");
+        overlayWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+        overlayWindow.webContents.on("will-navigate", (event, targetUrl) => {
+          if (typeof targetUrl === "string" && targetUrl.startsWith("vibe-cu://exit")) {
+            event.preventDefault();
+            interruptComputerUse("stop-button");
+          }
+        });
+        const html = `<!doctype html><html><body style="margin:0;background:transparent;display:flex;justify-content:center;align-items:center;height:100vh;font-family:-apple-system,Segoe UI,sans-serif;user-select:none;">
+          <div style="display:inline-flex;align-items:center;gap:8px;padding:5px 8px 5px 12px;border-radius:999px;background:rgba(15,23,42,0.92);border:1px solid rgba(99,102,241,0.65);color:#f8fafc;font-size:12px;font-weight:600;box-shadow:0 4px 18px rgba(0,0,0,0.4);">
+            <span id="vh-dot" style="width:7px;height:7px;border-radius:999px;background:#38bdf8;box-shadow:0 0 8px #38bdf8;flex-shrink:0;"></span>
             <span id="vh-status">${statusText}</span>
+            <a id="vh-stop" href="vibe-cu://exit" style="margin-left:4px;padding:2px 8px;border-radius:999px;background:rgba(239,68,68,0.22);border:1px solid rgba(248,113,113,0.55);color:#fecaca;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer;">停止</a>
           </div>
+          <script>
+            window.__vhSetStatus = (text, showStop) => {
+              const s = document.getElementById("vh-status");
+              const b = document.getElementById("vh-stop");
+              const d = document.getElementById("vh-dot");
+              if (s) s.textContent = text;
+              if (b) b.style.display = showStop ? "inline-block" : "none";
+              if (d) d.style.background = showStop ? "#38bdf8" : "#f87171";
+            };
+          </script>
         </body></html>`;
         void overlayWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
       } else {
+        setStatusPillText(statusText, showStop);
+        overlayWindow.setIgnoreMouseEvents(!showStop);
         overlayWindow.showInactive();
-      }
-      // Single system-level Agent cursor is active during Computer Use; no duplicate cursorWindow overlay needed.
-      if (!sessionActive) {
-        overlayHideTimer = setTimeout(() => {
-          hideOverlay();
-        }, 6000);
       }
     } catch {
       // Overlay is best-effort
@@ -150,7 +131,7 @@ function createComputerHostController(options = {}) {
     try {
       const display = screen.getPrimaryDisplay();
       const bounds = display?.bounds || { x: 0, y: 0, width: 1920, height: 1080 };
-      const t = 14;
+      const t = 12;
       const rects = [
         { x: bounds.x, y: bounds.y, width: bounds.width, height: t, side: "top" },
         { x: bounds.x, y: bounds.y + bounds.height - t, width: bounds.width, height: t, side: "bottom" },
@@ -183,6 +164,8 @@ function createComputerHostController(options = {}) {
             },
           });
           win.setIgnoreMouseEvents(true);
+          win.setAlwaysOnTop(true, "screen-saver");
+          win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
           const dir =
             r.side === "top" ? "to bottom" : r.side === "bottom" ? "to top" : r.side === "left" ? "to right" : "to left";
           const glowHtml = `<!doctype html><html><body style="margin:0;width:100vw;height:100vh;overflow:hidden;background:transparent;">
@@ -217,48 +200,126 @@ function createComputerHostController(options = {}) {
     }
   }
 
-  function enterComputerUseSession() {
-    sessionActive = true;
-    sessionInterrupted = false;
-    ensureBorderGlow();
-    showOverlay("Agent 正在操控桌面 · 按 Esc 退出");
-    if (globalShortcut && typeof globalShortcut.register === "function" && !escRegistered) {
+  function hideOverlayWindows() {
+    hideBorderGlow();
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
       try {
-        escRegistered = Boolean(
-          globalShortcut.register("Escape", () => {
-            sessionInterrupted = true;
-            exitComputerUseSession(true);
-          }),
-        );
-      } catch {
-        escRegistered = false;
-      }
+        overlayWindow.hide();
+      } catch {}
     }
-    return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
   }
 
-  function exitComputerUseSession(keepInterrupted = false) {
-    sessionActive = false;
-    if (!keepInterrupted) sessionInterrupted = false;
-    hideBorderGlow();
-    hideOverlay();
+  function stopEscMonitors() {
+    if (escPollTimer) {
+      clearInterval(escPollTimer);
+      escPollTimer = null;
+    }
     if (escRegistered && globalShortcut && typeof globalShortcut.unregister === "function") {
       try {
         globalShortcut.unregister("Escape");
       } catch {}
       escRegistered = false;
     }
+  }
+
+  function startEscMonitors() {
+    if (typeof driver.pollEscPressed === "function") {
+      driver.resetEscLatch?.();
+      if (!escPollTimer) {
+        escPollTimer = setInterval(() => {
+          if (!sessionActive) return;
+          if (Date.now() < suppressEscUntil) {
+            // Consume any latched state from Agent's own Esc injection without interrupting.
+            driver.pollEscPressed();
+            return;
+          }
+          if (driver.pollEscPressed()) {
+            interruptComputerUse("esc");
+          }
+        }, ESC_POLL_INTERVAL_MS);
+      }
+    }
+    if (shouldUseGlobalShortcut && globalShortcut && typeof globalShortcut.register === "function" && !escRegistered) {
+      try {
+        escRegistered = Boolean(
+          globalShortcut.register("Escape", () => {
+            if (Date.now() < suppressEscUntil) return;
+            interruptComputerUse("global-shortcut");
+          }),
+        );
+      } catch {
+        escRegistered = false;
+      }
+    }
+  }
+
+  function cleanupTakeoverHardware() {
+    try { driver.releaseAllModifiers?.(); } catch {}
+    try { driver.exitTakeoverCursor?.(); } catch {}
+  }
+
+  function interruptComputerUse(source = "esc") {
+    abortEpoch += 1;
+    sessionActive = false;
+    sessionInterrupted = true;
+    stopEscMonitors();
+    cleanupTakeoverHardware();
+    hideBorderGlow();
+    if (!options.disableOverlay && BrowserWindow && screen) {
+      showOverlay("已按 Esc 退出桌面控制", false);
+      toastHideTimer = setTimeout(() => {
+        toastHideTimer = null;
+        if (!sessionActive) hideOverlayWindows();
+      }, 1200);
+    } else {
+      hideOverlayWindows();
+    }
+    if (typeof options.onInterrupt === "function") {
+      try {
+        void Promise.resolve(options.onInterrupt(source)).catch(() => undefined);
+      } catch {}
+    }
+    return { ok: true, active: false, interrupted: true };
+  }
+
+  function enterComputerUseSession(force = false) {
+    if (sessionInterrupted && !force) {
+      return {
+        ok: false,
+        active: false,
+        interrupted: true,
+        error: INTERRUPT_ERROR,
+      };
+    }
+    if (toastHideTimer) {
+      clearTimeout(toastHideTimer);
+      toastHideTimer = null;
+    }
+    sessionActive = true;
+    sessionInterrupted = false;
+    driver.enterTakeoverCursor?.();
+    ensureBorderGlow();
+    showOverlay("Agent 正在操控桌面 · 按 Esc 退出", true);
+    startEscMonitors();
     return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
   }
 
-  function hideOverlay() {
-    for (const win of [overlayWindow, cursorWindow]) {
-      if (win && !win.isDestroyed()) {
-        try {
-          win.hide();
-        } catch {}
-      }
+  function exitComputerUseSession(keepInterrupted = false) {
+    abortEpoch += 1;
+    sessionActive = false;
+    if (!keepInterrupted) sessionInterrupted = false;
+    stopEscMonitors();
+    cleanupTakeoverHardware();
+    if (toastHideTimer) {
+      clearTimeout(toastHideTimer);
+      toastHideTimer = null;
     }
+    hideOverlayWindows();
+    return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+  }
+
+  function clearInterrupt() {
+    sessionInterrupted = false;
   }
 
   function getPrimaryDisplayMetrics() {
@@ -281,71 +342,79 @@ function createComputerHostController(options = {}) {
     if (!desktopCapturer || typeof desktopCapturer.getSources !== "function") {
       return { ok: false, error: "Desktop screen capture is unavailable." };
     }
-    hideOverlay();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const restoreAfterCapture = sessionActive && !sessionInterrupted;
+    hideOverlayWindows();
+    await new Promise((resolve) => setTimeout(resolve, 25));
 
-    const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
-    const targetWidth = Math.min(SCREENSHOT_MAX_WIDTH, Math.round(logicalWidth * scaleFactor));
-    const targetHeight = Math.max(1, Math.round(targetWidth * (logicalHeight / logicalWidth)));
+    try {
+      const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
+      const targetWidth = Math.min(SCREENSHOT_MAX_WIDTH, Math.round(logicalWidth * scaleFactor));
+      const targetHeight = Math.max(1, Math.round(targetWidth * (logicalHeight / logicalWidth)));
 
-    const sources = await desktopCapturer.getSources({
-      types: ["screen"],
-      thumbnailSize: { width: targetWidth, height: targetHeight },
-    });
-    const primary = sources[0];
-    if (!primary || !primary.thumbnail || primary.thumbnail.isEmpty()) {
-      return { ok: false, error: "Failed to capture desktop screen." };
-    }
-
-    let image = primary.thumbnail;
-    if (command.region && typeof command.region === "object") {
-      const rx = Math.max(0, Math.round(Number(command.region.x) || 0));
-      const ry = Math.max(0, Math.round(Number(command.region.y) || 0));
-      const rw = Math.max(1, Math.round(Number(command.region.width) || logicalWidth));
-      const rh = Math.max(1, Math.round(Number(command.region.height) || logicalHeight));
-      const imgSize = image.getSize();
-      const ratioX = imgSize.width / logicalWidth;
-      const ratioY = imgSize.height / logicalHeight;
-      const cropRect = {
-        x: Math.min(imgSize.width - 1, Math.round(rx * ratioX)),
-        y: Math.min(imgSize.height - 1, Math.round(ry * ratioY)),
-        width: Math.max(1, Math.min(imgSize.width, Math.round(rw * ratioX))),
-        height: Math.max(1, Math.min(imgSize.height, Math.round(rh * ratioY))),
-      };
-      if (cropRect.x + cropRect.width > imgSize.width) {
-        cropRect.width = Math.max(1, imgSize.width - cropRect.x);
+      const sources = await desktopCapturer.getSources({
+        types: ["screen"],
+        thumbnailSize: { width: targetWidth, height: targetHeight },
+      });
+      const primary = sources[0];
+      if (!primary || !primary.thumbnail || primary.thumbnail.isEmpty()) {
+        return { ok: false, error: "Failed to capture desktop screen." };
       }
-      if (cropRect.y + cropRect.height > imgSize.height) {
-        cropRect.height = Math.max(1, imgSize.height - cropRect.y);
+
+      let image = primary.thumbnail;
+      if (command.region && typeof command.region === "object") {
+        const rx = Math.max(0, Math.round(Number(command.region.x) || 0));
+        const ry = Math.max(0, Math.round(Number(command.region.y) || 0));
+        const rw = Math.max(1, Math.round(Number(command.region.width) || logicalWidth));
+        const rh = Math.max(1, Math.round(Number(command.region.height) || logicalHeight));
+        const imgSize = image.getSize();
+        const ratioX = imgSize.width / logicalWidth;
+        const ratioY = imgSize.height / logicalHeight;
+        const cropRect = {
+          x: Math.min(imgSize.width - 1, Math.round(rx * ratioX)),
+          y: Math.min(imgSize.height - 1, Math.round(ry * ratioY)),
+          width: Math.max(1, Math.min(imgSize.width, Math.round(rw * ratioX))),
+          height: Math.max(1, Math.min(imgSize.height, Math.round(rh * ratioY))),
+        };
+        if (cropRect.x + cropRect.width > imgSize.width) {
+          cropRect.width = Math.max(1, imgSize.width - cropRect.x);
+        }
+        if (cropRect.y + cropRect.height > imgSize.height) {
+          cropRect.height = Math.max(1, imgSize.height - cropRect.y);
+        }
+        image = image.crop(cropRect);
       }
-      image = image.crop(cropRect);
-    }
 
-    const size = image.getSize();
-    const base64 = image.toPNG().toString("base64");
-    if (base64.length > SCREENSHOT_MAX_BASE64) {
-      return { ok: false, error: "Desktop screenshot exceeds maximum payload size." };
-    }
+      const size = image.getSize();
+      const base64 = image.toPNG().toString("base64");
+      if (base64.length > SCREENSHOT_MAX_BASE64) {
+        return { ok: false, error: "Desktop screenshot exceeds maximum payload size." };
+      }
 
-    if (!command.region) {
-      lastFullScreenshot = {
-        imageWidth: size.width,
-        imageHeight: size.height,
+      if (!command.region) {
+        lastFullScreenshot = {
+          imageWidth: size.width,
+          imageHeight: size.height,
+          logicalWidth,
+          logicalHeight,
+        };
+      }
+
+      return {
+        ok: true,
+        screenshotBase64: base64,
+        mimeType: "image/png",
         logicalWidth,
         logicalHeight,
+        imageWidth: size.width,
+        imageHeight: size.height,
+        scaleFactor,
       };
+    } finally {
+      if (restoreAfterCapture && sessionActive && !sessionInterrupted) {
+        ensureBorderGlow();
+        showOverlay("Agent 正在操控桌面 · 按 Esc 退出", true);
+      }
     }
-
-    return {
-      ok: true,
-      screenshotBase64: base64,
-      mimeType: "image/png",
-      logicalWidth,
-      logicalHeight,
-      imageWidth: size.width,
-      imageHeight: size.height,
-      scaleFactor,
-    };
   }
 
   function resolveLogicalPoint(rawX, rawY, coordinateSpace, logicalWidth, logicalHeight) {
@@ -361,46 +430,59 @@ function createComputerHostController(options = {}) {
     };
   }
 
+  function ensureActiveForAction() {
+    if (sessionInterrupted) {
+      return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+    }
+    if (!sessionActive) {
+      return enterComputerUseSession(false);
+    }
+    return { ok: true };
+  }
+
   async function handleCommand(command) {
     if (!command || typeof command !== "object" || typeof command.op !== "string") {
       return { ok: false, error: "Invalid computer command." };
     }
     switch (command.op) {
-      case "screenshot":
-        return await captureScreen(command);
-      case "metrics": {
-        const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
-        const imageWidth = Math.min(SCREENSHOT_MAX_WIDTH, Math.round(logicalWidth * scaleFactor));
-        const imageHeight = Math.max(1, Math.round(imageWidth * (logicalHeight / logicalWidth)));
-        return {
-          ok: true,
-          logicalWidth,
-          logicalHeight,
-          imageWidth,
-          imageHeight,
-          scaleFactor,
-        };
-      }
       case "session_enter":
-        return enterComputerUseSession();
+        return enterComputerUseSession(Boolean(command.force));
       case "session_exit":
         return exitComputerUseSession(false);
       case "session_status":
         return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+      case "session_clear_interrupt":
+        clearInterrupt();
+        return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+      case "metrics": {
+        const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
+        const imageWidth = Math.min(SCREENSHOT_MAX_WIDTH, Math.round(logicalWidth * scaleFactor));
+        const imageHeight = Math.max(1, Math.round(imageWidth * (logicalHeight / logicalWidth)));
+        return { ok: true, logicalWidth, logicalHeight, imageWidth, imageHeight, scaleFactor };
+      }
       case "hide_overlay":
-        hideOverlay();
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        hideOverlayWindows();
+        await new Promise((resolve) => setTimeout(resolve, 35));
         return { ok: true };
       case "overlay": {
+        if (sessionInterrupted) {
+          return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+        }
         showOverlay(
-          typeof command.text === "string" && command.text.trim() ? command.text.trim() : "Agent 正在操作桌面",
-          typeof command.x === "number" && typeof command.y === "number"
-            ? { x: command.x, y: command.y, clicking: Boolean(command.clicking) }
-            : undefined,
+          typeof command.text === "string" && command.text.trim() ? command.text.trim() : "Agent 正在操控桌面 · 按 Esc 退出",
+          sessionActive,
         );
         return { ok: true };
       }
+      case "screenshot": {
+        const guard = ensureActiveForAction();
+        if (!guard.ok) return guard;
+        return await captureScreen(command);
+      }
       case "mouse": {
+        const guard = ensureActiveForAction();
+        if (!guard.ok) return guard;
+        const epochAtStart = abortEpoch;
         const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
         const coordinateSpace = command.coordinateSpace === "image" ? "image" : "logical";
         const { x, y } = resolveLogicalPoint(command.x, command.y, coordinateSpace, logicalWidth, logicalHeight);
@@ -423,46 +505,95 @@ function createComputerHostController(options = {}) {
           ...(typeof command.button === "string" ? { button: command.button } : {}),
           ...(Array.isArray(command.modifiers) ? { modifiers: command.modifiers } : {}),
         };
-        showOverlay("Agent 正在操作桌面鼠标", {
-          x,
-          y,
-          clicking: action !== "move" && action !== "scroll",
-        });
-        const res = await driver.execute(payload);
-        return res?.ok
-          ? {
-              ok: true,
-              x,
-              y,
-              coordinateSpace,
-              action,
-              ...(res.feedback ? { feedback: res.feedback } : {}),
-            }
-          : { ok: false, error: res?.error || "Mouse action failed." };
+        try {
+          const res = await driver.execute(payload, {
+            shouldAbort: () => sessionInterrupted || epochAtStart !== abortEpoch,
+          });
+          if (sessionInterrupted || epochAtStart !== abortEpoch) {
+            return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+          }
+          return res?.ok
+            ? {
+                ok: true,
+                x,
+                y,
+                logicalPos: { x, y },
+                coordinateSpace,
+                action,
+                ...(res.feedback ? { feedback: res.feedback } : {}),
+              }
+            : { ok: false, error: res?.error || "Mouse action failed." };
+        } catch (error) {
+          cleanupTakeoverHardware();
+          return {
+            ok: false,
+            ...(sessionInterrupted ? { interrupted: true } : {}),
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
       }
       case "keyboard": {
-        showOverlay("Agent 正在输入桌面按键");
-        const res = await driver.execute({
-          op: "keyboard",
-          action: String(command.action || "type"),
-          ...(typeof command.text === "string" ? { text: command.text } : {}),
-          ...(Array.isArray(command.keys) ? { keys: command.keys } : {}),
-        });
-        return res?.ok
-          ? {
-              ok: true,
-              action: command.action,
-              ...(res.feedback ? { feedback: res.feedback } : {}),
-            }
-          : { ok: false, error: res?.error || "Keyboard action failed." };
+        const guard = ensureActiveForAction();
+        if (!guard.ok) return guard;
+        const epochAtStart = abortEpoch;
+        const keys = Array.isArray(command.keys) ? command.keys.map(String) : [];
+        if (keys.some((k) => {
+          const lower = k.trim().toLowerCase();
+          return lower === "esc" || lower === "escape";
+        })) {
+          suppressEscUntil = Date.now() + 260;
+        }
+        try {
+          const res = await driver.execute(
+            {
+              op: "keyboard",
+              action: String(command.action || "type"),
+              ...(typeof command.text === "string" ? { text: command.text } : {}),
+              ...(Array.isArray(command.keys) ? { keys: command.keys } : {}),
+            },
+            { shouldAbort: () => sessionInterrupted || epochAtStart !== abortEpoch },
+          );
+          if (sessionInterrupted || epochAtStart !== abortEpoch) {
+            return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+          }
+          return res?.ok
+            ? {
+                ok: true,
+                action: command.action,
+                ...(res.feedback ? { feedback: res.feedback } : {}),
+              }
+            : { ok: false, error: res?.error || "Keyboard action failed." };
+        } catch (error) {
+          cleanupTakeoverHardware();
+          return {
+            ok: false,
+            ...(sessionInterrupted ? { interrupted: true } : {}),
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
       }
       case "windows": {
-        const res = await driver.execute({
-          op: "windows",
-          action: String(command.action || "list"),
-          ...(typeof command.title === "string" ? { title: command.title } : {}),
-        });
-        if (!res?.ok) return { ok: false, error: res?.error || "Window operation failed." };
+        const action = String(command.action || "list");
+        if (action === "focus" && sessionInterrupted) {
+          return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+        }
+        const epochAtStart = abortEpoch;
+        const res = await driver.execute(
+          {
+            op: "windows",
+            action,
+            ...(typeof command.title === "string" ? { title: command.title } : {}),
+          },
+          { shouldAbort: () => sessionInterrupted || epochAtStart !== abortEpoch },
+        );
+        if (!res?.ok) {
+          return {
+            ok: false,
+            ...(res?.foregroundWindow ? { foregroundWindow: res.foregroundWindow } : {}),
+            ...(Array.isArray(res?.windows) ? { windows: res.windows } : {}),
+            error: res?.error || "Window operation failed.",
+          };
+        }
         const { scaleFactor } = getPrimaryDisplayMetrics();
         const factor = driver.usesPhysicalCoords ? scaleFactor : 1;
         const mapWindow = (win) => ({
@@ -485,11 +616,18 @@ function createComputerHostController(options = {}) {
         };
       }
       case "wait": {
+        if (sessionInterrupted) {
+          return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+        }
+        const epochAtStart = abortEpoch;
         if (typeof command.windowTitle === "string" && command.windowTitle.trim()) {
           const needle = command.windowTitle.trim().toLowerCase();
           const timeoutMs = Math.min(Math.max(Math.round(Number(command.timeoutMs) || 10_000), 200), 30_000);
           const startedAt = Date.now();
           while (Date.now() - startedAt < timeoutMs) {
+            if (sessionInterrupted || epochAtStart !== abortEpoch) {
+              return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+            }
             const listRes = await driver.execute({ op: "windows", action: "list" });
             const matched = Array.isArray(listRes?.windows)
               ? listRes.windows.find((w) => String(w.title || "").toLowerCase().includes(needle))
@@ -502,7 +640,7 @@ function createComputerHostController(options = {}) {
                 ...(listRes?.foregroundWindow ? { foregroundWindow: listRes.foregroundWindow } : {}),
               };
             }
-            await new Promise((resolve) => setTimeout(resolve, 250));
+            await new Promise((resolve) => setTimeout(resolve, 150));
           }
           return {
             ok: false,
@@ -510,7 +648,13 @@ function createComputerHostController(options = {}) {
           };
         }
         const ms = Math.min(Math.max(Math.round(Number(command.ms) || 500), 50), 30_000);
-        await new Promise((resolve) => setTimeout(resolve, ms));
+        const startedAt = Date.now();
+        while (Date.now() - startedAt < ms) {
+          if (sessionInterrupted || epochAtStart !== abortEpoch) {
+            return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+          }
+          await new Promise((resolve) => setTimeout(resolve, Math.min(50, ms - (Date.now() - startedAt))));
+        }
         return { ok: true, waitedMs: ms };
       }
       default:
@@ -519,12 +663,8 @@ function createComputerHostController(options = {}) {
   }
 
   function stop() {
-    if (overlayHideTimer) {
-      clearTimeout(overlayHideTimer);
-      overlayHideTimer = null;
-    }
     exitComputerUseSession(false);
-    for (const win of [overlayWindow, cursorWindow, ...borderWindows]) {
+    for (const win of [overlayWindow, ...borderWindows]) {
       if (win && !win.isDestroyed()) {
         try {
           win.close();
@@ -532,13 +672,14 @@ function createComputerHostController(options = {}) {
       }
     }
     overlayWindow = null;
-    cursorWindow = null;
     borderWindows = [];
     driver.dispose();
   }
 
   return {
     handleCommand,
+    clearInterrupt,
+    interrupt: interruptComputerUse,
     stop,
   };
 }

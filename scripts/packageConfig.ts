@@ -33,6 +33,7 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
     appId: "com.vibeharness.desktop",
     productName: "VibeHarness",
     asar: false,
+    npmRebuild: false,
     directories: {
       output: outputDir,
       buildResources: "build/package-resources",
@@ -41,6 +42,7 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
       "package.json",
       "build/gui/**/*",
       "src/**/*",
+      "!src/**/node_modules/**",
       "!src/**/__tests__/**",
       "!src/**/*.test.*",
       "!src/**/*.spec.*",
