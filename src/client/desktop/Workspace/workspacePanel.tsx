@@ -10,6 +10,11 @@ import {
 } from "react-icons/lu";
 import type { WorkspaceEntry } from "@vibeharness/agent";
 import { formatNumber, translate } from "../I18n/i18n.js";
+import {
+  clampWorkspaceTreeWidth,
+  readWorkspacePanelState,
+  writeWorkspacePanelState,
+} from "../Renderer/uiStateStorage.js";
 import { workspaceDirectoriesToRefresh, workspaceEntriesForRender } from "./workspaceTree.js";
 import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
 import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
@@ -209,6 +214,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   const savesInFlightRef = useRef(new Map<string, Promise<boolean>>());
   const openingPathsRef = useRef(new Set<string>());
   const directoryRequestIdsRef = useRef(new Map<string, number>());
+  const restoringWorkspaceRef = useRef<string | null>(null);
 
   useEffect(() => { tabsRef.current = tabs; }, [tabs]);
   useEffect(() => { activePathRef.current = activePath; }, [activePath]);
@@ -349,21 +355,21 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     return save;
   }
 
-  async function openFile(path: string) {
+  async function openFile(path: string, options?: { readonly silentIfMissing?: boolean }): Promise<boolean> {
     const existing = tabsRef.current.find((tab) => tab.path === path);
     if (existing) {
       setActivePath(path);
-      return;
+      return true;
     }
-    if (openingPathsRef.current.has(path)) return;
+    if (openingPathsRef.current.has(path)) return false;
     openingPathsRef.current.add(path);
     const openingWorkspace = workspacePath;
-    setEditorError("");
+    if (!options?.silentIfMissing) setEditorError("");
     try {
       const kind = workspaceFileKind(path);
       if (isBinaryWorkspaceKind(kind)) {
         const raw = await request<WorkspaceRawFile>(`/api/workspace/raw?path=${encodeURIComponent(path)}`, workspacePath);
-        if (workspacePathRef.current !== openingWorkspace) return;
+        if (workspacePathRef.current !== openingWorkspace) return false;
         const bytes = fromBase64(raw.contentBase64);
         const tab: WorkspaceEditorTab = {
           path: raw.path,
@@ -382,13 +388,13 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           return next;
         });
         setActivePath(path);
-        return;
+        return true;
       }
       const file = await request<WorkspaceFile>(
         `/api/workspace/file?path=${encodeURIComponent(path)}`,
         workspacePath,
       );
-      if (workspacePathRef.current !== openingWorkspace) return;
+      if (workspacePathRef.current !== openingWorkspace) return false;
       const tab: WorkspaceEditorTab = {
         ...file,
         savedContent: file.content,
@@ -401,8 +407,12 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         return next;
       });
       setActivePath(path);
+      return true;
     } catch (cause) {
-      setEditorError(cause instanceof Error ? cause.message : String(cause));
+      if (!options?.silentIfMissing) {
+        setEditorError(cause instanceof Error ? cause.message : String(cause));
+      }
+      return false;
     } finally {
       openingPathsRef.current.delete(path);
     }
@@ -549,17 +559,65 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     }
     for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
     saveTimersRef.current.clear();
+    restoringWorkspaceRef.current = workspacePath;
+    const savedPanel = readWorkspacePanelState(workspacePath);
     setEntriesByDirectory({});
-    setExpandedDirectories(new Set());
+    setExpandedDirectories(new Set(savedPanel.expandedDirectories));
     setLoadingDirectories(new Set());
     setDirectoryErrors({});
     setTabs([]);
     tabsRef.current = [];
     setActivePath(null);
     activePathRef.current = null;
+    setTreeFilter(savedPanel.treeFilter);
+    setTreeWidth(savedPanel.treeWidth);
     setEditorError("");
-    void loadDirectory("");
+    for (const directory of workspaceDirectoriesToRefresh(new Set(savedPanel.expandedDirectories))) {
+      void loadDirectory(directory);
+    }
+    if (savedPanel.openTabs.length === 0) {
+      restoringWorkspaceRef.current = null;
+    } else {
+      void (async () => {
+        const openedPaths: string[] = [];
+        for (const filePath of savedPanel.openTabs) {
+          if (workspacePathRef.current !== workspacePath) return;
+          if (await openFile(filePath, { silentIfMissing: true })) {
+            openedPaths.push(filePath);
+          }
+        }
+        if (workspacePathRef.current !== workspacePath) return;
+        const restoredActive = savedPanel.activePath && openedPaths.includes(savedPanel.activePath)
+          ? savedPanel.activePath
+          : (openedPaths[0] ?? null);
+        if (restoredActive) {
+          setActivePath(restoredActive);
+          activePathRef.current = restoredActive;
+        }
+        restoringWorkspaceRef.current = null;
+        writeWorkspacePanelState(workspacePath, {
+          openTabs: openedPaths,
+          activePath: restoredActive,
+        });
+      })();
+    }
   }, [workspacePath]);
+
+  useEffect(() => {
+    if (!workspacePath) return;
+    const restoring = restoringWorkspaceRef.current === workspacePath;
+    writeWorkspacePanelState(workspacePath, {
+      expandedDirectories: [...expandedDirectories],
+      treeWidth: clampWorkspaceTreeWidth(treeWidth),
+      treeFilter,
+      ...(restoring
+        ? {}
+        : {
+          openTabs: tabs.map((tab) => tab.path),
+          activePath,
+        }),
+    });
+  }, [workspacePath, expandedDirectories, treeWidth, treeFilter, tabs, activePath]);
 
   useEffect(() => () => {
     for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);

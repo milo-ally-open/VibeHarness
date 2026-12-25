@@ -11,6 +11,7 @@ import {
   LuX,
 } from "react-icons/lu";
 import { normalizeBrowserAddress, type BrowserSearchEngine } from "../Browser/browserAddress.js";
+import { readBrowserLastUrl, writeBrowserLastUrl } from "../Renderer/uiStateStorage.js";
 import "./browserPanel.css";
 
 type EmbeddedBrowserState = {
@@ -62,14 +63,26 @@ export function BrowserPanel({
   }, []);
 
   useEffect(() => {
-    if (!desktopBrowser) return;
+    if (!desktopBrowser) {
+      const savedUrl = readBrowserLastUrl();
+      if (savedUrl) {
+        setAddressDraft((current) => current || savedUrl);
+      }
+      return;
+    }
     void desktopBrowser.getState().then((next) => {
       setBrowserState(next);
-      if (next.url) setAddressDraft(next.url);
+      if (next.url) {
+        setAddressDraft(next.url);
+        writeBrowserLastUrl(next.url);
+      }
     }).catch(() => undefined);
     return desktopBrowser.onStateChange((next) => {
       setBrowserState(next);
-      if (next.url) setAddressDraft(next.url);
+      if (next.url) {
+        setAddressDraft(next.url);
+        writeBrowserLastUrl(next.url);
+      }
     });
   }, [desktopBrowser]);
 

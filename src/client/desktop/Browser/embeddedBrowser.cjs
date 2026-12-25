@@ -38,13 +38,15 @@ function normalizeBrowserAddress(raw, searchEngine = "google") {
   return searchUrlForEngine(trimmed, searchEngine);
 }
 
-function createEmbeddedBrowserController({ getWindow, openExternal, getSettings }) {
+function createEmbeddedBrowserController({ getWindow, openExternal, getSettings, getInitialUrl, onUrlChange }) {
   let view = null;
   let activePartition = PERSISTENT_PARTITION;
   let attachedWindow = null;
   let defaultUserAgent = "";
   let visible = false;
   let bounds = { x: 0, y: 0, width: 0, height: 0 };
+  let restoredAttempted = false;
+  let lastPersistedUrl = "";
   let state = {
     url: "",
     title: "",
@@ -53,6 +55,14 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings 
     canGoForward: false,
     error: "",
   };
+
+  function persistUrl(url) {
+    if (typeof onUrlChange !== "function") return;
+    if (typeof url === "string" && /^https?:\/\//i.test(url) && url !== lastPersistedUrl) {
+      lastPersistedUrl = url;
+      onUrlChange(url);
+    }
+  }
 
   function readSettings() {
     if (typeof getSettings === "function") {
@@ -94,6 +104,7 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings 
       canGoBack: wc.navigationHistory.canGoBack(),
       canGoForward: wc.navigationHistory.canGoForward(),
     };
+    persistUrl(state.url);
     emitState();
   }
 
@@ -203,10 +214,12 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings 
   async function navigate(raw) {
     const target = normalizeBrowserAddress(raw, readSettings().searchEngine || "google");
     if (!target) return { ...state };
+    restoredAttempted = true;
     const instance = ensureView();
     if (!instance) return { ...state };
     applyUserAgentToWebContents(instance.webContents);
     state = { ...state, url: target, error: "" };
+    persistUrl(target);
     syncBounds();
     emitState();
     try {
@@ -231,6 +244,14 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings 
     if (typeof next?.x === "number" && typeof next?.y === "number"
       && typeof next?.width === "number" && typeof next?.height === "number") {
       bounds = { x: next.x, y: next.y, width: next.width, height: next.height };
+    }
+    if (visible && !view && !restoredAttempted && !state.loading) {
+      restoredAttempted = true;
+      const restoreUrl = state.url || (typeof getInitialUrl === "function" ? getInitialUrl() : "");
+      if (restoreUrl && /^https?:\/\//i.test(restoreUrl)) {
+        void navigate(restoreUrl);
+        return { ...state };
+      }
     }
     if (visible && (state.url || state.loading)) {
       ensureView();
@@ -262,6 +283,10 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings 
   }
 
   function getState() {
+    if (!state.url && !restoredAttempted && typeof getInitialUrl === "function") {
+      const initialUrl = getInitialUrl();
+      if (initialUrl) return { ...state, url: initialUrl };
+    }
     return { ...state };
   }
 

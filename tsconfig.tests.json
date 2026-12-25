@@ -17,6 +17,7 @@
     "src/client/desktop/Chat/sessionRunState.ts",
     "src/client/desktop/Subagents/subagentSettings.ts",
     "src/client/desktop/Renderer/panelSizing.ts",
+    "src/client/desktop/Renderer/uiStateStorage.ts",
     "src/client/desktop/Workspace/workspaceSessions.ts",
     "src/client/desktop/Workspace/workspaceFileKind.ts",
     "src/client/desktop/Workspace/workspaceFileTypes.ts",

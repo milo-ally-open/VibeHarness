@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, screen, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { homedir, tmpdir } = require("node:os");
@@ -28,6 +28,11 @@ const {
 } = require("./Background/wallpaper.cjs");
 const { createTerminalSessions } = require("./Inspector/terminalSessions.cjs");
 const { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce } = require("./Workspace/dataMigration.cjs");
+const {
+  clampWindowBounds,
+  createDesktopStateStore,
+  resolveStartupWorkspace,
+} = require("./Workspace/desktopStateStore.cjs");
 const { resolveVibeHarnessHome } = require("./Workspace/vibeharnessHome.cjs");
 
 protocol.registerSchemesAsPrivileged([{
@@ -61,6 +66,9 @@ const agentHostToken = randomBytes(32).toString("base64url");
 // or terminate tool calls that are still running in the previous workspace.
 const workspaceServers = new Map();
 const startingWorkspaceServers = new Map();
+const desktopStateStore = createDesktopStateStore({
+  getFilePath: () => path.join(app.getPath("userData"), "desktop-state.json"),
+});
 const browserSettingsStore = createBrowserSettingsStore({
   getFilePath: () => path.join(app.getPath("userData"), "browser-settings.json"),
 });
@@ -68,6 +76,8 @@ const embeddedBrowser = createEmbeddedBrowserController({
   getWindow: () => mainWindow,
   openExternal: (targetUrl) => shell.openExternal(targetUrl),
   getSettings: () => browserSettingsStore.getSettings(),
+  getInitialUrl: () => desktopStateStore.getState().embeddedBrowserUrl,
+  onUrlChange: (url) => desktopStateStore.setEmbeddedBrowserUrl(url),
 });
 const computerHost = createComputerHostController({
   getTempDir: () => path.join(
@@ -512,9 +522,18 @@ function isExpectedGatewayAbort(error, request, response) {
 
 async function startAgentServer() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
-  workspaceRoot = process.env.VIBEHARNESS_WORKSPACE_ROOT || root;
   await loadWorkspaceRegistry();
+  const savedDesktopState = desktopStateStore.getState();
+  workspaceRoot = resolveStartupWorkspace({
+    explicitWorkspace: process.env.VIBEHARNESS_WORKSPACE_ROOT,
+    projectRoot: root,
+    savedWorkspace: savedDesktopState.activeWorkspace,
+    registeredWorkspaces,
+  });
   await registerWorkspace(workspaceRoot);
+  if (!process.env.VIBEHARNESS_WORKSPACE_ROOT) {
+    desktopStateStore.setActiveWorkspace(workspaceRoot);
+  }
   const server = await getOrCreateWorkspaceServer(workspaceRoot);
   serverUrl = server.url;
 }
@@ -605,6 +624,7 @@ async function changeWorkspace(nextWorkspace) {
     : resolvedWorkspace === workspaceRoot;
   if (sameWorkspace) {
     await registerWorkspace(resolvedWorkspace);
+    desktopStateStore.setActiveWorkspace(resolvedWorkspace);
     if (activationSequence !== workspaceActivationSequence) {
       return { cancelled: true, workspace: workspaceRoot, workspaces: registeredWorkspaces };
     }
@@ -632,6 +652,7 @@ async function changeWorkspace(nextWorkspace) {
   // Switch the visible workspace before the cold Agent server finishes booting.
   // The gateway starts or joins that server on the first workspace API request.
   workspaceRoot = resolvedWorkspace;
+  desktopStateStore.setActiveWorkspace(resolvedWorkspace);
   const startingServer = getOrCreateWorkspaceServer(resolvedWorkspace);
   void startingServer.then((nextServer) => {
     if (activationSequence === workspaceActivationSequence
@@ -1263,9 +1284,16 @@ function exposeWindowControls() {
 }
 
 async function createWindow() {
+  const savedBounds = clampWindowBounds(
+    desktopStateStore.getState().windowBounds,
+    screen.getAllDisplays(),
+  );
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
+    width: savedBounds.width,
+    height: savedBounds.height,
+    ...(typeof savedBounds.x === "number" && typeof savedBounds.y === "number"
+      ? { x: savedBounds.x, y: savedBounds.y }
+      : {}),
     minWidth: 940,
     minHeight: 640,
     show: false,
@@ -1278,6 +1306,29 @@ async function createWindow() {
       sandbox: true,
     },
   });
+
+  let windowBoundsSaveTimer = null;
+  const persistCurrentWindowBounds = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const maximized = mainWindow.isMaximized();
+    const rect = maximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+    desktopStateStore.setWindowBounds({
+      width: rect.width,
+      height: rect.height,
+      x: rect.x,
+      y: rect.y,
+      maximized,
+    });
+  };
+  const scheduleWindowBoundsSave = () => {
+    if (windowBoundsSaveTimer) clearTimeout(windowBoundsSaveTimer);
+    windowBoundsSaveTimer = setTimeout(() => {
+      windowBoundsSaveTimer = null;
+      persistCurrentWindowBounds();
+    }, 250);
+  };
+  mainWindow.on("resize", scheduleWindowBoundsSave);
+  mainWindow.on("move", scheduleWindowBoundsSave);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const appOrigin = new URL(rendererUrl || workspaceGatewayUrl || serverUrl).origin;
@@ -1316,9 +1367,25 @@ async function createWindow() {
       event.preventDefault();
     }
   });
-  mainWindow.once("ready-to-show", () => mainWindow.show());
-  mainWindow.on("maximize", () => mainWindow.webContents.send("vibeharness:window-state", true));
-  mainWindow.on("unmaximize", () => mainWindow.webContents.send("vibeharness:window-state", false));
+  mainWindow.once("ready-to-show", () => {
+    if (savedBounds.maximized) mainWindow.maximize();
+    mainWindow.show();
+  });
+  mainWindow.on("maximize", () => {
+    persistCurrentWindowBounds();
+    mainWindow.webContents.send("vibeharness:window-state", true);
+  });
+  mainWindow.on("unmaximize", () => {
+    persistCurrentWindowBounds();
+    mainWindow.webContents.send("vibeharness:window-state", false);
+  });
+  mainWindow.on("close", () => {
+    if (windowBoundsSaveTimer) {
+      clearTimeout(windowBoundsSaveTimer);
+      windowBoundsSaveTimer = null;
+    }
+    persistCurrentWindowBounds();
+  });
   mainWindow.on("closed", () => { mainWindow = undefined; });
   await mainWindow.loadURL(rendererUrl || workspaceGatewayUrl || serverUrl);
 }

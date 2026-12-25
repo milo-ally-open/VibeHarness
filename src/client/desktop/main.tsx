@@ -91,6 +91,17 @@ import { ReasoningEventCard, ToolEventCard, ToolPreparationCard } from "./Chat/t
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { runCompletionFromEvent, type RunCompletionStatus } from "./Chat/runCompletion.js";
 import {
+  normalizeWorkspacePathKey,
+  readComposerDraft,
+  readUiViewState,
+  readWorkspaceSessionId,
+  resolveLoadedModelSelection,
+  writeComposerDraft,
+  writeUiViewState,
+  writeWorkspaceSessionId,
+  type PersistedAppView,
+} from "./Renderer/uiStateStorage.js";
+import {
   finishSessionRun,
   shouldIgnoreRunEventAfterTerminal,
   updateSessionRunState,
@@ -603,7 +614,10 @@ function App() {
   const [branchOpen, setBranchOpen] = useState(false);
   const [models, setModels] = useState<Model[]>([]);
   const [providers, setProviders] = useState<ProviderProfile[]>([]);
+  const [initialUiState] = useState(() => readUiViewState());
   const [model, setModel] = useState(localStorage.getItem("vibeharness.model") ?? "");
+  const modelRef = useRef(model);
+  modelRef.current = model;
   const [reasoningEfforts, setReasoningEfforts] = useState<Record<string, string>>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("vibeharness.reasoningEfforts") ?? "{}");
@@ -612,10 +626,24 @@ function App() {
   });
   const [draft, setDraftState] = useState("");
   const composerDraftRevisionRef = useRef(0);
+  const prevDraftScopeKeyRef = useRef("");
   function setDraft(next: string | ((current: string) => string)) {
     composerDraftRevisionRef.current += 1;
-    setDraftState(next);
+    setDraftState((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      if (workspaceRef.current) {
+        writeComposerDraft(workspaceRef.current, sessionIdRef.current, resolved);
+      }
+      return resolved;
+    });
   }
+  useEffect(() => {
+    if (!workspace) return;
+    const scopeKey = `${normalizeWorkspacePathKey(workspace)}::${session?.id ?? ""}`;
+    if (prevDraftScopeKeyRef.current === scopeKey) return;
+    prevDraftScopeKeyRef.current = scopeKey;
+    setDraftState(readComposerDraft(workspace, session?.id ?? null));
+  }, [workspace, session?.id]);
   const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
   const [draftQueueId, setDraftQueueId] = useState<string | null>(null);
   const [reviewedPlanDraft, setReviewedPlanDraft] = useState<{
@@ -659,8 +687,8 @@ function App() {
   const [inspector, setInspector] = useState(() =>
     localStorage.getItem("vibeharness.inspector") !== "false");
   type InspectorTabId = "session" | "workspace" | "browser" | "subagents" | "plan" | "goal" | "sidechat" | "terminal";
-  const [openInspectorTabs, setOpenInspectorTabs] = useState<InspectorTabId[]>(["session"]);
-  const [inspectorTab, setInspectorTabState] = useState<InspectorTabId>("session");
+  const [openInspectorTabs, setOpenInspectorTabs] = useState<InspectorTabId[]>(() => [...initialUiState.openInspectorTabs]);
+  const [inspectorTab, setInspectorTabState] = useState<InspectorTabId>(() => initialUiState.inspectorTab);
   const [browserPendingNav, setBrowserPendingNav] = useState<{ readonly id: number; readonly url: string } | null>(null);
   function setInspectorTab(tab: InspectorTabId) {
     setOpenInspectorTabs((current) => (current.includes(tab) ? current : [...current, tab]));
@@ -764,10 +792,10 @@ function App() {
   } | null>(null);
   const [subagentComposerError, setSubagentComposerError] = useState("");
   const subagentTextareaRef = useRef<HTMLTextAreaElement>(null);
-  const [contentTab, setContentTab] = useState<"chat" | "trajectory">("chat");
-  const [view, setView] = useState("chat");
-  const [pluginCategory, setPluginCategory] = useState<PluginCategory>("plugins");
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
+  const [contentTab, setContentTab] = useState<"chat" | "trajectory">(() => initialUiState.contentTab);
+  const [view, setView] = useState<string>(() => initialUiState.view);
+  const [pluginCategory, setPluginCategory] = useState<PluginCategory>(() => initialUiState.pluginCategory);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => initialUiState.settingsSection);
   const [openAI, setOpenAI] = useState(false);
   const [openAIReasoningEffort, setOpenAIReasoningEffort] = useState("");
   const [openAIReasoningSummary, setOpenAIReasoningSummary] = useState<
@@ -826,7 +854,18 @@ function App() {
   const gitCommitRequest = useRef(0);
   const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
   const [branchDialogOpen, setBranchDialogOpen] = useState(false);
-  const [gitTab, setGitTab] = useState<"changes" | "history">("changes");
+  const [gitTab, setGitTab] = useState<"changes" | "history">(() => initialUiState.gitTab);
+  useEffect(() => {
+    writeUiViewState({
+      view: view as PersistedAppView,
+      contentTab,
+      gitTab,
+      openInspectorTabs,
+      inspectorTab,
+      pluginCategory,
+      settingsSection,
+    });
+  }, [view, contentTab, gitTab, openInspectorTabs, inspectorTab, pluginCategory, settingsSection]);
   const [commitMessage, setCommitMessage] = useState("");
   const [commitMessageGenerating, setCommitMessageGenerating] = useState(false);
   const [gitConfirmation, setGitConfirmation] = useState<GitConfirmation | null>(null);
@@ -1803,6 +1842,7 @@ function App() {
       const currentBelongsHere = currentId
         && sameWorkspacePath(sessionWorkspaceRef.current.get(currentId) ?? effectiveWorkspace, effectiveWorkspace);
       const wanted = selectId ?? (currentBelongsHere ? currentId : undefined)
+        ?? (effectiveWorkspace ? readWorkspaceSessionId(effectiveWorkspace) : null)
         ?? localStorage.getItem("vibeharness.session");
       const selected = result.sessions.find((item) => item.id === wanted) ?? result.sessions[0];
       if (selected) await selectSession(
@@ -1825,6 +1865,7 @@ function App() {
         setDraftQueueId(null);
         sessionModelRef.current = null;
         localStorage.removeItem("vibeharness.session");
+        if (effectiveWorkspace) writeWorkspaceSessionId(effectiveWorkspace, null);
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -1934,6 +1975,8 @@ function App() {
     setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
     setCheckpointRestoreId(null);
     localStorage.setItem("vibeharness.session", id);
+    const persistedWorkspace = workspacePath || sessionWorkspaceRef.current.get(id) || workspaceRef.current;
+    if (persistedWorkspace) writeWorkspaceSessionId(persistedWorkspace, id);
     const run = sessionRuns[id] ?? EMPTY_SESSION_RUN;
     setStatus(run.status);
   }
@@ -2537,6 +2580,7 @@ function App() {
         sessionModelRef.current = null;
         setModel(localStorage.getItem("vibeharness.model") ?? "");
         localStorage.setItem("vibeharness.session", result.session.id);
+        writeWorkspaceSessionId(workspacePath, result.session.id);
         setSessions((items) => [result.session, ...items.filter((item) => item.id !== result.session.id)]);
         setWorkspaceSessions((current) => ({
           ...current,
@@ -2595,6 +2639,10 @@ function App() {
       );
       setSessionToDelete(null);
       setDeleteError("");
+      writeComposerDraft(targetWorkspace, target.id, "");
+      if (readWorkspaceSessionId(targetWorkspace) === target.id) {
+        writeWorkspaceSessionId(targetWorkspace, null);
+      }
       await refreshSessions(result.activeSessionId ?? session?.id, targetWorkspace);
       setStatus("会话已删除");
     } catch (error) {
@@ -2729,17 +2777,17 @@ function App() {
         }
       }
       setModels(availableModels);
-      const preferred = sessionModelRef.current;
-      const current = availableModels.find((item) => item.id === preferred)
-        ?? availableModels.find((item) => item.id === model)
-        ?? availableModels.find((item) => item.displayName === model)
-        ?? availableModels.find((item) => item.id.endsWith(`/${model}`));
-      if (current) {
-        setModel(current.id);
-        localStorage.setItem("vibeharness.model", current.id);
-      } else if (!preferred && availableModels[0]) {
-        setModel(availableModels[0].id);
-        localStorage.setItem("vibeharness.model", availableModels[0].id);
+      const resolution = resolveLoadedModelSelection({
+        availableModels,
+        preferredSessionModel: sessionModelRef.current,
+        currentModel: modelRef.current,
+        savedModel: localStorage.getItem("vibeharness.model"),
+      });
+      if (resolution.modelId) {
+        setModel(resolution.modelId);
+        if (resolution.shouldPersist) {
+          localStorage.setItem("vibeharness.model", resolution.modelId);
+        }
       }
       return availableModels;
     } catch (error) {
@@ -3132,6 +3180,7 @@ function App() {
       if (composerDraftRevisionRef.current === submittedDraftRevision) {
         setDraft((current) => current === submittedDraft ? "" : current);
       }
+      writeComposerDraft(sentWorkspace, null, "");
       setComposerImages((current) => current === submittedImages ? [] : current);
       setSelectedSlashCommand((current) => current === submittedSlashCommand ? null : current);
       setSelectedSlashSkills((current) => current === submittedSlashSkills ? [] : current);
