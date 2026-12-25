@@ -14,6 +14,7 @@
     "src/client/desktop/Inspector/planReplyTarget.ts",
     "src/client/desktop/I18n/i18n.ts",
     "src/client/desktop/Chat/runCompletion.ts",
+    "src/client/desktop/Chat/sessionCache.ts",
     "src/client/desktop/Chat/sessionRunState.ts",
     "src/client/desktop/Subagents/subagentSettings.ts",
     "src/client/desktop/Renderer/panelSizing.ts",

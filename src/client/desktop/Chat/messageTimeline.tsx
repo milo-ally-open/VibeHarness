@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import { Markdown } from "./markdown.js";
 import { ToolActivityGroup } from "./toolActivityGroup.js";
 import { groupChatTurns } from "./messageTurns.js";
@@ -10,7 +10,7 @@ import {
 import type { TrajectoryMessage } from "./trajectoryRows.js";
 import { translate } from "../I18n/i18n.js";
 
-export function ChatTimeline({
+export const ChatTimeline = memo(function ChatTimeline({
   messages,
   events,
   running,
@@ -213,4 +213,4 @@ export function ChatTimeline({
       </div>;
     })}
   </div>;
-}
+});

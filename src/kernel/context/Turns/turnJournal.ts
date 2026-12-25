@@ -53,6 +53,12 @@ export interface QueuedPromptRecord {
   readonly queuedAt: string;
 }
 
+export interface SessionJournalSnapshot {
+  readonly turns: readonly TurnRecord[];
+  readonly compactions: readonly CompactionRecord[];
+  readonly queuedPrompts: readonly QueuedPromptRecord[];
+}
+
 interface TurnStartedEntry {
   readonly type: "turn_started";
   readonly seq: number;
@@ -293,6 +299,40 @@ export async function readTurnHistory(
   return projectTurns(entries);
 }
 
+export async function readSessionJournalSnapshot(
+  directory: string,
+  sessionId: string,
+  options: { readonly recoverInterrupted?: boolean } = {},
+): Promise<SessionJournalSnapshot> {
+  const path = journalPath(directory, sessionId);
+  let content: Buffer;
+  try {
+    content = await readFile(path);
+  } catch (error) {
+    if (isMissingFile(error)) {
+      return { turns: [], compactions: [], queuedPrompts: [] };
+    }
+    throw error;
+  }
+
+  const hasBrokenTail = content.length > 0 && content[content.length - 1] !== 0x0a;
+  const entries = parseEntriesText(content.toString("utf8"));
+  const snapshot: SessionJournalSnapshot = {
+    turns: projectTurns(entries),
+    compactions: projectCompactions(entries),
+    queuedPrompts: projectQueuedPrompts(entries),
+  };
+
+  if (!options.recoverInterrupted) return snapshot;
+
+  const needsRecovery = hasBrokenTail
+    || snapshot.turns.some((turn) => turn.status === undefined)
+    || snapshot.compactions.some((compaction) => compaction.status === undefined);
+  if (!needsRecovery) return snapshot;
+
+  return recoverJournalSnapshotLocked(path);
+}
+
 export async function deleteTurnHistory(directory: string, sessionId: string): Promise<void> {
   const path = journalPath(directory, sessionId);
   const partialPrefix = `${basename(path)}.`;
@@ -312,6 +352,11 @@ export async function recoverInterruptedTurns(
   sessionId: string,
 ): Promise<readonly TurnRecord[]> {
   const path = journalPath(directory, sessionId);
+  const snapshot = await recoverJournalSnapshotLocked(path);
+  return snapshot.turns;
+}
+
+async function recoverJournalSnapshotLocked(path: string): Promise<SessionJournalSnapshot> {
   return withJournalLock(path, async () => {
     const entries = await loadAndRepair(path);
     const turns = projectTurns(entries);
@@ -348,7 +393,11 @@ export async function recoverInterruptedTurns(
       entries.push(entry);
     }
     await recoverCompactions(path, entries);
-    return projectTurns(entries);
+    return {
+      turns: projectTurns(entries),
+      compactions: projectCompactions(entries),
+      queuedPrompts: projectQueuedPrompts(entries),
+    };
   });
 }
 
@@ -397,18 +446,22 @@ async function appendEntry(
   });
 }
 
+function parseEntriesText(content: string): TurnJournalEntry[] {
+  return content.split(/\r?\n/).flatMap((line) => {
+    if (!line.trim()) return [];
+    try {
+      const entry: unknown = JSON.parse(line);
+      return isTurnJournalEntry(entry) ? [entry] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 async function readEntries(path: string): Promise<TurnJournalEntry[]> {
   try {
     const content = await readFile(path, "utf8");
-    return content.split(/\r?\n/).flatMap((line) => {
-      if (!line.trim()) return [];
-      try {
-        const entry: unknown = JSON.parse(line);
-        return isTurnJournalEntry(entry) ? [entry] : [];
-      } catch {
-        return [];
-      }
-    });
+    return parseEntriesText(content);
   } catch (error) {
     if (isMissingFile(error)) return [];
     throw error;

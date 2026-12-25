@@ -14,6 +14,7 @@ import {
   readPersistentSessionMetadataBundle,
   readPersistentSessionTitle,
   readQueuedPrompts,
+  readSessionJournalSnapshot,
   readTurnHistory,
   recoverInterruptedTurns,
   restoreWorkspaceCheckpoint,
@@ -184,44 +185,43 @@ export async function handleSessionReadRoutes(input: {
   const sessionMatch = /^\/api\/sessions\/([^/]+)$/.exec(pathname);
   if (method === "GET" && sessionMatch) {
     const sessionId = decodeURIComponent(sessionMatch[1]!);
-    let session = await sessionStore.get(sessionId);
+    const isRunning = activeRuns.has(sessionId);
+    const [initialSession, journalSnapshot, partial, metadata] = await Promise.all([
+      sessionStore.get(sessionId),
+      readSessionJournalSnapshot(sessionsDirectory, sessionId, {
+        recoverInterrupted: !isRunning,
+      }),
+      isRunning ? Promise.resolve(undefined) : readPartialResponse(sessionsDirectory, sessionId),
+      readPersistentSessionMetadataBundle(sessionsDirectory, sessionId),
+    ]);
+    let session = initialSession;
     if (!session) {
       sendJson(response, 404, { error: "Session not found." });
       return true;
     }
-    const turns = activeRuns.has(sessionId)
-      ? await readTurnHistory(sessionsDirectory, sessionId)
-      : await recoverInterruptedTurns(sessionsDirectory, sessionId);
-    if (!activeRuns.has(sessionId)) {
-      const partial = await readPartialResponse(sessionsDirectory, sessionId);
-      if (partial) {
-        const partialTurn = turns.find((turn) => turn.runId === partial.runId);
-        if (partialTurn?.status && partialTurn.status !== "completed") {
-          let lastUserIndex = -1;
-          for (const [index, message] of session.messages.entries()) {
-            if (message.role === "user") lastUserIndex = index;
-          }
-          const alreadyPersisted = session.messages
-            .slice(lastUserIndex + 1)
-            .some((message) => message.role === "assistant" && message.content === partial.content);
-          if (partial.content.trim() && !alreadyPersisted) {
-            await sessionStore.append(sessionId, {
-              role: "assistant",
-              content: partial.content,
-            });
-            session = await sessionStore.get(sessionId) ?? session;
-          }
-          await clearPartialResponse(sessionsDirectory, sessionId).catch(() => undefined);
-        } else if (partialTurn?.status || !partialTurn) {
-          await clearPartialResponse(sessionsDirectory, sessionId).catch(() => undefined);
+    const { turns, compactions, queuedPrompts } = journalSnapshot;
+    if (!isRunning && partial) {
+      const partialTurn = turns.find((turn) => turn.runId === partial.runId);
+      if (partialTurn?.status && partialTurn.status !== "completed") {
+        let lastUserIndex = -1;
+        for (const [index, message] of session.messages.entries()) {
+          if (message.role === "user") lastUserIndex = index;
         }
+        const alreadyPersisted = session.messages
+          .slice(lastUserIndex + 1)
+          .some((message) => message.role === "assistant" && message.content === partial.content);
+        if (partial.content.trim() && !alreadyPersisted) {
+          await sessionStore.append(sessionId, {
+            role: "assistant",
+            content: partial.content,
+          });
+          session = await sessionStore.get(sessionId) ?? session;
+        }
+        await clearPartialResponse(sessionsDirectory, sessionId).catch(() => undefined);
+      } else if (partialTurn?.status || !partialTurn) {
+        await clearPartialResponse(sessionsDirectory, sessionId).catch(() => undefined);
       }
     }
-    const [compactions, queuedPrompts, metadata] = await Promise.all([
-      readCompactionHistory(sessionsDirectory, sessionId),
-      readQueuedPrompts(sessionsDirectory, sessionId),
-      readPersistentSessionMetadataBundle(sessionsDirectory, sessionId),
-    ]);
     const usage = await summarizePersistentSessionUsage(
       sessionsDirectory,
       sessionId,

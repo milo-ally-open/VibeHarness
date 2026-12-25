@@ -1,4 +1,4 @@
-import React, { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
+import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { GitDiffView } from "./Git/diffView.js";
 import { BranchDialog } from "./Git/branchDialog.js";
 import { createRoot, type Root } from "react-dom/client";
@@ -90,6 +90,13 @@ import { anchorRunEventsToLatestTurn } from "./Chat/messageTurns.js";
 import { ReasoningEventCard, ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { runCompletionFromEvent, type RunCompletionStatus } from "./Chat/runCompletion.js";
+import {
+  DEFAULT_SESSION_MESSAGE_TAIL,
+  buildOptimisticSessionPlaceholder,
+  createSessionDetailCache,
+  sessionCacheKey,
+  sessionDetailChanged,
+} from "./Chat/sessionCache.js";
 import {
   normalizeWorkspacePathKey,
   readComposerDraft,
@@ -210,6 +217,8 @@ type Session = {
   mode?: "default" | "plan" | "goal";
   goal?: SessionGoal;
   traceId?: string;
+  totalMessageCount?: number;
+  hasMoreBefore?: boolean;
   usage?: {
     inputTokens: number;
     outputTokens: number;
@@ -561,6 +570,10 @@ function App() {
   useLocale();
   const [sessions, setSessions] = useState<Session[]>([]);
   const workspaceSessionSnapshotGateRef = useRef(createWorkspaceSessionSnapshotGate());
+  const sessionCacheRef = useRef(createSessionDetailCache<Session>({ maxEntries: 16 }));
+  const hoverPrefetchTimerRef = useRef<number | null>(null);
+  const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
+  const [loadingFullHistory, setLoadingFullHistory] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [workflowProfile, setWorkflowProfile] = useState<WorkflowProfileId>("standard");
   const [workflowNodeId, setWorkflowNodeId] = useState<string | null>(null);
@@ -1920,24 +1933,132 @@ function App() {
     }
   }
 
+  function applyLoadedSession(
+    loadedSession: Session,
+    workspacePath: string,
+    modeRevisionAtLoadStart: number,
+    preservePendingComposerMode: boolean,
+  ) {
+    sessionWorkspaceRef.current.set(loadedSession.id, workspacePath);
+    sessionIdRef.current = loadedSession.id;
+    setSession(loadedSession);
+    // A selected cross-workspace or newly branched session can be missing
+    // from the sidebar snapshot while that workspace index catches up. Keep
+    // the successfully loaded session visible in the active list.
+    setSessions((items) => mergeWorkspaceSessionSnapshot(items, loadedSession));
+    const modeResolution = preservePendingComposerMode
+      ? { mode: composerModeRef.current, persistToLoadedSession: true }
+      : resolveComposerModeAfterSessionLoad({
+      loadedMode: loadedSession.mode ?? "default",
+      currentMode: composerModeRef.current,
+      modeRevisionAtLoadStart,
+      currentModeRevision: composerModeRevisionRef.current,
+    });
+    if (!preservePendingComposerMode) pendingComposerModeRef.current = false;
+    composerModeRef.current = modeResolution.mode;
+    setComposerMode(modeResolution.mode);
+    if (modeResolution.persistToLoadedSession) {
+      void persistComposerMode(modeResolution.mode, loadedSession, true);
+    } else {
+      localStorage.removeItem("vibeharness.pendingComposerMode");
+    }
+    setDraftQueueId(null);
+    sessionModelRef.current = loadedSession.model ?? null;
+    setModel(loadedSession.model ?? localStorage.getItem("vibeharness.model") ?? "");
+    setCheckpointRestoreId(null);
+    localStorage.setItem("vibeharness.session", loadedSession.id);
+    const persistedWorkspace = workspacePath || sessionWorkspaceRef.current.get(loadedSession.id) || workspaceRef.current;
+    if (persistedWorkspace) writeWorkspaceSessionId(persistedWorkspace, loadedSession.id);
+    const run = sessionRuns[loadedSession.id] ?? EMPTY_SESSION_RUN;
+    setStatus(run.status);
+  }
+
+  async function fetchSessionDetail(
+    id: string,
+    workspacePath: string,
+    tail: number,
+  ): Promise<Session> {
+    const requestKey = `${sessionCacheKey(workspacePath, id)}::tail=${tail}`;
+    const result = await sessionCacheRef.current.getOrStartFetch(requestKey, async () => {
+      const query = tail > 0 ? `?tail=${tail}` : "";
+      const response = await api<{ session: Session }>(
+        `/api/sessions/${encodeURIComponent(id)}${query}`,
+        {},
+        workspacePath,
+      );
+      return response.session;
+    });
+    sessionCacheRef.current.set(workspacePath, id, result, tail);
+    return result;
+  }
+
+  function prefetchSession(workspacePath: string, sessionId: string) {
+    if (!workspacePath || !sessionId || sessionId === sessionIdRef.current) return;
+    if (sessionCacheRef.current.get(workspacePath, sessionId)) return;
+    void fetchSessionDetail(sessionId, workspacePath, DEFAULT_SESSION_MESSAGE_TAIL).catch(() => undefined);
+  }
+
   async function selectSession(
     id: string,
     workspacePath = workspace,
     modeRevisionAtLoadStart = composerModeRevisionRef.current,
     preservePendingComposerMode = false,
+    options?: { readonly tail?: number; readonly summary?: Session; readonly forceRefresh?: boolean },
   ) {
     const selectionSequence = ++sessionSelectionSequenceRef.current;
     sessionIdRef.current = id;
     sessionWorkspaceRef.current.set(id, workspacePath);
-    let result: { session: Session };
-    try {
-      result = await api<{ session: Session }>(
-        `/api/sessions/${encodeURIComponent(id)}`,
-        {},
+
+    const cached = options?.forceRefresh ? undefined : sessionCacheRef.current.get(workspacePath, id);
+    const requestedTail = options?.tail ?? (cached && cached.tailApplied === 0 ? 0 : DEFAULT_SESSION_MESSAGE_TAIL);
+    const canUseCachedImmediately = Boolean(cached)
+      && (requestedTail > 0 || cached!.tailApplied === 0);
+
+    if (canUseCachedImmediately) {
+      setLoadingSessionId(null);
+      applyLoadedSession(
+        cached!.session,
         workspacePath,
+        modeRevisionAtLoadStart,
+        preservePendingComposerMode,
       );
+      if (Date.now() - cached!.cachedAt < 400 && !options?.forceRefresh) {
+        return;
+      }
+      void fetchSessionDetail(id, workspacePath, requestedTail)
+        .then((fresh) => {
+          if (selectionSequence !== sessionSelectionSequenceRef.current
+            || !sameWorkspacePath(workspacePath, workspaceRef.current)) return;
+          if (sessionDetailChanged(cached!.session, fresh)) {
+            applyLoadedSession(fresh, workspacePath, composerModeRevisionRef.current, false);
+          }
+        })
+        .catch(() => undefined);
+      return;
+    }
+
+    if (requestedTail > 0 || sessionIdRef.current !== id) {
+      const summary = options?.summary
+        ?? sessions.find((item) => item.id === id)
+        ?? workspaceSessions[workspacePath]?.find((item) => item.id === id);
+      const placeholder = buildOptimisticSessionPlaceholder<Session>(id, summary);
+      setLoadingSessionId(id);
+      setSession(placeholder);
+      setDraftQueueId(null);
+      sessionModelRef.current = placeholder.model ?? null;
+      if (placeholder.model) setModel(placeholder.model);
+      setCheckpointRestoreId(null);
+      localStorage.setItem("vibeharness.session", id);
+      if (workspacePath) writeWorkspaceSessionId(workspacePath, id);
+      setStatus((sessionRuns[id] ?? EMPTY_SESSION_RUN).status);
+    }
+
+    let loadedSession: Session;
+    try {
+      loadedSession = await fetchSessionDetail(id, workspacePath, requestedTail);
     } catch (error) {
       if (selectionSequence === sessionSelectionSequenceRef.current) {
+        setLoadingSessionId(null);
         sessionIdRef.current = session?.id ?? null;
         setStatus(`无法打开对话：${error instanceof Error ? error.message : String(error)}`);
       }
@@ -1947,38 +2068,31 @@ function App() {
     // the user selected most recently.
     if (selectionSequence !== sessionSelectionSequenceRef.current
       || !sameWorkspacePath(workspacePath, workspaceRef.current)) return;
-    sessionWorkspaceRef.current.set(id, workspacePath);
-    sessionIdRef.current = id;
-    setSession(result.session);
-    // A selected cross-workspace or newly branched session can be missing
-    // from the sidebar snapshot while that workspace index catches up. Keep
-    // the successfully loaded session visible in the active list.
-    setSessions((items) => mergeWorkspaceSessionSnapshot(items, result.session));
-    const modeResolution = preservePendingComposerMode
-      ? { mode: composerModeRef.current, persistToLoadedSession: true }
-      : resolveComposerModeAfterSessionLoad({
-      loadedMode: result.session.mode ?? "default",
-      currentMode: composerModeRef.current,
+    setLoadingSessionId(null);
+    applyLoadedSession(
+      loadedSession,
+      workspacePath,
       modeRevisionAtLoadStart,
-      currentModeRevision: composerModeRevisionRef.current,
-    });
-    if (!preservePendingComposerMode) pendingComposerModeRef.current = false;
-    composerModeRef.current = modeResolution.mode;
-    setComposerMode(modeResolution.mode);
-    if (modeResolution.persistToLoadedSession) {
-      void persistComposerMode(modeResolution.mode, result.session, true);
-    } else {
-      localStorage.removeItem("vibeharness.pendingComposerMode");
+      preservePendingComposerMode,
+    );
+  }
+
+  async function loadFullSessionHistory() {
+    const active = session;
+    if (!active || loadingFullHistory || !active.hasMoreBefore) return;
+    const targetWorkspace = sessionWorkspaceRef.current.get(active.id) ?? workspaceRef.current;
+    setLoadingFullHistory(true);
+    try {
+      await selectSession(
+        active.id,
+        targetWorkspace,
+        composerModeRevisionRef.current,
+        false,
+        { tail: 0, forceRefresh: true },
+      );
+    } finally {
+      setLoadingFullHistory(false);
     }
-    setDraftQueueId(null);
-    sessionModelRef.current = result.session.model ?? null;
-    setModel(result.session.model ?? localStorage.getItem("vibeharness.model") ?? "");
-    setCheckpointRestoreId(null);
-    localStorage.setItem("vibeharness.session", id);
-    const persistedWorkspace = workspacePath || sessionWorkspaceRef.current.get(id) || workspaceRef.current;
-    if (persistedWorkspace) writeWorkspaceSessionId(persistedWorkspace, id);
-    const run = sessionRuns[id] ?? EMPTY_SESSION_RUN;
-    setStatus(run.status);
   }
 
   async function persistComposerMode(
@@ -2155,7 +2269,13 @@ function App() {
       setStatus("上下文已压缩");
       if (localStorage.getItem("vibeharness.session") === sessionId) {
         try {
-          await selectSession(sessionId);
+          await selectSession(
+            sessionId,
+            sessionWorkspaceRef.current.get(sessionId) ?? workspaceRef.current,
+            composerModeRevisionRef.current,
+            false,
+            { forceRefresh: true },
+          );
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
           setContextActionMessage(`压缩成功，但刷新会话信息失败：${message}`);
@@ -2639,6 +2759,7 @@ function App() {
       );
       setSessionToDelete(null);
       setDeleteError("");
+      sessionCacheRef.current.invalidate(targetWorkspace, target.id);
       writeComposerDraft(targetWorkspace, target.id, "");
       if (readWorkspaceSessionId(targetWorkspace) === target.id) {
         writeWorkspaceSessionId(targetWorkspace, null);
@@ -3262,15 +3383,16 @@ function App() {
           }
         }).catch(() => undefined);
       }
-      void api<{ session: Session }>(
-        `/api/sessions/${encodeURIComponent(sentSessionId)}`,
-        {},
-        sentWorkspace,
-      ).then((result) => {
-        setSession((current) => current?.id === sentSessionId
-          ? { ...current, ...result.session }
-          : current);
-      }).catch(() => undefined);
+      const refreshTail = sessionCacheRef.current.get(sentWorkspace, sentSessionId)?.tailApplied === 0
+        ? 0
+        : DEFAULT_SESSION_MESSAGE_TAIL;
+      void fetchSessionDetail(sentSessionId, sentWorkspace, refreshTail)
+        .then((fresh) => {
+          setSession((current) => current?.id === sentSessionId
+            ? { ...current, ...fresh }
+            : current);
+        })
+        .catch(() => undefined);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setSessionRunStatus(sentSessionId, message);
@@ -4217,6 +4339,7 @@ function App() {
     // under another workspace's heading.
     ++sessionSelectionSequenceRef.current;
     sessionIdRef.current = null;
+    setLoadingSessionId(null);
     localStorage.removeItem("vibeharness.session");
     setSession(null);
     setSessions([]);
@@ -4246,7 +4369,7 @@ function App() {
     if (sameWorkspacePath(path, workspace)) {
       workspaceSessionSnapshotGateRef.current.begin(path);
       if (clickedSummary) setSessions((items) => mergeWorkspaceSessionSnapshot(items, clickedSummary));
-      await selectSession(sessionId, path);
+      await selectSession(sessionId, path, undefined, undefined, { summary: clickedSummary });
       return;
     }
     if (!window.vibeHarness) {
@@ -4298,7 +4421,7 @@ function App() {
           return next;
         });
       });
-      await selectSession(sessionId, nextWorkspace);
+      await selectSession(sessionId, nextWorkspace, undefined, undefined, { summary: clickedSummary });
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -4526,8 +4649,28 @@ function App() {
     setSearchTarget(row.snippet === null
       ? null
       : { sessionId: row.hit.sessionId, messageIndex: row.snippet.messageIndex });
-    void selectSession(row.hit.sessionId);
+    void selectSession(
+      row.hit.sessionId,
+      workspace,
+      composerModeRevisionRef.current,
+      false,
+      row.snippet === null ? undefined : { tail: 0 },
+    );
   };
+  const editUserMessageRef = useRef(editUserMessage);
+  editUserMessageRef.current = editUserMessage;
+  const renderTimelineEvent = useCallback(
+    (event: import("./Chat/toolEvents.js").ToolLifecycleEvent) => <EventCard event={event as AgentEvent} />,
+    [],
+  );
+  const handleEditUserMessage = useCallback(
+    (
+      messageIndex: number,
+      content: string,
+      images: readonly { readonly mimeType: string; readonly data: string }[],
+    ) => editUserMessageRef.current(messageIndex, content, images),
+    [],
+  );
   const navItems = [
     ["chat", LuHouse, "nav.chat"], ["architecture", LuWorkflow, "nav.architecture"],
     ["git", LuGitBranch, "nav.git"], ["plugins", LuBlocks, "nav.plugins"],
@@ -4787,11 +4930,31 @@ function App() {
                               data-active={active && item.id === session?.id}
                               onPointerEnter={() => {
                                 if (!active) void window.vibeHarness?.prewarmWorkspace(path);
+                                if (hoverPrefetchTimerRef.current !== null) {
+                                  window.clearTimeout(hoverPrefetchTimerRef.current);
+                                }
+                                hoverPrefetchTimerRef.current = window.setTimeout(() => {
+                                  hoverPrefetchTimerRef.current = null;
+                                  prefetchSession(path, item.id);
+                                }, 65);
+                              }}
+                              onPointerLeave={() => {
+                                if (hoverPrefetchTimerRef.current !== null) {
+                                  window.clearTimeout(hoverPrefetchTimerRef.current);
+                                  hoverPrefetchTimerRef.current = null;
+                                }
                               }}
                               onFocus={() => {
                                 if (!active) void window.vibeHarness?.prewarmWorkspace(path);
+                                prefetchSession(path, item.id);
                               }}
-                              onClick={() => void openWorkspaceSession(path, item.id, item)}
+                              onClick={() => {
+                                if (hoverPrefetchTimerRef.current !== null) {
+                                  window.clearTimeout(hoverPrefetchTimerRef.current);
+                                  hoverPrefetchTimerRef.current = null;
+                                }
+                                void openWorkspaceSession(path, item.id, item);
+                              }}
                             >
                               {sessionRuns[item.id]?.busy && <span
                                 className="mc-convpanel__statusdot"
@@ -4969,7 +5132,16 @@ function App() {
                     )}
                   </div>
                   <div className="mc-stream__inner">
-                    {empty ? <div className="mc-empty">
+                    {session && loadingSessionId === session.id && !(session.messages?.length) ? <div className="mc-empty">
+                      <div className="mc-empty__emblem" aria-hidden="true">
+                        <span className="mc-empty__orbit" />
+                        <img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} />
+                      </div>
+                      <div className="mc-empty__copy">
+                        <p className="mc-empty__text">{sessionTitle(session)}</p>
+                        <span className="empty-description">正在加载对话记录…</span>
+                      </div>
+                    </div> : empty ? <div className="mc-empty">
                       <div className="mc-empty__emblem" aria-hidden="true">
                         <span className="mc-empty__orbit" />
                         <img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} />
@@ -4979,13 +5151,25 @@ function App() {
                         <span className="empty-description">{translate("chat.emptyDescription")}</span>
                       </div>
                     </div> : <div className="mc-stream__list">
+                      {session?.hasMoreBefore && <div className="mc-stream__loadmore">
+                        <button
+                          type="button"
+                          className="mc-stream__loadmorebtn"
+                          disabled={loadingFullHistory}
+                          onClick={() => void loadFullSessionHistory()}
+                        >
+                          {loadingFullHistory
+                            ? "正在加载完整历史记录…"
+                            : `仅展示最近 ${session.messages?.length ?? 0} 条消息（共 ${session.totalMessageCount ?? session.messages?.length ?? 0} 条）· 点击加载全部`}
+                        </button>
+                      </div>}
                       <ChatTimeline
                         messages={session?.messages ?? []}
                         events={chatEvents}
                         running={busy}
-                        renderEvent={(event) => <EventCard event={event as AgentEvent} />}
+                        renderEvent={renderTimelineEvent}
                         onEditUserMessage={!busy && !contextCompacting
-                          ? (messageIndex, content, images) => editUserMessage(messageIndex, content, images)
+                          ? handleEditUserMessage
                           : undefined}
                       />
                       {busy && toolProgress && (

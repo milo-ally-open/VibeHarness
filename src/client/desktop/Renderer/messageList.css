@@ -46,6 +46,31 @@
 .mc-stream__list > * {
   flex-shrink: 0;
 }
+.mc-stream__loadmore {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}
+.mc-stream__loadmorebtn {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  color: var(--fg-muted);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  padding: 5px 14px;
+  cursor: pointer;
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+.mc-stream__loadmorebtn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+  border-color: var(--border-strong, var(--border));
+}
+.mc-stream__loadmorebtn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
 /* 每一轮一个 hover 容器：轮内 body 保留原平铺间距语义，轮间统一 18px */
 .mc-turn {
   display: flex;
