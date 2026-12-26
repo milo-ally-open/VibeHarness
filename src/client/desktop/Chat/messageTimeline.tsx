@@ -14,12 +14,14 @@ export const ChatTimeline = memo(function ChatTimeline({
   messages,
   events,
   running,
+  defaultActivityOpen = false,
   renderEvent,
   onEditUserMessage,
 }: {
   readonly messages: readonly TrajectoryMessage[];
   readonly events: readonly ToolLifecycleEvent[];
   readonly running: boolean;
+  readonly defaultActivityOpen?: boolean;
   readonly renderEvent: (event: ToolLifecycleEvent) => ReactNode;
   readonly onEditUserMessage?: (messageIndex: number, content: string, images: readonly { readonly mimeType: string; readonly data: string }[]) => void | Promise<void>;
 }) {
@@ -57,6 +59,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               events={item.events}
               planCallId={typeof latestPlanCallId === "string" ? latestPlanCallId : undefined}
               running={turnRunning}
+              defaultOpen={defaultActivityOpen}
               renderEvent={(event) => event.type === "steer_message"
                 ? <div className="mc-steer-message">
                   <UserMessage
