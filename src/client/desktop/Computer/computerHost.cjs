@@ -33,14 +33,21 @@ function createComputerHostController(options = {}) {
         ...(typeof options.releaseAllModifiers === "function" ? { releaseAllModifiers: options.releaseAllModifiers } : {}),
         ...(typeof options.enterTakeoverCursor === "function" ? { enterTakeoverCursor: options.enterTakeoverCursor } : {}),
         ...(typeof options.exitTakeoverCursor === "function" ? { exitTakeoverCursor: options.exitTakeoverCursor } : {}),
+        ...(typeof options.suppressEsc === "function" ? { suppressEsc: options.suppressEsc } : {}),
+        ...(typeof options.abortWorker === "function" ? { abortWorker: options.abortWorker } : {}),
         dispose() {},
       }
     : createPlatformDriver(platform, {
         ...(typeof options.getTempDir === "function" ? { getTempDir: options.getTempDir } : {}),
         ...(typeof options.tempDir === "string" ? { tempDir: options.tempDir } : {}),
+        ...(typeof options.getBunExecutable === "function" ? { getBunExecutable: options.getBunExecutable } : {}),
+        ...(typeof options.bunExecutable === "string" ? { bunExecutable: options.bunExecutable } : {}),
+        ...(typeof options.forceWorker === "boolean" ? { forceWorker: options.forceWorker } : {}),
+        onEsc: (source) => interruptComputerUse(source || "worker-esc"),
       });
 
   let overlayWindow = null;
+  let overlayDesiredShowStop = true;
   let borderWindows = [];
   let toastHideTimer = null;
   let escPollTimer = null;
@@ -62,6 +69,7 @@ function createComputerHostController(options = {}) {
   function showOverlay(statusText = "Agent 正在操作桌面 · 按 Esc 退出", showStop = true) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
     try {
+      overlayDesiredShowStop = Boolean(showStop);
       if (toastHideTimer) {
         clearTimeout(toastHideTimer);
         toastHideTimer = null;
@@ -77,6 +85,7 @@ function createComputerHostController(options = {}) {
           y,
           width,
           height,
+          show: false,
           frame: false,
           transparent: true,
           alwaysOnTop: true,
@@ -89,6 +98,15 @@ function createComputerHostController(options = {}) {
             nodeIntegration: false,
             sandbox: true,
           },
+        });
+        overlayWindow.setIgnoreMouseEvents(!overlayDesiredShowStop);
+        overlayWindow.setAlwaysOnTop(true, "screen-saver");
+        overlayWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+        overlayWindow.once("ready-to-show", () => {
+          if (overlayWindow && !overlayWindow.isDestroyed() && (sessionActive || toastHideTimer)) {
+            overlayWindow.setIgnoreMouseEvents(!overlayDesiredShowStop);
+            overlayWindow.showInactive();
+          }
         });
         overlayWindow.setAlwaysOnTop(true, "screen-saver");
         overlayWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
@@ -150,6 +168,7 @@ function createComputerHostController(options = {}) {
             y: r.y,
             width: r.width,
             height: r.height,
+            show: false,
             frame: false,
             transparent: true,
             alwaysOnTop: true,
@@ -166,6 +185,11 @@ function createComputerHostController(options = {}) {
           win.setIgnoreMouseEvents(true);
           win.setAlwaysOnTop(true, "screen-saver");
           win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+          win.once("ready-to-show", () => {
+            if (!win.isDestroyed() && sessionActive && !sessionInterrupted) {
+              win.showInactive();
+            }
+          });
           const dir =
             r.side === "top" ? "to bottom" : r.side === "bottom" ? "to top" : r.side === "left" ? "to right" : "to left";
           const glowHtml = `<!doctype html><html><body style="margin:0;width:100vw;height:100vh;overflow:hidden;background:transparent;">
@@ -253,9 +277,11 @@ function createComputerHostController(options = {}) {
     }
   }
 
-  function cleanupTakeoverHardware() {
-    try { driver.releaseAllModifiers?.(); } catch {}
-    try { driver.exitTakeoverCursor?.(); } catch {}
+  function cleanupTakeoverHardware(skipWorkerRoundtrip = false) {
+    if (skipWorkerRoundtrip) return;
+    try { void Promise.resolve(driver.abortWorker?.()).catch(() => undefined); } catch {}
+    try { void Promise.resolve(driver.releaseAllModifiers?.()).catch(() => undefined); } catch {}
+    try { void Promise.resolve(driver.exitTakeoverCursor?.()).catch(() => undefined); } catch {}
   }
 
   function interruptComputerUse(source = "esc") {
@@ -263,7 +289,8 @@ function createComputerHostController(options = {}) {
     sessionActive = false;
     sessionInterrupted = true;
     stopEscMonitors();
-    cleanupTakeoverHardware();
+    // win32Worker already released modifiers and restored the cursor before pushing "esc_pressed".
+    cleanupTakeoverHardware(source === "worker-esc");
     hideBorderGlow();
     if (!options.disableOverlay && BrowserWindow && screen) {
       showOverlay("已按 Esc 退出桌面控制", false);
@@ -542,6 +569,7 @@ function createComputerHostController(options = {}) {
           return lower === "esc" || lower === "escape";
         })) {
           suppressEscUntil = Date.now() + 260;
+          await driver.suppressEsc?.(260);
         }
         try {
           const res = await driver.execute(

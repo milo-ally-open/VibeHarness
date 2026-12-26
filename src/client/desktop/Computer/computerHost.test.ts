@@ -310,3 +310,84 @@ test("computerHost detects native Esc poll, releases modifiers, restores cursor,
     controller.stop();
   }
 });
+
+test("computerHost forwards suppressEsc and abortWorker hooks cleanly", async () => {
+  const suppressCalls: number[] = [];
+  let abortCalls = 0;
+  let releaseCalls = 0;
+  let exitCursorCalls = 0;
+  let interruptCount = 0;
+  const controller = (createComputerHostController as (opts: Record<string, unknown>) => {
+    handleCommand(command: Record<string, unknown>): Promise<Record<string, unknown>>;
+    interrupt(source?: string): Record<string, unknown>;
+    stop(): void;
+  })({
+    disableOverlay: true,
+    platform: "win32",
+    executeNative: async () => ({ ok: true }),
+    suppressEsc: async (ms: number) => { suppressCalls.push(ms); },
+    abortWorker: async () => { abortCalls += 1; },
+    releaseAllModifiers: async () => { releaseCalls += 1; },
+    exitTakeoverCursor: async () => { exitCursorCalls += 1; },
+    onInterrupt: () => { interruptCount += 1; },
+  });
+
+  try {
+    await controller.handleCommand({ op: "session_enter" });
+    await controller.handleCommand({ op: "keyboard", action: "key", keys: ["esc"] });
+    expect(suppressCalls).toEqual([260]);
+
+    controller.interrupt("stop-button");
+    expect(abortCalls).toBe(1);
+    expect(releaseCalls).toBe(1);
+    expect(exitCursorCalls).toBe(1);
+    expect(interruptCount).toBe(1);
+  } finally {
+    controller.stop();
+  }
+});
+
+test.if(process.platform === "win32")(
+  "createWindowsDriver forceWorker spawns persistent Bun win32Worker and handles IPC + modifier cleanup",
+  async () => {
+    const { createWindowsDriver } = require("./drivers/windowsDriver.cjs") as {
+      createWindowsDriver: (opts?: Record<string, unknown>) => {
+        execute(cmd: Record<string, unknown>): Promise<Record<string, unknown>>;
+        suppressEsc(ms?: number): Promise<void>;
+        releaseAllModifiers(): Promise<void>;
+        abortWorker(): Promise<void>;
+        dispose(): void;
+      };
+    };
+    const { createWin32Core } = require("./drivers/win32Core.cjs") as {
+      createWin32Core: () => {
+        execute(cmd: Record<string, unknown>): Promise<Record<string, unknown>>;
+        releaseAllModifiers(): void;
+        dispose(): void;
+      };
+    };
+
+    const driver = createWindowsDriver({ forceWorker: true });
+    const verifier = createWin32Core();
+    try {
+      const listed = await driver.execute({ op: "windows", action: "list" });
+      expect(listed.ok).toBe(true);
+      expect(Array.isArray(listed.windows)).toBe(true);
+
+      await driver.suppressEsc(260);
+      const down = await driver.execute({ op: "keyboard", action: "key_down", keys: ["ctrl"] });
+      expect(down.ok).toBe(true);
+
+      await driver.releaseAllModifiers();
+      const postCleanupList = await driver.execute({ op: "windows", action: "list" });
+      expect(postCleanupList.ok).toBe(true);
+
+      await driver.abortWorker();
+    } finally {
+      try { await driver.releaseAllModifiers(); } catch {}
+      verifier.releaseAllModifiers();
+      verifier.dispose();
+      driver.dispose();
+    }
+  },
+);

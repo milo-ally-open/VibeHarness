@@ -84,6 +84,7 @@ const computerHost = createComputerHostController({
     vibeHarnessHomeLayout?.tempDir || path.join(app.getPath("userData"), "tmp"),
     "computer-use",
   ),
+  getBunExecutable: resolveAgentBunExecutable,
   onInterrupt: () => {
     void abortActiveWorkspaceRuns("Computer Use interrupted by user (Esc).");
   },
