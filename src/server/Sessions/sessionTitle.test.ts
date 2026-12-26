@@ -51,6 +51,9 @@ test("does not overwrite a manual title or create metadata for a deleted session
       signal: new AbortController().signal,
     })).toBeUndefined();
     expect(await readPersistentSessionTitle(directory, "deleted-session")).toBeUndefined();
+
+    await writePersistentSessionTitle(directory, "legacy-session", '{"title":"用 computer-use');
+    expect(await readPersistentSessionTitle(directory, "legacy-session")).toBe("用 computer-use");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

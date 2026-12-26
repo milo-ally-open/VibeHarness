@@ -62,6 +62,29 @@ test("bounds the title request input and returns no title for an empty message",
   expect(await generateSessionTitle({ provider, userMessage: " \n " })).toBeUndefined();
 });
 
+test("extracts inner text from truncated title JSON and discards incomplete JSON fragments", async () => {
+  expect(
+    await generateSessionTitle({
+      provider: providerWithText('{"title":"用 computer-use'),
+      userMessage: "用 computer-use 打开微信",
+    }),
+  ).toBe("用 computer-use");
+
+  expect(
+    await generateSessionTitle({
+      provider: providerWithText('```json\n{"title":"修复标题显示'),
+      userMessage: "修复标题显示",
+    }),
+  ).toBe("修复标题显示");
+
+  expect(
+    await generateSessionTitle({
+      provider: providerWithText('{"ti'),
+      userMessage: "修复标题显示",
+    }),
+  ).toBeUndefined();
+});
+
 function providerWithText(text: string): ModelProvider {
   return {
     id: "test-provider",

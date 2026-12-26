@@ -22,6 +22,7 @@ import { deleteCompactionSnapshot } from "../Window/compactionState.js";
 import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
 import { AsyncKeyedWriteQueue } from "../Persistence/writeQueue.js";
+import { sanitizeStoredSessionTitle } from "./titleGenerator.js";
 import {
   deleteIndexedSession,
   getIndexedSession,
@@ -568,14 +569,17 @@ export async function listPersistentSessionSummaries(
     }
   }
 
-  return listIndexedSessionSummaries(directory, limit).map((row) => ({
-    id: row.id,
-    createdAt: new Date(row.created_at),
-    updatedAt: new Date(row.updated_at),
-    ...(row.title ? { title: row.title } : {}),
-    preview: row.preview,
-    mode: (row.mode === "plan" || row.mode === "goal" ? row.mode : "default"),
-  }));
+  return listIndexedSessionSummaries(directory, limit).map((row) => {
+    const sanitizedTitle = row.title ? sanitizeStoredSessionTitle(row.title) : undefined;
+    return {
+      id: row.id,
+      createdAt: new Date(row.created_at),
+      updatedAt: new Date(row.updated_at),
+      ...(sanitizedTitle ? { title: sanitizedTitle } : {}),
+      preview: row.preview,
+      mode: (row.mode === "plan" || row.mode === "goal" ? row.mode : "default"),
+    };
+  });
 }
 
 export interface PersistentSessionSearchSnippet {
@@ -1151,10 +1155,11 @@ async function readSessionMetadataPath(path: string): Promise<PersistentSessionM
       goal?: unknown;
     };
     const goal = restorePersistentSessionGoal(record.goal);
+    const title = typeof record.title === "string"
+      ? sanitizeStoredSessionTitle(record.title)
+      : undefined;
     return {
-      ...(typeof record.title === "string" && record.title.trim()
-        ? { title: record.title.trim() }
-        : {}),
+      ...(title ? { title } : {}),
       ...(typeof record.workflowProfile === "string" && record.workflowProfile.trim()
         ? { workflowProfile: record.workflowProfile.trim() }
         : {}),
@@ -1413,10 +1418,12 @@ export async function writePersistentSessionTitleIfMissing(
   sessionId: string,
   title: string,
 ): Promise<boolean> {
+  const sanitized = sanitizeStoredSessionTitle(title);
+  if (!sanitized) return false;
   return updateSessionMetadata(
     directory,
     sessionId,
-    { title: title.trim() },
+    { title: sanitized },
     true,
   );
 }

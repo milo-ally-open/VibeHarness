@@ -28,36 +28,60 @@ function displayWidth(value: string): number {
   return width;
 }
 
-function parseTitle(raw: string): string | undefined {
-  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  const fenced = cleaned.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i)?.[1];
-  let parsed: string | undefined;
-  for (const candidate of [cleaned, fenced].filter((value): value is string => Boolean(value))) {
-    try {
-      const value: unknown = JSON.parse(candidate);
-      if (typeof value === "object" && value !== null
-        && "title" in value && typeof value.title === "string") {
-        parsed = value.title;
-        break;
-      }
-    } catch {
-      // Some providers return a short plain-text title instead of the requested JSON.
+function stripThinkAndFence(raw: string): string {
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const closedFence = withoutThink.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i)?.[1];
+  if (closedFence !== undefined) return closedFence.trim();
+  return withoutThink
+    .replace(/^```(?:json)?\s*\r?\n?/i, "")
+    .replace(/\r?\n?```\s*$/i, "")
+    .trim();
+}
+
+function decodePartialJsonString(rawInner: string): string {
+  const safeInner = rawInner.replace(/\\+$/g, (slashes) => (slashes.length % 2 === 1 ? slashes.slice(0, -1) : slashes));
+  try {
+    const decoded: unknown = JSON.parse(`"${safeInner}"`);
+    if (typeof decoded === "string") return decoded;
+  } catch {
+    // Fallback to raw captured inner text when partial JSON escapes are malformed.
+  }
+  return safeInner;
+}
+
+function extractTitleFromJsonLike(candidate: string): { readonly matched: boolean; readonly title?: string } {
+  const trimmed = candidate.trim();
+  if (!trimmed.startsWith("{")) return { matched: false };
+
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    if (typeof value === "object" && value !== null && "title" in value && typeof value.title === "string") {
+      return { matched: true, title: value.title };
     }
+    return { matched: true };
+  } catch {
+    // Recover from truncated JSON streams such as `{"title":"用 computer-use`.
   }
 
-  const candidate = parsed ?? cleaned.split(/\r?\n/).find((line) => line.trim())?.trim();
-  if (!candidate || (parsed === undefined && displayWidth(candidate) > TITLE_MAX_WIDTH)) {
-    return undefined;
+  const partialMatch = /^\{\s*"title"\s*:\s*"((?:\\.|[^"\\])*)(?:"[\s\S]*)?$/s.exec(trimmed);
+  if (partialMatch) {
+    return { matched: true, title: decodePartialJsonString(partialMatch[1] ?? "") };
   }
+  if (/^\{\s*"?(?:t(?:i(?:t(?:l(?:e)?)?)?)?)?(?:"\s*(?::\s*"?)?)?$/i.test(trimmed)) {
+    return { matched: true };
+  }
+  return { matched: true };
+}
 
-  const title = candidate
+function finalizeTitleText(value: string, enforceMaxWidth: boolean): string | undefined {
+  const title = value
     .replace(/^#+\s*/, "")
     .replace(/^[\s"'`“”‘’]+|[\s"'`“”‘’]+$/g, "")
     .replace(/[.。!！?？:：,，;；]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!/[A-Za-z0-9\u3400-\u9fff]/.test(title)) return undefined;
-  if (displayWidth(title) <= TITLE_MAX_WIDTH) return title;
+  if (!enforceMaxWidth || displayWidth(title) <= TITLE_MAX_WIDTH) return title;
 
   let truncated = "";
   let width = 0;
@@ -68,6 +92,46 @@ function parseTitle(raw: string): string | undefined {
     width += nextWidth;
   }
   return `${truncated.trimEnd()}…`;
+}
+
+/**
+ * Unwrap legacy or truncated JSON title wrappers (such as `{"title":"...`) when
+ * reading or normalizing stored session titles while preserving plain text titles.
+ */
+export function sanitizeStoredSessionTitle(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^\{\s*"title"\s*:/i.test(trimmed) || /^```(?:json)?\s*\r?\n\{\s*"title"\s*:/i.test(trimmed)) {
+    const unwrapped = extractTitleFromJsonLike(stripThinkAndFence(trimmed));
+    return unwrapped.title ? unwrapped.title.trim() || undefined : undefined;
+  }
+  return trimmed;
+}
+
+function parseTitle(raw: string): string | undefined {
+  const cleaned = stripThinkAndFence(raw);
+  if (!cleaned) return undefined;
+
+  const jsonExtraction = extractTitleFromJsonLike(cleaned);
+  if (jsonExtraction.matched) {
+    if (!jsonExtraction.title) return undefined;
+    return finalizeTitleText(jsonExtraction.title, true);
+  }
+
+  const embeddedJson = cleaned.match(/\{\s*"title"\s*:[\s\S]*$/);
+  if (embeddedJson) {
+    const embeddedExtraction = extractTitleFromJsonLike(embeddedJson[0]);
+    if (embeddedExtraction.matched) {
+      if (!embeddedExtraction.title) return undefined;
+      return finalizeTitleText(embeddedExtraction.title, true);
+    }
+  }
+
+  const firstLine = cleaned.split(/\r?\n/).find((line) => line.trim())?.trim();
+  if (!firstLine || displayWidth(firstLine) > TITLE_MAX_WIDTH) {
+    return undefined;
+  }
+  return finalizeTitleText(firstLine, true);
 }
 
 export async function generateSessionTitle(options: {
