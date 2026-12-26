@@ -85,31 +85,7 @@ const computerHost = createComputerHostController({
     "computer-use",
   ),
   getBunExecutable: resolveAgentBunExecutable,
-  onInterrupt: () => {
-    void abortActiveWorkspaceRuns("Computer Use interrupted by user (Esc).");
-  },
 });
-
-async function abortActiveWorkspaceRuns(reason) {
-  const targets = new Map(workspaceServers);
-  if (serverUrl && !Array.from(targets.values()).some((server) => server.url === serverUrl)) {
-    targets.set("__active__", { url: serverUrl });
-  }
-  await Promise.all([...targets.values()].map(async (server) => {
-    try {
-      await fetch(`${server.url}/api/runs/abort`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${agentHostToken}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ reason }),
-      });
-    } catch {
-      // Best-effort abort across active workspace servers.
-    }
-  }));
-}
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
@@ -488,6 +464,12 @@ async function startWorkspaceGateway() {
     if (queryWorkspace !== null) requestUrl.searchParams.delete("workspace");
     if (request.method === "POST" && /^\/api\/sessions\/[^/]+\/run$/.test(requestUrl.pathname)) {
       computerHost.clearInterrupt();
+    }
+    if (
+      request.method === "POST"
+      && (/^\/api\/sessions\/[^/]+\/abort$/.test(requestUrl.pathname) || requestUrl.pathname === "/api/runs/abort")
+    ) {
+      void computerHost.handleCommand({ op: "session_exit" });
     }
     const target = new URL(`${requestUrl.pathname}${requestUrl.search}`, targetServerUrl);
     const headers = { ...request.headers, host: target.host };

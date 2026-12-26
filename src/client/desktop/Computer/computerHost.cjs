@@ -14,8 +14,8 @@ const { createPlatformDriver } = require("./drivers/index.cjs");
 const SCREENSHOT_MAX_WIDTH = 1568;
 const SCREENSHOT_MAX_BASE64 = 3_000_000;
 const ESC_POLL_INTERVAL_MS = 25;
-const INTERRUPT_ERROR =
-  "Computer Use was interrupted because the user pressed Esc. Stop current desktop actions and wait for the user's next instruction.";
+const TAKEOVER_EXITED_ERROR =
+  "User exited Computer Use takeover mode (Esc / Stop). Desktop control was returned to the user and this action was cancelled; the Agent itself was not aborted and may continue without desktop control or call session(action='enter') to re-enter if needed.";
 
 function createComputerHostController(options = {}) {
   const BrowserWindow = options.BrowserWindow || electron.BrowserWindow;
@@ -53,7 +53,8 @@ function createComputerHostController(options = {}) {
   let escPollTimer = null;
   let lastFullScreenshot = null;
   let sessionActive = false;
-  let sessionInterrupted = false;
+  let pendingTakeoverExitNotice = false;
+  let inFlightActionCount = 0;
   let abortEpoch = 0;
   let suppressEscUntil = 0;
   let escRegistered = false;
@@ -186,7 +187,7 @@ function createComputerHostController(options = {}) {
           win.setAlwaysOnTop(true, "screen-saver");
           win.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
           win.once("ready-to-show", () => {
-            if (!win.isDestroyed() && sessionActive && !sessionInterrupted) {
+            if (!win.isDestroyed() && sessionActive) {
               win.showInactive();
             }
           });
@@ -287,7 +288,8 @@ function createComputerHostController(options = {}) {
   function interruptComputerUse(source = "esc") {
     abortEpoch += 1;
     sessionActive = false;
-    sessionInterrupted = true;
+    // Notify the next implicit desktop call once if no call was in-flight to receive the notice.
+    pendingTakeoverExitNotice = inFlightActionCount === 0;
     stopEscMonitors();
     // win32Worker already released modifiers and restored the cursor before pushing "esc_pressed".
     cleanupTakeoverHardware(source === "worker-esc");
@@ -301,40 +303,33 @@ function createComputerHostController(options = {}) {
     } else {
       hideOverlayWindows();
     }
-    if (typeof options.onInterrupt === "function") {
+    const onExitHook = options.onTakeoverExit || options.onInterrupt;
+    if (typeof onExitHook === "function") {
       try {
-        void Promise.resolve(options.onInterrupt(source)).catch(() => undefined);
+        void Promise.resolve(onExitHook(source)).catch(() => undefined);
       } catch {}
     }
-    return { ok: true, active: false, interrupted: true };
+    return { ok: true, active: false, takeoverExited: true, interrupted: false };
   }
 
-  function enterComputerUseSession(force = false) {
-    if (sessionInterrupted && !force) {
-      return {
-        ok: false,
-        active: false,
-        interrupted: true,
-        error: INTERRUPT_ERROR,
-      };
-    }
+  function enterComputerUseSession() {
     if (toastHideTimer) {
       clearTimeout(toastHideTimer);
       toastHideTimer = null;
     }
+    pendingTakeoverExitNotice = false;
     sessionActive = true;
-    sessionInterrupted = false;
     driver.enterTakeoverCursor?.();
     ensureBorderGlow();
     showOverlay("Agent 正在操控桌面 · 按 Esc 退出", true);
     startEscMonitors();
-    return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+    return { ok: true, active: sessionActive, takeoverExited: false, interrupted: false };
   }
 
-  function exitComputerUseSession(keepInterrupted = false) {
+  function exitComputerUseSession() {
     abortEpoch += 1;
     sessionActive = false;
-    if (!keepInterrupted) sessionInterrupted = false;
+    pendingTakeoverExitNotice = false;
     stopEscMonitors();
     cleanupTakeoverHardware();
     if (toastHideTimer) {
@@ -342,11 +337,11 @@ function createComputerHostController(options = {}) {
       toastHideTimer = null;
     }
     hideOverlayWindows();
-    return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+    return { ok: true, active: sessionActive, takeoverExited: false, interrupted: false };
   }
 
   function clearInterrupt() {
-    sessionInterrupted = false;
+    pendingTakeoverExitNotice = false;
   }
 
   function getPrimaryDisplayMetrics() {
@@ -369,7 +364,7 @@ function createComputerHostController(options = {}) {
     if (!desktopCapturer || typeof desktopCapturer.getSources !== "function") {
       return { ok: false, error: "Desktop screen capture is unavailable." };
     }
-    const restoreAfterCapture = sessionActive && !sessionInterrupted;
+    const restoreAfterCapture = sessionActive;
     hideOverlayWindows();
     await new Promise((resolve) => setTimeout(resolve, 25));
 
@@ -437,7 +432,7 @@ function createComputerHostController(options = {}) {
         scaleFactor,
       };
     } finally {
-      if (restoreAfterCapture && sessionActive && !sessionInterrupted) {
+      if (restoreAfterCapture && sessionActive) {
         ensureBorderGlow();
         showOverlay("Agent 正在操控桌面 · 按 Esc 退出", true);
       }
@@ -457,14 +452,28 @@ function createComputerHostController(options = {}) {
     };
   }
 
+  function consumeTakeoverExitNotice() {
+    if (!pendingTakeoverExitNotice) return null;
+    pendingTakeoverExitNotice = false;
+    return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+  }
+
   function ensureActiveForAction() {
-    if (sessionInterrupted) {
-      return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
-    }
+    const exitNotice = consumeTakeoverExitNotice();
+    if (exitNotice) return exitNotice;
     if (!sessionActive) {
-      return enterComputerUseSession(false);
+      return enterComputerUseSession();
     }
     return { ok: true };
+  }
+
+  async function withInFlightAction(fn) {
+    inFlightActionCount += 1;
+    try {
+      return await fn();
+    } finally {
+      inFlightActionCount = Math.max(0, inFlightActionCount - 1);
+    }
   }
 
   async function handleCommand(command) {
@@ -473,14 +482,19 @@ function createComputerHostController(options = {}) {
     }
     switch (command.op) {
       case "session_enter":
-        return enterComputerUseSession(Boolean(command.force));
+        return enterComputerUseSession();
       case "session_exit":
-        return exitComputerUseSession(false);
+        return exitComputerUseSession();
       case "session_status":
-        return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+        return {
+          ok: true,
+          active: sessionActive,
+          takeoverExited: pendingTakeoverExitNotice,
+          interrupted: false,
+        };
       case "session_clear_interrupt":
         clearInterrupt();
-        return { ok: true, active: sessionActive, interrupted: sessionInterrupted };
+        return { ok: true, active: sessionActive, takeoverExited: false, interrupted: false };
       case "metrics": {
         const { logicalWidth, logicalHeight, scaleFactor } = getPrimaryDisplayMetrics();
         const imageWidth = Math.min(SCREENSHOT_MAX_WIDTH, Math.round(logicalWidth * scaleFactor));
@@ -492,9 +506,8 @@ function createComputerHostController(options = {}) {
         await new Promise((resolve) => setTimeout(resolve, 35));
         return { ok: true };
       case "overlay": {
-        if (sessionInterrupted) {
-          return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
-        }
+        const exitNotice = consumeTakeoverExitNotice();
+        if (exitNotice) return exitNotice;
         showOverlay(
           typeof command.text === "string" && command.text.trim() ? command.text.trim() : "Agent 正在操控桌面 · 按 Esc 退出",
           sessionActive,
@@ -504,7 +517,14 @@ function createComputerHostController(options = {}) {
       case "screenshot": {
         const guard = ensureActiveForAction();
         if (!guard.ok) return guard;
-        return await captureScreen(command);
+        const epochAtStart = abortEpoch;
+        return await withInFlightAction(async () => {
+          const result = await captureScreen(command);
+          if (epochAtStart !== abortEpoch) {
+            return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+          }
+          return result;
+        });
       }
       case "mouse": {
         const guard = ensureActiveForAction();
@@ -532,32 +552,36 @@ function createComputerHostController(options = {}) {
           ...(typeof command.button === "string" ? { button: command.button } : {}),
           ...(Array.isArray(command.modifiers) ? { modifiers: command.modifiers } : {}),
         };
-        try {
-          const res = await driver.execute(payload, {
-            shouldAbort: () => sessionInterrupted || epochAtStart !== abortEpoch,
-          });
-          if (sessionInterrupted || epochAtStart !== abortEpoch) {
-            return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+        return await withInFlightAction(async () => {
+          try {
+            const res = await driver.execute(payload, {
+              shouldAbort: () => epochAtStart !== abortEpoch,
+            });
+            if (epochAtStart !== abortEpoch) {
+              return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+            }
+            return res?.ok
+              ? {
+                  ok: true,
+                  x,
+                  y,
+                  logicalPos: { x, y },
+                  coordinateSpace,
+                  action,
+                  ...(res.feedback ? { feedback: res.feedback } : {}),
+                }
+              : { ok: false, error: res?.error || "Mouse action failed." };
+          } catch (error) {
+            if (epochAtStart !== abortEpoch) {
+              return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+            }
+            cleanupTakeoverHardware();
+            return {
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            };
           }
-          return res?.ok
-            ? {
-                ok: true,
-                x,
-                y,
-                logicalPos: { x, y },
-                coordinateSpace,
-                action,
-                ...(res.feedback ? { feedback: res.feedback } : {}),
-              }
-            : { ok: false, error: res?.error || "Mouse action failed." };
-        } catch (error) {
-          cleanupTakeoverHardware();
-          return {
-            ok: false,
-            ...(sessionInterrupted ? { interrupted: true } : {}),
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
+        });
       }
       case "keyboard": {
         const guard = ensureActiveForAction();
@@ -571,49 +595,57 @@ function createComputerHostController(options = {}) {
           suppressEscUntil = Date.now() + 260;
           await driver.suppressEsc?.(260);
         }
-        try {
-          const res = await driver.execute(
-            {
-              op: "keyboard",
-              action: String(command.action || "type"),
-              ...(typeof command.text === "string" ? { text: command.text } : {}),
-              ...(Array.isArray(command.keys) ? { keys: command.keys } : {}),
-            },
-            { shouldAbort: () => sessionInterrupted || epochAtStart !== abortEpoch },
-          );
-          if (sessionInterrupted || epochAtStart !== abortEpoch) {
-            return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+        return await withInFlightAction(async () => {
+          try {
+            const res = await driver.execute(
+              {
+                op: "keyboard",
+                action: String(command.action || "type"),
+                ...(typeof command.text === "string" ? { text: command.text } : {}),
+                ...(Array.isArray(command.keys) ? { keys: command.keys } : {}),
+              },
+              { shouldAbort: () => epochAtStart !== abortEpoch },
+            );
+            if (epochAtStart !== abortEpoch) {
+              return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+            }
+            return res?.ok
+              ? {
+                  ok: true,
+                  action: command.action,
+                  ...(res.feedback ? { feedback: res.feedback } : {}),
+                }
+              : { ok: false, error: res?.error || "Keyboard action failed." };
+          } catch (error) {
+            if (epochAtStart !== abortEpoch) {
+              return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+            }
+            cleanupTakeoverHardware();
+            return {
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            };
           }
-          return res?.ok
-            ? {
-                ok: true,
-                action: command.action,
-                ...(res.feedback ? { feedback: res.feedback } : {}),
-              }
-            : { ok: false, error: res?.error || "Keyboard action failed." };
-        } catch (error) {
-          cleanupTakeoverHardware();
-          return {
-            ok: false,
-            ...(sessionInterrupted ? { interrupted: true } : {}),
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
+        });
       }
       case "windows": {
         const action = String(command.action || "list");
-        if (action === "focus" && sessionInterrupted) {
-          return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+        if (action === "focus") {
+          const exitNotice = consumeTakeoverExitNotice();
+          if (exitNotice) return exitNotice;
         }
         const epochAtStart = abortEpoch;
-        const res = await driver.execute(
+        const res = await withInFlightAction(async () => await driver.execute(
           {
             op: "windows",
             action,
             ...(typeof command.title === "string" ? { title: command.title } : {}),
           },
-          { shouldAbort: () => sessionInterrupted || epochAtStart !== abortEpoch },
-        );
+          { shouldAbort: () => epochAtStart !== abortEpoch },
+        ));
+        if (action === "focus" && epochAtStart !== abortEpoch) {
+          return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+        }
         if (!res?.ok) {
           return {
             ok: false,
@@ -644,46 +676,50 @@ function createComputerHostController(options = {}) {
         };
       }
       case "wait": {
-        if (sessionInterrupted) {
-          return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
-        }
+        const exitNotice = consumeTakeoverExitNotice();
+        if (exitNotice) return exitNotice;
         const epochAtStart = abortEpoch;
-        if (typeof command.windowTitle === "string" && command.windowTitle.trim()) {
-          const needle = command.windowTitle.trim().toLowerCase();
-          const timeoutMs = Math.min(Math.max(Math.round(Number(command.timeoutMs) || 10_000), 200), 30_000);
+        return await withInFlightAction(async () => {
+          if (typeof command.windowTitle === "string" && command.windowTitle.trim()) {
+            const needle = command.windowTitle.trim().toLowerCase();
+            const timeoutMs = Math.min(Math.max(Math.round(Number(command.timeoutMs) || 10_000), 200), 30_000);
+            const startedAt = Date.now();
+            while (Date.now() - startedAt < timeoutMs) {
+              if (epochAtStart !== abortEpoch) {
+                return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+              }
+              const listRes = await driver.execute({ op: "windows", action: "list" });
+              if (epochAtStart !== abortEpoch) {
+                return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+              }
+              const matched = Array.isArray(listRes?.windows)
+                ? listRes.windows.find((w) => String(w.title || "").toLowerCase().includes(needle))
+                : null;
+              if (matched) {
+                return {
+                  ok: true,
+                  waitedMs: Date.now() - startedAt,
+                  matchedWindow: matched,
+                  ...(listRes?.foregroundWindow ? { foregroundWindow: listRes.foregroundWindow } : {}),
+                };
+              }
+              await new Promise((resolve) => setTimeout(resolve, 150));
+            }
+            return {
+              ok: false,
+              error: `Timed out after ${timeoutMs}ms waiting for window containing "${command.windowTitle.trim()}".`,
+            };
+          }
+          const ms = Math.min(Math.max(Math.round(Number(command.ms) || 500), 50), 30_000);
           const startedAt = Date.now();
-          while (Date.now() - startedAt < timeoutMs) {
-            if (sessionInterrupted || epochAtStart !== abortEpoch) {
-              return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
+          while (Date.now() - startedAt < ms) {
+            if (epochAtStart !== abortEpoch) {
+              return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
             }
-            const listRes = await driver.execute({ op: "windows", action: "list" });
-            const matched = Array.isArray(listRes?.windows)
-              ? listRes.windows.find((w) => String(w.title || "").toLowerCase().includes(needle))
-              : null;
-            if (matched) {
-              return {
-                ok: true,
-                waitedMs: Date.now() - startedAt,
-                matchedWindow: matched,
-                ...(listRes?.foregroundWindow ? { foregroundWindow: listRes.foregroundWindow } : {}),
-              };
-            }
-            await new Promise((resolve) => setTimeout(resolve, 150));
+            await new Promise((resolve) => setTimeout(resolve, Math.min(50, ms - (Date.now() - startedAt))));
           }
-          return {
-            ok: false,
-            error: `Timed out after ${timeoutMs}ms waiting for window containing "${command.windowTitle.trim()}".`,
-          };
-        }
-        const ms = Math.min(Math.max(Math.round(Number(command.ms) || 500), 50), 30_000);
-        const startedAt = Date.now();
-        while (Date.now() - startedAt < ms) {
-          if (sessionInterrupted || epochAtStart !== abortEpoch) {
-            return { ok: false, interrupted: true, error: INTERRUPT_ERROR };
-          }
-          await new Promise((resolve) => setTimeout(resolve, Math.min(50, ms - (Date.now() - startedAt))));
-        }
-        return { ok: true, waitedMs: ms };
+          return { ok: true, waitedMs: ms };
+        });
       }
       default:
         return { ok: false, error: `Unsupported computer op: ${command.op}` };

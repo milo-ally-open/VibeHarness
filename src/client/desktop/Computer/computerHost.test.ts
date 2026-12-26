@@ -208,11 +208,12 @@ test("computerHost maps image coordinates to logical/physical coordinates and wa
   }
 });
 
-test("computerHost manages session_enter, Esc interrupt, and session_exit", async () => {
+test("computerHost manages session_enter, Esc takeover exit without lockout, re-entry, and session_exit", async () => {
   const registered = new Map<string, () => void>();
   const controller = createComputerHostController({
     disableOverlay: true,
     platform: "win32",
+    executeNative: async () => ({ ok: true }),
     globalShortcut: {
       register: (accel: string, cb: () => void) => {
         registered.set(accel, cb);
@@ -225,31 +226,37 @@ test("computerHost manages session_enter, Esc interrupt, and session_exit", asyn
   });
   try {
     const enter = await controller.handleCommand({ op: "session_enter" });
-    expect(enter).toEqual({ ok: true, active: true, interrupted: false });
+    expect(enter).toEqual({ ok: true, active: true, takeoverExited: false, interrupted: false });
     expect(registered.has("Escape")).toBe(true);
 
+    // User presses Esc between actions -> exits takeover and notifies the next implicit action once.
     registered.get("Escape")!();
     const afterEsc = await controller.handleCommand({ op: "session_status" });
-    expect(afterEsc).toEqual({ ok: true, active: false, interrupted: true });
+    expect(afterEsc).toEqual({ ok: true, active: false, takeoverExited: true, interrupted: false });
 
-    const blocked = await controller.handleCommand({ op: "mouse", action: "left_click", x: 10, y: 10 });
-    expect(blocked.ok).toBe(false);
-    expect(blocked.interrupted).toBe(true);
+    const implicitNotice = await controller.handleCommand({ op: "mouse", action: "left_click", x: 10, y: 10 });
+    expect(implicitNotice.ok).toBe(false);
+    expect(implicitNotice.takeoverExited).toBe(true);
+    expect(implicitNotice.interrupted).toBe(false);
+
+    // Agent is NOT permanently blocked and can re-enter Computer Use cleanly afterwards.
+    const reenter = await controller.handleCommand({ op: "session_enter" });
+    expect(reenter).toEqual({ ok: true, active: true, takeoverExited: false, interrupted: false });
 
     const exit = await controller.handleCommand({ op: "session_exit" });
-    expect(exit).toEqual({ ok: true, active: false, interrupted: false });
+    expect(exit).toEqual({ ok: true, active: false, takeoverExited: false, interrupted: false });
   } finally {
     controller.stop();
   }
 });
 
-test("computerHost detects native Esc poll, releases modifiers, restores cursor, aborts active runs, and ignores Agent-sent esc", async () => {
+test("computerHost detects native Esc poll, aborts in-flight wait, releases modifiers, restores cursor, ignores Agent esc, and lets Agent re-enter", async () => {
   let escDown = false;
   let latchResetCalls = 0;
   let cursorEntered = 0;
   let cursorExited = 0;
   let modifiersReleased = 0;
-  let interruptCount = 0;
+  let takeoverExitHookCalls = 0;
   const controller = (createComputerHostController as (opts: Record<string, unknown>) => {
     handleCommand(command: Record<string, unknown>): Promise<Record<string, unknown>>;
     clearInterrupt(): void;
@@ -274,38 +281,38 @@ test("computerHost detects native Esc poll, releases modifiers, restores cursor,
     enterTakeoverCursor: () => { cursorEntered += 1; },
     exitTakeoverCursor: () => { cursorExited += 1; },
     releaseAllModifiers: () => { modifiersReleased += 1; },
-    onInterrupt: () => { interruptCount += 1; },
+    onTakeoverExit: () => { takeoverExitHookCalls += 1; },
   });
 
   try {
     const entered = await controller.handleCommand({ op: "session_enter" });
-    expect(entered).toEqual({ ok: true, active: true, interrupted: false });
+    expect(entered).toEqual({ ok: true, active: true, takeoverExited: false, interrupted: false });
     expect(latchResetCalls).toBe(1);
     expect(cursorEntered).toBe(1);
 
-    // Agent-sent esc suppresses user-interrupt detection briefly.
+    // Agent-sent esc suppresses user-exit detection briefly.
     const agentEsc = await controller.handleCommand({ op: "keyboard", action: "key", keys: ["esc"] });
     expect(agentEsc.ok).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(interruptCount).toBe(0);
+    expect(takeoverExitHookCalls).toBe(0);
 
-    // After suppression window expires, physical user Esc triggers immediate abort + cleanup.
+    // Wait past suppression window, then start an in-flight wait and trigger physical Esc mid-action.
     await new Promise((resolve) => setTimeout(resolve, 240));
+    const inFlightWait = controller.handleCommand({ op: "wait", ms: 2000 });
+    await new Promise((resolve) => setTimeout(resolve, 30));
     escDown = true;
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(interruptCount).toBe(1);
+    const waitResult = await inFlightWait;
+    expect(waitResult.ok).toBe(false);
+    expect(waitResult.takeoverExited).toBe(true);
+    expect(waitResult.interrupted).toBe(false);
+    expect(takeoverExitHookCalls).toBe(1);
     expect(cursorExited).toBeGreaterThanOrEqual(1);
     expect(modifiersReleased).toBeGreaterThanOrEqual(1);
 
-    const reenterBlocked = await controller.handleCommand({ op: "session_enter" });
-    expect(reenterBlocked.ok).toBe(false);
-    expect(reenterBlocked.interrupted).toBe(true);
-
-    // Next user turn clears interrupt state cleanly.
-    controller.clearInterrupt();
+    // Agent can immediately choose to re-enter Computer Use on the next step.
     escDown = false;
     const resumed = await controller.handleCommand({ op: "session_enter" });
-    expect(resumed).toEqual({ ok: true, active: true, interrupted: false });
+    expect(resumed).toEqual({ ok: true, active: true, takeoverExited: false, interrupted: false });
   } finally {
     controller.stop();
   }

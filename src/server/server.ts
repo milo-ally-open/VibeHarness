@@ -143,6 +143,18 @@ export async function startServer(options: {
     });
     console.info("Desktop OAuth browser bridge configured.");
   }
+  const notifyDesktopSessionExit = () => {
+    if (!desktopBrowserHostUrl) return;
+    const endpoint = new URL("/computer/command", desktopBrowserHostUrl).toString();
+    void fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(desktopBrowserHostToken ? { "x-vibeharness-browser-token": desktopBrowserHostToken } : {}),
+      },
+      body: JSON.stringify({ op: "session_exit" }),
+    }).catch(() => undefined);
+  };
   // This token is only for authenticated calls from the Electron host. Remove it
   // before tools or plugin-launched processes can inherit process.env.
   const hostControlToken = process.env.VIBEHARNESS_HOST_TOKEN;
@@ -793,11 +805,13 @@ export async function startServer(options: {
           ? body.reason.trim()
           : "Run cancelled by user.";
         activeRuns.abortAll(reason);
+        notifyDesktopSessionExit();
         sendJson(response, 202, { aborted: true });
         return;
       }
       if (request.method === "POST" && abortMatch) {
         const sessionId = decodeURIComponent(abortMatch[1]!);
+        notifyDesktopSessionExit();
         const aborted = activeRuns.abort(sessionId, "Run cancelled by the user.");
         if (!aborted) {
           sendJson(response, 200, { aborted: false });

@@ -16,7 +16,7 @@ Native TypeScript desktop automation backed by OS-level input APIs (`bun:ffi` `u
 2. **Coordinate Space (Zero Manual Scaling)**: Pass pixel coordinates observed directly in the screenshot image (`coordinateSpace="image"`, default). Host scaling to logical/physical screen pixels is automatic. Pass `coordinateSpace="logical"` only when reusing coordinates returned by `windows(action="list")`.
 3. **Act**: Execute one atomic `mouse`, `keyboard`, or `windows` call.
 4. **Verify Feedback**: Inspect `feedback.foregroundWindow`, `feedback.windowUnderCursor`, and `logicalPos` in the tool response immediately. Confirm the intended window received focus or hit before sending follow-up keys.
-5. **Wait, Re-Capture & Exit**: After launching an app (`double_click` or `enter`), call `mcp__computer_use__wait(windowTitle="...", timeoutMs=8000)` instead of blind polling, then call `screenshot` to confirm visual state. When the desktop task finishes, call `mcp__computer_use__session(action="exit")` to turn off the border glow. If any call reports `interrupted by the user pressing Esc`, stop immediately and ask the user how to proceed.
+5. **Wait, Re-Capture & Exit**: After launching an app (`double_click` or `enter`), call `mcp__computer_use__wait(windowTitle="...", timeoutMs=8000)` instead of blind polling, then call `screenshot` to confirm visual state. When the desktop task finishes, call `mcp__computer_use__session(action="exit")` to turn off the border glow. If any call reports that the user exited Computer Use mode via `Esc` / Stop, do NOT treat it as an Agent abort — desktop control was returned to the user, so you may explain/ask the user or call `mcp__computer_use__session(action="enter")` again when appropriate.
 
 ## 3. Atomic Tool Matrix
 

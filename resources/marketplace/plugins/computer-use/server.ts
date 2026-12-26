@@ -140,7 +140,7 @@ const TOOLS = [
   {
     name: "session",
     description:
-      "Enter or exit Codex-style Computer Use takeover mode (glowing screen border + Agent cursor + user Esc interrupt), or inspect session status.",
+      "Enter or exit Codex-style Computer Use takeover mode (glowing screen border + Agent cursor + user Esc exit), or inspect session status. User pressing Esc only exits Computer Use mode without aborting the Agent; Agent may call session(action='enter') again if needed.",
     inputSchema: {
       type: "object",
       properties: {
@@ -249,7 +249,7 @@ async function handleToolCallStandalone(name: string, args: Record<string, unkno
   switch (name) {
     case "session":
       return {
-        content: [{ type: "text", text: JSON.stringify({ ok: true, active: false, interrupted: false, headless: true }) }],
+        content: [{ type: "text", text: JSON.stringify({ ok: true, active: false, takeoverExited: false, interrupted: false, headless: true }) }],
       };
     case "screenshot":
       throw new Error(
