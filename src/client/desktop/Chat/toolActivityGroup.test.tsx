@@ -17,10 +17,10 @@ test("starts completed activity folded with a compact turn summary", () => {
   expect(markup).not.toContain("I will inspect the files.");
 });
 
-test("automatically folds a finished activity unless the user changed its state", () => {
-  expect(automaticActivityOpenState(2, false)).toBe(true);
+test("keeps live and finished activity collapsed unless the user changed its state", () => {
+  expect(automaticActivityOpenState(2, false)).toBe(false);
   expect(automaticActivityOpenState(-1, false)).toBe(false);
-  expect(automaticActivityOpenState(-1, true)).toBeUndefined();
+  expect(automaticActivityOpenState(2, true)).toBeUndefined();
 });
 
 test("renders plan steps as a standalone card outside the tool list", () => {
@@ -71,6 +71,7 @@ test("renders plan steps as a standalone card outside the tool list", () => {
 
 test("marks only the current action while keeping thought and tool details expandable", () => {
   const activity = renderToStaticMarkup(<ToolActivityGroup
+    defaultOpen
     events={[
       { type: "assistant_reasoning_stream", text: "Checking files.", streaming: false },
       { type: "tool_start", callId: "read-1", tool: "read", input: { path: "src/app.ts" } },
@@ -101,7 +102,7 @@ test("shows live reasoning status without auto-expanding its details", () => {
   expect(markup).toContain("Checking the current implementation.");
 });
 
-test("shows the current thought and its live state in the fold title", () => {
+test("shows the current thought and its live state in the collapsed fold title", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
     events={[{
       type: "assistant_reasoning_stream",
@@ -114,5 +115,5 @@ test("shows the current thought and its live state in the fold title", () => {
   expect(markup).toContain("思考中");
   expect(markup).toContain("Resuming sequential reads.");
   expect(markup).toContain("生成中");
-  expect(markup).toContain('aria-expanded="true"');
+  expect(markup).toContain('aria-expanded="false"');
 });

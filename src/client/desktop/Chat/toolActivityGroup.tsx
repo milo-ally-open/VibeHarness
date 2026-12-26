@@ -99,21 +99,23 @@ function actionSummary(event: ToolLifecycleEvent | undefined) {
 }
 
 export function automaticActivityOpenState(
-  currentEventIndex: number,
+  _currentEventIndex: number,
   userToggled: boolean,
 ): boolean | undefined {
-  return userToggled ? undefined : currentEventIndex >= 0;
+  return userToggled ? undefined : false;
 }
 
 export function ToolActivityGroup({
   events,
   planCallId,
   running = false,
+  defaultOpen = false,
   renderEvent,
 }: {
   readonly events: readonly ToolLifecycleEvent[];
   readonly planCallId?: string;
   readonly running?: boolean;
+  readonly defaultOpen?: boolean;
   readonly renderEvent: (event: ToolLifecycleEvent) => ReactNode;
 }) {
   const planSteps = extractPlanSteps(events, planCallId);
@@ -133,11 +135,11 @@ export function ToolActivityGroup({
       break;
     }
   }
-  // Keep a live run open so its current action is visible. Completed turns
-  // start folded, matching the compact summary used by other Agent clients.
-  const [open, setOpen] = useState(currentEventIndex >= 0);
+  // Keep thinking and tool activity folded by default even during live runs
+  // unless the user explicitly toggles the panel open.
+  const [open, setOpen] = useState(defaultOpen);
   const [taskOpen, setTaskOpen] = useState(true);
-  const userToggledRef = useRef(false);
+  const userToggledRef = useRef(defaultOpen);
   useEffect(() => {
     const nextOpen = automaticActivityOpenState(currentEventIndex, userToggledRef.current);
     if (nextOpen !== undefined) setOpen(nextOpen);

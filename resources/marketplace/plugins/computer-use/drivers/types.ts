@@ -14,9 +14,12 @@ export interface InputFeedback {
   foregroundWindow: WindowDescriptor | null;
   windowUnderCursor?: WindowDescriptor | null;
   cursorPos?: { x: number; y: number };
+  expectedPos?: { x: number; y: number };
   doubleClickTimeMs?: number;
   sentEvents?: number;
   clickIntervalMs?: number;
+  callerIntegrity?: string;
+  uipiBlocked?: boolean;
 }
 
 export interface MouseOptions {
@@ -50,8 +53,8 @@ export interface KeyboardOptions {
 export interface DesktopDriver {
   readonly platform: NodeJS.Platform;
   readonly usesPhysicalCoords: boolean;
-  mouse(options: MouseOptions): Promise<{ ok: true; feedback?: InputFeedback }>;
-  keyboard(options: KeyboardOptions): Promise<{ ok: true; feedback?: InputFeedback }>;
+  mouse(options: MouseOptions): Promise<{ ok: boolean; error?: string; feedback?: InputFeedback }>;
+  keyboard(options: KeyboardOptions): Promise<{ ok: boolean; error?: string; feedback?: InputFeedback }>;
   listWindows(): Promise<{ ok: true; foregroundWindow: WindowDescriptor | null; windows: WindowDescriptor[] }>;
   focusWindow(titleOrHandle: string): Promise<{ ok: true; focused: WindowDescriptor | null; feedback?: InputFeedback } | { ok: false; error: string }>;
   getFeedback(): Promise<InputFeedback>;

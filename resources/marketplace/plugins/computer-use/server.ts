@@ -268,6 +268,12 @@ async function handleToolCallStandalone(name: string, args: Record<string, unkno
         ...(typeof args.button === "string" ? { button: args.button as MouseOptions["button"] } : {}),
         ...(Array.isArray(args.modifiers) ? { modifiers: args.modifiers.map(String) } : {}),
       });
+      if (!res.ok) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `ComputerUse error: ${res.error ?? "Mouse action failed."}` }],
+        };
+      }
       return {
         content: [{
           type: "text",
@@ -281,6 +287,12 @@ async function handleToolCallStandalone(name: string, args: Record<string, unkno
         ...(typeof args.text === "string" ? { text: args.text } : {}),
         ...(Array.isArray(args.keys) ? { keys: args.keys.map(String) } : {}),
       });
+      if (!res.ok) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: `ComputerUse error: ${res.error ?? "Keyboard action failed."}` }],
+        };
+      }
       return {
         content: [{
           type: "text",

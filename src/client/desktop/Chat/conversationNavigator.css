@@ -1,52 +1,58 @@
 .mc-conversation-nav {
   position: absolute;
   z-index: 3;
-  top: 12px;
-  bottom: 18px;
-  left: 12px;
+  top: 50%;
+  left: 6px;
   display: flex;
-  width: 18px;
+  width: 12px;
+  max-height: calc(100% - 28px);
   flex-direction: column;
   align-items: center;
-  justify-content: space-around;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+  transform: translateY(-50%);
   pointer-events: none;
 }
 
 .mc-conversation-nav__item {
   position: relative;
   display: grid;
-  width: 22px;
-  min-height: 10px;
-  flex: 1 1 10px;
+  width: 12px;
+  height: 9px;
+  min-height: 9px;
+  flex: 0 0 auto;
   place-items: center;
   pointer-events: auto;
 }
 
 .mc-conversation-nav__marker {
   display: block;
-  width: 7px;
-  height: 1.5px;
+  width: 4px;
+  height: 4px;
   padding: 0;
   border: 0;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--fg-subtle) 65%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg-subtle) 50%, transparent);
   cursor: pointer;
   transition: width 140ms var(--ease), height 140ms var(--ease), background-color 140ms var(--ease), opacity 140ms var(--ease);
-  opacity: 0.76;
+  opacity: 0.7;
 }
 
 .mc-conversation-nav__marker:hover {
-  width: 15px;
-  height: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
   background: var(--fg);
   opacity: 1;
 }
 
 .mc-conversation-nav__marker[data-active="true"] {
-  width: 25px;
-  height: 3px;
-  border-radius: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
   background: var(--fg);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--fg) 38%, transparent);
   opacity: 1;
 }
 
@@ -54,7 +60,7 @@
   position: absolute;
   z-index: 4;
   top: 50%;
-  left: 25px;
+  left: 18px;
   display: grid;
   width: min(390px, calc(100vw - 100px));
   gap: 8px;
@@ -110,8 +116,8 @@
 }
 
 .mc-streamwrap:has(> .mc-conversation-nav) > .mc-stream {
-  width: min(100%, calc(var(--content-max) + 36px));
-  padding-left: 44px;
+  width: min(100%, calc(var(--content-max) + 20px));
+  padding-left: 24px;
   padding-right: 8px;
 }
 
@@ -133,12 +139,16 @@
 
 @media (max-width: 760px) {
   .mc-conversation-nav {
-    left: 6px;
+    left: 4px;
   }
 
   .mc-conversation-nav__preview {
-    left: 22px;
+    left: 14px;
     width: min(300px, calc(100vw - 54px));
+  }
+
+  .mc-streamwrap:has(> .mc-conversation-nav) > .mc-stream {
+    padding-left: 20px;
   }
 }
 

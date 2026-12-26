@@ -32,6 +32,13 @@ const SM_XVIRTUALSCREEN = 76;
 const SM_YVIRTUALSCREEN = 77;
 const SM_CXVIRTUALSCREEN = 78;
 const SM_CYVIRTUALSCREEN = 79;
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const TOKEN_QUERY = 0x0008;
+const TOKEN_INTEGRITY_LEVEL = 25;
+const ERROR_ACCESS_DENIED = 5;
+const SECURITY_MANDATORY_LOW_RID = 0x1000;
+const SECURITY_MANDATORY_MEDIUM_RID = 0x2000;
+const SECURITY_MANDATORY_HIGH_RID = 0x3000;
 const VK_LSHIFT = 0xa0;
 const VK_RSHIFT = 0xa1;
 const VK_SHIFT = 0x10;
@@ -60,6 +67,14 @@ const VIBEHARNESS_EXTRA_INFO = 0x56484355n;
 
 const kernel32 = dlopen("kernel32.dll", {
   GetLastError: { args: [], returns: FFIType.u32 },
+  GetCurrentProcess: { args: [], returns: FFIType.ptr },
+  OpenProcess: { args: [FFIType.u32, FFIType.bool, FFIType.u32], returns: FFIType.ptr },
+  CloseHandle: { args: [FFIType.ptr], returns: FFIType.bool },
+});
+
+const advapi32 = dlopen("advapi32.dll", {
+  OpenProcessToken: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.bool },
+  GetTokenInformation: { args: [FFIType.ptr, FFIType.i32, FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.bool },
 });
 
 const user32 = dlopen("user32.dll", {
@@ -70,6 +85,7 @@ const user32 = dlopen("user32.dll", {
   GetDoubleClickTime: { args: [], returns: FFIType.u32 },
   GetCursorPos: { args: [FFIType.ptr], returns: FFIType.bool },
   GetForegroundWindow: { args: [], returns: FFIType.ptr },
+  GetWindowThreadProcessId: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.u32 },
   SetForegroundWindow: { args: [FFIType.ptr], returns: FFIType.bool },
   ShowWindow: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.bool },
   WindowFromPoint: { args: [FFIType.i64], returns: FFIType.ptr },
@@ -171,23 +187,110 @@ function sendMouseInput(flags: number, dx = 0, dy = 0, mouseData = 0): number {
   return sent;
 }
 
-function toVirtualNormalized(x: number, y: number): { normX: number; normY: number } {
+function formatIntegrityRid(rid: number): string {
+  if (!rid) return "Unknown";
+  const hex = `0x${rid.toString(16)}`;
+  if (rid < SECURITY_MANDATORY_LOW_RID) return `Untrusted (${hex})`;
+  if (rid < SECURITY_MANDATORY_MEDIUM_RID) return `Low (${hex})`;
+  if (rid < SECURITY_MANDATORY_HIGH_RID) return `Medium (${hex})`;
+  if (rid < 0x4000) return `High / Administrator (${hex})`;
+  return `System (${hex})`;
+}
+
+function readProcessIntegrityRid(hProcess: number): number {
+  if (!hProcess) return 0;
+  const tokBuf = new BigUint64Array(1);
+  if (!advapi32.symbols.OpenProcessToken(hProcess, TOKEN_QUERY, ptr(tokBuf)) || !tokBuf[0]) return 0;
+  const tok = Number(tokBuf[0]);
+  try {
+    const buf = new Uint8Array(256);
+    const retLen = new Uint32Array(1);
+    if (!advapi32.symbols.GetTokenInformation(tok, TOKEN_INTEGRITY_LEVEL, ptr(buf), buf.length, ptr(retLen))) return 0;
+    const subCount = buf[17] ?? 0;
+    if (subCount < 1 || 16 + 8 + subCount * 4 > buf.byteLength) return 0;
+    return new DataView(buf.buffer).getUint32(16 + 8 + (subCount - 1) * 4, true);
+  } catch {
+    return 0;
+  } finally {
+    try { kernel32.symbols.CloseHandle(tok); } catch {}
+  }
+}
+
+let cachedSelfIntegrityRid: number | null = null;
+function getSelfIntegrityRid(): number {
+  if (cachedSelfIntegrityRid !== null) return cachedSelfIntegrityRid;
+  const selfProc = kernel32.symbols.GetCurrentProcess() as unknown as number;
+  cachedSelfIntegrityRid = readProcessIntegrityRid(selfProc);
+  return cachedSelfIntegrityRid;
+}
+
+function inspectWindowIntegrity(hwnd: number): { pid: number; rid: number; accessDenied: boolean } | null {
+  if (!hwnd) return null;
+  const pidOut = new Uint32Array(1);
+  user32.symbols.GetWindowThreadProcessId(hwnd, ptr(pidOut));
+  const pid = pidOut[0] ?? 0;
+  if (!pid) return null;
+  const hp = kernel32.symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) as unknown as number;
+  if (!hp) {
+    return { pid, rid: 0, accessDenied: kernel32.symbols.GetLastError() === ERROR_ACCESS_DENIED };
+  }
+  try {
+    return { pid, rid: readProcessIntegrityRid(hp), accessDenied: false };
+  } finally {
+    try { kernel32.symbols.CloseHandle(hp); } catch {}
+  }
+}
+
+function detectUipiBlock(hwnd: number, roleLabel: string): { message: string } | null {
+  if (!hwnd) return null;
+  const selfRid = getSelfIntegrityRid();
+  if (!selfRid) return null;
+  const target = inspectWindowIntegrity(hwnd);
+  if (!target) return null;
+  if (!target.accessDenied && !(target.rid > 0 && target.rid > selfRid)) return null;
+  const win = describeWindow(hwnd);
+  const targetDesc = win?.title
+    ? `"${win.title}" (${win.className || "unknown"}, handle=${hwnd})`
+    : `handle=${hwnd} (${win?.className || "unknown"})`;
+  const targetLevel = target.accessDenied ? "protected / higher privilege" : formatIntegrityRid(target.rid);
+  const remediation = selfRid < SECURITY_MANDATORY_MEDIUM_RID
+    ? "VibeHarness is running in a Low-integrity sandbox; restart VibeHarness outside the sandbox so it runs at Medium (or Administrator) integrity."
+    : "Run VibeHarness as Administrator to control elevated windows, or focus a non-elevated target window.";
+  return {
+    message: `Win32 UIPI blocked input to ${roleLabel} ${targetDesc} [integrity=${targetLevel}] from VibeHarness [integrity=${formatIntegrityRid(selfRid)}]. ${remediation}`,
+  };
+}
+
+function toVirtualNormalized(x: number, y: number): { clampedX: number; clampedY: number; normX: number; normY: number } {
   const vWidth = user32.symbols.GetSystemMetrics(SM_CXVIRTUALSCREEN);
   const vHeight = user32.symbols.GetSystemMetrics(SM_CYVIRTUALSCREEN);
   if (vWidth > 1 && vHeight > 1) {
     const vLeft = user32.symbols.GetSystemMetrics(SM_XVIRTUALSCREEN);
     const vTop = user32.symbols.GetSystemMetrics(SM_YVIRTUALSCREEN);
+    const clampedX = Math.min(vLeft + vWidth - 1, Math.max(vLeft, Math.round(x)));
+    const clampedY = Math.min(vTop + vHeight - 1, Math.max(vTop, Math.round(y)));
     return {
-      normX: Math.round(((x - vLeft) * 65535) / (vWidth - 1)),
-      normY: Math.round(((y - vTop) * 65535) / (vHeight - 1)),
+      clampedX,
+      clampedY,
+      normX: Math.min(65535, Math.max(0, Math.round(((clampedX - vLeft + 0.5) * 65536) / vWidth))),
+      normY: Math.min(65535, Math.max(0, Math.round(((clampedY - vTop + 0.5) * 65536) / vHeight))),
     };
   }
   const sw = Math.max(2, user32.symbols.GetSystemMetrics(SM_CXSCREEN));
   const sh = Math.max(2, user32.symbols.GetSystemMetrics(SM_CYSCREEN));
+  const clampedX = Math.min(sw - 1, Math.max(0, Math.round(x)));
+  const clampedY = Math.min(sh - 1, Math.max(0, Math.round(y)));
   return {
-    normX: Math.round((x * 65535) / (sw - 1)),
-    normY: Math.round((y * 65535) / (sh - 1)),
+    clampedX,
+    clampedY,
+    normX: Math.min(65535, Math.max(0, Math.round(((clampedX + 0.5) * 65536) / sw))),
+    normY: Math.min(65535, Math.max(0, Math.round(((clampedY + 0.5) * 65536) / sh))),
   };
+}
+
+function isPointNear(actual: { x: number; y: number } | undefined, expectedX: number, expectedY: number, tolerance = 4): boolean {
+  if (!actual) return false;
+  return Math.abs(actual.x - expectedX) <= tolerance && Math.abs(actual.y - expectedY) <= tolerance;
 }
 
 const VK_MAP: Record<string, { vk: number; ext?: boolean }> = {
@@ -290,7 +393,7 @@ function buttonFlags(button?: string): { down: number; up: number } {
   return { down: MOUSEEVENTF_LEFTDOWN, up: MOUSEEVENTF_LEFTUP };
 }
 
-function readFeedbackSync(): InputFeedback {
+function readFeedbackInternal(): InputFeedback & { _fgHwnd: number; _underHwnd: number } {
   const ptBuf = new Int32Array(2);
   user32.symbols.GetCursorPos(ptr(ptBuf));
   const cx = ptBuf[0] ?? 0;
@@ -299,12 +402,21 @@ function readFeedbackSync(): InputFeedback {
   const fg = user32.symbols.GetForegroundWindow() as unknown as number;
   const under = user32.symbols.WindowFromPoint(packedPoint) as unknown as number;
   const rootUnder = under ? (user32.symbols.GetAncestor(under, GA_ROOT) as unknown as number) : 0;
+  const selfRid = getSelfIntegrityRid();
   return {
     foregroundWindow: describeWindow(fg),
     windowUnderCursor: describeWindow(rootUnder || under),
     cursorPos: { x: cx, y: cy },
     doubleClickTimeMs: user32.symbols.GetDoubleClickTime(),
+    ...(selfRid ? { callerIntegrity: formatIntegrityRid(selfRid) } : {}),
+    _fgHwnd: fg,
+    _underHwnd: rootUnder || under,
   };
+}
+
+function readFeedbackSync(): InputFeedback {
+  const { _fgHwnd, _underHwnd, ...pub } = readFeedbackInternal();
+  return pub;
 }
 
 function listVisibleWindowsSync(): { foregroundWindow: WindowDescriptor | null; windows: WindowDescriptor[] } {
@@ -459,21 +571,11 @@ let takeoverCursorActive = false;
 let cleanupRegistered = false;
 
 function installTakeoverCursor(): void {
-  try {
-    const dib = buildAgentCursorDib(32);
-    const hCur = user32.symbols.CreateIconFromResourceEx(ptr(dib), dib.byteLength, false, 0x00030000, 32, 32, 0);
-    if (!hCur) return;
-    for (const id of [OCR_NORMAL, OCR_IBEAM, OCR_HAND]) {
-      const copy = user32.symbols.CopyIcon(hCur);
-      if (copy) user32.symbols.SetSystemCursor(copy, id);
-    }
-    takeoverCursorActive = true;
-    if (!cleanupRegistered) {
-      cleanupRegistered = true;
-      process.once("exit", () => restoreTakeoverCursor());
-    }
-  } catch {
-    // Best-effort system cursor swap
+  // Leave the user's physical OS cursor unchanged; desktop host renders a
+  // separate virtual Agent cursor overlay.
+  if (!cleanupRegistered) {
+    cleanupRegistered = true;
+    process.once("exit", () => restoreTakeoverCursor());
   }
 }
 
@@ -500,85 +602,151 @@ export function createWin32Driver(): DesktopDriver {
     },
 
     async mouse(options: MouseOptions) {
+      const preFb = readFeedbackInternal();
+      const userCursorBefore = preFb.cursorPos;
+      const shouldRestoreUserCursor = options.action !== "move" && options.action !== "mouse_down";
+      let expectedEndPos: { x: number; y: number } | null = null;
+      const absFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+      const restoreUserCursorIfUnmoved = () => {
+        if (!shouldRestoreUserCursor || !expectedEndPos || !userCursorBefore) return;
+        if (isPointNear(userCursorBefore, expectedEndPos.x, expectedEndPos.y, 2)) return;
+        const current = readFeedbackSync().cursorPos;
+        if (!isPointNear(current, expectedEndPos.x, expectedEndPos.y, 8)) return;
+        try {
+          const restoreNorm = toVirtualNormalized(userCursorBefore.x, userCursorBefore.y);
+          sendMouseInput(MOUSEEVENTF_MOVE | absFlags, restoreNorm.normX, restoreNorm.normY);
+        } catch {}
+      };
+      const fgBlock = detectUipiBlock(preFb._fgHwnd, "foreground window");
+      if (fgBlock) {
+        const { _fgHwnd, _underHwnd, ...pub } = preFb;
+        return {
+          ok: false,
+          error: fgBlock.message,
+          feedback: { ...pub, sentEvents: 0, uipiBlocked: true },
+        };
+      }
       const modifiers = options.modifiers ?? [];
       for (const m of modifiers) sendKeyState(m, false);
       let sentEvents = 0;
       let clickIntervalMs: number | undefined;
-      const absFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+      let moveError: string | null = null;
+      let moveFeedback: InputFeedback | undefined;
       try {
         const x = Math.round(options.x);
         const y = Math.round(options.y);
-        const { normX, normY } = toVirtualNormalized(x, y);
+        const { clampedX, clampedY, normX, normY } = toVirtualNormalized(x, y);
         sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
         sleepSync(50);
 
-        switch (options.action) {
-          case "move":
-            break;
-          case "left_click":
-          case "right_click":
-          case "middle_click": {
-            const btn = options.action === "right_click" ? "right" : options.action === "middle_click" ? "middle" : "left";
-            const { down, up } = buttonFlags(btn);
-            sentEvents += sendMouseInput(down);
-            sleepSync(30);
-            sentEvents += sendMouseInput(up);
-            break;
-          }
-          case "double_click": {
-            const preFb = readFeedbackSync();
-            const underCls = preFb.windowUnderCursor?.className;
-            if ((underCls === "Progman" || underCls === "WorkerW")
-              && preFb.foregroundWindow?.handle !== preFb.windowUnderCursor?.handle) {
-              focusDesktopSync();
-              sleepSync(40);
-              sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
-              sleepSync(25);
+        let afterMoveFb = readFeedbackInternal();
+        if (!isPointNear(afterMoveFb.cursorPos, clampedX, clampedY)) {
+          sleepSync(25);
+          afterMoveFb = readFeedbackInternal();
+        }
+        if (!isPointNear(afterMoveFb.cursorPos, clampedX, clampedY)) {
+          const uipi = detectUipiBlock(afterMoveFb._fgHwnd, "foreground window")
+            || detectUipiBlock(afterMoveFb._underHwnd, "window under cursor");
+          const { _fgHwnd, _underHwnd, ...pub } = afterMoveFb;
+          moveFeedback = {
+            ...pub,
+            expectedPos: { x: clampedX, y: clampedY },
+            sentEvents,
+            ...(uipi ? { uipiBlocked: true } : {}),
+          };
+          moveError = uipi
+            ? uipi.message
+            : `Win32 SendInput mouse move did not reach target (${clampedX}, ${clampedY}); cursor stayed at (${pub.cursorPos?.x ?? "?"}, ${pub.cursorPos?.y ?? "?"}).`;
+        } else {
+          expectedEndPos = { x: clampedX, y: clampedY };
+          if (options.action !== "move") {
+            const underBlock = detectUipiBlock(afterMoveFb._underHwnd, "target window under cursor");
+            if (underBlock) {
+              const { _fgHwnd, _underHwnd, ...pub } = afterMoveFb;
+              moveFeedback = { ...pub, sentEvents, uipiBlocked: true };
+              moveError = underBlock.message;
             }
-            const { down, up } = buttonFlags("left");
-            clickIntervalMs = 80;
-            sentEvents += sendMouseInput(down);
-            sleepSync(30);
-            sentEvents += sendMouseInput(up);
-            sleepSync(clickIntervalMs);
-            sentEvents += sendMouseInput(down);
-            sleepSync(30);
-            sentEvents += sendMouseInput(up);
-            break;
           }
-          case "triple_click": {
-            const { down, up } = buttonFlags("left");
-            for (let i = 0; i < 3; i += 1) {
-              if (i > 0) sleepSync(65);
+        }
+
+        if (!moveError) {
+          switch (options.action) {
+            case "move":
+              break;
+            case "left_click":
+            case "right_click":
+            case "middle_click": {
+              const btn = options.action === "right_click" ? "right" : options.action === "middle_click" ? "middle" : "left";
+              const { down, up } = buttonFlags(btn);
               sentEvents += sendMouseInput(down);
-              sleepSync(25);
+              sleepSync(30);
               sentEvents += sendMouseInput(up);
+              break;
             }
-            break;
-          }
-          case "mouse_down":
-            sentEvents += sendMouseInput(buttonFlags(options.button).down);
-            break;
-          case "mouse_up":
-            sentEvents += sendMouseInput(buttonFlags(options.button).up);
-            break;
-          case "drag": {
-            const toX = Math.round(options.toX ?? x);
-            const toY = Math.round(options.toY ?? y);
-            const toNorm = toVirtualNormalized(toX, toY);
-            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTDOWN);
-            sleepSync(60);
-            sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY);
-            sleepSync(60);
-            sentEvents += sendMouseInput(MOUSEEVENTF_LEFTUP);
-            break;
-          }
-          case "scroll": {
-            const dy = Math.round(options.deltaY ?? 0);
-            const dx = Math.round(options.deltaX ?? 0);
-            if (dy !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy);
-            if (dx !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx);
-            break;
+            case "double_click": {
+              const underCls = afterMoveFb.windowUnderCursor?.className;
+              if ((underCls === "Progman" || underCls === "WorkerW")
+                && afterMoveFb.foregroundWindow?.handle !== afterMoveFb.windowUnderCursor?.handle) {
+                focusDesktopSync();
+                sleepSync(40);
+                sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY);
+                sleepSync(25);
+              }
+              const { down, up } = buttonFlags("left");
+              clickIntervalMs = 80;
+              sentEvents += sendMouseInput(down);
+              sleepSync(30);
+              sentEvents += sendMouseInput(up);
+              sleepSync(clickIntervalMs);
+              sentEvents += sendMouseInput(down);
+              sleepSync(30);
+              sentEvents += sendMouseInput(up);
+              break;
+            }
+            case "triple_click": {
+              const { down, up } = buttonFlags("left");
+              for (let i = 0; i < 3; i += 1) {
+                if (i > 0) sleepSync(65);
+                sentEvents += sendMouseInput(down);
+                sleepSync(25);
+                sentEvents += sendMouseInput(up);
+              }
+              break;
+            }
+            case "mouse_down":
+              sentEvents += sendMouseInput(buttonFlags(options.button).down);
+              break;
+            case "mouse_up":
+              sentEvents += sendMouseInput(buttonFlags(options.button).up);
+              break;
+            case "drag": {
+              const toX = Math.round(options.toX ?? x);
+              const toY = Math.round(options.toY ?? y);
+              const toNorm = toVirtualNormalized(toX, toY);
+              sentEvents += sendMouseInput(MOUSEEVENTF_LEFTDOWN);
+              sleepSync(60);
+              sentEvents += sendMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY);
+              sleepSync(60);
+              sentEvents += sendMouseInput(MOUSEEVENTF_LEFTUP);
+              const afterDrag = readFeedbackSync();
+              expectedEndPos = { x: toNorm.clampedX, y: toNorm.clampedY };
+              if (!isPointNear(afterDrag.cursorPos, toNorm.clampedX, toNorm.clampedY)) {
+                moveFeedback = {
+                  ...afterDrag,
+                  expectedPos: { x: toNorm.clampedX, y: toNorm.clampedY },
+                  sentEvents,
+                };
+                moveError = `Win32 drag move did not reach target (${toNorm.clampedX}, ${toNorm.clampedY}); cursor ended at (${afterDrag.cursorPos?.x ?? "?"}, ${afterDrag.cursorPos?.y ?? "?"}).`;
+              }
+              break;
+            }
+            case "scroll": {
+              const dy = Math.round(options.deltaY ?? 0);
+              const dx = Math.round(options.deltaX ?? 0);
+              if (dy !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy);
+              if (dx !== 0) sentEvents += sendMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx);
+              break;
+            }
           }
         }
       } finally {
@@ -586,11 +754,17 @@ export function createWin32Driver(): DesktopDriver {
           sendKeyState(modifiers[i], true);
         }
       }
+      if (moveError) {
+        restoreUserCursorIfUnmoved();
+        return { ok: false, error: moveError, feedback: moveFeedback };
+      }
       sleepSync(120);
+      const targetFeedback = readFeedbackSync();
+      restoreUserCursorIfUnmoved();
       return {
         ok: true,
         feedback: {
-          ...readFeedbackSync(),
+          ...targetFeedback,
           sentEvents,
           ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
         },
@@ -598,6 +772,12 @@ export function createWin32Driver(): DesktopDriver {
     },
 
     async keyboard(options: KeyboardOptions) {
+      const preFb = readFeedbackInternal();
+      const fgBlock = detectUipiBlock(preFb._fgHwnd, "foreground window");
+      if (fgBlock) {
+        const { _fgHwnd, _underHwnd, ...pub } = preFb;
+        return { ok: false, error: fgBlock.message, feedback: { ...pub, uipiBlocked: true } };
+      }
       switch (options.action) {
         case "type": {
           releaseStuckModifiers();
@@ -663,7 +843,7 @@ export function createWin32Driver(): DesktopDriver {
         return { ok: false, error: `Window not found matching "${titleOrHandle}".` };
       }
       const hwnd = Number(matched.handle);
-      user32.symbols.ShowWindow(hwnd, SW_RESTORE);
+      if (user32.symbols.IsIconic(hwnd)) user32.symbols.ShowWindow(hwnd, SW_RESTORE);
       user32.symbols.SetForegroundWindow(hwnd);
       sleepSync(40);
       return { ok: true, focused: matched, feedback: readFeedbackSync() };

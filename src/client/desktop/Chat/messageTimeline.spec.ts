@@ -1,6 +1,7 @@
 import { expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { groupChatTurns } from "./messageTurns.js";
 import {
   combinePersistedAndLiveToolEvents,
   mergeToolLifecycleEvents,
@@ -215,6 +216,7 @@ test("keeps interleaved thinking, tools, and a steer in one activity group befor
     ],
     events,
     running: false,
+    defaultActivityOpen: true,
     renderEvent: (event) => createElement("span", null, String(event.text ?? event.tool ?? event.type)),
   }));
 
@@ -301,4 +303,132 @@ test("keeps a final reply after same-run activity when persisted timestamps are 
   expect(markup).toContain('aria-expanded="false"');
   expect(activity).toBeLessThan(reply);
   expect(markup.match(/I checked the workspace\./g)).toHaveLength(1);
+});
+
+test("keeps interrupted turn thoughts and tools interleaved and isolated from the next turn", () => {
+  const sameTimestamp = "2026-12-26T06:20:00.000Z";
+  const messages = [
+    { role: "user", content: "先移动到微信，再双击。", createdAt: sameTimestamp },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "T1 thought 1",
+      createdAt: sameTimestamp,
+      toolCalls: [{ id: "t1-c1", name: "windows", arguments: { action: "list" } }],
+    },
+    { role: "tool", name: "windows", toolCallId: "t1-c1", content: "ok", createdAt: sameTimestamp },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "T1 thought 2",
+      createdAt: sameTimestamp,
+      toolCalls: [{ id: "t1-c2", name: "wait", arguments: { ms: 2000 } }],
+    },
+    {
+      role: "tool",
+      name: "wait",
+      toolCallId: "t1-c2",
+      content: "Tool call not executed: the turn was aborted.",
+      isError: true,
+      createdAt: sameTimestamp,
+    },
+    { role: "user", content: "继续", createdAt: "2026-12-26T06:20:10.000Z" },
+  ];
+  const persisted = buildPersistedTrajectoryRows(messages, [
+    {
+      runId: "run-1",
+      startedAt: sameTimestamp,
+      endedAt: "2026-12-26T06:20:05.000Z",
+      status: "aborted",
+      error: "Run cancelled by the user.",
+    },
+  ])
+    .map((row) => row.event)
+    .filter((event) =>
+      event.type === "tool_start"
+      || event.type === "tool_result"
+      || (event.type === "turn_interrupted" && event.turnStatus === "aborted"));
+  const live = [
+    {
+      type: "reasoning_delta",
+      text: "T2 thought 1",
+      receivedAt: Date.parse("2026-12-26T06:20:11.000Z"),
+      turnIndex: 2,
+    },
+    {
+      type: "tool_start",
+      callId: "t2-c1",
+      tool: "mouse",
+      receivedAt: Date.parse("2026-12-26T06:20:12.000Z"),
+      turnIndex: 2,
+    },
+  ];
+  const events = removePersistedAssistantDuplicates(
+    messages,
+    mergeToolLifecycleEvents(
+      combinePersistedAndLiveToolEvents(persisted, live, { preferPersistedOutcomes: false }),
+      { closeUnfinished: false },
+    ),
+  );
+
+  const grouped = groupChatTurns(messages, events);
+  expect(grouped).toHaveLength(2);
+  expect(grouped[0]?.items.flatMap((item) => {
+    if (item.kind === "event") {
+      return [item.event.type === "turn_interrupted" ? "stopped" : `tool:${String(item.event.callId)}`];
+    }
+    if (item.message.role === "assistant") return [`thought:${item.message.reasoning}`];
+    if (item.message.role === "user") return ["user"];
+    return [];
+  })).toEqual([
+    "user",
+    "thought:T1 thought 1",
+    "tool:t1-c1",
+    "thought:T1 thought 2",
+    "tool:t1-c2",
+    "stopped",
+  ]);
+  expect(grouped[1]?.items.map((item) =>
+    item.kind === "message" ? item.message.content : String(item.event.text ?? item.event.callId))).toEqual([
+    "继续",
+    "T2 thought 1",
+    "t2-c1",
+  ]);
+
+  const collapsedLiveMarkup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages,
+    events,
+    running: true,
+    renderEvent: (event) => createElement("span", null,
+      event.type === "turn_interrupted"
+        ? "本轮已停止"
+        : String(event.text ?? event.tool ?? event.type)),
+  }));
+  const collapsedTurnTwo = collapsedLiveMarkup.slice(collapsedLiveMarkup.indexOf("继续"));
+  expect(collapsedTurnTwo).toContain('aria-expanded="false"');
+  expect(collapsedTurnTwo).not.toContain("T2 thought 1");
+
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages,
+    events,
+    running: true,
+    defaultActivityOpen: true,
+    renderEvent: (event) => createElement("span", null,
+      event.type === "turn_interrupted"
+        ? "本轮已停止"
+        : String(event.text ?? event.tool ?? event.type)),
+  }));
+
+  const turnTwoUser = markup.indexOf("继续");
+  const turnOneHtml = markup.slice(0, turnTwoUser);
+  const turnTwoHtml = markup.slice(turnTwoUser);
+
+  expect(turnOneHtml).toContain("思考 2 次 · 工具 2 次");
+  expect(turnOneHtml).toContain("失败 1 项");
+  expect(turnOneHtml).not.toContain("T2 thought 1");
+  expect(turnOneHtml).not.toContain("mouse");
+  expect(turnTwoHtml).toContain("T2 thought 1");
+  expect(turnTwoHtml).toContain("mouse");
+  expect(turnTwoHtml).not.toContain("本轮已停止");
+  expect(turnTwoHtml).not.toContain("wait");
 });
