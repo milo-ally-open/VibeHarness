@@ -83,7 +83,6 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       "memory_delete",
       "distill_skill",
       "exec",
-      "admit",
       "task",
       "ask_user",
     ]));

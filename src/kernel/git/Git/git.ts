@@ -435,7 +435,9 @@ async function runGit(
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
   try {
     const readOnly = options.readOnly || ["diff", "show", "log", "status"].includes(args[0] ?? "");
-    return await execFileAsync("git", ["--literal-pathspecs", "-C", cwd, ...args], {
+    // Stash uses Git's internal pathspec magic when saving untracked files.
+    const pathspecOptions = args[0] === "stash" ? [] : ["--literal-pathspecs"];
+    return await execFileAsync("git", [...pathspecOptions, "-C", cwd, ...args], {
       encoding: "utf8",
       timeout: options.timeoutMs ?? 10_000,
       maxBuffer: 2 * 1024 * 1024,

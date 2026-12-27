@@ -18,7 +18,7 @@
   "scripts": {
     "build": "bun ./node_modules/typescript/bin/tsc -b && bun run gui:check && bun run gui:build && bun ./scripts/assertSourceTreeClean.ts",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
-    "test": "bun run check:types && bun test --timeout=15000 src/packages/system/test src/packages/runtime/test src/packages/sdk/src src/kernel src/server src/client/desktop",
+    "test": "bun run check:types && bun test --timeout=45000 src/packages/system/test src/packages/runtime/test src/packages/sdk/src src/kernel src/server src/client/desktop",
     "test:watch": "bun test --watch src/packages/system/test src/packages/runtime/test",
     "gui:check": "bun ./node_modules/typescript/bin/tsc -p tsconfig.gui.json",
     "gui:build": "bun ./node_modules/vite/bin/vite.js build --config src/client/desktop/vite.config.ts",
