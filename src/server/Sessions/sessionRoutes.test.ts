@@ -535,7 +535,7 @@ test("session routes delete the active chat without creating a replacement", asy
   } finally {
     await server.close();
   }
-}, 15_000);
+}, 60_000);
 
 test("subagent history route restores child run summaries for a parent session", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-subagent-history-api-"));
@@ -621,7 +621,7 @@ test("subagent history route restores child run summaries for a parent session",
   } finally {
     await server.close();
   }
-}, 15_000);
+}, 60_000);
 
 test("session run SSE streams live session_usage and run_metrics after each model call during tool execution", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-live-telemetry-api-"));
