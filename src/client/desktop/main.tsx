@@ -1,4 +1,7 @@
 import "./Renderer/persistentStorage.js";
+import { BackgroundJobsPanel } from "./Chat/backgroundJobsPanel.js";
+import { ConfirmationHost } from "./Dialogs/confirmationHost.js";
+import { requestConfirmation } from "./Dialogs/confirmation.js";
 import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { GitDiffView } from "./Git/diffView.js";
 import { BranchDialog } from "./Git/branchDialog.js";
@@ -143,6 +146,8 @@ import {
   filterSlashCommands,
   encodePluginCommandPrompt,
   encodeSkillReferencePrompt,
+  bindSlashSkill,
+  type InstalledSlashSkill,
   encodeTypedPluginCommand,
   filterSlashSkills,
   findSlashCommandMatch,
@@ -1142,11 +1147,7 @@ function App() {
   ) => Promise<void>>(refreshSessions);
   const refreshSlashCommandsRef = useRef<() => void>(() => {});
   const refreshSlashSkillsRef = useRef<(options?: { readonly refreshCatalog?: boolean }) => void>(() => {});
-  const installedSlashSkillsRef = useRef<Array<{
-    readonly name: string;
-    readonly description: string;
-    readonly source: string;
-  }>>([]);
+  const installedSlashSkillsRef = useRef<InstalledSlashSkill[]>([]);
   const officialCatalogSkillsRef = useRef<{
     readonly loaded: boolean;
     readonly entries: readonly SlashSkillCatalogEntry[];
@@ -1627,7 +1628,7 @@ function App() {
         skillsRetryTimer = null;
       }
       const sequence = ++skillsSequence;
-      void api<{ skills: Array<{ name: string; description: string; source: string }> }>(
+      void api<{ skills: InstalledSlashSkill[] }>(
         "/api/skills",
         {},
         activeWorkspace,
@@ -2169,6 +2170,16 @@ function App() {
         if (payload.name?.trim()) {
           setWorkspaceNames((current) => ({ ...current, [targetId]: payload.name!.trim() }));
         }
+      }
+    });
+    source.addEventListener("extension-discovery-changed", () => {
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        window.dispatchEvent(new Event("vibe-harness:extension-discovery-changed"));
+      }
+    });
+    source.addEventListener("mcp-changed", () => {
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        window.dispatchEvent(new Event("vibe-harness:mcp-changed"));
       }
     });
     source.addEventListener("skills-changed", () => {
@@ -3877,6 +3888,7 @@ function App() {
   }
 
   async function selectSlashSkill(skill: SlashSkillSuggestion) {
+    const selectedWorkspace = workspaceRef.current;
     if (!skill.installed) {
       try {
         await api("/api/marketplace/install", {
@@ -3895,10 +3907,20 @@ function App() {
         return;
       }
     }
+    let bound: SlashSkillSuggestion | undefined;
+    try {
+      const { skills } = await api<{ skills: InstalledSlashSkill[] }>("/api/skills", {}, selectedWorkspace);
+      if (!sameWorkspacePath(selectedWorkspace, workspaceRef.current)) return;
+      bound = bindSlashSkill(skill, skills);
+      if (!bound) throw new Error(translate("mainRuntime.skillUnavailable"));
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+      return;
+    }
     const next = replaceSlashCommandMatch(draft, slashMatch, "");
     setSelectedSlashSkills((items) => items.some((item) => item.id === skill.id)
       ? items
-      : [...items, { ...skill, installed: true }]);
+      : [...items, bound!]);
     setSelectedSlashCommand(null);
     setDraft(next.text);
     setDraftCaret(next.caret);
@@ -4014,10 +4036,24 @@ function App() {
     }
     const submittedImages = composerImages;
     const sentImages = override?.images ?? submittedImages;
+    let boundSlashSkills = selectedSlashSkills;
+    if (!override && selectedSlashSkills.length > 0) {
+      const selectedWorkspace = workspaceRef.current;
+      try {
+        const { skills } = await api<{ skills: InstalledSlashSkill[] }>("/api/skills", {}, selectedWorkspace);
+        if (!sameWorkspacePath(selectedWorkspace, workspaceRef.current)) return;
+        const rebound = selectedSlashSkills.map((skill) => bindSlashSkill(skill, skills));
+        if (rebound.some((skill) => !skill)) throw new Error(translate("mainRuntime.skillUnavailable"));
+        boundSlashSkills = rebound as SlashSkillSuggestion[];
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : String(error));
+        return;
+      }
+    }
     const rawContent = override?.content ?? typedModeCommand?.task ?? (selectedSlashCommand
       ? encodePluginCommandPrompt(selectedSlashCommand, draft.trim())
       : selectedSlashSkills.length > 0
-        ? encodeSkillReferencePrompt(selectedSlashSkills, draft.trim())
+        ? encodeSkillReferencePrompt(boundSlashSkills, draft.trim())
         : encodeTypedPluginCommand(draft.trim(), slashCommands));
     const content = override?.content !== undefined
       ? rawContent
@@ -4732,7 +4768,7 @@ function App() {
   }
 
   async function clearApprovalRules() {
-    if (!window.confirm(translate("mainRuntime.confirmClearApprovals"))) return;
+    if (!await requestConfirmation({ message: translate("mainRuntime.confirmClearApprovals"), danger: true })) return;
     await api("/api/approval-rules?all=1", { method: "DELETE" });
     await refreshApprovalRules();
   }
@@ -5462,7 +5498,7 @@ function App() {
       return;
     }
     const name = workspaceNames[path] ?? workspaceName(path);
-    if (!window.confirm(translate("mainRuntime.confirmRemoveWorkspace", { name }))) return;
+    if (!await requestConfirmation({ message: translate("mainRuntime.confirmRemoveWorkspace", { name }), danger: true })) return;
     try {
       const result = await window.vibeHarness.removeWorkspace(path);
       setWorkspaces(result.workspaces);
@@ -5738,10 +5774,11 @@ function App() {
         event.type !== "turn_interrupted"
         || typeof event.turnIndex !== "number"
         || !liveAbortedTurns.has(event.turnIndex));
+      const mergedLiveEvents = mergeToolLifecycleEvents(liveEvents);
       return removePersistedAssistantDuplicates(
         session?.messages ?? [],
         mergeToolLifecycleEvents(
-          combinePersistedAndLiveToolEvents(visiblePersisted, liveEvents, {
+          combinePersistedAndLiveToolEvents(visiblePersisted, mergedLiveEvents, {
             preferPersistedOutcomes: !busy,
           }),
           { closeUnfinished: !busy },
@@ -6457,7 +6494,9 @@ function App() {
                   }}
                 ><LuChevronDown size={17} /><span>{translate("chat.jumpToLatest")}</span></button>}
               </div>
-              <div className="mc-composerwrap"><div className="mc-composerstack"><ComposerFrame
+              <div className="mc-composerwrap"><div className="mc-composerstack">
+                <BackgroundJobsPanel sessionId={session?.id} />
+                <ComposerFrame
                 ask={hasAskRequest}
                 onDragOver={(event) => {
                   if ([...event.dataTransfer.items].some((item) => item.type.startsWith("image/"))) {
@@ -6593,6 +6632,7 @@ function App() {
                   {selectedSlashSkills.map((skill) => <span
                     className="mc-skillchip"
                     key={skill.id}
+                    title={skill.path}
                   >
                     {slashIcons[`skill:${skill.id}`]
                       ? <img className="mc-skillchip__icon" src={slashIcons[`skill:${skill.id}`]} alt="" />
@@ -8151,4 +8191,4 @@ const rendererContainer = document.getElementById("root")!;
 const hotData = import.meta.hot?.data as { rendererRoot?: Root } | undefined;
 const rendererRoot = hotData?.rendererRoot ?? createRoot(rendererContainer);
 if (import.meta.hot) import.meta.hot.dispose((data) => { data.rendererRoot = rendererRoot; });
-rendererRoot.render(<React.StrictMode><AppErrorBoundary><App /></AppErrorBoundary></React.StrictMode>);
+rendererRoot.render(<React.StrictMode><AppErrorBoundary><App /><ConfirmationHost /></AppErrorBoundary></React.StrictMode>);

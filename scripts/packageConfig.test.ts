@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { buildPackageConfig, resolveCurrentPackagePlatform } from "./packageConfig.js";
 
-test("buildPackageConfig configures Windows NSIS with selectable installation directory", () => {
+test("Windows builds the application directory for the offline installer", () => {
   const config = buildPackageConfig({
     projectRoot: "/repo",
     platform: "win",
@@ -9,13 +9,15 @@ test("buildPackageConfig configures Windows NSIS with selectable installation di
 
   expect(config.productName).toBe("VibeHarness");
   expect(config.asar).toBe(false);
-  expect(config.win).toMatchObject({ target: ["nsis"] });
-  expect(config.nsis).toMatchObject({
-    oneClick: false,
-    allowToChangeInstallationDirectory: true,
-    createDesktopShortcut: true,
-    createStartMenuShortcut: true,
-  });
+  expect(config.win).toMatchObject({ target: ["dir"] });
+});
+
+test("release signing can be required and unsigned builds skip signing", () => {
+  const unsigned = buildPackageConfig({ projectRoot: "/repo", platform: "win" });
+  expect(unsigned.win).toMatchObject({ signExecutable: false });
+  const signed = buildPackageConfig({ projectRoot: "/repo", platform: "win", signedRelease: true });
+  expect(signed.forceCodeSigning).toBe(true);
+  expect(signed.win).not.toHaveProperty("signExecutable");
 });
 
 test("buildPackageConfig supports optional MSI, Linux, and macOS targets", () => {
@@ -24,7 +26,7 @@ test("buildPackageConfig supports optional MSI, Linux, and macOS targets", () =>
     platform: "win",
     includeMsi: true,
   }) as Record<string, unknown>;
-  expect(winMsi.win).toMatchObject({ target: ["nsis", "msi"] });
+  expect(winMsi.win).toMatchObject({ target: ["dir", "msi"] });
 
   const linux = buildPackageConfig({
     projectRoot: "/repo",
@@ -40,4 +42,15 @@ test("buildPackageConfig supports optional MSI, Linux, and macOS targets", () =>
   expect(resolveCurrentPackagePlatform("darwin")).toBe("mac");
   expect(resolveCurrentPackagePlatform("linux")).toBe("linux");
   expect(resolveCurrentPackagePlatform("win32")).toBe("win");
+});
+
+test("packages the selected architecture's private tool runtimes on every platform", () => {
+  for (const [platform, os] of [["win", "win32"], ["linux", "linux"], ["mac", "darwin"]] as const) {
+    for (const arch of ["x64", "arm64"]) {
+      const config = buildPackageConfig({ projectRoot: "/repo", platform, arch });
+      expect(config.extraResources).toContainEqual({
+        from: `build/tool-runtimes/${os}-${arch}`, to: "tool-runtimes",
+      });
+    }
+  }
 });

@@ -2,6 +2,7 @@ import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { listLearnedSkills, learningRoots } from "../Learning/store.js";
+import { pluginComponentPaths } from "../../extensions/Manifest/pluginComponents.js";
 import {
   buildWorkspaceFolderEntries,
   type WorkspaceFolderEntry,
@@ -14,6 +15,7 @@ export interface SkillEntry {
   readonly name: string;
   readonly description: string;
   readonly path: string;
+  readonly absolutePath?: string;
   readonly baseDir?: string;
   readonly hasScripts?: boolean;
   readonly hasReferences?: boolean;
@@ -89,6 +91,7 @@ async function readSkillDirectory(
       name: parsed.name || fallbackName,
       description: parsed.description,
       path: actualFile,
+      absolutePath: actualFile,
       baseDir: actualDir,
       ...(hasScripts ? { hasScripts: true } : {}),
       ...(hasReferences ? { hasReferences: true } : {}),
@@ -138,10 +141,36 @@ async function discoverPluginSkills(pluginDirectories: readonly string[]): Promi
     if (!root) continue;
     const rootSkill = await readSkillDirectory(root, root, "user", root.split(sep).pop() || "plugin");
     if (rootSkill) skills.push(rootSkill);
-    const nested = await discoverDirectory(root, "skills", "user");
-    skills.push(...nested);
+    const components = await pluginComponentPaths(root);
+    for (const directory of components.skills) {
+      skills.push(...await discoverDirectory(root, relative(root, directory), "user"));
+    }
   }
   return skills;
+}
+
+/** Agent Skills may be grouped in subdirectories under .agents/skills. */
+async function discoverAgentSkills(owner: string, source: SkillEntry["source"]): Promise<SkillEntry[]> {
+  const ownerRoot = await realpath(owner).catch(() => undefined);
+  if (!ownerRoot) return [];
+  const requested = join(ownerRoot, ".agents", "skills");
+  const info = await lstat(requested).catch(() => undefined);
+  const root = await realpath(requested).catch(() => undefined);
+  if (!info?.isDirectory() || info.isSymbolicLink() || !root || !within(ownerRoot, root)) return [];
+  const found: SkillEntry[] = [];
+  const visit = async (directory: string, depth: number): Promise<void> => {
+    if (depth > 12 || found.length >= 1000) return;
+    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const child = join(directory, entry.name);
+      const skill = await readSkillDirectory(child, root, source, entry.name);
+      if (skill) found.push(skill);
+      else await visit(child, depth + 1);
+    }
+  };
+  await visit(root, 0);
+  return found;
 }
 
 function projectPath(workspace: string, target: string): string {
@@ -215,13 +244,19 @@ export async function listSkills(
   const firstWorkspace = resolvedFolders[0]?.root ?? homeRoot ?? process.cwd();
   const baseLearning = learningRoots(firstWorkspace, homeRoot ?? firstWorkspace);
   const [userAuthored, userLearned, pluginSkills, folderProjectGroups] = await Promise.all([
-    homeRoot ? discoverDirectory(homeRoot, ".vibeharness/skills", "user") : Promise.resolve([]),
+    homeRoot ? Promise.all([
+      discoverDirectory(homeRoot, ".vibeharness/skills", "user"),
+      discoverAgentSkills(homeRoot, "user"),
+    ]).then((groups) => groups.flat()) : Promise.resolve([]),
     homeRoot ? listLearnedSkills(baseLearning.user).catch(() => []) : Promise.resolve([]),
     extensionDirectories.length > 0 ? discoverPluginSkills(extensionDirectories) : Promise.resolve([]),
     Promise.all(resolvedFolders.map(async ({ folder, root }) => {
       const learning = learningRoots(root, homeRoot ?? root);
       const [authored, learned] = await Promise.all([
-        discoverDirectory(root, ".vibeharness/skills", "project"),
+        Promise.all([
+          discoverDirectory(root, ".vibeharness/skills", "project"),
+          discoverAgentSkills(root, "project"),
+        ]).then((groups) => groups.flat()),
         listLearnedSkills(learning.project).catch(() => []),
       ]);
       return { folder, root, authored, learned };
@@ -253,6 +288,7 @@ export async function listSkills(
         description: skill.description,
         path: multiFolder ? `${folder.alias}/${relPath}` : relPath,
         always: false,
+        absolutePath: resolve(skill.path),
         body: skill.body,
         source: "project",
         origin: "learned",
@@ -311,9 +347,15 @@ export async function listAuthoredSkillNames(
   )).filter((item): item is string => Boolean(item));
   if (!resolvedRoots.length) return new Set();
   const [projectLists, user] = await Promise.all([
-    Promise.all(resolvedRoots.map((root) => discoverDirectory(root, ".vibeharness/skills", "project"))),
+    Promise.all(resolvedRoots.map(async (root) => (await Promise.all([
+      discoverDirectory(root, ".vibeharness/skills", "project"),
+      discoverAgentSkills(root, "project"),
+    ])).flat())),
     homeRoot
-      ? discoverDirectory(homeRoot, ".vibeharness/skills", "user")
+      ? Promise.all([
+        discoverDirectory(homeRoot, ".vibeharness/skills", "user"),
+        discoverAgentSkills(homeRoot, "user"),
+      ]).then((groups) => groups.flat())
       : Promise.resolve([]),
   ]);
   return new Set([...projectLists.flat(), ...user].map((skill) => skill.name));
@@ -330,6 +372,7 @@ export async function userSkillReadRoots(
   if (homeRoot) {
     for (const segments of [
       [".vibeharness", "skills"],
+      [".agents", "skills"],
       [".vibeharness", "learning", "skills"],
     ]) {
       let current = homeRoot;

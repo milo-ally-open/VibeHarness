@@ -16,7 +16,7 @@
     "src/server"
   ],
   "scripts": {
-    "build": "bun ./node_modules/typescript/bin/tsc -b && bun run gui:check && bun run gui:build && bun ./scripts/assertSourceTreeClean.ts",
+    "build": "bun ./scripts/productionBuild.ts",
     "check:types": "bun run build && bun ./node_modules/typescript/bin/tsc -p tsconfig.tests.json",
     "test": "bun run check:types && bun test --timeout=45000 src/packages/system/test src/packages/runtime/test src/packages/sdk/src src/kernel src/server src/client/desktop",
     "test:watch": "bun test --watch src/packages/system/test src/packages/runtime/test",
@@ -26,12 +26,14 @@
     "desktop": "bun run gui:build && bun src/client/desktop/launch.ts",
     "gui": "bun run desktop",
     "dev": "bun src/client/desktop/launch.ts --dev",
+    "tools:prepare": "bun ./scripts/prepareToolRuntimes.ts",
     "package": "bun ./scripts/package.ts",
     "package:win": "bun ./scripts/win/package.ts",
     "package:linux": "bun ./scripts/linux/package.ts",
     "package:mac": "bun ./scripts/mac/package.ts"
   },
   "devDependencies": {
+    "7zip-bin": "5.2.0",
     "@types/bun": "^1.4.0",
     "@types/node": "^24.0.0",
     "@types/qrcode": "^1.5.6",

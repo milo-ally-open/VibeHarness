@@ -21,6 +21,7 @@ export async function handleMcpRoutes(input: {
   readonly manager: McpManager;
   readonly homeDirectory: string;
   readonly workspaceRoot: string;
+  readonly workspaceRoots?: () => readonly string[];
   readonly markerDirectory: string;
   readonly pluginRoots?: () => readonly string[];
 }): Promise<boolean> {
@@ -29,6 +30,7 @@ export async function handleMcpRoutes(input: {
     const config = await readMcpConfig({
       homeDirectory,
       workspaceRoot,
+      ...(input.workspaceRoots ? { workspaceRoots: input.workspaceRoots() } : {}),
       ...(pluginRoots ? { pluginRoots: pluginRoots() } : {}),
     });
     const [userServers, workspaceServers] = await Promise.all([
@@ -55,9 +57,17 @@ export async function handleMcpRoutes(input: {
       ...toConfiguredServers(userServers, "user", activeScope),
       ...toConfiguredServers(workspaceServers, "workspace", activeScope),
     ];
+    const managedNames = new Set(configuredServers.map((server) => server.name));
+    const externalServers = Object.entries(config.servers)
+      .filter(([name]) => !managedNames.has(name))
+      .map(([name, server]) => ({
+        name, transport: server.url ? "http" : "stdio",
+        enabled: server.enabled !== false,
+      }));
     sendJson(response, 200, {
       servers,
       configuredServers,
+      externalServers,
       errors: config.errors,
       configFiles: [
         join(homeDirectory, ".vibeharness", "mcp.json"),
@@ -88,7 +98,7 @@ export async function handleMcpRoutes(input: {
       && !hasMarketplaceOwner;
     await saveMcpServerConfig(root, body.name, body.server as McpServerUpdate);
     if (shouldOwn) await writeManualMcpMarker({ markerDirectory, id: body.name, scope });
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots, input.workspaceRoots);
     sendJson(response, 200, { saved: true });
     return true;
   }
@@ -118,7 +128,7 @@ export async function handleMcpRoutes(input: {
       await removeMcpServerConfig(root, body.name).catch(() => undefined);
       throw error;
     }
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots, input.workspaceRoots);
     sendJson(response, 201, { saved: true });
     return true;
   }
@@ -142,7 +152,7 @@ export async function handleMcpRoutes(input: {
       transport: current.url ? "http" : "stdio",
       enabled: body.enabled,
     });
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots, input.workspaceRoots);
     sendJson(response, 200, { name, enabled: body.enabled });
     return true;
   }
@@ -159,7 +169,7 @@ export async function handleMcpRoutes(input: {
       sendJson(response, 404, { error: `MCP server '${name}' was not found in ${scope} configuration.` });
       return true;
     }
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots, input.workspaceRoots);
     sendJson(response, 200, { removed: true });
     return true;
   }
@@ -168,6 +178,7 @@ export async function handleMcpRoutes(input: {
     const config = await readMcpConfig({
       homeDirectory,
       workspaceRoot,
+      ...(input.workspaceRoots ? { workspaceRoots: input.workspaceRoots() } : {}),
       ...(pluginRoots ? { pluginRoots: pluginRoots() } : {}),
     });
     await manager.restart(config.servers);
@@ -245,10 +256,12 @@ async function restartConfiguredServers(
   homeDirectory: string,
   workspaceRoot: string,
   pluginRoots?: () => readonly string[],
+  workspaceRoots?: () => readonly string[],
 ): Promise<void> {
   const config = await readMcpConfig({
     homeDirectory,
     workspaceRoot,
+    ...(workspaceRoots ? { workspaceRoots: workspaceRoots() } : {}),
     ...(pluginRoots ? { pluginRoots: pluginRoots() } : {}),
   });
   if (config.errors.length > 0) {

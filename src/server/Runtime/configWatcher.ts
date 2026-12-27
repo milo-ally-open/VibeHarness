@@ -7,6 +7,7 @@ export interface ConfigWatcherOptions {
   readonly homeDirectory: string;
   readonly configDirectory: string;
   readonly userExtensionRoot: string;
+  readonly pluginDirectories?: () => readonly string[];
   readonly onMcpChange: () => Promise<void>;
   readonly onExtensionsChange: () => Promise<void>;
   readonly onSkillsChange?: () => Promise<void> | void;
@@ -43,6 +44,14 @@ function safeWatch(
 
 function matchesSegment(filename: string | null, segment: string): boolean {
   return filename === null || filename === segment || filename.startsWith(`${segment}/`);
+}
+
+function agentChanges(filename: string | null) {
+  return {
+    skills: filename === null || matchesSegment(filename, "skills"),
+    extensions: filename === null || matchesSegment(filename, "plugins"),
+    mcp: filename === null || matchesSegment(filename, "mcp.json"),
+  };
 }
 
 /**
@@ -101,6 +110,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
         syncDirectoryWatchers();
         if (runExtensions) {
           await options.onExtensionsChange().catch(() => undefined);
+          syncDirectoryWatchers();
         } else if (runMcp) {
           await options.onMcpChange().catch(() => undefined);
         }
@@ -138,6 +148,8 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
   const syncDirectoryWatchers = (): void => {
     const activeKeys = new Set<string>([
       "home-root",
+      "home-agents",
+      "home-codex",
       "home-vh",
       "home-skills",
       "home-learning",
@@ -147,8 +159,17 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
       "cfg-commands",
       "user-ext",
     ]);
+    for (const directory of options.pluginDirectories?.() ?? []) {
+      const key = `plugin:${resolve(directory)}`;
+      activeKeys.add(key);
+      ensureWatcher(key, directory, true, () => schedule({ mcp: true, skills: true, extensions: true }));
+    }
     for (let index = 0; index < folderRoots.length; index += 1) {
       const root = folderRoots[index]!;
+      const agentsKey = `ws-agents:${root}`;
+      const codexKey = `ws-codex:${root}`;
+      activeKeys.add(agentsKey);
+      activeKeys.add(codexKey);
       const vhDir = join(root, ".vibeharness");
       const extDir = join(vhDir, "extensions");
       const skillsDir = join(vhDir, "skills");
@@ -170,10 +191,25 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
       activeKeys.add(learningSkillsKey);
       activeKeys.add(commandsKey);
       ensureWatcher(rootKey, root, false, (name) => {
+        if (matchesSegment(name, ".agents")) {
+          syncDirectoryWatchers();
+          schedule({ mcp: true, extensions: true, skills: true });
+        }
+        if (matchesSegment(name, ".codex") || matchesSegment(name, ".mcp.json")) {
+          syncDirectoryWatchers();
+          schedule({ mcp: true });
+        }
         if (matchesSegment(name, ".vibeharness")) {
           syncDirectoryWatchers();
           schedule({ mcp: true, extensions: true, skills: true, commands: true });
         }
+      });
+      ensureWatcher(agentsKey, join(root, ".agents"), true, (name) => {
+        syncDirectoryWatchers();
+        schedule(agentChanges(name));
+      });
+      ensureWatcher(codexKey, join(root, ".codex"), true, () => {
+        schedule({ mcp: true });
       });
       ensureWatcher(vhKey, vhDir, false, (name) => {
         if (name === null || name === "mcp.json" || name.startsWith("mcp.json.")) {
@@ -223,10 +259,25 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
     }
 
     ensureWatcher("home-root", homeDirectory, false, (name) => {
+      if (matchesSegment(name, ".agents")) {
+        syncDirectoryWatchers();
+        schedule({ mcp: true, extensions: true, skills: true });
+      }
+      if (matchesSegment(name, ".codex") || matchesSegment(name, ".mcp.json")) {
+        syncDirectoryWatchers();
+        schedule({ mcp: true });
+      }
       if (matchesSegment(name, ".vibeharness")) {
         syncDirectoryWatchers();
         schedule({ mcp: true, skills: true });
       }
+    });
+    ensureWatcher("home-agents", join(homeDirectory, ".agents"), true, (name) => {
+      syncDirectoryWatchers();
+      schedule(agentChanges(name));
+    });
+    ensureWatcher("home-codex", join(homeDirectory, ".codex"), true, () => {
+      schedule({ mcp: true });
     });
     ensureWatcher("home-vh", homeVhDir, false, (name) => {
       if (name === null || name === "mcp.json" || name.startsWith("mcp.json.")) {

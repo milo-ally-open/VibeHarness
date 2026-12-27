@@ -45,14 +45,20 @@
   ],
   "tool": [
     {
-      "name": "@vibeharness/agent.windows-workspace-sandbox",
-      "entry": "./platform/WindowsSandbox/workspaceProcessSandbox.ts",
+      "name": "@vibeharness/agent.workspace-sandbox",
+      "entry": "./platform/workspaceProcessSandbox.ts",
       "exportName": "workspaceProcessSandbox"
     },
     {
       "name": "@vibeharness/agent.tool-catalog",
       "entry": "./tools/module.ts",
       "exportName": "toolCatalog"
+    },
+    {
+      "name": "@vibeharness/agent.background-jobs",
+      "entry": "./tools/module.ts",
+      "exportName": "backgroundJobsPlugin",
+      "dependsOn": ["@vibeharness/agent.tool-catalog"]
     },
     {
       "name": "@vibeharness/agent.calculate",
@@ -204,10 +210,23 @@
       "name": "@vibeharness/agent.exec",
       "entry": "./tools/module.ts",
       "exportName": "exec",
+      "dependsOn": ["@vibeharness/agent.background-jobs"],
       "config": {
         "workspaceRoot": "$workspace",
         "protectedRoot": "$bundle"
       }
+    },
+    {
+      "name": "@vibeharness/agent.repl-tools",
+      "entry": "./tools/ReplTool/replTool.ts",
+      "exportName": "replTools",
+      "dependsOn": ["@vibeharness/agent.background-jobs"]
+    },
+    {
+      "name": "@vibeharness/agent.background-tool",
+      "entry": "./tools/BackgroundTool/backgroundTool.ts",
+      "exportName": "backgroundTool",
+      "dependsOn": ["@vibeharness/agent.background-jobs"]
     },
     {
       "name": "@vibeharness/agent.spec",

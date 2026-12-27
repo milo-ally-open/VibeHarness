@@ -368,6 +368,7 @@ VibeHarness/
 
 | 文档 | 内容说明 |
 | --- | --- |
+| [docs/PACKAGING.md](docs/PACKAGING.md) | Windows、Linux、macOS 安装包构建、签名与验证 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 四层架构详解、单向依赖守卫、事件/用量/审批/压缩/工作流核心数据流 |
 | [src/kernel/README.md](src/kernel/README.md) | Agent Runtime 内部模块、工具体系、`Spec/Enhance`、记忆与学习机制说明 |
 | [src/server/README.md](src/server/README.md) | Agent BFF 接口边界、SSE 流式运行、Steer 与 Git/Workspace 安全约束 |

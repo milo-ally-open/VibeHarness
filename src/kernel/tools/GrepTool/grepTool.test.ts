@@ -56,6 +56,32 @@ test("searches literal text case-insensitively and includes bounded context", as
   }
 });
 
+test("searches individual files and batches file paths without scanning siblings", async () => {
+  const runtime = await startRuntime();
+  const execution = { sessionId: "grep-files", runId: "grep-files" };
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const single = await catalog.execute("grep", {
+      pattern: "Needle", path: "src/a.ts",
+    }, execution);
+    expect(single.isError).not.toBe(true);
+    expect(single.content).toContain("src/a.ts:2:");
+    expect(single.content).not.toContain("src/b.ts");
+    const batch = await catalog.execute("grep", {
+      pattern: "needle", paths: ["src/a.ts", "src/b.ts"], caseSensitive: false,
+    }, execution);
+    expect(batch.isError).not.toBe(true);
+    expect(batch.content).toContain("src/a.ts:2:");
+    expect(batch.content).toContain("src/b.ts:1:");
+    const escaped = await catalog.execute("grep", {
+      pattern: "needle", paths: ["../agent/private.txt"],
+    }, execution);
+    expect(escaped.isError).toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("supports regular expressions, result limits, and workspace containment", async () => {
   const runtime = await startRuntime();
   try {

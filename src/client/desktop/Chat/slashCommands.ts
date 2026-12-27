@@ -167,7 +167,31 @@ export type SlashSkillSuggestion = {
   readonly source: string;
   readonly installed: boolean;
   readonly channel?: "community";
+  readonly path?: string;
 };
+
+export type InstalledSlashSkill = {
+  readonly name: string;
+  readonly description: string;
+  readonly source: string;
+  readonly path?: string;
+  readonly absolutePath?: string;
+};
+
+export function bindSlashSkill(
+  selected: SlashSkillSuggestion,
+  installed: readonly InstalledSlashSkill[],
+): SlashSkillSuggestion | undefined {
+  const exact = selected.path
+    ? installed.find((entry) => (entry.absolutePath ?? entry.path) === selected.path)
+    : undefined;
+  const named = installed.find((entry) => entry.name === selected.name || entry.name === selected.id);
+  const directoryMatch = installed.find((entry) =>
+    (entry.absolutePath ?? entry.path)?.replace(/\\/g, "/").split("/").at(-2) === selected.id);
+  const entry = exact ?? named ?? directoryMatch;
+  const path = entry?.absolutePath ?? entry?.path;
+  return entry && path ? { ...selected, name: entry.name, path, installed: true } : undefined;
+}
 
 export type SlashCommandMatch = {
   readonly start: number;
@@ -279,18 +303,20 @@ export type SlashSkillCatalogEntry = {
 };
 
 export function mergeSlashSkills(input: {
-  readonly installedSkills: readonly { readonly name: string; readonly description: string; readonly source: string }[];
+  readonly installedSkills: readonly InstalledSlashSkill[];
   readonly officialEntries?: readonly SlashSkillCatalogEntry[];
   readonly communityEntries?: readonly SlashSkillCatalogEntry[];
 }): SlashSkillSuggestion[] {
   const choices = new Map<string, SlashSkillSuggestion>();
   for (const skill of input.installedSkills) {
+    const path = skill.absolutePath ?? skill.path;
     choices.set(skill.name, {
       id: skill.name,
       name: skill.name,
       description: skill.description,
       source: skill.source,
       installed: true,
+      ...(path ? { path } : {}),
     });
   }
   const catalogs = [
@@ -328,15 +354,16 @@ export function filterSlashSkills(
 }
 
 export function encodeSkillReferencePrompt(
-  skills: readonly Pick<SlashSkillSuggestion, "id" | "name">[],
+  skills: readonly Pick<SlashSkillSuggestion, "id" | "name" | "path">[],
   message: string,
 ): string {
-  const references = skills.map((skill) => `【技能引用】${skill.name} · ${skill.id}`);
+  const references = skills.map((skill) => `【技能引用】${skill.name} · ${skill.id}`
+    + (skill.path ? ` · ${JSON.stringify(skill.path.replace(/\\/g, "/"))}` : ""));
   return [references.join("\n"), message.trim()].filter(Boolean).join("\n\n");
 }
 
 export function parseSkillReferencePrompt(text: string): {
-  readonly skills: Array<{ readonly name: string; readonly id: string }>;
+  readonly skills: Array<{ readonly name: string; readonly id: string; readonly path?: string }>;
   readonly body: string;
 } | null {
   const normalized = text.trimStart();
@@ -344,14 +371,21 @@ export function parseSkillReferencePrompt(text: string): {
   if (blankLine < 0) return null;
   const header = normalized.slice(0, blankLine).split("\n");
   const skills = header.map((line) => {
-    const match = /^【技能引用】(.+?) · ([^\n·]+)$/.exec(line);
-    return match
-      ? { name: match[1]!.trim(), id: match[2]!.trim() }
-      : null;
+    const match = /^【技能引用】(.+?) · ([^\n·]+?)(?: · (".*"))?$/.exec(line);
+    if (!match) return null;
+    let path: string | undefined;
+    if (match[3]) {
+      try {
+        const value: unknown = JSON.parse(match[3]);
+        if (typeof value !== "string") return null;
+        path = value;
+      } catch { return null; }
+    }
+    return { name: match[1]!.trim(), id: match[2]!.trim(), ...(path ? { path } : {}) };
   });
   if (!skills.length || skills.some((skill) => skill === null)) return null;
   return {
-    skills: skills as Array<{ readonly name: string; readonly id: string }>,
+    skills: skills as Array<{ readonly name: string; readonly id: string; readonly path?: string }>,
     body: normalized.slice(blankLine + 2).trim(),
   };
 }

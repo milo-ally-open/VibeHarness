@@ -150,6 +150,18 @@ function PluginExtensionView() {
   }, [source]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const update = () => {
+      void fetch("/api/extensions").then(async (response) => {
+        if (!response.ok) return;
+        const result = await response.json() as { extensions?: Extension[]; errors?: string[] };
+        setExtensions(result.extensions ?? []);
+        setExtensionErrors(result.errors ?? []);
+      }).catch(() => undefined);
+    };
+    window.addEventListener("vibe-harness:extension-discovery-changed", update);
+    return () => window.removeEventListener("vibe-harness:extension-discovery-changed", update);
+  }, []);
 
   const visibleExtensions = useMemo(() => {
     return filterExtensionRows(extensions, source, search);

@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
-import { resolveExecutableOnPath } from "./WindowsSandbox/runner-args.js";
+import { resolveExecutableOnPath } from "../process/executablePath.js";
 
 export type ShellKind = "pwsh" | "powershell" | "cmd" | "zsh" | "bash" | "sh";
 export type RequestedShell = "auto" | ShellKind;

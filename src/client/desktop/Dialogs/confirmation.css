@@ -1,0 +1,30 @@
+.mc-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1300;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgb(0 0 0 / 58%);
+  backdrop-filter: blur(5px);
+}
+.mc-confirm {
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  max-height: 85vh;
+  overflow: auto;
+  padding: 22px;
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+.mc-confirm > strong { font-size: var(--fs-md); }
+.mc-confirm > p {
+  margin: 12px 0 20px;
+  color: var(--fg-subtle);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mc-confirm__actions { display: flex; justify-content: flex-end; gap: 8px; }

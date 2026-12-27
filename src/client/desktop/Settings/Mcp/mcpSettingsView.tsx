@@ -1,3 +1,4 @@
+import { requestConfirmation } from "../../Dialogs/confirmation.js";
 import { useEffect, useState } from "react";
 import { LuPlus, LuRefreshCw, LuTrash2 } from "react-icons/lu";
 import { translate } from "../../I18n/i18n.js";
@@ -27,6 +28,7 @@ type McpSnapshot = {
     readonly oauthAuthorized?: boolean;
   }>;
   readonly configuredServers: readonly ConfiguredServer[];
+  readonly externalServers?: readonly { readonly name: string; readonly transport: "stdio" | "http"; readonly enabled: boolean }[];
   readonly errors: readonly string[];
   readonly configFiles: readonly string[];
 };
@@ -182,6 +184,11 @@ export function McpSettingsView() {
   }
 
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const refresh = () => { void load(); };
+    window.addEventListener("vibe-harness:mcp-changed", refresh);
+    return () => window.removeEventListener("vibe-harness:mcp-changed", refresh);
+  }, []);
 
   const editingExisting = Boolean(snapshot?.configuredServers.some((item) =>
     item.name === editor?.name && item.scope === editor.scope,
@@ -208,7 +215,7 @@ export function McpSettingsView() {
       {error && <p className="git-error">{error}</p>}
       {snapshot?.errors.map((item) => <p className="git-error" key={item}>{item}</p>)}
       {!snapshot ? <p className="muted-note">{translate("mcpSettings.loading")}</p>
-        : snapshot.configuredServers.length === 0
+        : snapshot.configuredServers.length === 0 && !snapshot.externalServers?.length
           ? <p className="muted-note">{translate("mcpSettings.empty")}</p>
           : snapshot.configuredServers.map((server) => {
             const status = snapshot.servers[server.name];
@@ -264,8 +271,8 @@ export function McpSettingsView() {
                     method: "POST",
                   })}>{translate("market.revoke")}</button>}
                 <button className="mc-settings__button mc-settings__button--danger" disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(translate("mcpSettings.deleteConfirm", { name: server.name }))) {
+                  onClick={async () => {
+                    if (await requestConfirmation({ message: translate("mcpSettings.deleteConfirm", { name: server.name }), danger: true })) {
                       void mutate(`/api/mcp/servers/${encodeURIComponent(server.name)}?scope=${server.scope}`, {
                         method: "DELETE",
                       });
@@ -297,6 +304,16 @@ export function McpSettingsView() {
               </form>}
             </div>;
           })}
+      {snapshot?.externalServers?.map((server) => <div className="mc-settings__row" key={server.name}>
+        <div>
+          <strong>{server.name} · {translate(server.transport === "stdio" ? "mcpSettings.stdio" : "mcpSettings.httpOption")}</strong>
+          <span>{translate("mcpSettings.externalConfig")}</span>
+          <span>{snapshot.servers[server.name]?.error ?? translate("mcpSettings.toolCountStatus", {
+            count: snapshot.servers[server.name]?.toolCount ?? 0,
+            status: statusLabel(snapshot.servers[server.name]?.status ?? "not_loaded"),
+          })}</span>
+        </div>
+      </div>)}
       {editor && <form className="mc-mcp-editor" onSubmit={(event) => void save(event)}>
         <h3>{translate(snapshot?.configuredServers.some((item) => item.name === editor.name && item.scope === editor.scope)
           ? "mcpSettings.editServer" : "mcpSettings.addServerTitle")}</h3>

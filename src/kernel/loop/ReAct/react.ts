@@ -677,7 +677,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const availableTools = [
           ...runtime.tools.list("task"),
           ...runtime.metaTools.list("meta"),
-        ].filter((tool) => webSearchAvailable || tool.definition.name !== "web_search");
+        ].filter((tool) => (webSearchAvailable || tool.definition.name !== "web_search")
+          && (tool.definition.name !== "update_goal"
+            || (input.sessionMode === "goal" && durableGoal?.status === "active" && !isSubagentSession)));
         const subagentTools = context.has(SubagentToolPolicyToken)
           ? context.get(SubagentToolPolicyToken).allowedTools(
               input.sessionId,
@@ -701,11 +703,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               isPlanModeToolAllowed(tool)
             ).map((tool) => tool.definition.name))
           : undefined;
+        const modeToolAllowlist = new Set(availableTools.map((tool) => tool.definition.name)
+          .filter((name) => modelToolAllowlist === undefined || modelToolAllowlist.has(name)));
         const effectiveToolAllowlist = planAllowedToolNames
           ? new Set([...planAllowedToolNames].filter((name) =>
-              modelToolAllowlist === undefined || modelToolAllowlist.has(name),
+              modeToolAllowlist.has(name),
             ))
-          : modelToolAllowlist;
+          : modeToolAllowlist;
         const needsPlanQuestion = input.sessionMode === "plan" && !planAskedUser
           && effectiveToolAllowlist?.has("ask_user") === true;
         const rootAgentPrompt = !isSubagentSession
@@ -722,6 +726,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           })(),
           learningNote,
           workflowInstructions,
+          "When the user explicitly selects a skill, its 技能引用 reference includes the exact SKILL.md path. Read that file directly before applying the skill, without searching for its location. Resolve references/, scripts/, and other skill-relative paths against the directory containing that SKILL.md, not the current working folder.",
+          "Use tools efficiently: batch related file reads with read_many and related searches with grep paths or regex alternatives. Use git diff without path for a repository-wide review. Reuse results until files or repository state change. If a call fails, use its error to correct the arguments or approach before retrying; do not repeat an unchanged failed call. Keep update_plan for meaningful task milestones and use update_goal only in active Goal mode.",
         ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
         const contextMessages = [
           ...session.messages.slice(0, turnStartIndex),
@@ -865,6 +871,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           if (loopBlock) return { content: loopBlock, isError: true, loopBlocked: true };
 
           try {
+            if (call.name === "update_goal"
+              && (input.sessionMode !== "goal" || durableGoal?.status !== "active" || isSubagentSession)) {
+              return {
+                content: "update_goal is available only for an active durable goal in Goal mode. Ordinary tasks and child assignments do not create or update durable goals.",
+                isError: true,
+              };
+            }
             if (planAllowedToolNames && !planAllowedToolNames.has(call.name)) {
               return {
                 content: `Tool '${call.name}' is blocked in plan mode. Plan mode only permits read-only tools; return the plan in the final assistant response.`,
@@ -1301,7 +1314,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             });
           }
           const loopReminder = trackForLoop && !("loopBlocked" in result && result.loopBlocked)
-            ? loopGuard.record(call.name, call.arguments, result.content)
+            ? loopGuard.record(call.name, call.arguments, result.content, result.isError === true)
             : undefined;
           const content = loopReminder
             ? `${result.content}\n\n${loopReminder}`

@@ -1,0 +1,50 @@
+name: Tool runtimes
+on:
+  push:
+    paths:
+      - "src/kernel/**"
+      - "src/packages/**"
+      - "src/client/desktop/**"
+      - "src/server/**"
+      - "resources/**"
+      - "scripts/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/tool-runtimes.yml"
+  pull_request:
+    paths:
+      - "src/kernel/**"
+      - "src/packages/**"
+      - "src/client/desktop/**"
+      - "src/server/**"
+      - "resources/**"
+      - "scripts/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/tool-runtimes.yml"
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+      - run: bun install --frozen-lockfile
+      - run: bun run tools:prepare
+      - run: bun run build
+      - name: Package and verify bundled runtimes
+        run: bun run package --skip-build ${{ runner.os == 'Windows' && '--install-smoke' || '' }}
+        env:
+          VIBEHARNESS_PACKAGE_OUTPUT: build/ci-package
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - run: bun scripts/verifyToolRuntimes.ts build/ci-package
+      - name: Test tool runtimes and sandbox
+        run: bun test --timeout=45000 src/kernel/runtimes src/kernel/tools/ReplTool src/kernel/tools/ExecTool src/kernel/tools/toolSets.test.ts src/kernel/platform/Linux/Sandbox src/kernel/platform/MacOS/Sandbox src/kernel/platform/Windows/Sandbox
+        env:
+          VIBEHARNESS_PROJECT_ROOT: ${{ github.workspace }}

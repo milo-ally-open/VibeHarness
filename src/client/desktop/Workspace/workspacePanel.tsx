@@ -1,3 +1,4 @@
+import { requestConfirmation } from "../Dialogs/confirmation.js";
 import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LuChevronDown,
@@ -258,7 +259,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   const activePathRef = useRef<string | null>(activePath);
   const workspacePathRef = useRef(workspacePath);
   workspacePathRef.current = workspacePath;
-  const locallySavedPathsRef = useRef(new Set<string>());
+  const locallySavedPathsRef = useRef(new Map<string, number>());
   const discardedBinaryRevisionsRef = useRef(new Map<string, string>());
   const saveTimersRef = useRef(new Map<string, number>());
   const savesInFlightRef = useRef(new Map<string, Promise<boolean>>());
@@ -387,7 +388,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         activePathRef.current = savedKey;
         setActivePath(savedKey);
       }
-      locallySavedPathsRef.current.add(savedKey);
+      locallySavedPathsRef.current.set(savedKey, Date.now());
       window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [savedKey, saved.path] } }));
       return true;
     }) : request<WorkspaceFile>(`/api/workspace/file`, workspacePath, {
@@ -408,7 +409,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         status: current.revision === snapshot.revision ? "saved" : "dirty",
         error: undefined,
       }));
-      locallySavedPathsRef.current.add(path);
+      locallySavedPathsRef.current.set(path, Date.now());
       window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [path, relPath] } }));
       return true;
     })).catch((cause: unknown) => {
@@ -578,7 +579,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
     }
     tab = tabsRef.current.find((item) => item.path === targetPath);
     if (tab?.status === "dirty" && !await saveFile(targetPath)) return;
-    if (tab?.status === "error" && !window.confirm(translate("workspace.confirmDiscard", { path: targetPath }))) return;
+    if (tab?.status === "error" && !await requestConfirmation({ message: translate("workspace.confirmDiscard", { path: targetPath }), danger: true })) return;
     if (tab?.binaryRevision) {
       discardedBinaryRevisionsRef.current.set(targetPath, tab.binaryRevision);
     }
@@ -874,7 +875,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         }
       }
       for (const tab of tabsRef.current) {
-        if ((changedKeys.has(tab.path) || change.paths.includes(tab.path)) && locallySavedPathsRef.current.delete(tab.path)) continue;
+        if ((changedKeys.has(tab.path) || change.paths.includes(tab.path)) && (Date.now() - (locallySavedPathsRef.current.get(tab.path) ?? 0) < 1_500)) continue;
         if ((changedKeys.has(tab.path) || change.paths.includes(tab.path)) && tab.status === "saved") void reloadFile(tab.path);
       }
     };
@@ -982,6 +983,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   const activeMeta = activeTab ? (tabMetaByPath.get(activeTab.path) ?? null) : null;
   const activeLines = activeTab?.content.split("\n") ?? [];
   const activeKind = activeMeta ? workspaceFileKind(activeMeta.relPath) : null;
+  const activeFolderId = activeTab ? decodeFolderTreeKey(activeTab.path, activeFolders).folder?.id : undefined;
 
   useEffect(() => {
     if (!activePath) return;
@@ -1163,7 +1165,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
           </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeMeta.relPath} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingMarkdown")}</div>}>
-            <WorkspaceMarkdown
+            <WorkspaceMarkdown key={`${workspacePath}::${activeTab.path}`} folderId={activeFolderId} visible={visible} initialScrollTop={readWorkspaceFileViewPosition(panelScope, activeTab.path)?.scrollTop ?? 0} onScrollPositionChange={(scrollTop) => scheduleViewPositionSave(activeTab.path, { scrollTop })}
               path={activeMeta.relPath}
               workspacePath={workspacePath}
               content={activeTab.content}

@@ -26,3 +26,14 @@ it("resets the sequence when tool, arguments, or output changes", () => {
   expect(guard.record("write", { path: "a.ts" }, "same output")).toBeUndefined();
   expect(guard.blockNotice("read", { path: "a.ts" })).toBeUndefined();
 });
+
+it("stops identical failed calls after one retry and permits corrected calls", () => {
+  const guard = new LoopGuard();
+  expect(guard.record("grep", { path: "bad" }, "not found", true)).toBeUndefined();
+  expect(guard.blockNotice("grep", { path: "bad" })).toBeUndefined();
+  expect(guard.record("grep", { path: "bad" }, "not found", true)).toContain("failed twice");
+  expect(guard.blockNotice("grep", { path: "bad" })).toContain("Blocked");
+  expect(guard.blockNotice("grep", { path: "corrected" })).toBeUndefined();
+  guard.record("grep", { path: "corrected" }, "found", false);
+  expect(guard.blockNotice("grep", { path: "bad" })).toBeUndefined();
+});

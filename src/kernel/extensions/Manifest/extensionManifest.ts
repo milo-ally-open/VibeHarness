@@ -7,6 +7,7 @@ import type {
   ExtensionRoot,
   ExtensionSource,
 } from "./extensionTypes.js";
+import { discoverAgentMarketplace } from "./agentMarketplace.js";
 
 const manifestSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i),
@@ -36,6 +37,19 @@ export async function discoverExtensions(
   const claimed = new Set<string>();
 
   for (const root of roots) {
+    if (root.agentMarketplace) {
+      const result = await discoverAgentMarketplace(root.path, root.source);
+      errors.push(...result.errors);
+      for (const extension of result.extensions) {
+        if (claimed.has(extension.manifest.id)) {
+          errors.push(`${extension.path}: duplicate extension '${extension.manifest.id}' is shadowed.`);
+          continue;
+        }
+        claimed.add(extension.manifest.id);
+        extensions.push(extension);
+      }
+      continue;
+    }
     const canonicalRoot = await realpath(root.path).catch((error: unknown) => {
       if (isMissing(error)) return undefined;
       errors.push(`${root.path}: ${errorMessage(error)}`);

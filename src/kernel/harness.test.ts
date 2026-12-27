@@ -6,6 +6,7 @@ import { z } from "zod";
 import { WorkspaceInstructionProviderToken } from "./context/Instructions/module.js";
 import { WorkflowSessionToken } from "./architecture/module.js";
 import { createAgentHarness } from "./harness.js";
+import { BackgroundJobsToken } from "./runtimes/backgroundJobs.js";
 
 test("Agent Harness loads its package manifest and gates Git write actions", async () => {
   const manifestPath = fileURLToPath(new URL("./vibeharness.agent.json", import.meta.url));
@@ -20,6 +21,7 @@ test("Agent Harness loads its package manifest and gates Git write actions", asy
     const tools = harness.runtime.get(ToolCatalogToken);
     expect(harness.runtime.has(WorkspaceInstructionProviderToken)).toBe(true);
     expect(harness.runtime.has(WorkflowSessionToken)).toBe(true);
+    expect(harness.runtime.has(BackgroundJobsToken)).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "git")).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "read_many")).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "list_dir")).toBe(true);

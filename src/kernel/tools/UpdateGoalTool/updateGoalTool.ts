@@ -51,7 +51,7 @@ export const updateGoalTool = definePlugin({
     definition: {
       name: "update_goal",
       description: [
-        "Update the durable goal for this session. Call active after a meaningful milestone with concrete progress and remaining work.",
+        "Only available in explicit Goal mode with an active durable goal. Never use for ordinary tasks, delegated assignments, or update_plan checklists. Call active after a meaningful milestone with concrete progress and remaining work.",
         "Then continue executing the next step. Before your final response, check the entire objective against actual results.",
         "Use complete only when every acceptance criterion is satisfied and provide concrete verification evidence.",
         "Use blocked only when an external dependency prevents useful work and explain the dependency in stopReason.",

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { openExternalOnLinux } from "./Linux/openExternal.js";
-import { openExternalOnMacOS } from "./Mac/openExternal.js";
-import { openExternalOnWindows } from "./Win/openExternal.js";
+import { openExternalOnMacOS } from "./MacOS/openExternal.js";
+import { openExternalOnWindows } from "./Windows/openExternal.js";
 import { childProcessEnvironment } from "./childEnvironment.js";
 
 let desktopBrowserHost: { readonly baseUrl: string; readonly token: string } | undefined;

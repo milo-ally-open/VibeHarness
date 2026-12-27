@@ -51,13 +51,15 @@ test("skills API lists available sources and reads one selected entry", async ()
     const response = await fetch(`${baseUrl}/api/skills`);
     expect(response.status).toBe(200);
     const list = await response.json() as {
-      skills: Array<{ name: string; source: string; body?: string }>;
+      skills: Array<{ name: string; source: string; body?: string; absolutePath: string }>;
     };
     expect(list.skills.map(({ name, source }) => [name, source])).toEqual([
       ["base-guide", "builtin"],
       ["project-guide", "project"],
     ]);
     expect(list.skills.every((entry) => entry.body === undefined)).toBe(true);
+    expect(list.skills.find((entry) => entry.name === "project-guide")?.absolutePath)
+      .toBe(join(projectEntry, "SKILL.md"));
 
     const detail = await fetch(`${baseUrl}/api/skills?name=project-guide`);
     expect((await detail.json() as { skill: { body: string } }).skill.body).toBe("Project body");

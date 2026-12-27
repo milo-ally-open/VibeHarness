@@ -12,19 +12,19 @@ import {
 } from "@vibeharness/sdk";
 import {
   WorkspaceFolderRegistryToken,
-} from "../../workspace/Folders/workspaceFolders.js";
-import { childProcessEnvironment } from "../childEnvironment.js";
-import { buildShellCommandArgs, resolveHostShellProfile } from "../shellEnvironment.js";
+} from "../../../workspace/Folders/workspaceFolders.js";
+import { childProcessEnvironment } from "../../childEnvironment.js";
+import { buildShellCommandArgs, resolveHostShellProfile } from "../../shellEnvironment.js";
 import { onAbort } from "./abortSignal.js";
 import { buildRunnerArgv } from "./runner-args.js";
 import { cleanupOldSandboxTempDirsOnce } from "./sandboxTemp.js";
 
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
-const RUNNER_RELATIVE_PATH = "src/kernel/platform/WindowsSandbox/windows/runner.ts";
+const RUNNER_RELATIVE_PATH = "src/kernel/platform/Windows/Sandbox/Native/runner.ts";
 
 function projectRoot(): string {
   if (process.env.VIBEHARNESS_PROJECT_ROOT) return resolve(process.env.VIBEHARNESS_PROJECT_ROOT);
-  return resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  return resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 }
 
 function runnerPath(): string {
@@ -50,7 +50,7 @@ function capturedText(chunks: readonly Buffer[], bytes: number): string {
 /** Windows workspace-write provider. The child command is only ever launched by the ACL runner. */
 export function windowsWorkspaceProcessSandboxPlugin() {
   return definePlugin({
-    name: "@vibeharness/agent.windows-workspace-sandbox",
+    name: "@vibeharness/agent.workspace-sandbox",
     version: "0.1.0",
     optionalInject: [WorkspaceFolderRegistryToken],
     provides: [WorkspaceProcessSandboxToken],
@@ -140,10 +140,14 @@ export function windowsWorkspaceProcessSandboxPlugin() {
           let stdoutBytes = 0;
           let stderrBytes = 0;
           child.stdout.on("data", (chunk: Buffer | string) => {
-            stdoutBytes = appendBounded(stdout, stdoutBytes, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            stdoutBytes = appendBounded(stdout, stdoutBytes, data);
+            request.onOutput?.("stdout", data);
           });
           child.stderr.on("data", (chunk: Buffer | string) => {
-            stderrBytes = appendBounded(stderr, stderrBytes, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+            const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            stderrBytes = appendBounded(stderr, stderrBytes, data);
+            request.onOutput?.("stderr", data);
           });
           return await new Promise((resolveResult, reject) => {
             const cancelRunner = () => {

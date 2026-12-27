@@ -10,12 +10,14 @@ import {
   definePlugin,
   type WorkspaceProcessSandbox,
 } from "@vibeharness/sdk";
+import { backgroundJobsPlugin, BackgroundJobsToken } from "../../runtimes/backgroundJobs.js";
 import { persistentSessions } from "../../context/Sessions/sessions.js";
 import {
   listWorkspaceCheckpoints,
   restoreWorkspaceCheckpoint,
 } from "../../context/Checkpoints/checkpoints.js";
 import { exec } from "./execTool.js";
+import { backgroundTool } from "../BackgroundTool/backgroundTool.js";
 import { enhance } from "../EnhanceTool/enhanceTool.js";
 import { spec } from "../SpecTool/specTool.js";
 import { SessionAccessPolicyToken } from "../../workspace/Folders/workspaceFolders.js";
@@ -24,6 +26,60 @@ const roots: string[] = [];
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+test("background exec exposes live output and cancellation to the owning session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-exec-background-"));
+  roots.push(root);
+  const workspaceRoot = join(root, "workspace"), protectedRoot = join(root, "protected");
+  const sessionsDirectory = join(root, "sessions");
+  await Promise.all([mkdir(workspaceRoot), mkdir(protectedRoot), mkdir(sessionsDirectory)]);
+  const sandbox = definePlugin({
+    name: "exec-background-test.sandbox", version: "1", provides: [WorkspaceProcessSandboxToken],
+  }, (context) => {
+    context.provide(WorkspaceProcessSandboxToken, {
+      isolation: "os-enforced",
+      async run(request) {
+        request.onOutput?.("stdout", Buffer.from("working\n"));
+        await new Promise<void>((resolve) => {
+          if (request.signal?.aborted) resolve();
+          else request.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { exitCode: 1, stdout: "working\n", stderr: "" };
+      },
+    });
+  });
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "exec-background-test.catalog", version: "1" }) },
+      { plugin: backgroundJobsPlugin },
+      { plugin: persistentSessions, config: { directory: sessionsDirectory } },
+      { plugin: sandbox },
+      { plugin: exec, config: { workspaceRoot, protectedRoot } },
+      { plugin: backgroundTool },
+    ],
+  });
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { sessionId: "background-owner", runId: "background-run" };
+    const started = await catalog.execute("exec", { command: "long task", background: true }, context);
+    const { id } = JSON.parse(started.content) as { id: string };
+    let status = await catalog.execute("background_jobs", { action: "status", id }, context);
+    for (let i = 0; i < 100 && !status.content.includes("working"); i++) {
+      await Bun.sleep(20);
+      status = await catalog.execute("background_jobs", { action: "status", id }, context);
+    }
+    expect(JSON.parse(status.content)).toMatchObject({ status: "running", output: "working\n" });
+    expect(JSON.parse((await catalog.execute("background_jobs", { action: "list" }, context)).content))
+      .toEqual([expect.objectContaining({ id, command: "long task", status: "running", isDetached: true })]);
+    expect(runtime.get(BackgroundJobsToken).list(context.sessionId))
+      .toEqual([expect.objectContaining({ id, command: "long task", status: "running", isDetached: true })]);
+    const denied = await catalog.execute("background_jobs", { action: "status", id }, { ...context, sessionId: "other" });
+    expect(denied.isError).toBe(true);
+    await catalog.execute("background_jobs", { action: "cancel", id }, context);
+    const finished = await catalog.execute("background_jobs", { action: "wait", id, timeout_ms: 1000 }, context);
+    expect(JSON.parse(finished.content)).toMatchObject({ status: "cancelled" });
+  } finally { await runtime.dispose(); }
 });
 
 test("exec tool captures its sandboxed file changes, including a failed command", async () => {
@@ -65,6 +121,7 @@ test("exec tool captures its sandboxed file changes, including a failed command"
   const runtime = await createRuntime({
     plugins: [
       { plugin: createToolCatalog({ name: "exec-checkpoint-test.catalog", version: "1" }) },
+      { plugin: backgroundJobsPlugin },
       { plugin: persistentSessions, config: { directory: sessionsDirectory } },
       { plugin: sandbox },
       { plugin: exec, config: { workspaceRoot, protectedRoot } },
@@ -171,6 +228,7 @@ test("exec tool allows unrestricted host execution with external cwd in Full Acc
   const runtime = await createRuntime({
     plugins: [
       { plugin: createToolCatalog({ name: "exec-full-test.catalog", version: "1" }) },
+      { plugin: backgroundJobsPlugin },
       { plugin: persistentSessions, config: { directory: sessionsDirectory } },
       { plugin: sandbox },
       { plugin: accessPolicy },

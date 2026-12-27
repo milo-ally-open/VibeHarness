@@ -47,6 +47,7 @@ function toSkillResponse(entry: SkillEntry, includeBody: boolean) {
     name: entry.name,
     description: entry.description,
     path: entry.path,
+    absolutePath: entry.absolutePath ?? entry.path,
     source: entry.source,
     origin: entry.origin,
     always: entry.always,

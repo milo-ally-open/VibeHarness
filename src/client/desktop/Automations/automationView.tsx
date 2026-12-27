@@ -1,3 +1,4 @@
+import { requestConfirmation } from "../Dialogs/confirmation.js";
 import { useCallback, useEffect, useState } from "react";
 import {
   LuAlarmClock,
@@ -193,7 +194,7 @@ export function AutomationView() {
           <button className="btn-quiet" disabled={busyId === item.id} onClick={() => void action(item.id, `/api/automations/${encodeURIComponent(item.id)}/run`, { method: "POST", body: "{}" })}><LuPlay size={13} />{translate("automation.runNow")}</button>
           <button className="btn-quiet" onClick={() => beginEdit(item)}><LuPencil size={13} />{translate("automation.edit")}</button>
           <button className="btn-quiet" disabled={busyId === item.id} onClick={() => void action(item.id, `/api/automations/${encodeURIComponent(item.id)}/toggle`, { method: "POST", body: JSON.stringify({ enabled: !item.enabled }) })}>{translate(item.enabled ? "automation.disableAction" : "automation.enableAction")}</button>
-          <button className="btn-quiet mc-settings__button--danger" disabled={busyId === item.id} onClick={() => { if (window.confirm(translate("automation.deleteConfirm", { title: item.title }))) void action(item.id, `/api/automations/${encodeURIComponent(item.id)}`, { method: "DELETE" }); }}><LuTrash2 size={13} />{translate("automation.delete")}</button>
+          <button className="btn-quiet mc-settings__button--danger" disabled={busyId === item.id} onClick={async () => { if (await requestConfirmation({ message: translate("automation.deleteConfirm", { title: item.title }), danger: true })) void action(item.id, `/api/automations/${encodeURIComponent(item.id)}`, { method: "DELETE" }); }}><LuTrash2 size={13} />{translate("automation.delete")}</button>
         </div>
       </article>
     ))}</div>

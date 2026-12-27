@@ -83,6 +83,9 @@ test("spec exposes programmable task-tool state on the meta surface only", async
       "memory_delete",
       "distill_skill",
       "exec",
+      "background_jobs",
+      "python_repl",
+      "nodejs_repl",
       "task",
       "ask_user",
     ]));

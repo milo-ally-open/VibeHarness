@@ -518,7 +518,7 @@ export async function resolveFolderDirectoryScopes(
   protectedRoot: string,
   requestedDir?: string,
   requestedFolder?: string,
-  options: { readonly allowOutsideWorkspace?: boolean } = {},
+  options: { readonly allowOutsideWorkspace?: boolean; readonly allowFile?: boolean } = {},
 ): Promise<Array<{
   readonly folder: WorkspaceFolderEntry;
   readonly dirPath: string;
@@ -545,7 +545,9 @@ export async function resolveFolderDirectoryScopes(
           { followSymlinks: true },
         );
         const info = await lstat(target.path);
-        if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+        if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+          throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+        }
         return [{
           folder: { id: "host", alias: target.path, path: target.path },
           dirPath: target.path,
@@ -562,7 +564,9 @@ export async function resolveFolderDirectoryScopes(
       followSymlinks: true,
     });
     const info = await lstat(target.path);
-    if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+    if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+      throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+    }
     return [{ folder: explicit, dirPath: target.path, relativeDir: target.relativePath }];
   }
 
@@ -589,7 +593,9 @@ export async function resolveFolderDirectoryScopes(
         : {}),
     });
     const info = await lstat(target.path);
-    if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+    if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+      throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+    }
     if (target.outsideWorkspace) {
       return [{
         folder: { ...target.folder, path: target.path },
@@ -610,7 +616,9 @@ export async function resolveFolderDirectoryScopes(
           followSymlinks: true,
         });
         const info = await lstat(target.path);
-        if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+        if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+          throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+        }
         return [{
           folder: { ...folder, path: target.path },
           dirPath: target.path,
@@ -625,7 +633,9 @@ export async function resolveFolderDirectoryScopes(
       followSymlinks: true,
     });
     const info = await lstat(target.path);
-    if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+    if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+      throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+    }
     return [{ folder, dirPath: target.path, relativeDir: target.relativePath }];
   }
 
@@ -640,7 +650,9 @@ export async function resolveFolderDirectoryScopes(
       followSymlinks: true,
     });
     const info = await lstat(target.path);
-    if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+    if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+      throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+    }
     return [{ folder: prefixed.folder, dirPath: target.path, relativeDir: target.relativePath }];
   }
 
@@ -653,7 +665,9 @@ export async function resolveFolderDirectoryScopes(
         followSymlinks: true,
       });
       const info = await lstat(target.path);
-      if (!info.isDirectory()) throw new Error("Search root must be a directory.");
+      if (!info.isDirectory() && !(options.allowFile && info.isFile())) {
+        throw new Error(options.allowFile ? "Search path must be a file or directory." : "Search root must be a directory.");
+      }
       return [{
         folder: { ...primary, path: target.path },
         dirPath: target.path,
@@ -670,7 +684,7 @@ export async function resolveFolderDirectoryScopes(
     if (!canonicalRoot) continue;
     try {
       const resolved = await resolveWorkspacePath(canonicalRoot, canonicalProtected, trimmed);
-      if (resolved.info?.isDirectory()) {
+      if (resolved.info?.isDirectory() || (options.allowFile && resolved.info?.isFile())) {
         matches.push({
           folder,
           dirPath: resolved.path,

@@ -404,32 +404,168 @@
   flex-direction: column;
 }
 .workspace-markdown-editor__surface {
+  position: relative;
   min-height: 0;
   flex: 1;
   overflow: auto;
-  background: color-mix(in srgb, var(--bg-chrome) 92%, transparent);
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+  contain: layout style;
+  background: var(--ws-editor-bg);
 }
-.workspace-markdown-editor__surface .milkdown { min-height: 100%; color: var(--fg); }
-.workspace-markdown-editor__surface .milkdown { background: transparent; --crepe-font-default: var(--font-sans); --crepe-font-title: var(--font-sans); }
-.workspace-markdown-editor__surface .milkdown .editor { min-height: 100%; padding: 28px clamp(18px, 5vw, 72px); }
-.workspace-markdown-editor__surface .milkdown .ProseMirror { width: min(920px, 100%); min-height: calc(100vh - 230px); margin: 0 auto; padding: 0; font: 14px/1.72 var(--font-sans); overflow-wrap: anywhere; }
-.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block { list-style: none; }
-.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block > .list-item { display: flex; align-items: flex-start; }
-.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .label-wrapper { flex: 0 0 24px; color: var(--fg-subtle); }
-.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .children { min-width: 0; flex: 1; }
-.workspace-markdown-editor__surface .milkdown .ProseMirror img { max-width: 100%; height: auto; }
+.workspace-markdown-editor__surface .milkdown {
+  position: relative;
+  min-height: 100%;
+  color: var(--fg);
+  background: transparent;
+  --crepe-font-default: var(--font-sans);
+  --crepe-font-title: var(--font-sans);
+  --crepe-font-code: var(--font-mono);
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--fg);
+  --crepe-color-surface: var(--bg-elevated, var(--surface));
+  --crepe-color-surface-low: var(--surface);
+  --crepe-color-on-surface: var(--fg);
+  --crepe-color-on-surface-variant: var(--fg-subtle);
+  --crepe-color-outline: var(--fg-subtlest);
+  --crepe-color-primary: var(--accent);
+  --crepe-color-hover: var(--surface-hover);
+  --crepe-color-selected: color-mix(in srgb, var(--accent) 22%, transparent);
+  --crepe-color-inline-code: var(--fg);
+  --crepe-color-inline-area: var(--surface);
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-block-handle { transition: opacity 0.14s ease; }
+.workspace-markdown-editor__surface .milkdown .ProseMirror {
+  box-sizing: border-box;
+  width: min(860px, 100%);
+  min-height: calc(100vh - 230px);
+  margin: 0 auto;
+  padding: clamp(24px, 4cqw, 40px) clamp(28px, 5.5cqw, 60px) 64px clamp(44px, 6.5cqw, 68px);
+  color: var(--fg);
+  font: 14.5px/1.78 var(--font-sans);
+  overflow-wrap: break-word;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror > :first-child { margin-top: 0; }
+.workspace-markdown-editor__surface .milkdown .ProseMirror > :last-child { margin-bottom: 0; }
+.workspace-markdown-editor__surface .milkdown .ProseMirror p {
+  margin: 0 0 0.9em;
+  padding: 0;
+  line-height: 1.78;
+}
 .workspace-markdown-editor__surface .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
   color: var(--fg);
   font-family: var(--font-sans);
   font-weight: 650;
+  letter-spacing: -0.01em;
   line-height: 1.35;
-  margin: 1.25em 0 .55em;
+  padding: 0;
 }
-.workspace-markdown-editor__surface .milkdown .ProseMirror h1 { font-size: 1.55em; }
-.workspace-markdown-editor__surface .milkdown .ProseMirror h2 { font-size: 1.35em; }
-.workspace-markdown-editor__surface .milkdown .ProseMirror h3 { font-size: 1.18em; }
-.workspace-markdown-editor__surface .milkdown .ProseMirror :is(h4, h5, h6) { font-size: 1.05em; }
-.workspace-markdown-editor__surface .milkdown .ProseMirror > :first-child { margin-top: 0; }
+.workspace-markdown-editor__surface .milkdown .ProseMirror h1 {
+  margin: 1.45em 0 0.7em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  font-size: 1.58em;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror h2 {
+  margin: 1.5em 0 0.6em;
+  font-size: 1.32em;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror h3 {
+  margin: 1.3em 0 0.5em;
+  font-size: 1.14em;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror :is(h4, h5, h6) {
+  margin: 1.1em 0 0.42em;
+  font-size: 1.03em;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror :is(ul, ol) {
+  margin: 0.4em 0 0.95em;
+  padding-left: 0.4em;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block {
+  margin: 0.38em 0;
+  list-style: none;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .milkdown-list-item-block {
+  margin: 0.28em 0;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block > .list-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .label-wrapper {
+  flex: 0 0 24px;
+  height: auto;
+  min-height: 25px;
+  padding-top: 1px;
+  color: var(--fg-subtlest);
+  line-height: 1.78;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block li .label-wrapper .label {
+  height: auto;
+  padding: 0;
+  line-height: 1.78;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .children {
+  min-width: 0;
+  flex: 1;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .children p {
+  margin: 0 0 0.4em;
+}
+.workspace-markdown-editor__surface .milkdown .milkdown-list-item-block .children p:last-child {
+  margin-bottom: 0;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror :not(pre) > code {
+  display: inline;
+  padding: 0.14em 0.42em;
+  margin: 0 0.08em;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--fg);
+  font: 0.87em/1.45 var(--font-mono);
+  white-space: break-spaces;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror blockquote {
+  margin: 0.95em 0;
+  padding: 10px 14px 10px 16px;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  border-radius: 0 var(--radius-sm, 6px) var(--radius-sm, 6px) 0;
+  background: color-mix(in srgb, var(--surface) 52%, transparent);
+  color: var(--fg-subtle);
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror blockquote::before {
+  content: none;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror blockquote p:last-child {
+  margin-bottom: 0;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror .milkdown-code-block,
+.workspace-markdown-editor__surface .milkdown .ProseMirror pre {
+  margin: 1em 0;
+  border-radius: var(--radius-md, 8px);
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror hr {
+  margin: 1.5em 0;
+  padding: 0;
+  height: 1px;
+  background: var(--border);
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror table {
+  margin: 1em 0;
+  border-collapse: collapse;
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror :is(th, td) {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+}
+.workspace-markdown-editor__surface .milkdown .ProseMirror img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm, 6px);
+}
 .workspace-markdown-editor__error { flex: none; padding: 7px 12px; color: var(--warning, #d6a85d); font-size: var(--fs-xs); }
 .workspace-media { display: grid; min-height: 0; flex: 1; place-items: center; overflow: auto; padding: 20px; background: var(--ws-editor-bg); }
 .workspace-media img,

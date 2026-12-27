@@ -5,6 +5,7 @@ import {
   findSlashCommandMatch,
   findSlashCommandQuery,
   encodeSkillReferencePrompt,
+  bindSlashSkill,
   encodePluginCommandPrompt,
   encodeTypedPluginCommand,
   insertSlashCommand,
@@ -197,6 +198,29 @@ test("skill choices search metadata and encode multiple references into the prom
     ],
     body: "Review this page.",
   });
+});
+
+test("keeps the selected Skill location through discovery, binding and prompt rendering", () => {
+  const installed = [{
+    name: "review", description: "Review", source: "project",
+    path: "folder/.agents/skills/review/SKILL.md",
+    absolutePath: "E:/Project with spaces/.agents/skills/review/SKILL.md",
+  }];
+  const choice = mergeSlashSkills({ installedSkills: installed })[0]!;
+  expect(choice.path).toBe(installed[0]!.absolutePath);
+  const bound = bindSlashSkill(choice, installed)!;
+  const prompt = encodeSkillReferencePrompt([bound], "Review the code");
+  expect(prompt).toContain(installed[0]!.absolutePath);
+  expect(parseSkillReferencePrompt(prompt)).toEqual({
+    skills: [{ name: "review", id: "review", path: installed[0]!.absolutePath }],
+    body: "Review the code",
+  });
+  const moved = [{ ...installed[0]!, absolutePath: "E:/Moved/.agents/skills/review/SKILL.md" }];
+  expect(bindSlashSkill(choice, moved)?.path).toBe(moved[0]!.absolutePath);
+  expect(bindSlashSkill(choice, [])).toBeUndefined();
+  expect(bindSlashSkill({ ...choice, id: "review", name: "Catalog Review" }, [
+    { ...installed[0]!, name: "custom-name" },
+  ])?.name).toBe("custom-name");
 });
 
 test("learn mode auto-loads a default prompt when entered empty, clears it on exit if untouched, and falls back when sent empty", () => {

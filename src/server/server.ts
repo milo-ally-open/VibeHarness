@@ -14,6 +14,8 @@ import { ModelProviderToken } from "@vibeharness/model";
 import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   configureDesktopBrowserHost,
+  BackgroundJobsToken,
+  assertBundledToolRuntimes,
   createAgentHarness,
   generateCommitMessage,
   isSessionModeContextNote,
@@ -142,6 +144,7 @@ export async function startServer(options: {
   readonly approvalBroker?: ApprovalBroker;
   readonly mcpClientFactory?: McpClientFactory;
 } = {}): Promise<RunningServer> {
+  assertBundledToolRuntimes();
   const desktopBrowserHostUrl = process.env.VIBEHARNESS_BROWSER_HOST ?? cachedDesktopBrowserHost?.baseUrl;
   const desktopBrowserHostToken = process.env.VIBEHARNESS_BROWSER_HOST_TOKEN ?? cachedDesktopBrowserHost?.token;
   if (desktopBrowserHostUrl && desktopBrowserHostToken) {
@@ -264,9 +267,13 @@ export async function startServer(options: {
     extensionStatePath: join(configRoot, "VibeHarness", "extensions-state.json"),
     extensionRoots: [
       { path: userExtensionRoot, source: "user" },
+      { path: options.mcpHomeDirectory ?? process.env.VIBEHARNESS_HOME?.trim() ?? homedir(), source: "user", agentMarketplace: true },
       ...initialFolders.map((folder) => ({
         path: join(folder.path, ".vibeharness", "extensions"),
         source: "workspace" as const,
+      })),
+      ...initialFolders.map((folder) => ({
+        path: folder.path, source: "workspace" as const, agentMarketplace: true,
       })),
     ],
     builtinSkillsDirectory: options.builtinSkillsDirectory
@@ -364,9 +371,11 @@ export async function startServer(options: {
     const config = await readMcpConfig({
       homeDirectory: mcpHomeDirectory,
       workspaceRoot,
+      workspaceRoots: runtime.get(WorkspaceFolderRegistryToken).list().map((folder) => folder.path),
       pluginRoots: harness.extensions.activePluginPaths(),
     });
     await mcpManager.restart(config.servers);
+    broadcast("mcp-changed", { reason: "configuration" });
   };
   const syncedPlugins = await marketplace.syncManagedPlugins().catch(() => []);
   if (syncedPlugins.length > 0) {
@@ -377,6 +386,7 @@ export async function startServer(options: {
       const initialMcpConfig = await readMcpConfig({
         homeDirectory: mcpHomeDirectory,
         workspaceRoot,
+        workspaceRoots: runtime.get(WorkspaceFolderRegistryToken).list().map((folder) => folder.path),
         pluginRoots: harness.extensions.activePluginPaths(),
       });
       await mcpManager.start(initialMcpConfig.servers);
@@ -387,7 +397,7 @@ export async function startServer(options: {
   const fallbackPolicy = runtime.get(ModelFallbackPolicyToken);
   fallbackPolicy.setEnabled?.(false);
   const steeringQueue = runtime.get(SteeringQueueToken);
-  const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
+  const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../build/gui");
   const getWorkspaceFolders = (): readonly WorkspaceFolderEntry[] =>
     runtime.get(WorkspaceFolderRegistryToken).list();
   const workspaceKey = workspaceId
@@ -565,6 +575,14 @@ export async function startServer(options: {
           workspaceName = body.name.trim();
         }
         const updated = harness.setWorkspaceFolders(parsedFolders);
+        harness.extensions.setRoots([
+          { path: userExtensionRoot, source: "user" },
+          { path: mcpHomeDirectory, source: "user", agentMarketplace: true },
+          ...updated.map((folder) => ({ path: join(folder.path, ".vibeharness", "extensions"), source: "workspace" as const })),
+          ...updated.map((folder) => ({ path: folder.path, source: "workspace" as const, agentMarketplace: true })),
+        ]);
+        await harness.extensions.discover();
+        await reloadAllMcp();
         workspaceWatcher.setFolders(updated);
         runtimeConfigWatcher.setFolders?.(updated.map((item) => item.path));
         broadcast("workspace-folders-changed", {
@@ -601,6 +619,7 @@ export async function startServer(options: {
         const config = await readMcpConfig({
           homeDirectory: mcpHomeDirectory,
           workspaceRoot,
+          workspaceRoots: runtime.get(WorkspaceFolderRegistryToken).list().map((folder) => folder.path),
           pluginRoots: harness.extensions.activePluginPaths(),
         });
         const referencedNames = new Set(Object.values(config.servers).flatMap(mcpEnvironmentNames));
@@ -613,6 +632,28 @@ export async function startServer(options: {
         }
         await mcpManager.restart(config.servers);
         sendJson(response, 200, { servers: mcpManager.statuses(), errors: config.errors });
+        return;
+      }
+      if (url.pathname === "/api/background/jobs" && request.method === "GET") {
+        const sessionId = url.searchParams.get("sessionId");
+        if (!sessionId) { sendJson(response, 400, { error: "Session ID required." }); return; }
+        sendJson(response, 200, { jobs: runtime.get(BackgroundJobsToken).list(sessionId) });
+        return;
+      }
+      if (url.pathname === "/api/background/jobs" && request.method === "POST") {
+        const body = await readJson(request);
+        if (typeof body.sessionId !== "string" || typeof body.id !== "string"
+          || !["detach", "cancel", "status"].includes(String(body.action))) {
+          sendJson(response, 400, { error: "Invalid background job request." }); return;
+        }
+        if (body.action === "detach") {
+          sendJson(response, 200, { ok: runtime.get(BackgroundJobsToken).detach(body.sessionId, body.id) }); return;
+        }
+        try {
+          sendJson(response, 200, await runtime.get(BackgroundJobsToken).operate(body.sessionId, body.id, body.action as "cancel" | "status"));
+        } catch {
+          sendJson(response, 404, { error: "Background job not found." });
+        }
         return;
       }
       const handledByWorkspace = await handleWorkspaceRoutes({
@@ -773,6 +814,7 @@ export async function startServer(options: {
         workspaceRoot,
         markerDirectory: extensionMarkerRoot,
         pluginRoots: () => harness.extensions.activePluginPaths(),
+        workspaceRoots: () => runtime.get(WorkspaceFolderRegistryToken).list().map((folder) => folder.path),
       })) return;
       if (await handleMarketplaceRoutes({
         request,
@@ -1812,10 +1854,12 @@ export async function startServer(options: {
     homeDirectory: mcpHomeDirectory,
     configDirectory: configRoot,
     userExtensionRoot,
+    pluginDirectories: () => harness.extensions.list().extensions.map((extension) => extension.path),
     onMcpChange: reloadAllMcp,
     onExtensionsChange: async () => {
-      await harness.extensions.discover();
+      await harness.extensions.discover({ reloadActive: true });
       await reloadAllMcp();
+      broadcast("extension-discovery-changed", { reason: "watcher" });
       broadcast("skills-changed", { reason: "extensions" });
       broadcast("commands-changed", { reason: "extensions" });
     },

@@ -32,7 +32,7 @@ export const EvolutionManagerToken = createServiceToken<EvolutionManager>("syste
 
 export interface WorkspaceProcessSandbox {
   readonly isolation: "os-enforced";
-  run(request: { readonly command: string; readonly cwd: string; readonly workspaceRoot: string; readonly protectedRoots: readonly string[]; readonly signal?: AbortSignal }): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }>;
+  run(request: { readonly command: string; readonly cwd: string; readonly workspaceRoot: string; readonly protectedRoots: readonly string[]; readonly signal?: AbortSignal; readonly onOutput?: (stream: "stdout" | "stderr", chunk: Uint8Array) => void }): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }>;
 }
 
 export const WorkspaceProcessSandboxToken = createServiceToken<WorkspaceProcessSandbox>("system.workspace-process-sandbox");

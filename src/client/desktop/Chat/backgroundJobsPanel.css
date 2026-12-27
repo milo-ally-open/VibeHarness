@@ -1,0 +1,45 @@
+.background-jobs {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border: 1px solid var(--border, #383838);
+  border-radius: 12px;
+  background: var(--surface, #202020);
+  color: var(--fg, #eee);
+}
+.background-jobs__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.background-jobs__command {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: monospace;
+  font-size: 12px;
+}
+.background-jobs__status { color: var(--fg-muted, #aaa); font-size: 12px; }
+.background-jobs button {
+  flex: none;
+  border: 1px solid var(--border, #444);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.background-jobs button:hover { background: var(--surface-hover, #333); }
+.background-jobs__output {
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0 0;
+  font-size: 12px;
+}

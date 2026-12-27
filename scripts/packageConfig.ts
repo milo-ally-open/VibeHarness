@@ -8,6 +8,10 @@ export interface PackageConfigOptions {
   readonly includeMsi?: boolean;
   readonly dirOnly?: boolean;
   readonly outputDir?: string;
+  readonly toolRuntimesDirectory?: string;
+  readonly arch?: string;
+  readonly signedRelease?: boolean;
+  readonly windowsSigning?: boolean;
 }
 
 export function resolveCurrentPackagePlatform(
@@ -34,6 +38,7 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
     productName: "VibeHarness",
     asar: false,
     npmRebuild: false,
+    ...(options.signedRelease ? { forceCodeSigning: true } : {}),
     directories: {
       output: outputDir,
       buildResources: "build/package-resources",
@@ -51,6 +56,10 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
     ],
     extraResources: [
       {
+        from: options.toolRuntimesDirectory ?? `build/tool-runtimes/${options.platform === "win" ? "win32" : options.platform === "mac" ? "darwin" : "linux"}-${options.arch ?? process.arch}`,
+        to: "tool-runtimes",
+      },
+      {
         from: "resources",
         to: "resources",
       },
@@ -66,22 +75,16 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
     const targets = options.dirOnly
       ? ["dir"]
       : options.includeMsi
-        ? ["nsis", "msi"]
-        : ["nsis"];
+        ? ["dir", "msi"]
+        : ["dir"];
     return {
       ...base,
       win: {
         target: targets,
-        icon: resolve(root, "src/client/desktop/Renderer/logo-vibe.png"),
-      },
-      nsis: {
-        oneClick: false,
-        perMachine: false,
-        allowElevation: true,
-        allowToChangeInstallationDirectory: true,
-        createDesktopShortcut: true,
-        createStartMenuShortcut: true,
-        shortcutName: "VibeHarness",
+        icon: resolve(root, "resources/icons/vibeharness.ico"),
+        // Avoid attempting to sign thousands of bundled runtime executables when
+        // no certificate is configured. Keep icon and version resource editing.
+        ...(!options.windowsSigning && !options.signedRelease ? { signExecutable: false } : {}),
       },
       msi: {
         oneClick: false,
@@ -93,6 +96,9 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
   if (options.platform === "linux") {
     return {
       ...base,
+      // node-pty does not ship Linux prebuilds. Rebuild it for Electron on
+      // the native Linux build host before collecting application files.
+      npmRebuild: true,
       linux: {
         target: options.dirOnly ? ["dir"] : ["AppImage", "deb"],
         category: "Development",
@@ -107,7 +113,7 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
     mac: {
       target: options.dirOnly ? ["dir"] : ["dmg", "zip"],
       category: "public.app-category.developer-tools",
-      icon: resolve(root, "src/client/desktop/Renderer/logo-vibe.png"),
+      icon: resolve(root, "resources/icons/vibeharness.icns"),
     },
   };
 }

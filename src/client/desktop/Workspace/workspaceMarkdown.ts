@@ -19,15 +19,47 @@ export function renderWorkspaceMarkdown(source: string): string {
   });
 }
 
+export function normalizeMarkdownLineEndings(source: string): string {
+  return source.includes("\r") ? source.replace(/\r\n?/g, "\n") : source;
+}
+
+export function mutationTouchesMarkdownImages(records: readonly MutationRecord[]): boolean {
+  for (const record of records) {
+    if (record.type === "attributes") {
+      const target = record.target as { readonly tagName?: string; getAttribute?: (name: string) => string | null };
+      if (target?.tagName === "IMG") {
+        const src = target.getAttribute?.("src") ?? "";
+        if (!/^(?:blob:|data:)/i.test(src)) return true;
+      }
+      continue;
+    }
+    if (record.type === "childList") {
+      for (const node of record.addedNodes) {
+        const element = node as { readonly tagName?: string; querySelector?: (selector: string) => unknown };
+        if (element?.tagName === "IMG") return true;
+        if (typeof element?.querySelector === "function" && element.querySelector("img[src]")) return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function buildWorkspaceRawUrl(assetPath: string, folderId?: string): string {
+  const folderQuery = folderId?.trim() ? `folder=${encodeURIComponent(folderId.trim())}&` : "";
+  return `/api/workspace/raw?${folderQuery}path=${encodeURIComponent(assetPath)}`;
+}
+
 export function resolveMarkdownAssetPath(documentPath: string, source: string): string | null {
-  const withoutFragment = source.split("#", 1)[0] ?? "";
+  const trimmed = source.trim();
+  const withoutFragment = trimmed.split("#", 1)[0] ?? "";
   const withoutQuery = withoutFragment.split("?", 1)[0] ?? "";
   let decoded: string;
   try { decoded = decodeURI(withoutQuery); }
   catch { decoded = withoutQuery; }
-  if (!decoded || /^(?:[a-z]+:|\/\/)/i.test(decoded)) return null;
-  const base = decoded.startsWith("/") ? [] : documentPath.replace(/\\/g, "/").split("/").slice(0, -1);
-  const parts = [...base, ...decoded.replace(/^\/+/, "").split("/")];
+  const normalized = decoded.trim().replace(/\\/g, "/");
+  if (!normalized || /^(?:[a-z]+:|\/\/)/i.test(normalized)) return null;
+  const base = normalized.startsWith("/") ? [] : documentPath.replace(/\\/g, "/").split("/").slice(0, -1);
+  const parts = [...base, ...normalized.replace(/^\/+/, "").split("/")];
   const stack: string[] = [];
   for (const part of parts) {
     if (!part || part === ".") continue;

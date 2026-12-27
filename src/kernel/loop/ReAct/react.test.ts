@@ -31,6 +31,7 @@ import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import {
   createSessionUsageAnchor,
   readPersistentSessionUsage,
+  writePersistentSessionGoal,
 } from "../../context/Sessions/sessions.js";
 import {
   DeepSeekModelToken,
@@ -1342,6 +1343,52 @@ async function runTurn(
   }
   return events;
 }
+
+it("hides and blocks update_goal outside an active Goal without blocking ordinary task tools", async () => {
+  for (const mode of ["default", "goal"] as const) {
+    const advertised: string[][] = [];
+    const executed: string[] = [];
+    const runtime = await createLoopRuntime([
+      { id: "ordinary-task", name: "task", arguments: { task: "Inspect files" } },
+      { id: "unexpected-goal", name: "update_goal", arguments: { status: "active", progress: "Inspecting" } },
+    ], async (name) => { executed.push(name); }, undefined, undefined,
+    undefined, undefined, undefined, undefined,
+    (tools) => advertised.push(tools.map((tool) => tool.name)));
+    try {
+      const events = await runTurn(runtime, undefined, undefined, mode);
+      expect(advertised[0]).not.toContain("update_goal");
+      expect(advertised[0]).toContain("task");
+      expect(executed).toEqual(["task"]);
+      expect(events.find((event) => event.type === "tool_result" && event.callId === "unexpected-goal"))
+        .toMatchObject({ isError: true });
+    } finally {
+      await runtime.dispose();
+    }
+  }
+});
+
+it("advertises and executes update_goal for an active durable Goal", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "react-active-goal-"));
+  const advertised: string[][] = [];
+  const executed: string[] = [];
+  const runtime = await createLoopRuntime([
+    { id: "active-goal", name: "update_goal", arguments: { status: "active", progress: "Verified files" } },
+  ], async (name) => { executed.push(name); }, undefined, undefined,
+  undefined, undefined, undefined, undefined,
+  (tools) => advertised.push(tools.map((tool) => tool.name)),
+  undefined, undefined, undefined, undefined, undefined, { sessionDirectory: directory });
+  try {
+    await writePersistentSessionGoal(directory, "active-goal-session", {
+      objective: "Verify the files", status: "active", updatedAt: new Date().toISOString(),
+    });
+    await runTurn(runtime, undefined, undefined, "goal", "active-goal-session");
+    expect(advertised[0]).toContain("update_goal");
+    expect(executed).toEqual(["update_goal"]);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 it("persists plan, goal, and learn mode instructions as hidden session context without rewriting the user message", async () => {
   for (const mode of ["plan", "goal", "learn"] as const) {

@@ -13,6 +13,7 @@ import {
   createGitBranch,
   discardGitPaths,
   getGitDiff,
+  getGitRepositoryDiff,
   getGitStatus,
   listGitBranches,
   listGitCommits,
@@ -54,6 +55,7 @@ const inputSchema = z.object({
   folder: z.string().trim().min(1).optional(),
   path: z.string().optional(),
   staged: z.boolean().optional(),
+  summary: z.boolean().optional(),
   paths: z.array(z.string()).max(200).optional(),
   limit: z.number().int().min(1).max(100).optional(),
   message: z.string().max(8_000).optional(),
@@ -87,6 +89,7 @@ export const git = definePlugin({
       name: "git",
       description: [
         "Inspect and manage Git in the current workspace. Read actions: repos, status, diff, log, branches.",
+        "diff without path returns all tracked changes in one call; staged=true selects the index, summary=true returns repository diff statistics. Untracked files are listed by status; use path to inspect one.",
         "Write actions require host approval. Remote pull uses fast-forward only; force push uses a lease.",
       ].join(" "),
       inputSchema,
@@ -159,7 +162,9 @@ async function executeGitAction(
       ].join("\n");
     }
     case "diff": {
-      if (!input.path) throw new TypeError("git diff requires path.");
+      if (!input.path || input.path === ".") {
+        return await getGitRepositoryDiff(workspace, input.staged === true, input.summary === true) || "(no changes)";
+      }
       return await getGitDiff(workspace, input.path, input.staged === true) || "(no changes)";
     }
     case "log": {

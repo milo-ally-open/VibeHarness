@@ -68,6 +68,7 @@ export const taskTool = definePlugin({
       name: "task",
       description: [
         "Delegate a bounded task to a child Agent and return its concise report.",
+        "Delegation does not enable Goal mode or create a durable goal. Track ordinary task progress with update_plan when useful.",
         "Set background=true to start independent work and return an agent_id immediately; to wait for its result, pass mode='wait' and agent_id (with optional timeout_ms).",
         "Optionally set role to a registered Agent role or a role type from the active workflow; omit it to use the general role.",
         "For an active governed workflow, dispatch the role named by the current gate; include laneId for T2 lanes.",

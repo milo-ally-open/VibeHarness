@@ -19,6 +19,9 @@ test("assembled tool surfaces stay synchronized with workflow admission", async 
     }
 
     for (const name of [
+      "background_jobs",
+      "python_repl",
+      "nodejs_repl",
       "write",
       "edit",
       "multi_edit",
@@ -45,4 +48,4 @@ test("assembled tool surfaces stay synchronized with workflow admission", async 
   } finally {
     await harness.dispose();
   }
-});
+}, 30_000);

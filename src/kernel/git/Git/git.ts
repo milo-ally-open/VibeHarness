@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { bundledToolExecutable, toolProcessEnvironment } from "../../runtimes/toolRuntime.js";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -153,6 +154,20 @@ export async function getGitStatus(workspace: string): Promise<GitStatus> {
   }
 
   return { root, branch, upstream, ahead, behind, files };
+}
+
+/** Inspect tracked changes across a repository with one Git invocation. */
+export async function getGitRepositoryDiff(
+  workspace: string,
+  staged = false,
+  summary = false,
+): Promise<string> {
+  const root = await resolveGitRoot(workspace);
+  const args = ["diff", "--no-ext-diff", "--no-textconv"];
+  if (staged) args.push("--cached");
+  if (summary) args.push("--stat");
+  args.push("--");
+  return (await runGit(root, args)).stdout;
 }
 
 export async function getGitDiff(
@@ -437,18 +452,18 @@ async function runGit(
     const readOnly = options.readOnly || ["diff", "show", "log", "status"].includes(args[0] ?? "");
     // Stash uses Git's internal pathspec magic when saving untracked files.
     const pathspecOptions = args[0] === "stash" ? [] : ["--literal-pathspecs"];
-    return await execFileAsync("git", [...pathspecOptions, "-C", cwd, ...args], {
+    return await execFileAsync(bundledToolExecutable("git") ?? "git", [...pathspecOptions, "-C", cwd, ...args], {
       encoding: "utf8",
       timeout: options.timeoutMs ?? 10_000,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
-      ...(options.remote || readOnly ? {
-        env: {
+      env: toolProcessEnvironment({
           ...process.env,
+          ...(options.remote || readOnly ? {
           ...(options.remote ? { GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
-        },
-      } : {}),
+          } : {}),
+      }),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

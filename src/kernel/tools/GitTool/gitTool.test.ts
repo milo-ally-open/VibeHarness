@@ -60,6 +60,27 @@ test("EnhanceTool changes the default Git log size without overriding explicit l
     expect(after.content.split("\n")).toHaveLength(1);
     expect(explicit.content.split("\n")).toHaveLength(3);
 
+    await writeFile(join(root, "note.txt"), "working change", "utf8");
+    const diff = await catalog.execute("git", { action: "diff" }, {
+      sessionId: "git-session", runId: "git-diff",
+    });
+    expect(diff.isError).not.toBe(true);
+    expect(diff.content).toContain("+working change");
+    const summary = await catalog.execute("git", { action: "diff", summary: true }, {
+      sessionId: "git-session", runId: "git-summary",
+    });
+    expect(summary.content).toContain("note.txt");
+    expect(summary.content).not.toContain("+working change");
+    execFileSync("git", ["add", "note.txt"], { cwd: root });
+    const staged = await catalog.execute("git", { action: "diff", staged: true }, {
+      sessionId: "git-session", runId: "git-staged",
+    });
+    expect(staged.content).toContain("+working change");
+    const clean = await catalog.execute("git", { action: "diff" }, {
+      sessionId: "git-session", runId: "git-clean",
+    });
+    expect(clean.content).toBe("(no changes)");
+
     const specResult = await catalog.execute("spec", { tool: "git" }, {
       sessionId: "git-session",
       runId: "git-spec",

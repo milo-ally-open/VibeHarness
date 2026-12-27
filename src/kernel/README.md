@@ -19,7 +19,7 @@
 - `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/`、`workspace/Folders/` 与 `git/Git/`。其中 `WorkspaceFolderRegistryToken` 管理工作区容器内平等的 `1..N` 个文件夹（支持 `<alias>/path` 与 `folder` 参数、唯一匹配解析、歧义拦截、只读标记及多根 checkpoint / Windows 沙箱 `--writable` 授权）。
 - `providers/module.ts` 暴露模型插件；`providers/DeepSeek/`、`providers/OpenAI/` 分别维护 provider 实现，跨 provider 选择逻辑直接放在 `providers/router.ts`。
 - `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。`multi_edit` 支持单次审批下按顺序修改多个文件，所有匹配先在内存校验，写入失败会回滚已写文件；成功时保留原文件 BOM 与 CRLF，并创建可恢复 checkpoint。`ask_user` 在问题含糊且会影响结果时向宿主发出多题澄清请求；Agent 回合挂起等待选择或自定义文本，收到答案后按原 tool call id 作为工具结果恢复。用户中止和转向新指令会结算未回答项；宿主可选配置等待超时，默认持续等待。`read` 采用流式 UTF-8 行读取，默认最多返回 400 行、24,000 字符，支持 `offset` / `limit` 续读，并拒绝二进制内容与 Agent 实现路径。
-- `platform/module.ts` 按当前操作系统选择 `platform/Win/`、`platform/Mac/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
+- `platform/module.ts` 按当前操作系统选择 `platform/Windows/`、`platform/MacOS/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
 - `vibeharness.agent.json` 按 `model`、`tool`、`context`、`loop` 四个维度声明插件及配置；harness 在 Agent 包内转换为 kernel bundle loader 所需的运行清单，不改变 kernel 契约。
 
 ## Spec 与 Enhance
@@ -62,6 +62,13 @@ ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系�
 Agent 的 `git` 工具与桌面 Git 页面共用 [git/module.ts](./git/module.ts) 暴露的工作区操作。状态、差异、日志和分支查询可直接读取；暂存、提交、创建和切换分支由宿主审批策略拦截后执行。
 
 ## 使用
+
+### 工具运行时与后台任务
+
+- 打包脚本为当前系统和架构准备 Python、Node.js、Git，下载文件均校验 SHA-256，资源位于应用的 `tool-runtimes` 目录。开发时运行 `bun run tools:prepare` 准备 `build/tool-runtimes/<platform>-<arch>`。跨架构打包可通过 `VIBEHARNESS_PREBUILT_TOOL_RUNTIMES` 指定按目标目录组织的已准备资源。
+- 子进程优先使用应用提供的运行时，不改动系统 PATH。`python_repl` 和 `nodejs_repl` 在同一会话中保留变量，支持 `reset`，单次执行最长 60 秒。`exec` 的 `background` 参数可启动后台命令，`background_jobs` 支持列出、查询、等待和取消。任务仅对所属会话可见，服务重启后不保留运行中的进程。
+- 受限命令使用操作系统隔离。Windows 使用 ACL 沙箱，Linux 使用随应用打包的 Bubblewrap 和用户命名空间，macOS 使用系统的 sandbox-exec。Linux 需要内核允许非特权用户命名空间。隔离不可用时拒绝执行，完整访问模式仍由会话权限策略控制。
+
 
 在仓库根目录构建该 package：
 

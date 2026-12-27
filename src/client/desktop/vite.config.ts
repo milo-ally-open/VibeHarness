@@ -32,7 +32,8 @@ export default defineConfig({
       }
     : undefined,
   build: {
-    outDir: resolve(directory, "../../../../build/gui"),
+    outDir: resolve(directory, "../../../build/gui"),
     emptyOutDir: true,
+    reportCompressedSize: false,
   },
 });

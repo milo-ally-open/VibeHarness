@@ -7,7 +7,7 @@ const CONTEXT_NOTE_KIND = "vibeharness.context-note";
 const CONTEXT_NOTE_TYPE = "session-mode";
 
 const MODE_INSTRUCTIONS: Readonly<Record<SessionMode, string>> = {
-  default: "Default mode is active. Earlier plan, goal, or learn mode instructions are superseded.",
+  default: "Default mode is active. Earlier plan, goal, or learn mode instructions are superseded. Task delegation and update_plan track the current assignment independently of Goal mode. Do not call update_goal or create a durable goal unless the user explicitly enables Goal mode.",
   plan: [
     "Plan mode is active for this session.",
     "Investigate the request with read-only tools and then present a complete, actionable implementation plan as the final assistant response in this chat.",

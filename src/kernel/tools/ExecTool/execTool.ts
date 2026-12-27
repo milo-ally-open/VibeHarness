@@ -11,7 +11,12 @@ import { spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
-import type { ToolFileChange } from "@vibeharness/tool";
+import type { ToolExecutionContext, ToolFileChange } from "@vibeharness/tool";
+import {
+  BackgroundJobsToken,
+  type BackgroundJobs,
+  type JobOutput,
+} from "../../runtimes/backgroundJobs.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceProcess } from "../../context/Checkpoints/checkpoints.js";
 import { boundToolOutput } from "../../context/ToolOutput/toolOutput.js";
@@ -68,6 +73,7 @@ async function runHostCommandUnrestricted(input: {
   readonly cwd: string;
   readonly profile: HostShellProfile;
   readonly signal?: AbortSignal;
+  readonly onOutput?: JobOutput;
 }): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   if (input.signal?.aborted) {
     throw input.signal.reason ?? new DOMException("The command was cancelled.", "AbortError");
@@ -80,21 +86,37 @@ async function runHostCommandUnrestricted(input: {
       cwd: input.cwd,
       env: childProcessEnvironment(process.env),
       stdio: ["ignore", "pipe", "pipe"],
-      signal: input.signal,
+      detached: process.platform !== "win32",
       windowsHide: true,
     });
+    const cancel = () => {
+      if (!child.pid) return;
+      if (process.platform === "win32") {
+        const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        killer.on("error", () => child.kill());
+      } else {
+        try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill(); }
+      }
+    };
+    if (input.signal?.aborted) cancel();
+    else input.signal?.addEventListener("abort", cancel, { once: true });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
     child.stdout.on("data", (chunk: Buffer | string) => {
-      stdoutBytes = appendBounded(stdout, stdoutBytes, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stdoutBytes = appendBounded(stdout, stdoutBytes, data);
+      input.onOutput?.("stdout", data);
     });
     child.stderr.on("data", (chunk: Buffer | string) => {
-      stderrBytes = appendBounded(stderr, stderrBytes, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      stderrBytes = appendBounded(stderr, stderrBytes, data);
+      input.onOutput?.("stderr", data);
     });
-    child.once("error", reject);
+    child.once("error", (error) => { input.signal?.removeEventListener("abort", cancel); reject(error); });
     child.once("close", (code) => {
+      input.signal?.removeEventListener("abort", cancel);
       resolveResult({
         exitCode: code ?? 1,
         stdout: capturedText(stdout, stdoutBytes),
@@ -118,7 +140,7 @@ export const exec = definePlugin({
   name: "@vibeharness/agent.exec",
   version: "0.1.0",
   configSchema,
-  inject: [ToolCatalogToken, SessionDirectoryToken],
+  inject: [ToolCatalogToken, SessionDirectoryToken, BackgroundJobsToken],
   optionalInject: [WorkspaceProcessSandboxToken, WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
@@ -128,6 +150,7 @@ export const exec = definePlugin({
     : undefined;
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
   const sessionsDirectory = context.get(SessionDirectoryToken);
+  const jobs: BackgroundJobs = context.get(BackgroundJobsToken);
   const defaultShellProfile = detectHostShellProfile();
   const hostEnvironmentDescription = describeHostExecutionEnvironment(defaultShellProfile);
   const commandProgram = createNumericToolProgram({
@@ -147,12 +170,14 @@ export const exec = definePlugin({
       name: "exec",
       description: [
         "Run a shell command on the host machine.",
+        "Set background=true for long-running commands. Use background_jobs to inspect, wait for, or cancel the returned job ID.",
         hostEnvironmentDescription,
         "Optional `shell` overrides the auto-selected shell (`auto`, `pwsh`, `powershell`, `cmd`, `bash`, `zsh`, `sh`) in Full Access mode.",
         "In restricted modes it runs through a host configured OS-enforced workspace sandbox; in full access mode it can run across the host machine and accept any working directory via cwd (pass outside paths via cwd when operating outside the workspace).",
       ].join(" "),
       inputSchema: z.object({
         command: z.string().min(1).max(4000),
+        background: z.boolean().optional(),
         folder: z.string().trim().min(1).optional(),
         cwd: z.string().trim().min(1).optional(),
         shell: z.enum(["auto", "pwsh", "powershell", "cmd", "bash", "zsh", "sh"]).optional(),
@@ -161,7 +186,8 @@ export const exec = definePlugin({
       permissions: ["workspace:exec"],
       taskWorkspace: true,
     },
-    execute: async ({ command, folder, cwd, shell }, execution) => {
+    execute: async ({ command, folder, cwd, shell, background }, execution) => {
+      const run = async (execution: ToolExecutionContext, onOutput: JobOutput) => {
       if (command.length > commandProgram.value()) {
         return {
           content: `Command exceeds the configured ${commandProgram.value()}-character limit.`,
@@ -232,6 +258,7 @@ export const exec = definePlugin({
                 command,
                 cwd: resolvedCwd,
                 profile: shellResolution.profile,
+                onOutput,
                 ...(execution.signal === undefined ? {} : { signal: execution.signal }),
               }),
             })
@@ -239,6 +266,7 @@ export const exec = definePlugin({
               command,
               cwd: resolvedCwd,
               profile: shellResolution.profile,
+              onOutput,
               ...(execution.signal === undefined ? {} : { signal: execution.signal }),
             });
 
@@ -312,6 +340,7 @@ export const exec = definePlugin({
           cwd: targetRoot,
           workspaceRoot: targetRoot,
           protectedRoots: [protectedRoot],
+          onOutput,
           ...(execution.signal === undefined ? {} : { signal: execution.signal }),
         }),
       });
@@ -329,6 +358,14 @@ export const exec = definePlugin({
         ...(result.exitCode === 0 ? {} : { isError: true }),
         ...(fileChanges.length === 0 ? {} : { fileChanges }),
       };
+      };
+      if (execution.signal?.aborted) throw execution.signal.reason;
+      const id = jobs.start(execution.sessionId, command, (signal, output) => run({ ...execution, signal }, output), execution.toolCallId);
+      if (background) {
+        jobs.detach(execution.sessionId, id);
+        return { content: JSON.stringify({ id, status: "running" }) };
+      }
+      return jobs.foreground(execution.sessionId, id, execution.signal);
     },
     program: commandProgram.program,
     commitCandidate: commandProgram.commitCandidate,
@@ -338,5 +375,5 @@ export const exec = definePlugin({
     instanceId: context.plugin.instanceId,
     isActive: () => context.isActive,
   });
-  return () => registration.dispose();
+  return () => { registration.dispose(); };
 });

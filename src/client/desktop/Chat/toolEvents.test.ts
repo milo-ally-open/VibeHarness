@@ -468,3 +468,30 @@ test("closes trailing streaming reasoning and deduplicates persisted reasoning a
     { type: "assistant_reasoning_stream", text: "Turn 2 thought", streaming: false, turnIndex: 2 },
   ]);
 });
+
+test("keeps latest live streaming reasoning after persisted tool calls without merging earlier thoughts", () => {
+  const persisted = [
+    { type: "tool_result", callId: "c1", tool: "run_command", input: { command: "ls" }, receivedAt: "2026-12-27T08:00:02.000Z", turnIndex: 1 },
+  ];
+  const live = [
+    { type: "reasoning_delta", text: "First thought", receivedAt: "2026-12-27T08:00:00.000Z", turnIndex: 1 },
+    { type: "tool_start", callId: "c1", tool: "run_command", input: { command: "ls" }, receivedAt: "2026-12-27T08:00:01.000Z", turnIndex: 1 },
+    { type: "tool_result", callId: "c1", tool: "run_command", input: { command: "ls" }, receivedAt: "2026-12-27T08:00:02.000Z", turnIndex: 1 },
+    { type: "reasoning_delta", text: "Second thought", receivedAt: "2026-12-27T08:00:03.000Z", turnIndex: 1 },
+  ];
+  const mergedLive = mergeToolLifecycleEvents(live);
+  const result = removePersistedAssistantDuplicates(
+    [
+      { role: "user", content: "Inspect" },
+      { role: "assistant", content: "", reasoning: "First thought", metadata: { toolCalls: [{ id: "c1", name: "run_command", arguments: "{}" }] } },
+    ],
+    mergeToolLifecycleEvents(
+      combinePersistedAndLiveToolEvents(persisted, mergedLive, { preferPersistedOutcomes: false }),
+      { closeUnfinished: false },
+    ),
+  );
+  expect(result).toEqual([
+    { type: "tool_result", callId: "c1", tool: "run_command", input: { command: "ls" }, receivedAt: "2026-12-27T08:00:02.000Z", turnIndex: 1 },
+    { type: "assistant_reasoning_stream", text: "Second thought", streaming: true, receivedAt: "2026-12-27T08:00:03.000Z", turnIndex: 1 },
+  ]);
+});

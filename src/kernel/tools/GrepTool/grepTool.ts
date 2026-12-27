@@ -32,6 +32,7 @@ const configSchema = z.object({
 const inputSchema = z.object({
   pattern: z.string().min(1).max(512),
   path: z.string().trim().min(1).optional(),
+  paths: z.array(z.string().trim().min(1)).min(1).max(20).optional(),
   folder: z.string().trim().min(1).optional(),
   fixed: z.boolean().default(false),
   caseSensitive: z.boolean().default(true),
@@ -98,7 +99,8 @@ export const grep = definePlugin({
     definition: {
       name: "grep",
       description: "Search workspace text with a literal or regular expression; "
-        + "show matching paths and line numbers.",
+        + "path accepts a file or directory; show matching paths and line numbers. "
+        + "Use paths to search up to 20 files/directories together, or combine related patterns with regex alternatives.",
       inputSchema,
       permissions: ["workspace:read"],
       readOnly: true,
@@ -108,6 +110,7 @@ export const grep = definePlugin({
     execute: async ({
       pattern,
       path = ".",
+      paths,
       folder,
       fixed,
       caseSensitive,
@@ -118,14 +121,16 @@ export const grep = definePlugin({
         const resultLimit = Math.min(maxResults, resultLimitProgram.value());
         const workspaceFolders = resolvePluginWorkspaceFolders(context, workspaceRoot);
         const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
-        const scopes = await resolveFolderDirectoryScopes(
+        const resolvedScopes = (await Promise.all((paths ?? [path]).map((target) => resolveFolderDirectoryScopes(
           workspaceFolders,
           protectedRoot,
-          path === "." ? undefined : path,
+          target === "." ? undefined : target,
           folder,
-          { ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}) },
-        );
+          { allowFile: true, ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}) },
+        )))).flat();
+        const scopes = [...new Map(resolvedScopes.map((scope) => [scope.dirPath, scope])).values()];
         const matches: string[] = [];
+        const seen = new Set<string>();
         let matchCount = 0;
         let stoppedEarly = false;
         const useAlias = workspaceFolders.length > 1;
@@ -166,7 +171,10 @@ export const grep = definePlugin({
               useAlias && !scope.outsideWorkspace ? scope.folder.alias : undefined,
               scope.outsideWorkspace,
             );
-            if (formatted) matches.push(formatted);
+            if (formatted && !seen.has(formatted)) {
+              seen.add(formatted);
+              matches.push(formatted);
+            }
           });
 
           if (result.timedOut) throw new Error("Content search timed out.");

@@ -2,6 +2,7 @@ import { lstat, readFile, mkdir, realpath, rename, rm, writeFile } from "node:fs
 import { isAbsolute, join, relative, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { pluginComponentPaths } from "../extensions/Manifest/pluginComponents.js";
 
 const serverConfigSchema = z.object({
   command: z.string().min(1).optional(),
@@ -43,12 +44,38 @@ export type McpServerUpdate = {
 export async function readMcpConfig(roots: {
   readonly homeDirectory: string;
   readonly workspaceRoot: string;
+  readonly workspaceRoots?: readonly string[];
   readonly pluginRoots?: readonly string[];
 }): Promise<{ readonly servers: McpServerMap; readonly errors: readonly string[] }> {
   const servers: McpServerMap = {};
   const errors: string[] = [];
-  const paths: Array<{ readonly path: string; readonly pluginDir?: string }> = [];
-  for (const root of [roots.workspaceRoot]) {
+  const paths: Array<{ readonly path: string; readonly pluginDir?: string; readonly toml?: boolean }> = [];
+  const addCompatibleConfigs = async (root: string) => {
+    for (const [segments, toml] of [
+      [[".mcp.json"], false],
+      [[".agents", "mcp.json"], false],
+      [[".codex", "config.toml"], true],
+    ] as const) {
+      const candidate = join(root, ...segments);
+      try {
+        const info = await lstat(candidate).catch(() => undefined);
+        if (!info) continue;
+        const canonicalRoot = await realpath(root);
+        const canonical = await realpath(candidate);
+        const rel = relative(canonicalRoot, canonical);
+        if (!info.isFile() || info.isSymbolicLink() || rel === ".."
+          || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+          errors.push(`${candidate}: configuration must be a regular file inside its root.`);
+          continue;
+        }
+        paths.push({ path: canonical, toml });
+      } catch (error) {
+        errors.push(`${candidate}: ${errorMessage(error)}`);
+      }
+    }
+  };
+  for (const root of roots.workspaceRoots ?? [roots.workspaceRoot]) {
+    await addCompatibleConfigs(root);
     try {
       const path = await mcpConfigPath(root, false);
       if (path) paths.push({ path });
@@ -58,26 +85,17 @@ export async function readMcpConfig(roots: {
   }
   for (const pluginRoot of roots.pluginRoots ?? []) {
     try {
-      const candidate = join(pluginRoot, "mcp.json");
-      const info = await lstat(candidate).catch(() => undefined);
-      if (!info) continue;
-      if (!info.isFile() || info.isSymbolicLink()) {
-        errors.push(`${candidate}: plugin mcp.json must be a regular file.`);
-        continue;
-      }
       const canonicalRoot = await realpath(pluginRoot);
-      const canonicalFile = await realpath(candidate);
-      const fileRelative = relative(canonicalRoot, canonicalFile);
-      if (fileRelative === ".." || fileRelative.startsWith(`..${sep}`) || isAbsolute(fileRelative)) {
-        errors.push(`${candidate}: plugin mcp.json escapes the plugin directory.`);
-        continue;
+      const components = await pluginComponentPaths(canonicalRoot);
+      for (const path of components.mcp) {
+        paths.push({ path, pluginDir: canonicalRoot });
       }
-      paths.push({ path: canonicalFile, pluginDir: canonicalRoot });
     } catch (error) {
       errors.push(`${join(pluginRoot, "mcp.json")}: ${errorMessage(error)}`);
     }
   }
   for (const root of [roots.homeDirectory]) {
+    await addCompatibleConfigs(root);
     try {
       const path = await mcpConfigPath(root, false);
       if (path) paths.push({ path });
@@ -86,7 +104,7 @@ export async function readMcpConfig(roots: {
     }
   }
 
-  for (const { path, pluginDir } of paths) {
+  for (const { path, pluginDir, toml } of paths) {
     let source: string;
     try {
       source = await readFile(path, "utf8");
@@ -98,10 +116,13 @@ export async function readMcpConfig(roots: {
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(source);
+      parsed = toml ? Bun.TOML.parse(source) : JSON.parse(source);
     } catch (error) {
-      errors.push(`${path}: invalid JSON (${errorMessage(error)})`);
+      errors.push(`${path}: invalid ${toml ? "TOML" : "JSON"} (${errorMessage(error)})`);
       continue;
+    }
+    if (toml && isRecord(parsed)) {
+      parsed = { mcpServers: parsed.mcp_servers ?? {} };
     }
     if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
       errors.push(`${path}: expected an object with a mcpServers map.`);
@@ -126,7 +147,10 @@ export async function readMcpConfig(roots: {
 }
 
 function expandPluginDirectory(config: McpServerConfig, pluginDir: string): McpServerConfig {
-  const replaceDir = (value: string): string => value.replaceAll("${VIBEHARNESS_PLUGIN_DIR}", pluginDir);
+  const replaceDir = (value: string): string => value
+    .replaceAll("${VIBEHARNESS_PLUGIN_DIR}", pluginDir)
+    .replaceAll("${PLUGIN_ROOT}", pluginDir)
+    .replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginDir);
   return {
     ...config,
     ...(config.command ? { command: replaceDir(config.command) } : {}),

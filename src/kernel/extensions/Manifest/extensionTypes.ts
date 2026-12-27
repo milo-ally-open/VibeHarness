@@ -106,6 +106,8 @@ export type ExtensionDescriptor = {
 export type ExtensionRoot = {
   readonly path: string;
   readonly source: ExtensionSource;
+  /** A repository or home root containing .agents/plugins/marketplace.json. */
+  readonly agentMarketplace?: boolean;
 };
 
 export type ExtensionHostOptions = {

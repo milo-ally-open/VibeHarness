@@ -1,3 +1,5 @@
+import { toolProcessEnvironment } from "../runtimes/toolRuntime.js";
+
 /**
  * Environment for child processes that are outside the trusted Agent host.
  * The backend needs these values to decrypt its own stores, but MCP/LSP and
@@ -21,5 +23,5 @@ export function childProcessEnvironment(
 ): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = { ...base, ...overrides };
   for (const key of HOST_ONLY_ENVIRONMENT_KEYS) delete environment[key];
-  return environment;
+  return toolProcessEnvironment(environment);
 }

@@ -453,6 +453,9 @@ async function createAgentServer(workspaceIdOrPath) {
     HOST: "127.0.0.1",
     PORT: String(port),
     VIBEHARNESS_PROJECT_ROOT: root,
+    ...(app.isPackaged && process.resourcesPath ? {
+      VIBEHARNESS_TOOL_RUNTIME_ROOT: path.join(process.resourcesPath, "tool-runtimes"),
+    } : {}),
     VIBEHARNESS_WORKSPACE_ROOT: primaryFolderPath,
     VIBEHARNESS_WORKSPACE_ID: workspaceDef.id,
     VIBEHARNESS_WORKSPACE_NAME: workspaceDef.name,

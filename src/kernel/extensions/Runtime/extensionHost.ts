@@ -28,7 +28,7 @@ export const ExtensionSkillRootsToken = createServiceToken<() => readonly string
 /** Discovers local extensions and activates them only after an explicit host request. */
 export class ExtensionHost {
   readonly #runtime: AgentRuntime;
-  readonly #roots: readonly ExtensionRoot[];
+  #roots: readonly ExtensionRoot[];
   readonly #options: ExtensionHostOptions;
   readonly #records = new Map<string, ExtensionRecord>();
   readonly #commands = new Map<string, {
@@ -47,11 +47,19 @@ export class ExtensionHost {
     this.#options = options;
   }
 
-  async discover(): Promise<void> {
+  async discover(options: { readonly reloadActive?: boolean } = {}): Promise<void> {
     const result = await discoverExtensions(this.#roots);
     this.#errors = result.errors;
     const discovered = new Set<string>();
     const persistedEnabled = await this.readPersistedEnabled();
+    if (options.reloadActive) {
+      for (const [id, record] of this.#records) {
+        if (!record.descriptor.enabled) continue;
+        persistedEnabled.add(id);
+        await this.#runtime.removePlugin(extensionPluginName(id)).catch(() => undefined);
+        record.descriptor = { ...record.descriptor, enabled: false, state: "disabled" };
+      }
+    }
 
     for (const extension of result.extensions) {
       const id = extension.manifest.id;
@@ -97,6 +105,10 @@ export class ExtensionHost {
         await this.setEnabled(id, true, { persist: false });
       }
     }
+  }
+
+  setRoots(roots: readonly ExtensionRoot[]): void {
+    this.#roots = roots;
   }
 
   list(): { readonly extensions: readonly ExtensionDescriptor[]; readonly errors: readonly string[] } {

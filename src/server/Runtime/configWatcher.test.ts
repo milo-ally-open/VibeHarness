@@ -87,3 +87,42 @@ test("runtime config watcher hot-reloads workspace skills, distilled learning sk
     watcher.close();
   }
 }, 15_000);
+
+test("watches newly created .agents and .codex files and local plugin sources", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-agent-watch-"));
+  tempDirs.push(root);
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  const config = join(root, "config");
+  const plugin = join(workspace, "plugins", "helper");
+  await Promise.all([workspace, home, config, plugin].map((dir) => mkdir(dir, { recursive: true })));
+  let skills = 0, extensions = 0, mcp = 0;
+  const watcher = createRuntimeConfigWatcher({
+    workspaceRoot: workspace, homeDirectory: home, configDirectory: config,
+    userExtensionRoot: join(root, "extensions"), pluginDirectories: () => [plugin],
+    onMcpChange: async () => { mcp++; },
+    onExtensionsChange: async () => { extensions++; },
+    onSkillsChange: () => { skills++; }, debounceMs: 30,
+  });
+  try {
+    const skillDir = join(workspace, ".agents", "skills", "review");
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(join(skillDir, "SKILL.md"), "first");
+    await waitFor(() => skills > 0);
+    const oldSkills = skills;
+    await writeFile(join(skillDir, "SKILL.md"), "second");
+    await waitFor(() => skills > oldSkills);
+    const oldMcp = mcp;
+    await mkdir(join(workspace, ".codex"));
+    await writeFile(join(workspace, ".codex", "config.toml"), "[mcp_servers]");
+    await waitFor(() => mcp > oldMcp);
+    const oldExtensions = extensions;
+    await writeFile(join(plugin, "mcp.json"), "{}");
+    await waitFor(() => extensions > oldExtensions);
+    const beforeDelete = skills;
+    await rm(join(skillDir, "SKILL.md"));
+    await waitFor(() => skills > beforeDelete);
+  } finally {
+    watcher.close();
+  }
+}, 15_000);

@@ -40,7 +40,7 @@
 .plan-review__editor .workspace-markdown-editor { min-width: 0; }
 .plan-review__editor .workspace-markdown-editor__surface { min-width: 0; max-height: 65vh; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
 .plan-review__editor .workspace-markdown-editor__surface .milkdown .editor { padding: 12px; }
-.plan-review__editor .workspace-markdown-editor__surface .milkdown .ProseMirror { min-height: 180px; width: 100%; box-sizing: border-box; }
+.plan-review__editor .workspace-markdown-editor__surface .milkdown .ProseMirror { min-height: 180px; width: 100%; padding: 14px 18px 18px 34px; box-sizing: border-box; font-size: var(--fs-sm); line-height: 1.65; }
 .mc-plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
 .mc-plan-actions button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--fg); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .mc-plan-actions button:hover { background: var(--surface-hover); border-color: var(--border-hover); }
