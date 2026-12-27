@@ -46,6 +46,7 @@ function createEmbeddedBrowserController({
   getInitialUrl,
   onUrlChange,
   onZoomChange,
+  isActive = () => true,
 }) {
   let view = null;
   let activePartition = PERSISTENT_PARTITION;
@@ -102,6 +103,7 @@ function createEmbeddedBrowserController({
   }
 
   function emitState() {
+    if (!isActive()) return;
     const win = getWindow();
     if (!win || win.isDestroyed()) return;
     const prev = lastEmittedState;
@@ -301,7 +303,7 @@ function createEmbeddedBrowserController({
       && typeof attachedWindow.getContentSize === "function"
       ? attachedWindow.getContentSize()
       : null;
-    const nextRect = visible && Boolean(state.url || state.loading)
+    const nextRect = isActive() && visible && Boolean(state.url || state.loading)
       ? computeEmbeddedBrowserViewBounds(bounds, zoom, contentSize)
       : null;
     const active = Boolean(nextRect);

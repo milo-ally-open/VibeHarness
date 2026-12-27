@@ -156,6 +156,8 @@ contextBridge.exposeInMainWorld("vibeHarness", {
     },
   },
   browser: {
+    setScope(scope) { return ipcRenderer.invoke("vibeharness:browser-scope", scope); },
+    releaseScope(scope) { return ipcRenderer.invoke("vibeharness:browser-release-scope", scope); },
     navigate(url) { return ipcRenderer.invoke("vibeharness:browser-navigate", url); },
     openEmbedded(url) { return ipcRenderer.invoke("vibeharness:browser-open-embedded", url); },
     home() { return ipcRenderer.invoke("vibeharness:browser-home"); },

@@ -145,6 +145,8 @@ declare global {
         onExit(listener: (payload: { id: string; exitCode: number }) => void): () => void;
       };
       browser?: {
+        setScope?(scope: string): Promise<unknown>;
+        releaseScope?(scope: string): Promise<unknown>;
         navigate(url: string): Promise<{
           url: string;
           title: string;

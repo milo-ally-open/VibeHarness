@@ -20,9 +20,11 @@ const {
       activeWorkspace: string | null;
       windowBounds: { width: number; height: number; x?: number; y?: number; maximized: boolean };
       embeddedBrowserUrl: string;
+      sessionBrowserUrls: Record<string, string>;
       rendererState: Record<string, string>;
     };
     setActiveWorkspace(workspacePath: string | null): unknown;
+    updateState(patch: Record<string, unknown>): unknown;
     setWindowBounds(bounds: Record<string, unknown>): unknown;
     setEmbeddedBrowserUrl(url: string): unknown;
     setRendererState(next: Record<string, string>): unknown;
@@ -61,6 +63,7 @@ describe("desktopStateStore", () => {
       activeWorkspace: null,
       windowBounds: { width: 1440, height: 920, maximized: false },
       embeddedBrowserUrl: "",
+      sessionBrowserUrls: {},
       rendererState: {},
     });
 
@@ -88,6 +91,18 @@ describe("desktopStateStore", () => {
     expect(reloaded.rendererState).toEqual({
       "vibeharness.model": "deepseek/deepseek-chat",
       "vibeharness.uiState": "{\"inspectorTab\":\"browser\"}",
+    });
+  });
+
+  test("persists sanitized browser URLs per session", () => {
+    const dir = createTempDir();
+    const filePath = path.join(dir, "desktop-state.json");
+    const store = createDesktopStateStore({ getFilePath: () => filePath });
+    store.updateState({ sessionBrowserUrls: {
+      one: "https://example.com/one", two: "https://example.com/two", invalid: "javascript:alert(1)",
+    } });
+    expect(createDesktopStateStore({ getFilePath: () => filePath }).getState()).toMatchObject({
+      sessionBrowserUrls: { one: "https://example.com/one", two: "https://example.com/two" },
     });
   });
 
@@ -182,6 +197,7 @@ describe("desktopStateStore", () => {
       activeWorkspace: null,
       windowBounds: { width: 1440, height: 920, maximized: false },
       embeddedBrowserUrl: "",
+      sessionBrowserUrls: {},
       rendererState: {},
     });
   });

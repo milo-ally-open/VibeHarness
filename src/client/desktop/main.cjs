@@ -21,7 +21,7 @@ for (const arg of process.argv.slice(1)) {
 }
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
 const { createComputerHostController } = require("./Computer/computerHost.cjs");
-const { createEmbeddedBrowserController } = require("./Browser/embeddedBrowser.cjs");
+const { createSessionBrowsers } = require("./Browser/sessionBrowsers.cjs");
 const { createBrowserSettingsStore } = require("./Browser/browserSettingsStore.cjs");
 const {
   createTrustedAgentEnvironment,
@@ -105,8 +105,6 @@ const MAX_WARM_WORKSPACE_SERVERS = 3;
 const IDLE_WORKSPACE_SERVER_REAP_MS = 3 * 60_000;
 let pendingRendererState = null;
 let rendererStateSaveTimer = null;
-let pendingEmbeddedBrowserUrl = null;
-let embeddedBrowserUrlSaveTimer = null;
 
 function currentRendererState() {
   return pendingRendererState ?? desktopStateStore.getState().rendererState;
@@ -126,28 +124,6 @@ function flushRendererState() {
     pendingRendererState = null;
     desktopStateStore.setRendererState(next);
   }
-  if (embeddedBrowserUrlSaveTimer) {
-    clearTimeout(embeddedBrowserUrlSaveTimer);
-    embeddedBrowserUrlSaveTimer = null;
-  }
-  if (pendingEmbeddedBrowserUrl !== null) {
-    const nextUrl = pendingEmbeddedBrowserUrl;
-    pendingEmbeddedBrowserUrl = null;
-    desktopStateStore.setEmbeddedBrowserUrl(nextUrl);
-  }
-}
-
-function scheduleEmbeddedBrowserUrlSave(url) {
-  pendingEmbeddedBrowserUrl = url;
-  if (embeddedBrowserUrlSaveTimer) clearTimeout(embeddedBrowserUrlSaveTimer);
-  embeddedBrowserUrlSaveTimer = setTimeout(() => {
-    embeddedBrowserUrlSaveTimer = null;
-    if (pendingEmbeddedBrowserUrl !== null) {
-      const nextUrl = pendingEmbeddedBrowserUrl;
-      pendingEmbeddedBrowserUrl = null;
-      desktopStateStore.setEmbeddedBrowserUrl(nextUrl);
-    }
-  }, 250);
 }
 
 function scheduleRendererStateSave(next) {
@@ -164,12 +140,16 @@ const desktopStateStore = createDesktopStateStore({
 const browserSettingsStore = createBrowserSettingsStore({
   getFilePath: () => path.join(app.getPath("userData"), "browser-settings.json"),
 });
-const embeddedBrowser = createEmbeddedBrowserController({
+const embeddedBrowser = createSessionBrowsers({
   getWindow: () => mainWindow,
   openExternal: (targetUrl) => shell.openExternal(targetUrl),
   getSettings: () => browserSettingsStore.getSettings(),
-  getInitialUrl: () => pendingEmbeddedBrowserUrl ?? desktopStateStore.getState().embeddedBrowserUrl,
-  onUrlChange: (url) => scheduleEmbeddedBrowserUrlSave(url),
+  getInitialUrl: (scope) => scope ? desktopStateStore.getState().sessionBrowserUrls[scope] : "",
+  onUrlChange: (scope, url) => {
+    if (!scope) return;
+    const urls = desktopStateStore.getState().sessionBrowserUrls;
+    if (urls[scope] !== url) desktopStateStore.updateState({ sessionBrowserUrls: { ...urls, [scope]: url } });
+  },
   onZoomChange: (pageZoom) => browserSettingsStore.updateSettings({ pageZoom }),
 });
 const computerHost = createComputerHostController({
@@ -1299,6 +1279,20 @@ function exposeWindowControls() {
   ipcMain.handle("vibeharness:browser-navigate", (event, url) => {
     if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
     return embeddedBrowser.navigate(url);
+  });
+  ipcMain.handle("vibeharness:browser-scope", (event, scope) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.setScope(scope);
+  });
+  ipcMain.handle("vibeharness:browser-release-scope", (event, scope) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    if (typeof scope !== "string" || !scope || scope.length > 128) return;
+    embeddedBrowser.releaseScope(scope);
+    const urls = { ...desktopStateStore.getState().sessionBrowserUrls };
+    if (scope in urls) {
+      delete urls[scope];
+      desktopStateStore.updateState({ sessionBrowserUrls: urls });
+    }
   });
   ipcMain.handle("vibeharness:browser-back", (event) => {
     if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");

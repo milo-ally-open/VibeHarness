@@ -171,6 +171,11 @@ function normalizeDesktopState(raw) {
     activeWorkspace,
     windowBounds: sanitizeWindowBounds(input.windowBounds),
     embeddedBrowserUrl: sanitizeEmbeddedBrowserUrl(input.embeddedBrowserUrl),
+    sessionBrowserUrls: Object.fromEntries(Object.entries(
+      input.sessionBrowserUrls && typeof input.sessionBrowserUrls === "object" && !Array.isArray(input.sessionBrowserUrls)
+        ? input.sessionBrowserUrls : {},
+    ).filter(([key, url]) => key.length > 0 && key.length <= 128 && sanitizeEmbeddedBrowserUrl(url))
+      .slice(-200).map(([key, url]) => [key, sanitizeEmbeddedBrowserUrl(url)])),
     rendererState: sanitizeRendererState(input.rendererState),
   };
 }

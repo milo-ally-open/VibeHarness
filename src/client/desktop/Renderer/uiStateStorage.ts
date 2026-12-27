@@ -157,6 +157,10 @@ export function normalizeWorkspacePathKey(workspacePath: string): string {
   return isWindowsStyle ? normalized.toLowerCase() : normalized;
 }
 
+export function workspacePanelScope(workspace: string, sessionId?: string | null): string {
+  return sessionId ? `session:${sessionId}` : workspace;
+}
+
 export function normalizeUiViewState(raw: unknown): PersistedUiViewState {
   const input = raw && typeof raw === "object" && !Array.isArray(raw)
     ? raw as Record<string, unknown>

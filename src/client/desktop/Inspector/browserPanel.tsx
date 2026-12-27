@@ -14,7 +14,6 @@ import {
 } from "react-icons/lu";
 import { displayBrowserAddress, normalizeBrowserAddress, type BrowserSearchEngine } from "../Browser/browserAddress.js";
 import { translate } from "../I18n/i18n.js";
-import { readBrowserLastUrl, writeBrowserLastUrl } from "../Renderer/uiStateStorage.js";
 import "./browserPanel.css";
 
 type EmbeddedBrowserState = {
@@ -53,12 +52,9 @@ export function BrowserPanel({
   const suspendedRef = useRef(suspended);
   const modalBlockedRef = useRef(false);
   const hasActivePageRef = useRef(false);
-  const lastUrlRef = useRef(readBrowserLastUrl());
-  const [browserState, setBrowserState] = useState<EmbeddedBrowserState>(() => {
-    const savedUrl = readBrowserLastUrl();
-    return savedUrl ? { ...EMPTY_STATE, url: savedUrl } : EMPTY_STATE;
-  });
-  const [addressDraft, setAddressDraft] = useState(() => displayBrowserAddress(readBrowserLastUrl()));
+  const lastUrlRef = useRef("");
+  const [browserState, setBrowserState] = useState<EmbeddedBrowserState>(EMPTY_STATE);
+  const [addressDraft, setAddressDraft] = useState("");
   const [restoring, setRestoring] = useState(() =>
     typeof window !== "undefined" && Boolean(window.vibeHarness?.browser),
   );
@@ -85,12 +81,6 @@ export function BrowserPanel({
 
   useEffect(() => {
     if (!desktopBrowser) {
-      const savedUrl = readBrowserLastUrl();
-      if (savedUrl) {
-        lastUrlRef.current = savedUrl;
-        setAddressDraft((current) => current || displayBrowserAddress(savedUrl));
-        setBrowserState((current) => current.url ? current : { ...current, url: savedUrl });
-      }
       return;
     }
     const syncState = (next: EmbeddedBrowserState) => {
@@ -99,7 +89,6 @@ export function BrowserPanel({
       if (next.url && next.url !== lastUrlRef.current) {
         lastUrlRef.current = next.url;
         setAddressDraft(displayBrowserAddress(next.url));
-        writeBrowserLastUrl(next.url);
       }
     };
     void desktopBrowser.getState().then(syncState).catch(() => {

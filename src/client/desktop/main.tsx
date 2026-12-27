@@ -192,6 +192,7 @@ import {
 } from "./Subagents/module.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
 import { TerminalPanel } from "./Inspector/sideTools.js";
+import { readSessionInspectors, sessionInspectorState, writeSessionInspectors } from "./Inspector/sessionInspectorState.js";
 import { BrowserPanel } from "./Inspector/browserPanel.js";
 import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { currentPlanStream } from "./Inspector/planStream.js";
@@ -783,21 +784,62 @@ function App() {
   const [subagentRuns, setSubagentRuns] = useState<SubagentActivity[]>([]);
   const subagentRunsRef = useRef(subagentRuns);
   subagentRunsRef.current = subagentRuns;
-  const [inspector, setInspector] = useState(() =>
-    localStorage.getItem("vibeharness.inspector") !== "false");
   type InspectorTabId = "session" | "workspace" | "browser" | "subagents" | "plan" | "goal" | "sidechat" | "terminal";
-  const [openInspectorTabs, setOpenInspectorTabs] = useState<InspectorTabId[]>(() => [...initialUiState.openInspectorTabs]);
-  const [inspectorTab, setInspectorTabState] = useState<InspectorTabId>(() => initialUiState.inspectorTab);
-  const [browserPendingNav, setBrowserPendingNav] = useState<{ readonly id: number; readonly url: string } | null>(null);
+  const inspectorScope = session?.id ?? "";
+  const [sessionInspectors, setSessionInspectors] = useState(() => readSessionInspectors(localStorage));
+  const scopedInspector = sessionInspectorState(sessionInspectors, inspectorScope);
+  const inspector = scopedInspector.visible;
+  const openInspectorTabs = scopedInspector.openInspectorTabs;
+  const inspectorTab = scopedInspector.inspectorTab;
+  const [terminalOwners, setTerminalOwners] = useState<Record<string, string>>({});
+  const [workspacePanelOwners, setWorkspacePanelOwners] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setWorkspacePanelOwners((current) => {
+      const opened = openInspectorTabs.includes("workspace");
+      if (opened && current[inspectorScope] === workspace) return current;
+      if (!opened && !(inspectorScope in current)) return current;
+      const next = { ...current };
+      if (opened) next[inspectorScope] = workspace;
+      else delete next[inspectorScope];
+      return next;
+    });
+  }, [inspectorScope, openInspectorTabs, workspace]);
+  useEffect(() => {
+    setTerminalOwners((current) => {
+      const opened = openInspectorTabs.includes("terminal");
+      if (opened && current[inspectorScope] === workspace) return current;
+      if (!opened && !(inspectorScope in current)) return current;
+      const next = { ...current };
+      if (opened) next[inspectorScope] = workspace;
+      else delete next[inspectorScope];
+      return next;
+    });
+  }, [inspectorScope, openInspectorTabs, workspace]);
+  function setInspector(value: React.SetStateAction<boolean>) {
+    setSessionInspectors((current) => {
+      const previous = sessionInspectorState(current, inspectorScope);
+      return { ...current, [inspectorScope]: { ...previous,
+        visible: typeof value === "function" ? value(previous.visible) : value } };
+    });
+  }
+  useLayoutEffect(() => {
+    void window.vibeHarness?.browser?.setScope?.(inspectorScope);
+  }, [inspectorScope]);
+  useEffect(() => { writeSessionInspectors(localStorage, sessionInspectors); }, [sessionInspectors]);
+  const [browserPendingNav, setBrowserPendingNav] = useState<{ readonly id: number; readonly url: string; readonly scope: string } | null>(null);
   function setInspectorTab(tab: InspectorTabId) {
-    setOpenInspectorTabs((current) => (current.includes(tab) ? current : [...current, tab]));
-    setInspectorTabState(tab);
+    setSessionInspectors((current) => {
+      const previous = sessionInspectorState(current, inspectorScope);
+      return { ...current, [inspectorScope]: { ...previous, inspectorTab: tab,
+        openInspectorTabs: previous.openInspectorTabs.includes(tab)
+          ? previous.openInspectorTabs : [...previous.openInspectorTabs, tab] } };
+    });
   }
   function openBrowserTab(url?: string) {
     setInspector(true);
     setInspectorTab("browser");
     if (url?.trim()) {
-      setBrowserPendingNav({ id: Date.now(), url: url.trim() });
+      setBrowserPendingNav({ id: Date.now(), url: url.trim(), scope: inspectorScope });
     }
   }
   useEffect(() => {
@@ -809,7 +851,7 @@ function App() {
     return () => {
       unsubscribe?.();
     };
-  }, []);
+  }, [inspectorScope]);
   useEffect(() => {
     const handleAnchorClick = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0
@@ -845,20 +887,15 @@ function App() {
     };
     document.addEventListener("click", handleAnchorClick);
     return () => document.removeEventListener("click", handleAnchorClick);
-  }, []);
+  }, [inspectorScope]);
   function closeInspectorTab(tab: InspectorTabId) {
-    setOpenInspectorTabs((current) => {
-      const remaining = current.filter((item) => item !== tab);
-      if (remaining.length === 0) {
-        setInspectorTabState("session");
-        return ["session"];
-      }
-      if (inspectorTab === tab) {
-        const closedIndex = current.indexOf(tab);
-        const fallback = remaining[Math.min(closedIndex, remaining.length - 1)] ?? remaining[0]!;
-        setInspectorTabState(fallback);
-      }
-      return remaining;
+    setSessionInspectors((current) => {
+      const previous = sessionInspectorState(current, inspectorScope);
+      const remaining = previous.openInspectorTabs.filter((item) => item !== tab);
+      if (!remaining.length) remaining.push("session");
+      const fallback = remaining[Math.min(previous.openInspectorTabs.indexOf(tab), remaining.length - 1)] ?? remaining[0]!;
+      return { ...current, [inspectorScope]: { ...previous, openInspectorTabs: remaining,
+        inspectorTab: previous.inspectorTab === tab ? fallback : previous.inspectorTab } };
     });
   }
   const [goalEditSignal, setGoalEditSignal] = useState(0);
@@ -2237,10 +2274,6 @@ function App() {
     return () => media.removeEventListener("change", applyTheme);
   }, [theme]);
 
-  useEffect(() => {
-    localStorage.setItem("vibeharness.inspector", String(inspector));
-  }, [inspector]);
-
   useLayoutEffect(() => {
     const stream = streamRef.current;
     if (!stream) return;
@@ -3426,6 +3459,22 @@ function App() {
       );
       setSessionToDelete(null);
       setDeleteError("");
+      setSessionInspectors((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      setWorkspacePanelOwners((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      setTerminalOwners((current) => {
+        const next = { ...current };
+        delete next[target.id];
+        return next;
+      });
+      void window.vibeHarness?.browser?.releaseScope?.(target.id);
       sessionCacheRef.current.invalidate(targetWorkspace, target.id);
       writeComposerDraft(targetWorkspace, target.id, "");
       if (readWorkspaceSessionId(targetWorkspace) === target.id) {
@@ -7331,7 +7380,8 @@ function App() {
             onSelectNode={setWorkflowNodeId}
           /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{translate(navItems.find(([id]) => id === view)?.[2] ?? "")}</h1><p>{translate("main.runtimeSettings")}</p></section>}
         </main>
-        {inspector && view === "chat" && contentTab === "chat" && <>
+        <>
+          {inspector && view === "chat" && contentTab === "chat" && (
           <div
             className="mc-inspresize"
             role="separator"
@@ -7353,8 +7403,9 @@ function App() {
                 nudgePanelResize("inspector", event.key === "ArrowRight" ? 1 : -1);
               }
             }}
-          />
-          <aside className="mc-panel mc-panel--inspector" style={{ width: "var(--inspector-w)" }}>
+          />)}
+          <aside className="mc-panel mc-panel--inspector" style={{ width: "var(--inspector-w)",
+            display: inspector && view === "chat" && contentTab === "chat" ? undefined : "none" }}>
           <div className="inspector-head">
             <div className="inspector-tabs" role="tablist" aria-label={translate("main.resizeInspector")}>
               {openInspectorTabs.map((tab) => {
@@ -7425,15 +7476,19 @@ function App() {
               <LuX size={16} />
             </button>
           </div>
-          {openInspectorTabs.includes("terminal") && (
-            <div style={{ display: inspectorTab === "terminal" ? "contents" : "none" }}>
-              <TerminalPanel workspace={workspace} folders={workspaceDefinitions[workspace]?.folders} />
+          {Object.entries({
+            ...terminalOwners,
+            ...(openInspectorTabs.includes("terminal") ? { [inspectorScope]: workspace } : {}),
+          }).map(([owner, terminalWorkspace]) => (
+            <div key={owner} style={{ display: owner === inspectorScope && inspectorTab === "terminal" ? "contents" : "none" }}>
+              <TerminalPanel workspace={terminalWorkspace} folders={workspaceDefinitions[terminalWorkspace]?.folders} />
             </div>
-          )}
+          ))}
           {openInspectorTabs.includes("browser") && (
             <div style={{ display: inspectorTab === "browser" ? "contents" : "none" }}>
               <BrowserPanel
-                pendingNavigation={browserPendingNav}
+                key={inspectorScope}
+                pendingNavigation={browserPendingNav?.scope === inspectorScope ? browserPendingNav : null}
                 suspended={!inspector || inspectorTab !== "browser" || view !== "chat" || searchOpen || quickOpenOpen
                   || branchDialogOpen || Boolean(visibleApproval || sessionToDelete || sessionToRename
                     || workspaceToRename || fullAccessConfirmation)}
@@ -7491,15 +7546,19 @@ function App() {
               />
             </div>
           )}
-          {openInspectorTabs.includes("workspace") && (
-            <div style={{ display: inspectorTab === "workspace" ? "contents" : "none" }}>
+          {Object.entries({
+            ...workspacePanelOwners,
+            ...(openInspectorTabs.includes("workspace") ? { [inspectorScope]: workspace } : {}),
+          }).map(([owner, panelWorkspace]) => (
+            <div key={owner} style={{ display: owner === inspectorScope && inspectorTab === "workspace" ? "contents" : "none" }}>
               <WorkspacePanel
-                workspacePath={workspace}
-                folders={workspaceDefinitions[workspace]?.folders}
-                visible={inspector && inspectorTab === "workspace" && view === "chat"}
+                workspacePath={panelWorkspace}
+                {...(owner ? { sessionId: owner } : {})}
+                folders={workspaceDefinitions[panelWorkspace]?.folders}
+                visible={owner === inspectorScope && inspector && inspectorTab === "workspace" && view === "chat"}
               />
             </div>
-          )}
+          ))}
           {inspectorTab === "plan" ? <PlanReviewPanel
             plan={showingLivePlan ? livePlan : reviewedPlan}
             streaming={planStreaming}
@@ -7624,7 +7683,7 @@ function App() {
             onOpenBrowser={(url) => openBrowserTab(url)}
           /> : null}
           </aside>
-        </>}
+        </>
       </div>
     </div>
     {branchDialogOpen && <BranchDialog branches={gitBranches} onClose={() => setBranchDialogOpen(false)}

@@ -16,6 +16,7 @@ import {
   readWorkspacePanelState,
   writeWorkspaceFileViewPosition,
   writeWorkspacePanelState,
+  workspacePanelScope,
 } from "../Renderer/uiStateStorage.js";
 import {
   buildWorkspaceTabLabels,
@@ -210,13 +211,16 @@ const CHANGE_EVENT_COALESCE_MS = 200;
 
 export const WorkspacePanel = memo(function WorkspacePanel({
   workspacePath,
+  sessionId,
   folders: propFolders,
   visible = true,
 }: {
   readonly workspacePath: string;
+  readonly sessionId?: string;
   readonly folders?: readonly WorkspaceTreeFolder[];
   readonly visible?: boolean;
 }) {
+  const panelScope = workspacePanelScope(workspacePath, sessionId);
   const [fetchedFolders, setFetchedFolders] = useState<readonly WorkspaceTreeFolder[]>([]);
   const activeFolders = propFolders && propFolders.length > 0 ? propFolders : fetchedFolders;
   const isMultiFolder = activeFolders.length > 1;
@@ -648,7 +652,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
     for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
     saveTimersRef.current.clear();
     restoringWorkspaceRef.current = workspacePath;
-    const savedPanel = readWorkspacePanelState(workspacePath);
+    const savedPanel = readWorkspacePanelState(panelScope);
     setEntriesByDirectory({});
     setExpandedDirectories(new Set(savedPanel.expandedDirectories));
     setDirectoryRenderLimits({});
@@ -706,13 +710,13 @@ export const WorkspacePanel = memo(function WorkspacePanel({
           activePathRef.current = restoredActive;
         }
         restoringWorkspaceRef.current = null;
-        writeWorkspacePanelState(workspacePath, {
+        writeWorkspacePanelState(panelScope, {
           openTabs: openedPaths,
           activePath: restoredActive,
         });
       })();
     }
-  }, [workspacePath]);
+  }, [workspacePath, panelScope]);
 
   useEffect(() => {
     if (!foldersSignature) return;
@@ -742,7 +746,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
           activePath,
         }),
     };
-    const targetWorkspace = workspacePath;
+    const targetWorkspace = panelScope;
     panelPersistTimerRef.current = window.setTimeout(() => {
       panelPersistTimerRef.current = null;
       writeWorkspacePanelState(targetWorkspace, snapshot);
@@ -751,9 +755,10 @@ export const WorkspacePanel = memo(function WorkspacePanel({
       if (panelPersistTimerRef.current !== null) {
         window.clearTimeout(panelPersistTimerRef.current);
         panelPersistTimerRef.current = null;
+        writeWorkspacePanelState(targetWorkspace, snapshot);
       }
     };
-  }, [workspacePath, expandedDirectories, treeWidth, treeFilter, tabs, activePath]);
+  }, [workspacePath, panelScope, expandedDirectories, treeWidth, treeFilter, tabs, activePath]);
 
   useEffect(() => {
     if (!visible) return;
@@ -786,7 +791,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
     if (existing !== undefined) window.clearTimeout(existing);
     const timer = window.setTimeout(() => {
       scrollSaveTimersRef.current.delete(key);
-      writeWorkspaceFileViewPosition(workspacePath, filePath, position);
+      writeWorkspaceFileViewPosition(panelScope, filePath, position);
     }, 120);
     scrollSaveTimersRef.current.set(key, timer);
   }
@@ -794,7 +799,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   useLayoutEffect(() => {
     const surface = editorSurfaceRef.current;
     if (!surface || !workspacePath || !activePath) return;
-    const saved = readWorkspaceFileViewPosition(workspacePath, activePath);
+    const saved = readWorkspaceFileViewPosition(panelScope, activePath);
     if (!saved || saved.scrollTop <= 0) {
       surface.scrollTop = 0;
       return;
@@ -1178,7 +1183,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
                 value={activeTab.content}
                 onChange={(value) => editFile(activeTab.path, value)}
                 onSave={() => void saveFile(activeTab.path)}
-                initialViewPosition={readWorkspaceFileViewPosition(workspacePath, activeTab.path)}
+                initialViewPosition={readWorkspaceFileViewPosition(panelScope, activeTab.path)}
                 onViewPositionChange={(_filePath, position) => scheduleViewPositionSave(activeTab.path, position)}
               />
             </Suspense>
