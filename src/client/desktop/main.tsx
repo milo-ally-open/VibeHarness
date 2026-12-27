@@ -1,6 +1,12 @@
+import "./Renderer/persistentStorage.js";
 import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { GitDiffView } from "./Git/diffView.js";
 import { BranchDialog } from "./Git/branchDialog.js";
+import { resolveGitFolderSelection } from "./Git/repositorySelection.js";
+import { GitChangesPanel } from "./Git/changesPanel.js";
+import { GitHistoryPanel } from "./Git/historyPanel.js";
+import { GitConfirmDialog } from "./Git/confirmDialog.js";
+import { GitManagementPanel, type GitManageAction, type GitStashItem } from "./Git/managementPanel.js";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import {
@@ -33,6 +39,7 @@ import {
   LuMinus,
   LuPanelRight,
   LuPencil,
+  LuPlay,
   LuPlus,
   LuRefreshCw,
   LuSearch,
@@ -48,7 +55,7 @@ import {
   LuX,
 } from "react-icons/lu";
 import emptyLogo from "./Renderer/logo-vibe.png";
-import { formatDate, formatNumber, translate, useLocale } from "./I18n/i18n.js";
+import { formatDate, formatNumber, translate, translateWorkflowProfileName, useLocale } from "./I18n/i18n.js";
 import {
   SettingsContent,
   SettingsNavigation,
@@ -65,10 +72,13 @@ import { AutomationNavigation, AutomationView } from "./Automations/module.js";
 import {
   ArchitectureNavigation,
   ArchitectureView,
+  WORKFLOW_PROFILES_CHANGED_EVENT,
   type WorkflowProfileId,
 } from "./Workflow/module.js";
 import {
   ComposerFrame,
+  EventCard,
+  type AgentEvent,
   Markdown,
   flattenSessionSearchRows,
   ChatTimeline,
@@ -84,10 +94,12 @@ import {
 import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
 import { ApprovalDialog, type ApprovalPrompt } from "./Chat/approvalDialog.js";
+import { FullAccessConfirmDialog, type FullAccessTarget } from "./Chat/fullAccessConfirmDialog.js";
 import { pendingChildApprovalSessionId, selectVisibleApproval } from "./Chat/approvalSelection.js";
 import { ConversationNavigator } from "./Chat/conversationNavigator.js";
-import { anchorRunEventsToLatestTurn } from "./Chat/messageTurns.js";
-import { ReasoningEventCard, ToolEventCard, ToolPreparationCard } from "./Chat/toolEventCard.js";
+import { anchorRunEventsToLatestTurn, shouldShowWorkingIndicator } from "./Chat/messageTurns.js";
+import { ReasoningEventCard, ToolEventCard } from "./Chat/toolEventCard.js";
+import { WorkingIndicator } from "./Chat/workingIndicator.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { runCompletionFromEvent, type RunCompletionStatus } from "./Chat/runCompletion.js";
 import {
@@ -136,6 +148,7 @@ import {
   findSlashCommandMatch,
   isPluginCommand,
   insertSlashCommand,
+  mergeSlashSkills,
   modeChangesActiveRun,
   moveSlashCommandIndex,
   parseModeSlashCommand,
@@ -144,8 +157,12 @@ import {
   toggleComposerMode,
   visibleComposerMode,
   resolveComposerModeAfterSessionLoad,
+  resolveLearnModeDraftTransition,
+  resolveLearnModeSubmissionText,
+  resolveModeChipExitDraft,
   type ComposerMode,
   type SlashCommandSuggestion,
+  type SlashSkillCatalogEntry,
   type SlashSkillSuggestion,
 } from "./Chat/slashCommands.js";
 import { SlashCommandMenu } from "./Chat/slashCommandMenu.js";
@@ -168,14 +185,26 @@ import {
   mergeWorkspaceSessionSnapshot,
 } from "./Workspace/module.js";
 import { QuickOpenDialog } from "./QuickOpen/module.js";
-import { SubagentsPanel, type SubagentActivity } from "./Subagents/module.js";
-import { resolveSubagentPermissionMode } from "./Subagents/subagentSettings.js";
+import {
+  ChildAgentChatView,
+  SubagentsPanel,
+  type SubagentActivity,
+} from "./Subagents/module.js";
 import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
-import { SideChatPanel, TerminalPanel } from "./Inspector/sideTools.js";
+import { TerminalPanel } from "./Inspector/sideTools.js";
 import { BrowserPanel } from "./Inspector/browserPanel.js";
 import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
+import { currentPlanStream } from "./Inspector/planStream.js";
+import { readReviewedPlan, writeReviewedPlan } from "./Inspector/reviewedPlanStorage.js";
 import { ModelSelector } from "./Models/module.js";
 import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
+import {
+  DEFAULT_NOTIFICATION_SOUND_SETTINGS,
+  normalizeNotificationSoundSettingsClient,
+  playNotificationSound,
+  shouldPlayRunCompletionSound,
+  type NotificationSoundSettings,
+} from "./Notifications/module.js";
 import { AskUserCard, type AskUserCardRequest } from "./Renderer/module.js";
 import type {
   ApprovalRule,
@@ -214,7 +243,7 @@ type Session = {
   title?: string;
   preview?: string;
   model?: string;
-  mode?: "default" | "plan" | "goal";
+  mode?: ComposerMode;
   goal?: SessionGoal;
   traceId?: string;
   totalMessageCount?: number;
@@ -306,6 +335,14 @@ type SubagentSettings = {
 };
 type WorkflowOption = { id: WorkflowProfileId; name: string };
 type QueuedPrompt = { id: string; text: string; queuedAt: string };
+type PendingComposerMessage = {
+  id: string;
+  sessionId: string;
+  text: string;
+  mode: ComposerMode;
+  images: readonly { readonly mimeType: string; readonly data: string }[];
+  queuedPromptId?: string;
+};
 type MentionQuery = {
   readonly start: number;
   readonly caret: number;
@@ -356,6 +393,7 @@ type SessionCheckpoint = {
   status: "pending" | "complete" | "restored";
   files: Array<{
     path: string;
+    originalPath?: string;
     restorable: boolean;
     changed?: boolean;
     added?: number;
@@ -413,17 +451,17 @@ type RunMetrics = {
 
 function cacheDiagnosticText(cache: NonNullable<RunMetrics["cache"]>): string {
   const diagnostic = cache.latest;
-  if (diagnostic.state === "warm") return "服务商报告了缓存命中。";
+  if (diagnostic.state === "warm") return translate("mainRuntime.cacheWarm");
   if (diagnostic.state === "cold" && diagnostic.prefixChanged) {
-    return `缓存前缀发生变化：${diagnostic.changedSegments.join("、")}。`;
+    return translate("mainRuntime.cacheChanged", { segments: diagnostic.changedSegments.join("、") });
   }
-  if (diagnostic.state === "cold") return "这是此前缀的首次请求，尚无可复用缓存。";
+  if (diagnostic.state === "cold") return translate("mainRuntime.cacheCold");
   if (diagnostic.reason === "cache_write_without_readback") {
-    return "服务商报告写入缓存，但本次没有缓存读取。";
+    return translate("mainRuntime.cacheWriteOnly");
   }
-  if (diagnostic.reason === "not_reported") return "服务商未提供缓存读取用量。";
-  if (diagnostic.state === "no_hit") return "此前缀未读到缓存；缓存保留时间由服务商管理。";
-  return "当前用量不足以判断缓存状态。";
+  if (diagnostic.reason === "not_reported") return translate("mainRuntime.cacheNotReported");
+  if (diagnostic.state === "no_hit") return translate("mainRuntime.cacheNoHit");
+  return translate("mainRuntime.cacheUnknown");
 }
 type ProviderProfile = {
   id: string;
@@ -442,7 +480,6 @@ function approvalSourceSessionId(approval: Approval): string | undefined {
 }
 
 type AskUserRequest = AskUserCardRequest & { readonly runId: string; readonly workspacePath?: string };
-type AgentEvent = Record<string, unknown> & { type?: string };
 
 type SessionRunView = SessionRunState<AgentEvent, ToolProgressSummary, RunMetrics>;
 const EMPTY_SESSION_RUN: SessionRunView = {
@@ -450,7 +487,28 @@ const EMPTY_SESSION_RUN: SessionRunView = {
   events: [],
   toolProgress: null,
   metrics: null,
-  status: "就绪",
+  status: "",
+};
+type WorkspaceFolderItem = {
+  readonly id: string;
+  readonly alias: string;
+  readonly path: string;
+};
+type WorkspaceDefinitionItem = {
+  readonly id: string;
+  readonly name: string;
+  readonly legacyRoot?: string;
+  readonly folders: readonly WorkspaceFolderItem[];
+};
+type GitRepoSummary = {
+  readonly folderId: string;
+  readonly alias: string;
+  readonly path: string;
+  readonly isRepo: boolean;
+  readonly branch: string;
+  readonly ahead: number;
+  readonly behind: number;
+  readonly changedCount: number;
 };
 type GitStatus = {
   root: string;
@@ -503,10 +561,11 @@ function workspaceName(path: string): string {
 }
 
 function sessionTitle(session: Session | null | undefined): string {
-  return session?.title?.trim()
-    || session?.preview
+  const title = session?.title?.trim();
+  if (title && title !== "新对话") return title;
+  return session?.preview
     || session?.messages?.find((message) => message.role === "user")?.content.slice(0, 60)
-    || "新对话";
+    || translate("chat.untitledConversation");
 }
 
 function storedPanelWidth(key: string, fallback: number, minimum: number, maximum: number): number {
@@ -576,6 +635,7 @@ function App() {
   const [loadingFullHistory, setLoadingFullHistory] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [workflowProfile, setWorkflowProfile] = useState<WorkflowProfileId>("standard");
+  const [architectureProfile, setArchitectureProfile] = useState<WorkflowProfileId>("standard");
   const [workflowNodeId, setWorkflowNodeId] = useState<string | null>(null);
   const [checkpoints, setCheckpoints] = useState<SessionCheckpoint[]>([]);
   const [checkpointLoading, setCheckpointLoading] = useState(false);
@@ -591,6 +651,7 @@ function App() {
   const [workspaceSessions, setWorkspaceSessions] = useState<Record<string, Session[]>>({});
   const [loadingWorkspaceSessions, setLoadingWorkspaceSessions] = useState<Set<string>>(() => new Set());
   const [addingWorkspace, setAddingWorkspace] = useState(false);
+  const [workspaceDefinitions, setWorkspaceDefinitions] = useState<Record<string, WorkspaceDefinitionItem>>({});
   const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({});
   const [workspaceMenu, setWorkspaceMenu] = useState<string | null>(null);
   const [workspaceToRename, setWorkspaceToRename] = useState<string | null>(null);
@@ -601,11 +662,12 @@ function App() {
   });
 
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
+  const [fullAccessConfirmation, setFullAccessConfirmation] = useState<FullAccessTarget | null>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [plusFlyout, setPlusFlyout] = useState<"plugins" | "skills" | null>(null);
   const [composerMode, setComposerMode] = useState<ComposerMode>(() => {
     const pending = localStorage.getItem("vibeharness.pendingComposerMode");
-    return pending === "plan" || pending === "goal" ? pending : "default";
+    return pending === "plan" || pending === "goal" || pending === "learn" ? pending : "default";
   });
   const composerModeRef = useRef<ComposerMode>(composerMode);
   const composerModeRevisionRef = useRef(0);
@@ -614,10 +676,10 @@ function App() {
   // can replace the user's just-selected mode with the old session's default.
   const pendingComposerModeRef = useRef(composerMode !== "default");
   const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
-  const [workflowOptions, setWorkflowOptions] = useState<WorkflowOption[]>([
-    { id: "standard", name: "标准 Agent" },
-    { id: "minimal", name: "极简 Agent" },
-    { id: "complex", name: "复杂 Agent" },
+  const [workflowOptions, setWorkflowOptions] = useState<WorkflowOption[]>(() => [
+    { id: "standard", name: translate("architecture.standard") },
+    { id: "minimal", name: translate("architecture.minimal") },
+    { id: "complex", name: translate("architecture.complex") },
   ]);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [contextCompacting, setContextCompacting] = useState(false);
@@ -680,13 +742,37 @@ function App() {
     useState<SlashCommandSuggestion | null>(null);
   const [selectedSlashSkills, setSelectedSlashSkills] = useState<SlashSkillSuggestion[]>([]);
   const [sessionRuns, setSessionRuns] = useState<Record<string, SessionRunView>>({});
+  const sessionRunsRef = useRef(sessionRuns);
+  sessionRunsRef.current = sessionRuns;
   const [stoppingSessionIds, setStoppingSessionIds] = useState<Set<string>>(() => new Set());
   const currentRun = session ? sessionRuns[session.id] ?? EMPTY_SESSION_RUN : EMPTY_SESSION_RUN;
   const busy = currentRun.busy;
+  useEffect(() => {
+    if (busy) {
+      setProjectOpen(false);
+      setBranchOpen(false);
+    }
+  }, [busy]);
+  const [pendingComposerMessages, setPendingComposerMessages] = useState<PendingComposerMessage[]>([]);
+  const dispatchingPendingRef = useRef<string | null>(null);
+  const openRunRequestsRef = useRef(new Map<string, string>());
+  const [runRequestRevision, setRunRequestRevision] = useState(0);
+  useEffect(() => {
+    if (busy || !session || dispatchingPendingRef.current || openRunRequestsRef.current.has(session.id)) return;
+    const next = pendingComposerMessages.find((item) => item.sessionId === session.id);
+    if (!next) return;
+    dispatchingPendingRef.current = next.id;
+    setPendingComposerMessages((items) => items.filter((item) => item.id !== next.id));
+    void send({ content: next.text, mode: next.mode, images: next.images, session, preserveComposerDraft: true,
+      ...(next.queuedPromptId ? { queuedPromptId: next.queuedPromptId } : {}) })
+      .finally(() => {
+        dispatchingPendingRef.current = null;
+        setPendingComposerMessages((items) => [...items]);
+      });
+  }, [busy, session, pendingComposerMessages, runRequestRevision]);
   const events = currentRun.events;
-  const toolProgress = currentRun.toolProgress;
   const runMetrics = currentRun.metrics;
-  const [status, setStatus] = useState("正在连接 Agent…");
+  const [status, setStatus] = useState(() => translate("mainRuntime.connecting"));
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [approvalActions, setApprovalActions] = useState<Set<string>>(() => new Set());
   const [approvalErrors, setApprovalErrors] = useState<Record<string, string>>({});
@@ -776,14 +862,45 @@ function App() {
     });
   }
   const [goalEditSignal, setGoalEditSignal] = useState(0);
+  const [planEditSignal, setPlanEditSignal] = useState(0);
   const [openedSubagentSession, setOpenedSubagentSession] = useState<Session | null>(null);
   const [openedSubagentLoading, setOpenedSubagentLoading] = useState(false);
-  const [subagentDraft, setSubagentDraft] = useState("");
-  const [subagentSentHistory, setSubagentSentHistory] = useState<string[]>([]);
-  const [subagentHistoryState, setSubagentHistoryState] =
-    useState<InputHistoryState>(INITIAL_INPUT_HISTORY_STATE);
-  const [subagentDraftCaret, setSubagentDraftCaret] = useState<number | null>(null);
-  const [subagentComposerMode, setSubagentComposerMode] = useState<"default" | "plan" | "goal">("default");
+  const openSubagentRequestSeqRef = useRef(0);
+  const [sideChatSession, setSideChatSession] = useState<Session | null>(null);
+  const [sideChatLoading, setSideChatLoading] = useState(false);
+  const [sideChatError, setSideChatError] = useState("");
+  const [sideChatPendingSettings, setSideChatPendingSettings] = useState<SubagentSettings>({});
+  const sideChatRequestSeqRef = useRef(0);
+  const sideChatIdsByParentRef = useRef<Record<string, string>>((() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("vibeharness.sidechatChildren.v1") ?? "{}");
+      return saved && typeof saved === "object" && !Array.isArray(saved)
+        ? saved as Record<string, string>
+        : {};
+    } catch { return {}; }
+  })());
+  const sideChatSessionIdsRef = useRef(new Set(Object.values(sideChatIdsByParentRef.current)));
+  const subagentTextFlushTimersRef = useRef(new Map<string, number>());
+  const pendingSubagentDeltasRef = useRef(new Map<string, string>());
+  const parentSubagentRuns = useMemo(
+    () => subagentRuns.filter((run) =>
+      run.parentSessionId === session?.id
+      && run.roleId !== "sidechat"
+      && !sideChatSessionIdsRef.current.has(run.childSessionId)),
+    [subagentRuns, session?.id],
+  );
+  const openSubagentRef = useRef<(id: string) => void>(() => {});
+  const stopSubagentRef = useRef<(id: string) => void>(() => {});
+  const steerSubagentRef = useRef<(id: string, message: string) => Promise<void>>(async () => {});
+  const continueSubagentRef = useRef<(id: string, message: string) => Promise<void>>(async () => {});
+  const handleOpenSubagent = useCallback((id: string) => {
+    openSubagentRef.current(id);
+  }, []);
+  const handleStopSubagent = useCallback((id: string) => {
+    stopSubagentRef.current(id);
+  }, []);
+  const handleSteerSubagent = useCallback((id: string, message: string) => steerSubagentRef.current(id, message), []);
+  const handleContinueSubagent = useCallback((id: string, message: string) => continueSubagentRef.current(id, message), []);
   const [subagentSettings, setSubagentSettings] = useState<Record<string, SubagentSettings>>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("vibeharness.subagentSettings") ?? "{}");
@@ -792,19 +909,9 @@ function App() {
         : {};
     } catch { return {}; }
   });
-  const [subagentSelectedCommand, setSubagentSelectedCommand] = useState<SlashCommandSuggestion | null>(null);
-  const [subagentSelectedSkills, setSubagentSelectedSkills] = useState<SlashSkillSuggestion[]>([]);
-  const [subagentSlashActiveIndex, setSubagentSlashActiveIndex] = useState(0);
-  const [subagentPermissionMenuOpen, setSubagentPermissionMenuOpen] = useState(false);
-  const subagentPermissionMenuRef = useRef<HTMLDivElement>(null);
-  const subagentPermissionPopupRef = useRef<HTMLDivElement>(null);
-  const [subagentPermissionPopupPosition, setSubagentPermissionPopupPosition] = useState({ left: 0, bottom: 0 });
   const subagentPermissionUpdatingRef = useRef(false);
-  const [subagentInheritedPermission, setSubagentInheritedPermission] = useState<{
-    sessionId: string; mode: PermissionMode;
-  } | null>(null);
+  const [childInheritedPermissions, setChildInheritedPermissions] = useState<Record<string, PermissionMode>>({});
   const [subagentComposerError, setSubagentComposerError] = useState("");
-  const subagentTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [contentTab, setContentTab] = useState<"chat" | "trajectory">(() => initialUiState.contentTab);
   const [view, setView] = useState<string>(() => initialUiState.view);
   const [pluginCategory, setPluginCategory] = useState<PluginCategory>(() => initialUiState.pluginCategory);
@@ -836,6 +943,20 @@ function App() {
   const wallpaperRef = useRef<WallpaperSettings | null>(wallpaper);
   const wallpaperSaveTimer = useRef<number | null>(null);
   wallpaperRef.current = wallpaper;
+  const [notificationSound, setNotificationSound] = useState<NotificationSoundSettings>(() => {
+    const startup = window.vibeHarness?.getStartupNotificationSound?.();
+    if (startup) return normalizeNotificationSoundSettingsClient(startup);
+    try {
+      const saved = localStorage.getItem("vibeharness.notificationSound");
+      if (saved) return normalizeNotificationSoundSettingsClient(JSON.parse(saved) as Partial<NotificationSoundSettings>);
+    } catch {
+      // Ignore invalid locally stored sound settings.
+    }
+    return { ...DEFAULT_NOTIFICATION_SOUND_SETTINGS };
+  });
+  const notificationSoundRef = useRef<NotificationSoundSettings>(notificationSound);
+  const notificationSoundSaveTimer = useRef<number | null>(null);
+  notificationSoundRef.current = notificationSound;
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -850,7 +971,39 @@ function App() {
   const searchRequestRef = useRef(0);
   const checkpointRequestRef = useRef(0);
   const textDeltaBatchesRef = useRef(new Map<string, StreamDeltaBatch<AgentEvent>>());
+  const activeRunAttemptRef = useRef(new Map<string, string>());
+  const pendingSessionRefreshRef = useRef(new Set<string>());
   const [maximized, setMaximized] = useState(false);
+  const [gitRepos, setGitRepos] = useState<GitRepoSummary[]>([]);
+  const [gitWorkspace, setGitWorkspace] = useState("");
+  const gitWorkspaceRef = useRef("");
+  const [expandedGitWorkspaces, setExpandedGitWorkspaces] = useState<Set<string>>(new Set());
+  const [gitRepoCache, setGitRepoCache] = useState<Record<string, GitRepoSummary[]>>({});
+  const gitMenuRef = useRef<HTMLDivElement>(null);
+  const [gitBranchMenuOpen, setGitBranchMenuOpen] = useState(false);
+  const [gitBranchQuery, setGitBranchQuery] = useState("");
+  const gitBranchChanging = useRef(false);
+  const gitMutationRef = useRef(false);
+  const [gitMutationPending, setGitMutationPending] = useState(false);
+  const [selectedGitFolderId, setSelectedGitFolderId] = useState("");
+  const [composerFolders, setComposerFolders] = useState<Record<string, string>>(() => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem("vibeharness.composer-folders") ?? "{}");
+      return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, string> : {};
+    }
+    catch { return {}; }
+  });
+  const composerFolderKey = session ? `session:${session.id}` : `workspace:${workspace}`;
+  const composerFolderOptions = workspaceDefinitions[workspace]?.folders ?? [];
+  const composerFolder = composerFolderOptions.find((folder) => folder.id === composerFolders[composerFolderKey])
+    ?? composerFolderOptions[0];
+  const [composerGitStatus, setComposerGitStatus] = useState<GitStatus | null>(null);
+  const [composerGitBranches, setComposerGitBranches] = useState<GitBranch[]>([]);
+  const composerGitRequest = useRef(0);
+  const composerFolderIdRef = useRef(composerFolder?.id);
+  composerFolderIdRef.current = composerFolder?.id;
+  const selectedGitFolderIdRef = useRef(selectedGitFolderId);
+  selectedGitFolderIdRef.current = selectedGitFolderId;
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [gitDiff, setGitDiff] = useState("");
   const [gitDiffLoading, setGitDiffLoading] = useState(false);
@@ -859,13 +1012,24 @@ function App() {
   const gitDiffRequest = useRef(0);
   const gitSelection = useRef({ path: "", staged: false });
   const gitRefreshRequest = useRef(0);
+  const gitRefreshInFlight = useRef(false);
   const [gitError, setGitError] = useState("");
   const [gitLoading, setGitLoading] = useState(false);
   const [gitCommits, setGitCommits] = useState<GitCommit[]>([]);
+  const gitCommitsRef = useRef<GitCommit[]>([]);
+  gitCommitsRef.current = gitCommits;
+  const [gitHistoryMore, setGitHistoryMore] = useState(false);
+  const [gitHistoryLoading, setGitHistoryLoading] = useState(false);
+  const gitHistoryRequest = useRef(0);
   const [gitCommitDetail, setGitCommitDetail] = useState<{ commit: GitCommit; body: string; patch: string } | null>(null);
   const [gitCommitHash, setGitCommitHash] = useState("");
   const gitCommitRequest = useRef(0);
   const [gitBranches, setGitBranches] = useState<GitBranch[]>([]);
+  const [gitAuxTab, setGitAuxTab] = useState<"branches" | "stashes" | null>(null);
+  const [gitStashes, setGitStashes] = useState<GitStashItem[]>([]);
+  const [gitStashLoading, setGitStashLoading] = useState(false);
+  const [gitAmend, setGitAmend] = useState<{ head: string; message: string; error: string } | null>(null);
+  const gitStashRequest = useRef(0);
   const [branchDialogOpen, setBranchDialogOpen] = useState(false);
   const [gitTab, setGitTab] = useState<"changes" | "history">(() => initialUiState.gitTab);
   useEffect(() => {
@@ -919,6 +1083,7 @@ function App() {
     return () => observer.disconnect();
   }, [contentTab, inspector, view]);
   const stickToBottomRef = useRef(true);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const scrolledSessionIdRef = useRef<string | null>(session?.id ?? null);
   const sessionModelRef = useRef<string | null>(null);
   const approvalEventsRevisionRef = useRef(new Map<string, number>());
@@ -933,7 +1098,28 @@ function App() {
     readonly workspacePath: string;
     readonly promise: Promise<Session | undefined>;
   } | null>(null);
-  const refreshSessionsRef = useRef<(selectId?: string, workspacePath?: string) => Promise<void>>(refreshSessions);
+  const refreshSessionsRef = useRef<(
+    selectId?: string,
+    workspacePath?: string,
+    options?: { readonly refreshActiveDetail?: boolean },
+  ) => Promise<void>>(refreshSessions);
+  const refreshSlashCommandsRef = useRef<() => void>(() => {});
+  const refreshSlashSkillsRef = useRef<(options?: { readonly refreshCatalog?: boolean }) => void>(() => {});
+  const installedSlashSkillsRef = useRef<Array<{
+    readonly name: string;
+    readonly description: string;
+    readonly source: string;
+  }>>([]);
+  const officialCatalogSkillsRef = useRef<{
+    readonly loaded: boolean;
+    readonly entries: readonly SlashSkillCatalogEntry[];
+    readonly icons: Record<string, string>;
+  }>({ loaded: false, entries: [], icons: {} });
+  const communityCatalogSkillsRef = useRef<{
+    readonly loaded: boolean;
+    readonly entries: readonly SlashSkillCatalogEntry[];
+    readonly icons: Record<string, string>;
+  }>({ loaded: false, entries: [], icons: {} });
   sessionIdRef.current = session?.id ?? null;
   workspaceRef.current = workspace;
   refreshSessionsRef.current = refreshSessions;
@@ -952,6 +1138,13 @@ function App() {
     if (sessionIdRef.current === sessionId) setStatus(nextStatus);
   }
 
+  function resolvedThemePreference(): "light" | "dark" {
+    if (theme === "light" || theme === "dark") return theme;
+    return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark";
+  }
+
   function notifyAgentRunEnded(
     sessionId: string,
     workspacePath: string,
@@ -964,8 +1157,38 @@ function App() {
       const oldest = completionNotifiedRef.current.values().next().value;
       if (oldest) completionNotifiedRef.current.delete(oldest);
     }
-    void window.vibeHarness?.notifyAgentRunEnded({ sessionId, workspacePath, status })
-      .catch(() => undefined);
+    const body = status === "completed"
+      ? translate("notification.completed")
+      : status === "aborted"
+        ? translate("notification.aborted")
+        : translate("notification.failed");
+    const bridge = window.vibeHarness;
+    if (bridge?.notifyAgentRunEnded) {
+      void bridge.notifyAgentRunEnded({
+        sessionId,
+        workspacePath,
+        status,
+        theme: resolvedThemePreference(),
+        title: "VibeHarness",
+        body,
+      }).then((shown) => {
+        if (shouldPlayRunCompletionSound({ hasDesktopBridge: true, desktopNotificationShown: shown })) {
+          void playNotificationSound(notificationSoundRef.current, status);
+        }
+      }).catch(() => undefined);
+      return;
+    }
+    if (shouldPlayRunCompletionSound({
+      hasDesktopBridge: false,
+      ...(typeof document === "undefined"
+        ? {}
+        : {
+            visibilityState: document.visibilityState,
+            hasFocus: document.hasFocus(),
+          }),
+    })) {
+      void playNotificationSound(notificationSoundRef.current, status);
+    }
   }
 
   function approvalRevision(workspacePath: string) {
@@ -982,10 +1205,15 @@ function App() {
     let batch = textDeltaBatchesRef.current.get(sessionId);
     if (!batch) {
       batch = createStreamDeltaBatch((pending) => {
-        updateSessionRun(sessionId, (current) => ({
-          ...current,
-          events: appendCoalescedStreamEvents(current.events, pending),
-        }));
+        updateSessionRun(sessionId, (current) => {
+          const valid = pending.filter((item) =>
+            typeof item.runAttemptId !== "string"
+            || typeof current.runAttemptId !== "string"
+            || item.runAttemptId === current.runAttemptId);
+          return valid.length === 0
+            ? current
+            : { ...current, events: appendCoalescedStreamEvents(current.events, valid) };
+        });
       });
       textDeltaBatchesRef.current.set(sessionId, batch);
     }
@@ -1004,23 +1232,7 @@ function App() {
     ? []
     : filterSlashSkills(slashSkills, slashQuery);
   const slashChoiceCount = slashSuggestions.length + slashSkillSuggestions.length;
-  const subagentSlashMatch = findSlashCommandMatch(
-    subagentDraft,
-    subagentDraftCaret ?? subagentDraft.length,
-  );
-  const subagentSlashQuery = subagentSlashMatch?.query ?? null;
-  const subagentSlashSuggestions = subagentSlashQuery === null
-    ? []
-    : filterSlashCommands([...MODE_SLASH_COMMANDS, ...slashCommands], subagentSlashQuery);
-  const subagentSlashSkillSuggestions = subagentSlashQuery === null
-    ? []
-    : filterSlashSkills(slashSkills, subagentSlashQuery);
-  const subagentSlashChoiceCount = subagentSlashSuggestions.length + subagentSlashSkillSuggestions.length;
   const inputHistory = collectUserInputHistory(session?.messages ?? [], sentInputHistory);
-  const subagentInputHistory = collectUserInputHistory(
-    openedSubagentSession?.messages ?? [],
-    subagentSentHistory,
-  );
   const eventWorkspaceKey = [...new Set([
     workspace,
     ...Object.entries(sessionRuns)
@@ -1033,44 +1245,80 @@ function App() {
 
   useEffect(() => setSlashCommandActiveIndex(0), [slashQuery]);
   useEffect(() => setOpenedSubagentSession(null), [session?.id]);
-  useEffect(() => setSubagentComposerMode(openedSubagentSession?.mode ?? "default"), [openedSubagentSession?.id]);
+  useEffect(() => {
+    setSideChatSession(null);
+    setSideChatError("");
+  }, [session?.id, workspace]);
   useEffect(() => {
     if (!session?.id || openedSubagentLoading) return;
     const childSessionId = pendingChildApprovalSessionId(approvals, session.id, autoOpenedApprovalRef.current);
-    if (!childSessionId || openedSubagentSession?.id === childSessionId) return;
+    if (!childSessionId) return;
     const pendingChild = approvals.find((approval) => approval.sourceSessionId === childSessionId
       && approval.sessionId === session.id);
     if (!pendingChild) return;
     autoOpenedApprovalRef.current.add(pendingChild.approvalId);
+    if (sideChatSession?.id === childSessionId || sideChatSessionIdsRef.current.has(childSessionId)) {
+      setInspectorTab("sidechat");
+      setInspector(true);
+      return;
+    }
+    if (openedSubagentSession?.id === childSessionId) return;
     setInspectorTab("subagents");
     setInspector(true);
     void openSubagentSession(childSessionId);
-  }, [approvals, openedSubagentLoading, openedSubagentSession?.id, session?.id]);
+  }, [approvals, openedSubagentLoading, openedSubagentSession?.id, sideChatSession?.id, session?.id]);
   const openedSubagentRunning = Boolean(openedSubagentSession
-    && subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running"));
+    && ((sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN).busy
+      || subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running")));
+  const sideChatRunning = Boolean(sideChatSession
+    && ((sessionRuns[sideChatSession.id] ?? EMPTY_SESSION_RUN).busy
+      || subagentRuns.some((run) => run.childSessionId === sideChatSession.id && run.status === "running")));
   useEffect(() => {
-    if (!openedSubagentSession || !openedSubagentRunning) return;
-    const childSessionId = openedSubagentSession.id;
+    const runningChildIds = [
+      ...(openedSubagentRunning && openedSubagentSession ? [openedSubagentSession.id] : []),
+      ...(sideChatRunning && sideChatSession && sideChatSession.id !== openedSubagentSession?.id
+        ? [sideChatSession.id]
+        : []),
+    ];
+    if (runningChildIds.length === 0) return;
     let active = true;
-    const refreshChildSession = async () => {
-      try {
-        const result = await api<{ session: Session }>(
-          `/api/sessions/${encodeURIComponent(childSessionId)}`,
-          {},
-          workspace,
-        );
-        if (active) setOpenedSubagentSession((current) =>
-          current?.id === childSessionId ? result.session : current);
-      } catch {
-        // Keep the last readable transcript if a background refresh fails.
-      }
+    let timer: number | null = null;
+    const scheduleNext = () => {
+      if (!active) return;
+      timer = window.setTimeout(() => void refreshRunningChildren(), 2_500);
     };
-    const timer = window.setInterval(() => void refreshChildSession(), 1_000);
+    const refreshRunningChildren = async () => {
+      if (!active) return;
+      if (document.visibilityState !== "visible") {
+        scheduleNext();
+        return;
+      }
+      await Promise.all(runningChildIds.map(async (childSessionId) => {
+        const childWorkspace = sessionWorkspaceRef.current.get(childSessionId) ?? workspace;
+        try {
+          const result = await api<{ session: Session }>(
+            `/api/sessions/${encodeURIComponent(childSessionId)}?tail=${DEFAULT_SESSION_MESSAGE_TAIL}`,
+            {},
+            childWorkspace,
+          );
+          if (!active) return;
+          sessionCacheRef.current.set(childWorkspace, childSessionId, result.session, DEFAULT_SESSION_MESSAGE_TAIL);
+          setOpenedSubagentSession((current) =>
+            current?.id === childSessionId ? result.session : current);
+          setSideChatSession((current) =>
+            current?.id === childSessionId ? result.session : current);
+        } catch {
+          // Keep the last readable transcript if a background refresh fails.
+        }
+      }));
+      scheduleNext();
+    };
+    scheduleNext();
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timer !== null) window.clearTimeout(timer);
     };
-  }, [openedSubagentSession?.id, openedSubagentRunning, workspace]);
+  }, [openedSubagentSession?.id, openedSubagentRunning, sideChatSession?.id, sideChatRunning, workspace]);
   useEffect(() => window.vibeHarness?.onNotificationSession((target) =>
     notificationSessionHandlerRef.current(target)), []);
   useEffect(() => {
@@ -1086,28 +1334,101 @@ function App() {
       url.searchParams.delete("vibeharnessSession");
       window.history.replaceState(null, "", url);
     }
-    void refreshSessions(requestedSession ?? undefined);
-    const refreshSlashCommands = () => {
-      void api<{ commands: SlashCommandSuggestion[] }>("/api/commands")
-        .then(({ commands }) => setSlashCommands(commands))
-        .catch(() => undefined);
+    void api<{ id?: string; name?: string; folders?: WorkspaceFolderItem[] }>("/api/workspace/folders")
+      .then((info) => {
+        const activeId = info.id?.trim();
+        if (activeId && Array.isArray(info.folders) && info.folders.length > 0) {
+          const def: WorkspaceDefinitionItem = {
+            id: activeId,
+            name: info.name?.trim() || info.folders[0]!.alias,
+            folders: info.folders,
+          };
+          setWorkspaceDefinitions((current) => ({ ...current, [activeId]: def }));
+          setWorkspaceNames((current) => ({ ...current, [activeId]: def.name }));
+          workspaceRef.current = activeId;
+          setWorkspace(activeId);
+          if (!window.vibeHarness) setWorkspaces([activeId]);
+          void refreshSessions(requestedSession ?? undefined, activeId);
+          return;
+        }
+        return api<{ path: string }>("/api/workspace").then(({ path }) => {
+          workspaceRef.current = path;
+          setWorkspace(path);
+          if (!window.vibeHarness) setWorkspaces([path]);
+          void refreshSessions(requestedSession ?? undefined, path);
+        });
+      })
+      .catch(() => api<{ path: string }>("/api/workspace")
+        .then(({ path }) => {
+          workspaceRef.current = path;
+          setWorkspace(path);
+          if (!window.vibeHarness) setWorkspaces([path]);
+          void refreshSessions(requestedSession ?? undefined, path);
+        })
+        .catch(() => {
+          void refreshSessions(requestedSession ?? undefined);
+        }));
+    let commandsRetryTimer: number | null = null;
+    let commandsMounted = true;
+    const refreshSlashCommands = (attempt = 0) => {
+      if (commandsRetryTimer !== null) {
+        window.clearTimeout(commandsRetryTimer);
+        commandsRetryTimer = null;
+      }
+      const activeWorkspace = workspaceRef.current || undefined;
+      void api<{ commands: SlashCommandSuggestion[] }>("/api/commands", {}, activeWorkspace)
+        .then(({ commands }) => {
+          if (commandsMounted) setSlashCommands(commands);
+        })
+        .catch(() => {
+          if (!commandsMounted || attempt >= 3) return;
+          const delays = [600, 1500, 3000];
+          commandsRetryTimer = window.setTimeout(() => refreshSlashCommands(attempt + 1), delays[attempt] ?? 3000);
+        });
+    };
+    refreshSlashCommandsRef.current = () => refreshSlashCommands(0);
+    const handleExtensionsChanged = () => {
+      refreshSlashCommands();
+      refreshSlashSkillsRef.current({ refreshCatalog: true });
+    };
+    const handleSkillsChanged = () => {
+      refreshSlashSkillsRef.current();
     };
     refreshSlashCommands();
-    void api<{ profiles: WorkflowOption[] }>("/api/workflow/profiles")
-      .then(({ profiles }) => setWorkflowOptions(profiles))
-      .catch(() => undefined);
-    window.addEventListener("vibe-harness:extensions-changed", refreshSlashCommands);
+    const refreshWorkflowProfiles = () => {
+      void api<{ profiles: WorkflowOption[] }>("/api/workflow/profiles")
+        .then(({ profiles }) => setWorkflowOptions(profiles))
+        .catch(() => undefined);
+    };
+    const handleWorkflowProfilesChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ profiles?: WorkflowOption[] }>).detail;
+      if (Array.isArray(detail?.profiles)) {
+        const nextProfiles = detail.profiles.map(({ id, name }) => ({ id, name }));
+        setWorkflowOptions(nextProfiles);
+        setWorkflowProfile((current) => nextProfiles.some((item) => item.id === current) ? current : "standard");
+        return;
+      }
+      refreshWorkflowProfiles();
+    };
+    refreshWorkflowProfiles();
+    window.addEventListener("vibe-harness:extensions-changed", handleExtensionsChanged);
+    window.addEventListener("vibe-harness:skills-changed", handleSkillsChanged);
+    window.addEventListener(WORKFLOW_PROFILES_CHANGED_EVENT, handleWorkflowProfilesChanged);
     void loadModels();
     void loadProviders();
     void window.vibeHarness?.listWorkspaces().then(setWorkspaces).catch(() => undefined);
+    void window.vibeHarness?.listWorkspaceDefinitions?.()
+      .then((defs) => {
+        if (!Array.isArray(defs)) return;
+        setWorkspaceDefinitions(Object.fromEntries(defs.map((item) => [item.id, item])));
+        setWorkspaceNames((current) => ({
+          ...Object.fromEntries(defs.map((item) => [item.id, item.name])),
+          ...current,
+        }));
+      })
+      .catch(() => undefined);
     void window.vibeHarness?.getWorkspaceNames()
       .then(setWorkspaceNames)
-      .catch(() => undefined);
-    void api<{ path: string }>("/api/workspace")
-      .then(({ path }) => {
-        setWorkspace(path);
-        if (!window.vibeHarness) setWorkspaces([path]);
-      })
       .catch(() => undefined);
     void api<{ profile: (BuiltInAccountProfile & {
       reasoningEffort?: string;
@@ -1153,7 +1474,11 @@ function App() {
     void window.vibeHarness?.getWindowState().then((state) => setMaximized(state.maximized));
     const disposeWindowListener = window.vibeHarness?.onWindowStateChange(setMaximized);
     return () => {
-      window.removeEventListener("vibe-harness:extensions-changed", refreshSlashCommands);
+      commandsMounted = false;
+      if (commandsRetryTimer !== null) window.clearTimeout(commandsRetryTimer);
+      window.removeEventListener("vibe-harness:extensions-changed", handleExtensionsChanged);
+      window.removeEventListener("vibe-harness:skills-changed", handleSkillsChanged);
+      window.removeEventListener(WORKFLOW_PROFILES_CHANGED_EVENT, handleWorkflowProfilesChanged);
       disposeWindowListener?.();
     };
   }, []);
@@ -1167,52 +1492,44 @@ function App() {
   }, [subagentSettings]);
 
   useEffect(() => {
-    const id = openedSubagentSession?.id;
-    if (!id) return;
+    const childIds = [
+      ...(openedSubagentSession?.id ? [openedSubagentSession.id] : []),
+      ...(sideChatSession?.id && sideChatSession.id !== openedSubagentSession?.id
+        ? [sideChatSession.id]
+        : []),
+    ];
+    if (childIds.length === 0) return;
     let cancelled = false;
-    void api<{ inheritedPermissionMode: PermissionMode }>(
-      `/api/sessions/${encodeURIComponent(id)}/child-permission`,
-      {},
-      sessionWorkspaceRef.current.get(id) ?? workspace,
-    ).then((result) => {
-      if (!cancelled) setSubagentInheritedPermission({ sessionId: id, mode: result.inheritedPermissionMode });
-    }).catch(() => {
-      if (!cancelled) setSubagentInheritedPermission(null);
-    });
-    return () => { cancelled = true; };
-  }, [openedSubagentSession?.id, permissionMode, workspace]);
-
-  useLayoutEffect(() => {
-    if (!subagentPermissionMenuOpen) return;
-    const position = () => {
-      const rect = subagentPermissionMenuRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setSubagentPermissionPopupPosition({
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - 296)),
-        bottom: Math.max(8, window.innerHeight - rect.top + 8),
-      });
-    };
-    position();
-    const closeOutside = (event: PointerEvent) => {
-      if (!subagentPermissionMenuRef.current?.contains(event.target as Node)
-        && !subagentPermissionPopupRef.current?.contains(event.target as Node)) {
-        setSubagentPermissionMenuOpen(false);
+    void Promise.all(childIds.map(async (id) => {
+      try {
+        const result = await api<{ inheritedPermissionMode: PermissionMode }>(
+          `/api/sessions/${encodeURIComponent(id)}/child-permission`,
+          {},
+          sessionWorkspaceRef.current.get(id) ?? workspace,
+        );
+        if (!cancelled) {
+          setChildInheritedPermissions((current) =>
+            current[id] === result.inheritedPermissionMode
+              ? current
+              : { ...current, [id]: result.inheritedPermissionMode });
+        }
+      } catch {
+        // Preserve existing permission state if lookup fails transiently.
       }
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSubagentPermissionMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    return () => {
-      document.removeEventListener("pointerdown", closeOutside);
-      document.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-    };
-  }, [subagentPermissionMenuOpen]);
+    }));
+    return () => { cancelled = true; };
+  }, [openedSubagentSession?.id, sideChatSession?.id, permissionMode, workspace]);
+
+  useEffect(() => {
+    if (!inspector || inspectorTab !== "sidechat" || view !== "chat") return;
+    if (!session?.id) {
+      setSideChatSession(null);
+      setSideChatLoading(false);
+      return;
+    }
+    if (sideChatSession) return;
+    void ensureSideChatSession(session.id, workspace);
+  }, [inspector, inspectorTab, view, session?.id, sideChatSession, workspace]);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -1247,68 +1564,119 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.allSettled([
-      api<{ skills: Array<{ name: string; description: string; source: string }> }>("/api/skills"),
-      api<{ entries: Array<{
-        id: string;
-        type: string;
-        name: string;
-        description: string;
-        source: string;
-        installed: boolean;
-        installable: boolean;
-      }>; icons?: Record<string, string> }>("/api/marketplace"),
-      api<{ entries: Array<{
-        id: string;
-        type: string;
-        name: string;
-        description: string;
-        source: string;
-        installed: boolean;
-        installable: boolean;
-      }>; icons?: Record<string, string> }>("/api/marketplace?channel=community"),
-    ]).then(([installedResult, officialResult, communityResult]) => {
+    let skillsSequence = 0;
+    let officialSequence = 0;
+    let communitySequence = 0;
+    let skillsRetryTimer: number | null = null;
+    let officialRetryTimer: number | null = null;
+    const activeWorkspace = workspace || undefined;
+
+    const commitSlashSkills = () => {
       if (cancelled) return;
-      const choices = new Map<string, SlashSkillSuggestion>();
-      if (installedResult.status === "fulfilled") {
-        for (const skill of installedResult.value.skills) {
-          choices.set(skill.name, {
-            id: skill.name,
-            name: skill.name,
-            description: skill.description,
-            source: skill.source,
-            installed: true,
-          });
-        }
-      }
-      const catalogs = [
-        ...(officialResult.status === "fulfilled"
-          ? officialResult.value.entries.map((entry) => ({ entry, channel: undefined }))
-          : []),
-        ...(communityResult.status === "fulfilled"
-          ? communityResult.value.entries.map((entry) => ({ entry, channel: "community" as const }))
-          : []),
-      ];
       setSlashIcons({
-        ...(officialResult.status === "fulfilled" ? officialResult.value.icons : {}),
-        ...(communityResult.status === "fulfilled" ? communityResult.value.icons : {}),
+        ...officialCatalogSkillsRef.current.icons,
+        ...communityCatalogSkillsRef.current.icons,
       });
-      for (const { entry, channel } of catalogs) {
-        if (entry.type !== "skill" || !entry.installable) continue;
-        const installed = choices.get(entry.id)?.installed === true || entry.installed;
-        choices.set(entry.id, {
-          id: entry.id,
-          name: entry.name,
-          description: entry.description,
-          source: entry.source,
-          installed,
-          ...(channel ? { channel } : {}),
-        });
+      setSlashSkills(mergeSlashSkills({
+        installedSkills: installedSlashSkillsRef.current,
+        officialEntries: officialCatalogSkillsRef.current.entries,
+        communityEntries: communityCatalogSkillsRef.current.entries,
+      }));
+    };
+
+    const refreshInstalledSkills = (attempt = 0) => {
+      if (skillsRetryTimer !== null) {
+        window.clearTimeout(skillsRetryTimer);
+        skillsRetryTimer = null;
       }
-      setSlashSkills([...choices.values()]);
-    });
-    return () => { cancelled = true; };
+      const sequence = ++skillsSequence;
+      void api<{ skills: Array<{ name: string; description: string; source: string }> }>(
+        "/api/skills",
+        {},
+        activeWorkspace,
+      ).then(({ skills }) => {
+        if (cancelled || sequence !== skillsSequence) return;
+        installedSlashSkillsRef.current = skills;
+        commitSlashSkills();
+      }).catch(() => {
+        if (cancelled || sequence !== skillsSequence || attempt >= 3) return;
+        const delays = [600, 1500, 3000];
+        skillsRetryTimer = window.setTimeout(() => refreshInstalledSkills(attempt + 1), delays[attempt] ?? 3000);
+      });
+    };
+
+    const refreshOfficialCatalog = (attempt = 0) => {
+      if (officialRetryTimer !== null) {
+        window.clearTimeout(officialRetryTimer);
+        officialRetryTimer = null;
+      }
+      const sequence = ++officialSequence;
+      void api<{
+        entries: SlashSkillCatalogEntry[];
+        icons?: Record<string, string>;
+      }>("/api/marketplace", {}, activeWorkspace).then(({ entries, icons }) => {
+        if (cancelled || sequence !== officialSequence) return;
+        officialCatalogSkillsRef.current = {
+          loaded: true,
+          entries: entries.map((entry) => ({ ...entry })),
+          icons: icons ?? {},
+        };
+        commitSlashSkills();
+      }).catch(() => {
+        if (cancelled || sequence !== officialSequence || attempt >= 2) return;
+        const delays = [800, 2000];
+        officialRetryTimer = window.setTimeout(() => refreshOfficialCatalog(attempt + 1), delays[attempt] ?? 2000);
+      });
+    };
+
+    const refreshCommunityCatalog = () => {
+      const sequence = ++communitySequence;
+      void api<{
+        entries: SlashSkillCatalogEntry[];
+        icons?: Record<string, string>;
+      }>("/api/marketplace?channel=community", {}, activeWorkspace).then(({ entries, icons }) => {
+        if (cancelled || sequence !== communitySequence) return;
+        communityCatalogSkillsRef.current = {
+          loaded: true,
+          entries: entries.map((entry) => ({ ...entry, channel: "community" as const })),
+          icons: icons ?? {},
+        };
+        commitSlashSkills();
+      }).catch(() => undefined);
+    };
+
+    const loadSlashSkills = (options?: { readonly refreshCatalog?: boolean }) => {
+      refreshInstalledSkills(0);
+      if (options?.refreshCatalog === true || !officialCatalogSkillsRef.current.loaded) {
+        refreshOfficialCatalog(0);
+      }
+      if (options?.refreshCatalog === true || !communityCatalogSkillsRef.current.loaded) {
+        refreshCommunityCatalog();
+      }
+    };
+
+    refreshSlashSkillsRef.current = loadSlashSkills;
+    loadSlashSkills({ refreshCatalog: !officialCatalogSkillsRef.current.loaded });
+    refreshSlashCommandsRef.current();
+    return () => {
+      cancelled = true;
+      if (skillsRetryTimer !== null) window.clearTimeout(skillsRetryTimer);
+      if (officialRetryTimer !== null) window.clearTimeout(officialRetryTimer);
+    };
   }, [workspace]);
+
+  const mentionDirectoryCacheRef = useRef(new Map<string, WorkspaceEntry[]>());
+  const lastSlashRefreshAtRef = useRef(0);
+  const slashMenuVisible = slashQuery !== null || plusMenuOpen;
+  useEffect(() => {
+    if (!slashMenuVisible) return;
+    const now = Date.now();
+    const missingData = slashSkills.length === 0 || slashCommands.length === 0;
+    if (!missingData && now - lastSlashRefreshAtRef.current < 1_000) return;
+    lastSlashRefreshAtRef.current = now;
+    refreshSlashSkillsRef.current({ refreshCatalog: !officialCatalogSkillsRef.current.loaded });
+    refreshSlashCommandsRef.current();
+  }, [slashMenuVisible]);
 
   useEffect(() => {
     const openDiagnosticFile = (event: Event) => {
@@ -1362,27 +1730,82 @@ function App() {
   }, [session?.id]);
 
   useEffect(() => {
+    mentionDirectoryCacheRef.current.clear();
+    const invalidateMentionCache = () => mentionDirectoryCacheRef.current.clear();
+    window.addEventListener("vibe-workspace-changed", invalidateMentionCache);
+    return () => window.removeEventListener("vibe-workspace-changed", invalidateMentionCache);
+  }, [workspace, workspaceDefinitions]);
+
+  useEffect(() => {
     if (!mentionQuery || !workspace) {
       setMentionEntries([]);
       return;
     }
     let current = true;
-    const separator = mentionQuery.query.lastIndexOf("/");
-    const directory = separator >= 0 ? mentionQuery.query.slice(0, separator) : "";
-    const prefix = separator >= 0 ? mentionQuery.query.slice(separator + 1) : mentionQuery.query;
-    void api<{ entries: WorkspaceEntry[] }>(
-      `/api/workspace/files?path=${encodeURIComponent(directory)}`,
-    ).then(({ entries }) => {
+    const folders = workspaceDefinitions[workspace]?.folders ?? [];
+    const queryText = mentionQuery.query;
+    const separator = queryText.lastIndexOf("/");
+    const matchedFolder = folders.length > 1
+      ? folders.find((item) => queryText === item.alias || queryText.startsWith(`${item.alias}/`))
+      : undefined;
+    const relQuery = matchedFolder
+      ? queryText.slice(matchedFolder.alias.length + 1)
+      : queryText;
+    const relSep = relQuery.lastIndexOf("/");
+    const directory = relSep >= 0 ? relQuery.slice(0, relSep) : "";
+    const prefix = relSep >= 0 ? relQuery.slice(relSep + 1) : relQuery;
+    const targetFolder = matchedFolder ?? folders[0];
+    const folderQuery = targetFolder ? `folder=${encodeURIComponent(targetFolder.id)}&` : "";
+    const cacheKey = `${workspace}::${targetFolder?.id ?? ""}::${directory}`;
+
+    const applyEntries = (entries: WorkspaceEntry[]) => {
       if (!current) return;
-      setMentionEntries(entries
-        .filter((entry) => entry.name.toLocaleLowerCase().startsWith(prefix.toLocaleLowerCase()))
-        .slice(0, 12));
+      const lowerPrefix = prefix.toLocaleLowerCase();
+      const mapped = matchedFolder
+        ? entries
+            .filter((entry) => entry.name.toLocaleLowerCase().startsWith(lowerPrefix))
+            .map((entry) => ({
+              ...entry,
+              name: `${matchedFolder.alias}/${entry.name}`,
+              path: `${matchedFolder.alias}/${entry.path}`,
+            }))
+        : [
+            ...(folders.length > 1 && separator < 0
+              ? folders
+                  .filter((item) => item.alias.toLocaleLowerCase().startsWith(lowerPrefix))
+                  .map((item): WorkspaceEntry => ({
+                    name: item.alias,
+                    path: item.alias,
+                    type: "directory",
+                  }))
+              : []),
+            ...entries.filter((entry) => entry.name.toLocaleLowerCase().startsWith(lowerPrefix)),
+          ];
+      setMentionEntries(mapped.slice(0, 12));
       setMentionActiveIndex(0);
-    }).catch(() => {
-      if (current) setMentionEntries([]);
-    });
-    return () => { current = false; };
-  }, [mentionQuery?.query, workspace]);
+    };
+
+    const cached = mentionDirectoryCacheRef.current.get(cacheKey);
+    if (cached) {
+      applyEntries(cached);
+      return () => { current = false; };
+    }
+
+    const timer = window.setTimeout(() => {
+      void api<{ entries: WorkspaceEntry[] }>(
+        `/api/workspace/files?${folderQuery}path=${encodeURIComponent(directory)}`,
+      ).then(({ entries }) => {
+        mentionDirectoryCacheRef.current.set(cacheKey, entries);
+        applyEntries(entries);
+      }).catch(() => {
+        if (current) setMentionEntries([]);
+      });
+    }, 65);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [mentionQuery?.query, workspace, workspaceDefinitions]);
 
   useEffect(() => {
     let current = true;
@@ -1392,6 +1815,10 @@ function App() {
     }));
     for (const { path, source } of sources) {
     source.onopen = () => {
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        refreshSlashSkillsRef.current({ refreshCatalog: !officialCatalogSkillsRef.current.loaded });
+        refreshSlashCommandsRef.current();
+      }
       // SSE can reconnect after the approval event was emitted. Reconcile from
       // the broker each time so the request stays actionable in the renderer.
       const revisionAtRequest = approvalRevision(path);
@@ -1407,7 +1834,7 @@ function App() {
           ]);
           if (pending.length > 0 && sameWorkspacePath(path, workspaceRef.current)) {
             setView("chat");
-            setStatus("已恢复等待批准的工具请求");
+            setStatus(translate("mainRuntime.approvalRestored"));
           }
         })
         .catch(() => {});
@@ -1435,7 +1862,7 @@ function App() {
         : [...items, approval]);
       if (sameWorkspacePath(path, workspaceRef.current)) {
         setView("chat");
-        setStatus(`等待批准：${approval.tool}`);
+        setStatus(translate("mainRuntime.waitingApproval", { tool: approval.tool }));
       }
     });
     source.addEventListener("permission_blocked", (event) => {
@@ -1446,7 +1873,7 @@ function App() {
         tool: string;
         mode: string;
       };
-      const message = `只读策略没有自动执行 ${blocked.tool}；如需继续，请切换到“每次询问”后重试。`;
+      const message = translate("mainRuntime.readOnlyBlocked", { tool: blocked.tool });
       updateSessionRun(blocked.sessionId, (run) => {
         if (blocked.toolCallId && run.events.some((item) => item.type === "permission_blocked"
           && item.toolCallId === blocked.toolCallId)) return run;
@@ -1490,7 +1917,7 @@ function App() {
       ]);
       if (sameWorkspacePath(path, workspaceRef.current)) {
         setView("chat");
-        setStatus("Agent 正在等待你的回答");
+        setStatus(translate("mainRuntime.waitingAnswer"));
       }
     });
     source.addEventListener("ask_user_resolved", (event) => {
@@ -1499,14 +1926,51 @@ function App() {
     });
     source.addEventListener("subagent", (event) => {
       const progress = JSON.parse((event as MessageEvent<string>).data) as SubagentProgressEvent;
+      const flushChildTextDelta = (childId: string) => {
+        const timer = subagentTextFlushTimersRef.current.get(childId);
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          subagentTextFlushTimersRef.current.delete(childId);
+        }
+        const delta = pendingSubagentDeltasRef.current.get(childId);
+        if (!delta) return;
+        pendingSubagentDeltasRef.current.delete(childId);
+        updateSessionRun(childId, (current) => ({
+          ...current,
+          busy: true,
+          events: appendCoalescedStreamEvents(current.events, [{
+            type: "text_delta",
+            text: delta,
+            streaming: true,
+            receivedAt: Date.now(),
+          } as AgentEvent]).slice(-5_000),
+        }));
+        setSubagentRuns((current) => current.map((run) => run.childSessionId === childId
+          ? { ...run, output: `${run.output}${delta}`.slice(-12_000) }
+          : run));
+      };
+
       if (progress.phase === "started") {
+        pendingSubagentDeltasRef.current.delete(progress.childSessionId);
         updateSessionRun(progress.childSessionId, () => ({
           ...EMPTY_SESSION_RUN,
           busy: true,
-          status: "子 Agent 正在处理…",
+          status: translate("mainRuntime.subagentWorking"),
         }));
       } else if (progress.phase === "event") {
         const childEvent = { ...progress.event, receivedAt: Date.now() } as AgentEvent;
+        if (childEvent.type === "text_delta" && typeof childEvent.text === "string") {
+          const prev = pendingSubagentDeltasRef.current.get(progress.childSessionId) ?? "";
+          pendingSubagentDeltasRef.current.set(progress.childSessionId, `${prev}${childEvent.text}`);
+          if (!subagentTextFlushTimersRef.current.has(progress.childSessionId)) {
+            const timer = window.setTimeout(() => {
+              flushChildTextDelta(progress.childSessionId);
+            }, 60);
+            subagentTextFlushTimersRef.current.set(progress.childSessionId, timer);
+          }
+          return;
+        }
+        flushChildTextDelta(progress.childSessionId);
         const childProgress: ToolProgressSummary = {
           count: typeof childEvent.count === "number" ? childEvent.count : 0,
           ...(Array.isArray(childEvent.names)
@@ -1520,10 +1984,11 @@ function App() {
           events: [...current.events, childEvent].slice(-5_000),
           ...(childEvent.type === "tool_call_progress" ? {
             toolProgress: childProgress,
-            status: toolProgressTarget(childProgress) ?? toolPreparingLabel(childProgress) ?? "正在准备工具调用…",
+            status: toolProgressTarget(childProgress) ?? toolPreparingLabel(childProgress) ?? translate("mainRuntime.preparingTool"),
           } : {}),
         }));
       } else {
+        flushChildTextDelta(progress.childSessionId);
         setStoppingSessionIds((current) => {
           if (!current.has(progress.childSessionId)) return current;
           const next = new Set(current);
@@ -1534,7 +1999,7 @@ function App() {
           ...current,
           busy: false,
           toolProgress: null,
-          status: progress.phase === "completed" ? "就绪" : progress.error.message,
+          status: progress.phase === "completed" ? translate("mainRuntime.ready") : progress.error.message,
         }));
       }
       setSubagentRuns((current) => {
@@ -1543,7 +2008,7 @@ function App() {
           parentSessionId: progress.parentSessionId,
           childSessionId: progress.childSessionId,
           runId: progress.runId,
-          role: "子 Agent",
+          role: translate("mainRuntime.subagentDefaultRole"),
           task: "",
             background: false,
           status: "running",
@@ -1558,6 +2023,7 @@ function App() {
             ...base,
             runId: progress.runId,
             role: progress.role,
+            ...(progress.roleId === undefined ? {} : { roleId: progress.roleId }),
             task: progress.task,
             background: progress.background,
             startedAt: progress.startedAt,
@@ -1572,17 +2038,19 @@ function App() {
           };
         } else if (progress.phase === "event") {
           const childEvent = progress.event;
+          const nextPreparing = childEvent.type === "tool_call_progress"
+            ? toolProgressTarget(childEvent) ?? toolPreparingLabel(childEvent) ?? undefined
+            : childEvent.type === "tool_start"
+              ? undefined
+              : base.preparing;
+          const addedTool = childEvent.type === "tool_start" ? 1 : 0;
+          if (existing && addedTool === 0 && nextPreparing === base.preparing) {
+            return current;
+          }
           next = {
             ...base,
-            preparing: childEvent.type === "tool_call_progress"
-              ? toolProgressTarget(childEvent) ?? toolPreparingLabel(childEvent) ?? undefined
-              : childEvent.type === "tool_start"
-                ? undefined
-                : base.preparing,
-            toolCalls: base.toolCalls + (childEvent.type === "tool_start" ? 1 : 0),
-            output: childEvent.type === "text_delta"
-              ? `${base.output}${childEvent.text}`.slice(-12_000)
-              : base.output,
+            preparing: nextPreparing,
+            toolCalls: base.toolCalls + addedTool,
           };
         } else if (progress.phase === "completed") {
           next = {
@@ -1635,6 +2103,8 @@ function App() {
     source.addEventListener("workspace-changed", (event) => {
       const change = JSON.parse((event as MessageEvent<string>).data) as {
         root: string;
+        folderIds?: string[];
+        prefixedPaths?: string[];
         paths: string[];
         git: boolean;
         degraded: boolean;
@@ -1643,9 +2113,55 @@ function App() {
         window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: change }));
       }
     });
+    source.addEventListener("workspace-folders-changed", (event) => {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as {
+        id?: string;
+        name?: string;
+        folders?: WorkspaceFolderItem[];
+      };
+      const targetId = payload.id?.trim() || path;
+      if (Array.isArray(payload.folders) && payload.folders.length > 0) {
+        setWorkspaceDefinitions((current) => ({
+          ...current,
+          [targetId]: {
+            id: targetId,
+            name: payload.name?.trim() || current[targetId]?.name || payload.folders![0]!.alias,
+            folders: payload.folders!,
+          },
+        }));
+        if (payload.name?.trim()) {
+          setWorkspaceNames((current) => ({ ...current, [targetId]: payload.name!.trim() }));
+        }
+      }
+    });
+    source.addEventListener("skills-changed", () => {
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        refreshSlashSkillsRef.current();
+        window.dispatchEvent(new CustomEvent("vibe-harness:skills-changed"));
+      }
+    });
+    source.addEventListener("commands-changed", () => {
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        refreshSlashCommandsRef.current();
+      }
+    });
+    source.addEventListener("workspace-folders-changed", () => {
+      if (sameWorkspacePath(path, workspaceRef.current)) {
+        lastSlashRefreshAtRef.current = Date.now();
+        refreshSlashSkillsRef.current();
+        refreshSlashCommandsRef.current();
+        window.dispatchEvent(new CustomEvent("vibe-harness:skills-changed"));
+        window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [] } }));
+      }
+    });
     }
     return () => {
       current = false;
+      for (const timer of subagentTextFlushTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      subagentTextFlushTimersRef.current.clear();
+      pendingSubagentDeltasRef.current.clear();
       for (const { source } of sources) source.close();
     };
   }, [eventWorkspaceKey]);
@@ -1671,14 +2187,42 @@ function App() {
   }, [session?.id, workspace]);
 
   useEffect(() => {
-    if (view === "git") void refreshGit();
-  }, [view]);
+    if (view !== "git") return;
+    const initial = gitWorkspaceRef.current || workspace;
+    if (!initial) return;
+    gitWorkspaceRef.current = initial;
+    setGitWorkspace(initial);
+    setExpandedGitWorkspaces((previous) => new Set(previous).add(initial));
+    void refreshGit();
+  }, [view, workspace]);
 
   useEffect(() => {
     if (view !== "git") return;
-    const refresh = () => { void refreshGit(); };
+    let cancelled = false;
+    for (const path of expandedGitWorkspaces) {
+      if (!workspaceDefinitions[path]) continue;
+      void api<{ repos: GitRepoSummary[] }>("/api/git/repos", {}, path).then(({ repos }) => {
+        if (!cancelled) setGitRepoCache((previous) => ({ ...previous, [path]: repos }));
+      }).catch(() => undefined);
+    }
+    return () => { cancelled = true; };
+  }, [view, expandedGitWorkspaces, workspaceDefinitions]);
+
+  useEffect(() => {
+    if (view !== "git") return;
+    let timer: number | null = null;
+    const refresh = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void refreshGit(undefined, true);
+      }, 350);
+    };
     window.addEventListener("vibe-workspace-changed", refresh);
-    return () => window.removeEventListener("vibe-workspace-changed", refresh);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("vibe-workspace-changed", refresh);
+    };
   }, [view]);
 
   useEffect(() => {
@@ -1703,10 +2247,11 @@ function App() {
     if (scrolledSessionIdRef.current !== (session?.id ?? null)) {
       scrolledSessionIdRef.current = session?.id ?? null;
       stickToBottomRef.current = true;
+      setShowJumpToLatest(false);
     }
     if (!stickToBottomRef.current) return;
     stream.scrollTop = stream.scrollHeight;
-  }, [session?.id, session?.messages?.length, events, busy, toolProgress]);
+  }, [session?.id, session?.messages?.length, events, busy]);
 
   useEffect(() => {
     if (!searchTarget || session?.id !== searchTarget.sessionId) return;
@@ -1820,7 +2365,11 @@ function App() {
     return () => { current = false; };
   }, [session?.id]);
 
-  async function refreshSessions(selectId?: string, workspacePath = workspace) {
+  async function refreshSessions(
+    selectId?: string,
+    workspacePath = workspace,
+    options?: { readonly refreshActiveDetail?: boolean },
+  ) {
     const modeRevisionAtLoadStart = composerModeRevisionRef.current;
     const requestedWorkspace = workspacePath || workspaceRef.current;
     const revision = workspaceSessionSnapshotGateRef.current.begin(requestedWorkspace);
@@ -1858,13 +2407,17 @@ function App() {
         ?? (effectiveWorkspace ? readWorkspaceSessionId(effectiveWorkspace) : null)
         ?? localStorage.getItem("vibeharness.session");
       const selected = result.sessions.find((item) => item.id === wanted) ?? result.sessions[0];
-      if (selected) await selectSession(
-        selected.id,
-        effectiveWorkspace,
-        modeRevisionAtLoadStart,
-        !currentBelongsHere && pendingComposerModeRef.current,
-      );
-      else {
+      if (selected) {
+        if (options?.refreshActiveDetail === false && selected.id === currentId) {
+          return;
+        }
+        await selectSession(
+          selected.id,
+          effectiveWorkspace,
+          modeRevisionAtLoadStart,
+          !currentBelongsHere && pendingComposerModeRef.current,
+        );
+      } else {
         // Loading or switching to an empty workspace must not manufacture a
         // chat session. Session creation belongs to the explicit New Chat action.
         ++sessionSelectionSequenceRef.current;
@@ -1926,7 +2479,7 @@ function App() {
       );
       setCheckpointRestoreId(null);
       await loadCheckpoints(session.id);
-      setStatus("文件已恢复到本轮开始前的状态");
+      setStatus(translate("mainRuntime.fileRestored"));
     } catch (error) {
       setCheckpointError(error instanceof Error ? error.message : String(error));
       setCheckpointRestoreId(null);
@@ -1969,8 +2522,16 @@ function App() {
     localStorage.setItem("vibeharness.session", loadedSession.id);
     const persistedWorkspace = workspacePath || sessionWorkspaceRef.current.get(loadedSession.id) || workspaceRef.current;
     if (persistedWorkspace) writeWorkspaceSessionId(persistedWorkspace, loadedSession.id);
-    const run = sessionRuns[loadedSession.id] ?? EMPTY_SESSION_RUN;
-    setStatus(run.status);
+    const run = sessionRunsRef.current[loadedSession.id] ?? EMPTY_SESSION_RUN;
+    if (!run.busy) {
+      pendingSessionRefreshRef.current.delete(loadedSession.id);
+      if (run.previousTurnEvents?.length) {
+        updateSessionRun(loadedSession.id, (current) => current.busy
+          ? current
+          : { ...current, previousTurnEvents: undefined });
+      }
+    }
+    setStatus(run.status || translate("mainRuntime.ready"));
   }
 
   async function fetchSessionDetail(
@@ -2006,6 +2567,7 @@ function App() {
     options?: { readonly tail?: number; readonly summary?: Session; readonly forceRefresh?: boolean },
   ) {
     const selectionSequence = ++sessionSelectionSequenceRef.current;
+    const runAttemptAtStart = activeRunAttemptRef.current.get(id);
     sessionIdRef.current = id;
     sessionWorkspaceRef.current.set(id, workspacePath);
 
@@ -2028,6 +2590,8 @@ function App() {
       void fetchSessionDetail(id, workspacePath, requestedTail)
         .then((fresh) => {
           if (selectionSequence !== sessionSelectionSequenceRef.current
+            || activeRunAttemptRef.current.get(id) !== runAttemptAtStart
+            || sessionRunsRef.current[id]?.busy
             || !sameWorkspacePath(workspacePath, workspaceRef.current)) return;
           if (sessionDetailChanged(cached!.session, fresh)) {
             applyLoadedSession(fresh, workspacePath, composerModeRevisionRef.current, false);
@@ -2037,7 +2601,9 @@ function App() {
       return;
     }
 
-    if (requestedTail > 0 || sessionIdRef.current !== id) {
+    if (!sessionRunsRef.current[id]?.busy
+      && activeRunAttemptRef.current.get(id) === runAttemptAtStart
+      && (requestedTail > 0 || sessionIdRef.current !== id)) {
       const summary = options?.summary
         ?? sessions.find((item) => item.id === id)
         ?? workspaceSessions[workspacePath]?.find((item) => item.id === id);
@@ -2050,23 +2616,26 @@ function App() {
       setCheckpointRestoreId(null);
       localStorage.setItem("vibeharness.session", id);
       if (workspacePath) writeWorkspaceSessionId(workspacePath, id);
-      setStatus((sessionRuns[id] ?? EMPTY_SESSION_RUN).status);
+      setStatus((sessionRunsRef.current[id] ?? EMPTY_SESSION_RUN).status || translate("mainRuntime.ready"));
     }
 
     let loadedSession: Session;
     try {
       loadedSession = await fetchSessionDetail(id, workspacePath, requestedTail);
     } catch (error) {
-      if (selectionSequence === sessionSelectionSequenceRef.current) {
+      if (selectionSequence === sessionSelectionSequenceRef.current
+        && activeRunAttemptRef.current.get(id) === runAttemptAtStart
+        && !sessionRunsRef.current[id]?.busy) {
         setLoadingSessionId(null);
         sessionIdRef.current = session?.id ?? null;
-        setStatus(`无法打开对话：${error instanceof Error ? error.message : String(error)}`);
+        setStatus(translate("mainRuntime.openSessionError", { error: error instanceof Error ? error.message : String(error) }));
       }
       return;
     }
-    // A slower response from an earlier click must never replace the session
-    // the user selected most recently.
+    // A slower response from an earlier click or a fetch overtaken by send() must
+    // never replace the session with stale pre-run messages.
     if (selectionSequence !== sessionSelectionSequenceRef.current
+      || activeRunAttemptRef.current.get(id) !== runAttemptAtStart
       || !sameWorkspacePath(workspacePath, workspaceRef.current)) return;
     setLoadingSessionId(null);
     applyLoadedSession(
@@ -2125,7 +2694,7 @@ function App() {
       return true;
     } catch (error) {
       if (composerModeRevisionRef.current !== intentRevision) return false;
-      setStatus(`无法切换会话模式：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.switchModeError", { error: error instanceof Error ? error.message : String(error) }));
       if (!preserveOnFailure) {
         const previousMode = target.mode ?? "default";
         composerModeRef.current = previousMode;
@@ -2138,11 +2707,38 @@ function App() {
     }
   }
 
-  function toggleSessionComposerMode(requested: "plan" | "goal") {
+  function toggleSessionComposerMode(
+    requested: Exclude<ComposerMode, "default">,
+    baseDraft = draft,
+  ): { readonly nextMode: ComposerMode; readonly appliedDraft: boolean } {
+    const previousMode = composerModeRef.current;
+    const nextMode = toggleComposerMode(previousMode, requested);
+    if (nextMode === "plan") {
+      setInspector(true);
+      setInspectorTab("plan");
+    }
     // The plus-menu is a toggle; keep its visible chip even if the session
     // metadata write is temporarily unavailable. The next send carries this
     // structured mode and retries persistence against its session.
-    void persistComposerMode(toggleComposerMode(composerModeRef.current, requested), undefined, true);
+    void persistComposerMode(nextMode, undefined, true);
+    const transition = resolveLearnModeDraftTransition({
+      previousMode,
+      nextMode,
+      draft: baseDraft,
+      defaultPrompt: translate("chat.learnDefaultPrompt"),
+    });
+    if (transition) {
+      setDraft(transition.text);
+      setDraftCaret(transition.caret);
+      setDraftQueueId(null);
+      setMentionQuery(null);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(transition.caret, transition.caret);
+      });
+      return { nextMode, appliedDraft: true };
+    }
+    return { nextMode, appliedDraft: false };
   }
 
   function openGoalPanel() {
@@ -2189,55 +2785,54 @@ function App() {
         setComposerMode("default");
         localStorage.removeItem("vibeharness.pendingComposerMode");
       }
-      setStatus(action === "clear" ? "已清除会话目标。"
-        : action === "pause" ? "目标已暂停。"
-          : action === "resume" ? "目标已恢复。"
-            : "目标已保存。");
+      setStatus(action === "clear" ? translate("mainRuntime.goalCleared")
+        : action === "pause" ? translate("mainRuntime.goalPaused")
+          : action === "resume" ? translate("mainRuntime.goalResumed")
+            : translate("mainRuntime.goalSaved"));
       return next;
     } catch (error) {
-      setStatus(`目标更新失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.goalUpdateFailed", { error: error instanceof Error ? error.message : String(error) }));
       return undefined;
     }
   }
 
   async function resumeGoal(target: Session | undefined = session ?? undefined) {
     if (!target?.goal) {
-      setStatus("当前会话没有可恢复的目标。");
+      setStatus(translate("mainRuntime.noGoalToResume"));
       return;
     }
     const updated = await changeGoal("resume", undefined, target);
     if (!updated?.goal) return;
-    await send({
+    void send({
       content: "Resume the durable goal and continue working toward its original objective. Verify the remaining acceptance criteria and update the goal with concrete evidence.",
       mode: "goal",
       session: updated,
     });
+    return true;
   }
 
-  async function implementLatestPlan(reviewedPlan?: string) {
+  async function implementLatestPlan(approvedPlan?: string) {
     const messages = session?.messages ?? [];
     const planIndex = latestPlanReplyMessageIndex(messages, session?.turns ?? []);
     const sourcePlan = planIndex < 0 ? undefined : messages[planIndex]?.content.trim();
-    const plan = reviewedPlan?.trim() || sourcePlan;
+    const plan = approvedPlan?.trim() || reviewedPlan?.trim() || sourcePlan;
     if (!session || !plan) {
-      setStatus("没有可交接的计划回复。");
+      setStatus(translate("mainRuntime.noPlanToHandoff"));
       return;
     }
     const request = [...messages.slice(0, planIndex)].reverse()
       .find((message) => message.role === "user")?.content.trim();
-    const executionSession = await createSession(sessionWorkspaceRef.current.get(session.id) ?? workspace);
-    if (!executionSession) return;
     const content = buildPlanHandoffPrompt(request, plan);
-    setStatus("已创建执行会话，正在交接完整计划…");
-    await send({ content, mode: "default", session: executionSession });
+    setStatus(translate("mainRuntime.handoffPlan"));
+    await send({ content, mode: "default", session, preserveComposerDraft: true, planHandoff: true });
   }
 
   async function compactSessionContext() {
     if (!session || contextCompacting) return;
     const sessionId = session.id;
     setContextCompacting(true);
-    setContextActionMessage("正在压缩上下文…");
-    setStatus("正在压缩上下文…");
+    setContextActionMessage(translate("mainRuntime.compacting"));
+    setStatus(translate("mainRuntime.compacting"));
     try {
       const compactRequest = (local = false) => api<{
         success: boolean;
@@ -2255,18 +2850,18 @@ function App() {
         // Keep retries bounded but long enough for a workspace server restart.
         retries: 24,
         delay: async (milliseconds) => {
-          setContextActionMessage("本地压缩连接中断，正在快速重试…");
+          setContextActionMessage(translate("mainRuntime.retryCompaction"));
           await new Promise((resolve) => window.setTimeout(resolve, Math.min(milliseconds, 1_000)));
         },
       });
-      if (!result.success) throw new Error("服务端未确认上下文压缩结果。");
+      if (!result.success) throw new Error(translate("mainRuntime.compactionUnconfirmed"));
       const successMessage = result.usedLocalFallback
-        ? `已使用本地摘录完成压缩（${result.compactedMessages} 条上下文消息）。`
+        ? translate("mainRuntime.compactedLocal", { count: result.compactedMessages })
         : result.durable === false
-        ? `压缩已完成并应用于当前运行（${result.compactedMessages} 条上下文消息）；此 Provider 的状态不能写入可恢复快照。`
-        : `压缩成功：已更新后续请求使用的上下文（${result.compactedMessages} 条消息）。`;
+        ? translate("mainRuntime.compactedProvider", { count: result.compactedMessages })
+        : translate("mainRuntime.compacted", { count: result.compactedMessages });
       setContextActionMessage(successMessage);
-      setStatus("上下文已压缩");
+      setStatus(translate("mainRuntime.compactionDone"));
       if (localStorage.getItem("vibeharness.session") === sessionId) {
         try {
           await selectSession(
@@ -2278,46 +2873,57 @@ function App() {
           );
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          setContextActionMessage(`压缩成功，但刷新会话信息失败：${message}`);
-          setStatus(`上下文已压缩；会话刷新失败：${message}`);
+          setContextActionMessage(translate("mainRuntime.compactionRefreshFailed", { error: message }));
+          setStatus(translate("mainRuntime.compactionSessionRefreshFailed", { error: message }));
         }
       }
     } catch (error) {
       const message = formatManualCompactionError(error);
-      setContextActionMessage(`压缩失败：${message}`);
-      setStatus(`上下文压缩失败：${message}`);
+      setContextActionMessage(translate("mainRuntime.compactionFailed", { error: message }));
+      setStatus(translate("mainRuntime.compactionFailed", { error: message }));
     } finally {
       setContextCompacting(false);
     }
   }
 
   async function openSubagentSession(id: string) {
+    const requestSeq = ++openSubagentRequestSeqRef.current;
     const parentWorkspace = workspaceRef.current;
     const parentSessionId = sessionIdRef.current;
+    const cached = sessionCacheRef.current.get(parentWorkspace, id)?.session;
+    const activity = subagentRunsRef.current.find((run) => run.childSessionId === id);
+    const optimisticSession: Session = cached ?? {
+      id,
+      createdAt: activity?.startedAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      title: activity?.role ?? id,
+      messages: [],
+    };
+    sessionWorkspaceRef.current.set(id, parentWorkspace);
+    setOpenedSubagentSession(optimisticSession);
+    setSubagentComposerError("");
+    setInspectorTab("subagents");
+    setInspector(true);
     try {
-      setOpenedSubagentLoading(true);
+      setOpenedSubagentLoading(!cached);
       const result = await api<{ session: Session }>(
-        `/api/sessions/${encodeURIComponent(id)}`,
+        `/api/sessions/${encodeURIComponent(id)}?tail=${DEFAULT_SESSION_MESSAGE_TAIL}`,
         {},
         parentWorkspace,
       );
-      if (!sameWorkspacePath(parentWorkspace, workspaceRef.current)
+      if (openSubagentRequestSeqRef.current !== requestSeq
+        || !sameWorkspacePath(parentWorkspace, workspaceRef.current)
         || sessionIdRef.current !== parentSessionId) return;
+      sessionCacheRef.current.set(parentWorkspace, id, result.session, DEFAULT_SESSION_MESSAGE_TAIL);
       setOpenedSubagentSession(result.session);
-      setSubagentComposerMode(result.session.mode ?? "default");
-      sessionWorkspaceRef.current.set(id, parentWorkspace);
-      setSubagentDraft("");
-      setSubagentSelectedCommand(null);
-      setSubagentSelectedSkills([]);
-      setSubagentSlashActiveIndex(0);
-      setSubagentPermissionMenuOpen(false);
-      setSubagentComposerError("");
-      setInspectorTab("subagents");
-      setInspector(true);
     } catch (error) {
-      setStatus(`无法打开子 Agent 会话：${error instanceof Error ? error.message : String(error)}`);
+      if (openSubagentRequestSeqRef.current === requestSeq) {
+        setStatus(translate("mainRuntime.subagentOpenError", { error: error instanceof Error ? error.message : String(error) }));
+      }
     } finally {
-      setOpenedSubagentLoading(false);
+      if (openSubagentRequestSeqRef.current === requestSeq) {
+        setOpenedSubagentLoading(false);
+      }
     }
   }
 
@@ -2328,8 +2934,11 @@ function App() {
     }));
   }
 
-  async function changeSubagentPermission(sessionId: string, mode: SubagentSettings["permissionMode"]) {
-    setSubagentPermissionMenuOpen(false);
+  async function applySubagentPermission(sessionId: string, mode: SubagentSettings["permissionMode"]) {
+    if (sessionId === "pending-sidechat") {
+      setSideChatPendingSettings((current) => ({ ...current, permissionMode: mode }));
+      return;
+    }
     if (subagentPermissionUpdatingRef.current) return;
     subagentPermissionUpdatingRef.current = true;
     try {
@@ -2338,16 +2947,29 @@ function App() {
         body: JSON.stringify({ permissionMode: mode ?? "inherit" }),
       }, sessionWorkspaceRef.current.get(sessionId) ?? workspace);
       updateSubagentSettings(sessionId, { permissionMode: mode });
-      setSubagentComposerError("");
+      if (sessionId === sideChatSession?.id) setSideChatError("");
+      else setSubagentComposerError("");
     } catch (error) {
-      setSubagentComposerError(`无法更新子 Agent 权限：${error instanceof Error ? error.message : String(error)}`);
+      const message = translate("mainRuntime.subagentUpdatePermissionError", { error: error instanceof Error ? error.message : String(error) });
+      if (sessionId === sideChatSession?.id) setSideChatError(message);
+      else setSubagentComposerError(message);
     } finally {
       subagentPermissionUpdatingRef.current = false;
     }
   }
 
-  async function changeParentPermission(mode: PermissionMode) {
-    setPermissionMenuOpen(false);
+  function changeSubagentPermission(sessionId: string, mode: SubagentSettings["permissionMode"]) {
+    const currentMode = sessionId === "pending-sidechat"
+      ? sideChatPendingSettings.permissionMode
+      : subagentSettings[sessionId]?.permissionMode;
+    if (mode === "full" && currentMode !== "full") {
+      setFullAccessConfirmation({ kind: "subagent", sessionId });
+      return;
+    }
+    void applySubagentPermission(sessionId, mode);
+  }
+
+  async function applyParentPermission(mode: PermissionMode) {
     const id = sessionIdRef.current;
     try {
       if (id) {
@@ -2357,15 +2979,129 @@ function App() {
       }
       setPermissionMode(mode);
     } catch (error) {
-      setStatus(`无法更新父 Agent 权限：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.parentUpdatePermissionError", { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
-  async function persistSubagentComposerMode(
+  function changeParentPermission(mode: PermissionMode) {
+    setPermissionMenuOpen(false);
+    if (mode === "full" && permissionMode !== "full") {
+      setFullAccessConfirmation({ kind: "parent" });
+      return;
+    }
+    void applyParentPermission(mode);
+  }
+
+  function sideChatStorageKey(workspacePath: string, parentSessionId: string): string {
+    return `${normalizeWorkspacePathKey(workspacePath)}::${parentSessionId}`;
+  }
+
+  function rememberSideChatMapping(workspacePath: string, parentSessionId: string, childSessionId: string) {
+    const key = sideChatStorageKey(workspacePath, parentSessionId);
+    const next = { ...sideChatIdsByParentRef.current, [key]: childSessionId };
+    sideChatIdsByParentRef.current = next;
+    sideChatSessionIdsRef.current.add(childSessionId);
+    try {
+      localStorage.setItem("vibeharness.sidechatChildren.v1", JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues when caching side-chat IDs.
+    }
+  }
+
+  async function ensureSideChatSession(
+    parentSessionId: string,
+    targetWorkspace = workspaceRef.current,
+    options?: { readonly forceFork?: boolean },
+  ): Promise<Session | undefined> {
+    const seq = ++sideChatRequestSeqRef.current;
+    const key = sideChatStorageKey(targetWorkspace, parentSessionId);
+    const existingId = options?.forceFork ? undefined : sideChatIdsByParentRef.current[key];
+    setSideChatLoading(true);
+    setSideChatError("");
+    try {
+      if (existingId) {
+        try {
+          const [loaded, childPerm] = await Promise.all([
+            api<{ session: Session }>(
+              `/api/sessions/${encodeURIComponent(existingId)}?tail=${DEFAULT_SESSION_MESSAGE_TAIL}`,
+              {},
+              targetWorkspace,
+            ),
+            api<{ inheritedPermissionMode: PermissionMode }>(
+              `/api/sessions/${encodeURIComponent(existingId)}/child-permission`,
+              {},
+              targetWorkspace,
+            ),
+          ]);
+          if (sideChatRequestSeqRef.current !== seq
+            || !sameWorkspacePath(targetWorkspace, workspaceRef.current)) return undefined;
+          sideChatSessionIdsRef.current.add(existingId);
+          sessionWorkspaceRef.current.set(existingId, targetWorkspace);
+          sessionCacheRef.current.set(targetWorkspace, existingId, loaded.session, DEFAULT_SESSION_MESSAGE_TAIL);
+          setSideChatSession(loaded.session);
+          setChildInheritedPermissions((current) => ({
+            ...current,
+            [existingId]: childPerm.inheritedPermissionMode,
+          }));
+          return loaded.session;
+        } catch {
+          // Stale or non-child session ID; fall through and fork a fresh side-chat child.
+        }
+      }
+      const forked = await api<{ session: Session; inheritedPermissionMode: PermissionMode }>(
+        `/api/sessions/${encodeURIComponent(parentSessionId)}/subagent-fork`,
+        {
+          method: "POST",
+          body: JSON.stringify({ roleName: translate("tool.sideChat") }),
+        },
+        targetWorkspace,
+      );
+      if (sideChatRequestSeqRef.current !== seq
+        || !sameWorkspacePath(targetWorkspace, workspaceRef.current)) return undefined;
+      rememberSideChatMapping(targetWorkspace, parentSessionId, forked.session.id);
+      sessionWorkspaceRef.current.set(forked.session.id, targetWorkspace);
+      sessionCacheRef.current.set(targetWorkspace, forked.session.id, forked.session, DEFAULT_SESSION_MESSAGE_TAIL);
+      setChildInheritedPermissions((current) => ({
+        ...current,
+        [forked.session.id]: forked.inheritedPermissionMode,
+      }));
+      if (sideChatPendingSettings.model || sideChatPendingSettings.reasoningEffort || sideChatPendingSettings.permissionMode) {
+        const pending = sideChatPendingSettings;
+        setSideChatPendingSettings({});
+        updateSubagentSettings(forked.session.id, pending);
+        if (pending.permissionMode) {
+          await api(`/api/sessions/${encodeURIComponent(forked.session.id)}/child-permission`, {
+            method: "PUT",
+            body: JSON.stringify({ permissionMode: pending.permissionMode }),
+          }, targetWorkspace).catch(() => undefined);
+        }
+      }
+      setSideChatSession(forked.session);
+      return forked.session;
+    } catch (error) {
+      if (sideChatRequestSeqRef.current === seq) {
+        setSideChatError(error instanceof Error ? error.message : String(error));
+      }
+      return undefined;
+    } finally {
+      if (sideChatRequestSeqRef.current === seq) setSideChatLoading(false);
+    }
+  }
+
+  async function startNewSideChat() {
+    if (!session?.id) return;
+    if (sideChatSession && sideChatRunning) {
+      await stopSubagent(sideChatSession.id);
+    }
+    await ensureSideChatSession(session.id, workspace, { forceFork: true });
+  }
+
+  async function persistChildComposerMode(
+    targetSession: Session | null,
     next: ComposerMode,
-    targetSession = openedSubagentSession,
+    setSessionState: typeof setOpenedSubagentSession,
+    setErrorState: (message: string) => void,
   ): Promise<boolean> {
-    setSubagentComposerMode(next);
     if (!targetSession || (targetSession.mode ?? "default") === next) return true;
     const workspacePath = sessionWorkspaceRef.current.get(targetSession.id) ?? workspace;
     try {
@@ -2373,151 +3109,50 @@ function App() {
         method: "PUT",
         body: JSON.stringify({ mode: next }),
       }, workspacePath);
-      setOpenedSubagentSession((current) => current?.id === targetSession.id
+      setSessionState((current) => current?.id === targetSession.id
         ? { ...current, mode: next }
         : current);
       return true;
     } catch (error) {
-      setSubagentComposerError(`无法切换子 Agent 模式：${error instanceof Error ? error.message : String(error)}`);
+      setErrorState(translate("mainRuntime.subagentModeError", { error: error instanceof Error ? error.message : String(error) }));
       return false;
     }
   }
 
-  function selectSubagentSlashCommand(command: SlashCommandSuggestion) {
-    const next = replaceSlashCommandMatch(
-      subagentDraft,
-      subagentSlashMatch,
-      command.mode || isPluginCommand(command) ? "" : insertSlashCommand(command.name),
-    );
-    if (command.mode) {
-      void persistSubagentComposerMode(
-        toggleComposerMode(subagentComposerMode, command.mode),
-      );
-      setSubagentSelectedCommand(null);
-      setSubagentSelectedSkills([]);
-      setSubagentDraft(next.text);
-      setSubagentDraftCaret(next.caret);
-      requestAnimationFrame(() => {
-        subagentTextareaRef.current?.focus();
-        subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
-      });
-      return;
-    }
-    if (isPluginCommand(command)) {
-      setSubagentSelectedCommand(command);
-      setSubagentSelectedSkills([]);
-      setSubagentDraft(next.text);
-      setSubagentDraftCaret(next.caret);
-      requestAnimationFrame(() => {
-        subagentTextareaRef.current?.focus();
-        subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
-      });
-      return;
-    }
-    setSubagentSelectedCommand(null);
-    setSubagentSelectedSkills([]);
-    setSubagentDraft(next.text);
-    setSubagentDraftCaret(next.caret);
-    requestAnimationFrame(() => {
-      subagentTextareaRef.current?.focus();
-      subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
-    });
-  }
-
-  async function selectSubagentSlashSkill(skill: SlashSkillSuggestion) {
-    if (!skill.installed) {
-      try {
-        await api("/api/marketplace/install", {
-          method: "POST",
-          body: JSON.stringify({
-            type: "skill",
-            id: skill.id,
-            ...(skill.channel ? { channel: skill.channel } : {}),
-          }),
-        });
-        setSlashSkills((items) => items.map((item) => item.id === skill.id
-          ? { ...item, installed: true }
-          : item));
-      } catch (error) {
-        setSubagentComposerError(`无法安装 Skill：${error instanceof Error ? error.message : String(error)}`);
-        return;
-      }
-    }
-    const next = replaceSlashCommandMatch(subagentDraft, subagentSlashMatch, "");
-    setSubagentSelectedSkills((items) => items.some((item) => item.id === skill.id)
-      ? items
-      : [...items, { ...skill, installed: true }]);
-    setSubagentSelectedCommand(null);
-    setSubagentDraft(next.text);
-    setSubagentDraftCaret(next.caret);
-    setSubagentComposerError("");
-    requestAnimationFrame(() => {
-      subagentTextareaRef.current?.focus();
-      subagentTextareaRef.current?.setSelectionRange(next.caret, next.caret);
-    });
-  }
-
-  async function sendSubagentMessage() {
-    const child = openedSubagentSession;
-    const typedModeCommand = !subagentSelectedCommand && subagentSelectedSkills.length === 0
-      ? parseModeSlashCommand(subagentDraft)
-      : null;
-    if (typedModeCommand && child) {
-      const nextMode = typedModeCommand.task
-        ? typedModeCommand.mode
-        : toggleComposerMode(subagentComposerMode, typedModeCommand.mode);
-      if (!typedModeCommand.task) {
-        void persistSubagentComposerMode(nextMode, child);
-        setSubagentDraft("");
-        return;
-      }
-    }
-    const modeForSend = typedModeCommand?.task ? typedModeCommand.mode : subagentComposerMode;
-    const content = typedModeCommand?.task ?? subagentDraft.trim();
-    const sentText = typedModeCommand?.task
-      ? content
-      : subagentSelectedCommand
-      ? encodePluginCommandPrompt(subagentSelectedCommand, subagentDraft.trim())
-      : subagentSelectedSkills.length > 0
-        ? encodeSkillReferencePrompt(subagentSelectedSkills, subagentDraft.trim())
-        : encodeTypedPluginCommand(subagentDraft.trim(), slashCommands);
-    if (!child || !sentText || (subagentSelectedSkills.length > 0 && !subagentDraft.trim())) return;
-    if (subagentDraft.trim()) {
-      setSubagentSentHistory((current) => appendInputHistory(current, subagentDraft));
-      setSubagentHistoryState(INITIAL_INPUT_HISTORY_STATE);
-    }
+  async function sendChildSessionMessage(input: {
+    readonly child: Session;
+    readonly message: string;
+    readonly mode: ComposerMode;
+    readonly onAccepted: () => void;
+    readonly setSessionState: typeof setOpenedSubagentSession;
+    readonly setErrorState: (message: string) => void;
+  }) {
+    const { child, message: sentText, mode: modeForSend, onAccepted, setSessionState, setErrorState } = input;
     const childWorkspace = sessionWorkspaceRef.current.get(child.id) ?? workspace;
     const run = sessionRuns[child.id] ?? EMPTY_SESSION_RUN;
     const childAlreadyRunning = run.busy
       || subagentRuns.some((activity) => activity.childSessionId === child.id && activity.status === "running");
     if (childAlreadyRunning) {
-      if (modeForSend === "plan") {
-        setSubagentComposerError("子 Agent 正在运行，无法在本轮切换为只读计划模式。请停止本轮后再发送。");
-        return;
-      }
-      if (modeChangesActiveRun(modeForSend, child.mode ?? "default")) {
-        setSubagentComposerError("子 Agent 当前回合保持原有模式；这条消息没有发送。请等待本轮结束后再发送，或停止本轮以切换模式。");
-        return;
-      }
       try {
         await api(`/api/sessions/${encodeURIComponent(child.id)}/steer`, {
           method: "POST",
           body: JSON.stringify({ message: sentText }),
         }, childWorkspace);
-        setSubagentDraft("");
-        setSubagentSelectedCommand(null);
-        setSubagentSelectedSkills([]);
-        setSubagentComposerError("");
+        onAccepted();
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        setSubagentComposerError(message);
+        setErrorState(error instanceof Error ? error.message : String(error));
       }
       return;
     }
 
-    if (!await persistSubagentComposerMode(modeForSend, child)) return;
+    if (!await persistChildComposerMode(child, modeForSend, setSessionState, setErrorState)) return;
 
-    setOpenedSubagentSession((current) => current?.id !== child.id ? current : {
+    const childSettings = subagentSettings[child.id] ?? {};
+    const effectiveModel = childSettings.model ?? model;
+    const effectiveReasoning = childSettings.reasoningEffort
+      ?? (childSettings.model ? "" : selectedReasoningEffort);
+
+    setSessionState((current) => current?.id !== child.id ? current : {
       ...current,
       messages: [...(current.messages ?? []), {
         role: "user",
@@ -2525,29 +3160,26 @@ function App() {
         createdAt: new Date().toISOString(),
       }],
     });
-    setSubagentDraft("");
-    setSubagentSelectedCommand(null);
-    setSubagentSelectedSkills([]);
-    setSubagentComposerError("");
-    updateSessionRun(child.id, () => ({ ...EMPTY_SESSION_RUN, busy: true, status: "Agent 正在处理…" }));
+    onAccepted();
+    updateSessionRun(child.id, () => ({ ...EMPTY_SESSION_RUN, busy: true, status: translate("tool.agentReplying") }));
     try {
       const result = await api<{ status?: string; summary?: string }>(`/api/sessions/${encodeURIComponent(child.id)}/subagent-continue`, {
         method: "POST",
         body: JSON.stringify({
           message: sentText,
-          ...(subagentEffectiveModel ? { model: subagentEffectiveModel } : {}),
-          ...(subagentEffectiveReasoning ? { reasoningEffort: subagentEffectiveReasoning } : {}),
-          permissionMode: modeForSend === "plan" ? "read-only" : subagentSettings[child.id]?.permissionMode ?? "inherit",
+          ...(effectiveModel ? { model: effectiveModel } : {}),
+          ...(effectiveReasoning ? { reasoningEffort: effectiveReasoning } : {}),
+          permissionMode: modeForSend === "plan" ? "read-only" : childSettings.permissionMode ?? "inherit",
           sessionMode: modeForSend,
         }),
       }, childWorkspace);
       if (result.status === "failed" || result.status === "aborted") {
-        setSubagentComposerError(result.summary || (result.status === "aborted" ? "子 Agent 已停止" : "子 Agent 执行失败"));
+        setErrorState(result.summary || translate(result.status === "aborted" ? "mainRuntime.subagentStopped" : "mainRuntime.subagentFailed"));
       }
       await refreshSubagentSession(child.id, childWorkspace);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setSubagentComposerError(message);
+      setErrorState(message);
       setSessionRunStatus(child.id, message);
       await refreshSubagentSession(child.id, childWorkspace).catch(() => undefined);
     } finally {
@@ -2555,13 +3187,41 @@ function App() {
       updateSessionRun(child.id, (current) => ({ ...current, busy: false, toolProgress: null }));
     }
   }
+
+  async function sendSideChatMessage(payload: {
+    readonly message: string;
+    readonly mode: ComposerMode;
+    readonly onAccepted: () => void;
+  }) {
+    let targetChild = sideChatSession;
+    if (!targetChild) {
+      const activeParent = session ?? await createSession(workspace);
+      if (!activeParent) {
+        setSideChatError(translate("mainRuntime.sessionCreateError", { error: "" }));
+        return;
+      }
+      targetChild = await ensureSideChatSession(activeParent.id, workspace) ?? null;
+      if (!targetChild) return;
+    }
+    await sendChildSessionMessage({
+      child: targetChild,
+      message: payload.message,
+      mode: payload.mode,
+      onAccepted: payload.onAccepted,
+      setSessionState: setSideChatSession,
+      setErrorState: setSideChatError,
+    });
+  }
+
   async function refreshSubagentSession(id: string, workspacePath = workspace) {
     const result = await api<{ session: Session }>(
-      `/api/sessions/${encodeURIComponent(id)}`,
+      `/api/sessions/${encodeURIComponent(id)}?tail=${DEFAULT_SESSION_MESSAGE_TAIL}`,
       {},
       workspacePath,
     );
+    sessionCacheRef.current.set(workspacePath, id, result.session, DEFAULT_SESSION_MESSAGE_TAIL);
     setOpenedSubagentSession((current) => current?.id === id ? result.session : current);
+    setSideChatSession((current) => current?.id === id ? result.session : current);
   }
 
   function panelResizeBounds(side: PanelResizeSide) {
@@ -2584,6 +3244,7 @@ function App() {
       startWidth,
       latestWidth: startWidth,
     };
+    document.body.dataset.resizingPanel = side;
     event.currentTarget.dataset.dragging = "true";
   }
 
@@ -2611,6 +3272,7 @@ function App() {
     if (!drag || drag.pointerId !== event.pointerId) return;
     panelResizeRef.current = null;
     delete event.currentTarget.dataset.dragging;
+    delete document.body.dataset.resizingPanel;
     const key = drag.side === "list" ? "vibeharness.listWidth" : "vibeharness.inspectorWidth";
     localStorage.setItem(key, String(drag.latestWidth));
     if (drag.side === "list") setListWidth(drag.latestWidth);
@@ -2627,6 +3289,11 @@ function App() {
     else setInspectorWidth(width);
   }
 
+  openSubagentRef.current = (id: string) => { void openSubagentSession(id); };
+  stopSubagentRef.current = (id: string) => { void stopSubagent(id); };
+  steerSubagentRef.current = steerSubagent;
+  continueSubagentRef.current = continueSubagent;
+
   async function stopSubagent(id: string) {
     if (stoppingSessionIds.has(id)) return;
     setStoppingSessionIds((current) => new Set(current).add(id));
@@ -2642,14 +3309,14 @@ function App() {
           return next;
         });
       }
-      setStatus(result.aborted ? "正在停止子 Agent" : "子 Agent 已结束");
+      setStatus(translate(result.aborted ? "mainRuntime.stoppingSubagent" : "mainRuntime.subagentEnded"));
     } catch (error) {
       setStoppingSessionIds((current) => {
         const next = new Set(current);
         next.delete(id);
         return next;
       });
-      setStatus(`无法停止子 Agent：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.stopSubagentError", { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
@@ -2658,7 +3325,7 @@ function App() {
       method: "POST",
       body: JSON.stringify({ message }),
     });
-    setStatus("子 Agent 已收到追加指令，将在当前工具步骤结束后处理");
+    setStatus(translate("mainRuntime.subagentSteered"));
   }
 
   async function continueSubagent(id: string, message: string) {
@@ -2675,7 +3342,7 @@ function App() {
         permissionMode: settings.permissionMode ?? "inherit",
       }),
     });
-    setStatus("子 Agent 已继续运行");
+    setStatus(translate("mainRuntime.subagentContinued"));
   }
 
   async function createSession(workspacePath = workspace): Promise<Session | undefined> {
@@ -2722,16 +3389,16 @@ function App() {
           })
           .catch((error) => {
             if (workspaceSessionSnapshotGateRef.current.isCurrent(workspacePath, snapshotRevision)) {
-              setStatus(`无法恢复工作区对话列表：${error instanceof Error ? error.message : String(error)}`);
+              setStatus(translate("mainRuntime.restoreSessionsError", { error: error instanceof Error ? error.message : String(error) }));
             }
           });
         updateSessionRun(result.session.id, () => EMPTY_SESSION_RUN);
-        setStatus("新会话已就绪");
+        setStatus(translate("mainRuntime.newChatReady"));
         textareaRef.current?.focus();
         return result.session;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        setStatus(`无法新建对话：${message}`);
+        setStatus(translate("mainRuntime.createChatError", { error: message }));
         return undefined;
       }
     })();
@@ -2765,7 +3432,7 @@ function App() {
         writeWorkspaceSessionId(targetWorkspace, null);
       }
       await refreshSessions(result.activeSessionId ?? session?.id, targetWorkspace);
-      setStatus("会话已删除");
+      setStatus(translate("mainRuntime.chatDeleted"));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setDeleteError(message);
@@ -2807,7 +3474,7 @@ function App() {
       if (selectionAtStart === sessionSelectionSequenceRef.current
         && sameWorkspacePath(sourceWorkspace, workspaceRef.current)) {
         await selectSession(result.session.id, sourceWorkspace);
-        if (sessionIdRef.current === result.session.id) setStatus("已从当前对话创建分支");
+        if (sessionIdRef.current === result.session.id) setStatus(translate("mainRuntime.chatBranched"));
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
@@ -2836,7 +3503,7 @@ function App() {
         ? { ...current, title }
         : current);
       setSessionToRename(null);
-      setStatus("会话标题已更新");
+      setStatus(translate("mainRuntime.chatRenamed"));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -2853,7 +3520,7 @@ function App() {
           exported.filename,
           exported.content,
         );
-        if (!result.cancelled) setStatus(`已导出到 ${result.filePath ?? exported.filename}`);
+        if (!result.cancelled) setStatus(translate("mainRuntime.exportedTo", { path: result.filePath ?? exported.filename }));
         return;
       }
 
@@ -2866,7 +3533,7 @@ function App() {
       link.download = exported.filename;
       link.click();
       URL.revokeObjectURL(objectUrl);
-      setStatus("对话已导出为 Markdown");
+      setStatus(translate("mainRuntime.exportedMarkdown"));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -3000,6 +3667,82 @@ function App() {
     }
   }
 
+  function cancelNotificationSoundSave() {
+    if (notificationSoundSaveTimer.current === null) return;
+    window.clearTimeout(notificationSoundSaveTimer.current);
+    notificationSoundSaveTimer.current = null;
+  }
+
+  function updateNotificationSound(patch: Partial<NotificationSoundSettings>) {
+    const next = normalizeNotificationSoundSettingsClient({
+      ...notificationSoundRef.current,
+      ...patch,
+    });
+    notificationSoundRef.current = next;
+    setNotificationSound(next);
+    try {
+      localStorage.setItem("vibeharness.notificationSound", JSON.stringify(next));
+    } catch {
+      // Ignore storage quota issues.
+    }
+    cancelNotificationSoundSave();
+    notificationSoundSaveTimer.current = window.setTimeout(() => {
+      notificationSoundSaveTimer.current = null;
+      void window.vibeHarness?.updateNotificationSound?.(next)
+        .then((saved) => {
+          const normalized = normalizeNotificationSoundSettingsClient(saved);
+          notificationSoundRef.current = normalized;
+          setNotificationSound(normalized);
+        })
+        .catch((error) => {
+          setStatus(error instanceof Error ? error.message : String(error));
+        });
+    }, 150);
+  }
+
+  async function importNotificationSound() {
+    cancelNotificationSoundSave();
+    try {
+      const result = await window.vibeHarness?.importNotificationSound?.();
+      if (!result || result.canceled) return;
+      const normalized = normalizeNotificationSoundSettingsClient(result.settings);
+      notificationSoundRef.current = normalized;
+      setNotificationSound(normalized);
+      void playNotificationSound(normalized, "preview");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function resetNotificationSound() {
+    cancelNotificationSoundSave();
+    try {
+      const next = window.vibeHarness?.resetNotificationSound
+        ? await window.vibeHarness.resetNotificationSound()
+        : {
+          ...notificationSoundRef.current,
+          mode: "default" as const,
+          customFileName: null,
+          customDisplayName: null,
+        };
+      const normalized = normalizeNotificationSoundSettingsClient(next);
+      notificationSoundRef.current = normalized;
+      setNotificationSound(normalized);
+      try {
+        localStorage.setItem("vibeharness.notificationSound", JSON.stringify(normalized));
+      } catch {
+        // Ignore storage quota issues.
+      }
+      void playNotificationSound(normalized, "preview");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function previewNotificationSound() {
+    void playNotificationSound({ ...notificationSoundRef.current, enabled: true }, "preview");
+  }
+
   function insertMention(entry: WorkspaceEntry) {
     if (!mentionQuery) return;
     const isDirectory = entry.type === "directory";
@@ -3034,20 +3777,29 @@ function App() {
       command.mode || isPluginCommand(command) ? "" : insertSlashCommand(command.name),
     );
     if (command.mode) {
+      const previousMode = composerModeRef.current;
       // Choosing a slash suggestion is an explicit mode selection. Keep it
       // active even when stale session metadata already says this mode; the
       // bare typed `/plan` or `/goal` command remains a toggle.
       void persistComposerMode(command.mode, undefined, true);
       if (command.mode === "goal") openGoalPanel();
+      const transition = resolveLearnModeDraftTransition({
+        previousMode,
+        nextMode: command.mode,
+        draft: next.text,
+        defaultPrompt: translate("chat.learnDefaultPrompt"),
+      });
+      const finalText = transition ? transition.text : next.text;
+      const finalCaret = transition ? transition.caret : next.caret;
       setSelectedSlashCommand(null);
       setSelectedSlashSkills([]);
-      setDraft(next.text);
-      setDraftCaret(next.caret);
+      setDraft(finalText);
+      setDraftCaret(finalCaret);
       setDraftQueueId(null);
       setMentionQuery(null);
       requestAnimationFrame(() => {
         textareaRef.current?.focus();
-        textareaRef.current?.setSelectionRange(next.caret, next.caret);
+        textareaRef.current?.setSelectionRange(finalCaret, finalCaret);
       });
       return;
     }
@@ -3090,7 +3842,7 @@ function App() {
           ? { ...item, installed: true }
           : item));
       } catch (error) {
-        setStatus(`无法安装 Skill：${error instanceof Error ? error.message : String(error)}`);
+        setStatus(translate("mainRuntime.installSkillError", { error: error instanceof Error ? error.message : String(error) }));
         return;
       }
     }
@@ -3112,21 +3864,26 @@ function App() {
   async function addComposerImages(files: readonly File[]) {
     const remaining = Math.max(0, MAX_COMPOSER_IMAGES - composerImages.length);
     if (remaining === 0) {
-      setStatus(`最多添加 ${MAX_COMPOSER_IMAGES} 张图片。`);
+      setStatus(translate("mainRuntime.maxImages", { count: MAX_COMPOSER_IMAGES }));
       return;
     }
     if (files.length > remaining) {
-      setStatus(`一条消息最多添加 ${MAX_COMPOSER_IMAGES} 张图片。`);
+      setStatus(translate("mainRuntime.maxImagesPerMessage", { count: MAX_COMPOSER_IMAGES }));
     }
-    const results = await Promise.all(files.slice(0, remaining).map(async (file) => {
-      try {
-        return await prepareComposerImage(file);
-      } catch (error) {
-        setStatus(error instanceof Error ? error.message : String(error));
-        return null;
-      }
-    }));
-    const prepared = results.filter((image): image is ComposerImage => image !== null);
+    const selected = files.slice(0, remaining);
+    const prepared: ComposerImage[] = [];
+    // Bound simultaneous bitmap decoding when a large selection is dropped.
+    for (let offset = 0; offset < selected.length; offset += 4) {
+      const results = await Promise.all(selected.slice(offset, offset + 4).map(async (file) => {
+        try {
+          return await prepareComposerImage(file);
+        } catch (error) {
+          setStatus(error instanceof Error ? error.message : String(error));
+          return null;
+        }
+      }));
+      prepared.push(...results.filter((image): image is ComposerImage => image !== null));
+    }
     if (prepared.length) {
       setComposerImages((current) => [
         ...current,
@@ -3141,6 +3898,8 @@ function App() {
     readonly session?: Session;
     readonly images?: readonly { readonly mimeType: string; readonly data: string }[];
     readonly preserveComposerDraft?: boolean;
+    readonly queuedPromptId?: string;
+    readonly planHandoff?: boolean;
   }) {
     if (override) {
       composerModeRef.current = override.mode;
@@ -3173,7 +3932,7 @@ function App() {
       }
       const target = session;
       if (!target) {
-        setStatus("当前会话还没有目标。请先使用 /goal 加上目标描述。");
+        setStatus(translate("mainRuntime.noGoalSetYet"));
         openGoalPanel();
         return;
       }
@@ -3187,8 +3946,11 @@ function App() {
     if (typedModeCommand && !typedModeCommand.task) {
       // A bare `/plan` or `/goal` toggles the mode like MeowCode; slash-menu
       // selection and the composer mode menu use the same transition.
-      toggleSessionComposerMode(typedModeCommand.mode);
-      setDraft("");
+      const { appliedDraft } = toggleSessionComposerMode(typedModeCommand.mode, "");
+      if (!appliedDraft) {
+        setDraft("");
+        setDraftCaret(0);
+      }
       setDraftQueueId(null);
       setMentionQuery(null);
       return;
@@ -3201,20 +3963,29 @@ function App() {
       composerModeRef.current = typedModeCommand.mode;
       setComposerMode(typedModeCommand.mode);
     }
-    const content = override?.content ?? typedModeCommand?.task ?? (selectedSlashCommand
+    const submittedImages = composerImages;
+    const sentImages = override?.images ?? submittedImages;
+    const rawContent = override?.content ?? typedModeCommand?.task ?? (selectedSlashCommand
       ? encodePluginCommandPrompt(selectedSlashCommand, draft.trim())
       : selectedSlashSkills.length > 0
         ? encodeSkillReferencePrompt(selectedSlashSkills, draft.trim())
         : encodeTypedPluginCommand(draft.trim(), slashCommands));
+    const content = override?.content !== undefined
+      ? rawContent
+      : resolveLearnModeSubmissionText({
+        mode: modeForSend,
+        content: rawContent,
+        defaultPrompt: translate("chat.learnDefaultPrompt"),
+        hasImages: sentImages.length > 0,
+        hasStructuredSelection: Boolean(selectedSlashCommand || selectedSlashSkills.length > 0),
+      });
     const text = content;
     const submittedDraft = draft;
     const submittedDraftRevision = composerDraftRevisionRef.current;
-    const submittedImages = composerImages;
     const submittedSlashCommand = selectedSlashCommand;
     const submittedSlashSkills = selectedSlashSkills;
     const submittedMentionQuery = mentionQuery;
-    const queuedPromptId = draftQueueId;
-    const sentImages = override?.images ?? submittedImages;
+    const queuedPromptId = override?.queuedPromptId ?? draftQueueId;
     if ((!text && sentImages.length === 0)
       || (!override && selectedSlashSkills.length > 0 && !draft.trim())) return;
     if (!override && submittedDraft.trim()) {
@@ -3227,60 +3998,28 @@ function App() {
     let targetSession = override?.session ?? session ?? await createSession(workspace);
     if (!targetSession) return;
     if (busy) {
-      if (modeForSend === "plan") {
-        setStatus("当前回合已经开始，无法中途切换为只读计划模式。请等待或停止本轮后再发送。");
-        return;
-      }
-      if (modeChangesActiveRun(modeForSend, targetSession.mode ?? "default")) {
-        setStatus("当前回合保持原有模式；这条消息没有发送。请等待本轮结束后再发送，或停止本轮以切换模式。");
-        return;
-      }
-      if (composerImages.length) {
-        setStatus("当前 Agent 正在运行；图片会在下一条消息中发送。");
-        return;
-      }
-      try {
-        const result = await api<{ queued: boolean; queueId: string }>(
-          `/api/sessions/${encodeURIComponent(targetSession.id)}/steer`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              message: text,
-              ...(queuedPromptId ? { queueId: queuedPromptId } : {}),
-            }),
-          },
-          sessionWorkspaceRef.current.get(targetSession.id) ?? workspace,
-        );
+      const queued: PendingComposerMessage = {
+        id: crypto.randomUUID(),
+        sessionId: targetSession.id,
+        text,
+        mode: modeForSend,
+        images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })),
+        ...(queuedPromptId ? { queuedPromptId } : {}),
+      };
+      setPendingComposerMessages((items) => [...items, queued]);
+      if (!override?.preserveComposerDraft) {
         setDraft("");
+        setComposerImages([]);
         setSelectedSlashCommand(null);
         setSelectedSlashSkills([]);
         setDraftQueueId(null);
         setMentionQuery(null);
-        const queuedSessionId = targetSession.id;
-        setSession((current) => current?.id !== queuedSessionId ? current : {
-          ...current,
-          queuedPrompts: (current.queuedPrompts ?? []).filter((item) => item.id !== result.queueId),
-        });
-        updateSessionRun(queuedSessionId, (current) => ({
-          ...current,
-          events: [...current.events.filter((event) => event.type !== "steer_message"
-            || event.queueId !== result.queueId), {
-            type: "steer_message",
-            queueId: result.queueId,
-            text,
-            status: "queued",
-            receivedAt: Date.now(),
-          } as AgentEvent],
-        }));
-        setStatus("已加入当前回合，Agent 将在合适的步骤处理");
-      } catch (error) {
-        setStatus(error instanceof Error ? error.message : String(error));
       }
       return;
     }
     if (modeForSend === "goal") {
       if (targetSession.goal?.status === "paused") {
-        setStatus("当前目标已暂停；请先使用 /goal resume，或切换回普通模式发送其他消息。");
+        setStatus(translate("mainRuntime.goalPausedSendBlocked"));
         return;
       }
       if (!targetSession.goal || targetSession.goal.status === "complete") {
@@ -3295,6 +4034,16 @@ function App() {
     if (!await persistComposerMode(modeForSend, targetSession, true)) return;
     const sentSessionId = targetSession.id;
     const sentWorkspace = sessionWorkspaceRef.current.get(sentSessionId) ?? workspace;
+    const sentFolders = workspaceDefinitions[sentWorkspace]?.folders ?? [];
+    const sentFolderId = composerFolders[`session:${sentSessionId}`]
+      ?? (session?.id === sentSessionId ? composerFolder?.id
+        : !session ? composerFolders[`workspace:${sentWorkspace}`] : undefined);
+    const sentFolder = sentFolders.find((folder) => folder.id === sentFolderId) ?? sentFolders[0];
+    if (sentFolder && composerFolders[`session:${sentSessionId}`] !== sentFolder.id) {
+      const next = { ...composerFolders, [`session:${sentSessionId}`]: sentFolder.id };
+      setComposerFolders(next);
+      try { localStorage.setItem("vibeharness.composer-folders", JSON.stringify(next)); } catch { /* Storage is optional. */ }
+    }
     const initialMessageCount = targetSession.messages?.length ?? 0;
     const clearSubmittedInput = () => {
       if (override?.preserveComposerDraft) return;
@@ -3310,17 +4059,58 @@ function App() {
     };
     sessionWorkspaceRef.current.set(sentSessionId, sentWorkspace);
     stickToBottomRef.current = true;
-    updateSessionRun(sentSessionId, () => ({
-      busy: true,
-      events: [],
-      toolProgress: null,
-      metrics: null,
-      status: "Agent 正在思考…",
-    }));
-    setStatus("Agent 正在思考…");
-    textDeltaBatch(sentSessionId).discard();
-    const completionTracker = { notified: false, terminal: false };
     const runAttemptId = `${sentSessionId}:${Date.now()}:${Math.random()}`;
+    activeRunAttemptRef.current.set(sentSessionId, runAttemptId);
+    let baseMessages = override?.session?.messages
+      ?? (session?.id === sentSessionId ? (session.messages ?? []) : []);
+    if (loadingSessionId === sentSessionId
+      && !override?.session?.messages
+      && baseMessages.length === 0) {
+      const loadedBase = await fetchSessionDetail(
+        sentSessionId,
+        sentWorkspace,
+        DEFAULT_SESSION_MESSAGE_TAIL,
+      ).catch(() => undefined);
+      if (loadedBase) {
+        baseMessages = loadedBase.messages ?? [];
+        setLoadingSessionId((current) => current === sentSessionId ? null : current);
+        setSession((current) => current?.id === sentSessionId && !(current.messages?.length)
+          ? { ...current, ...loadedBase }
+          : current);
+      }
+    }
+    const targetTurnIndex = baseMessages.reduce((count, message) =>
+      count + Number(message.role === "user"), 0) + (override?.planHandoff ? 0 : 1);
+    sessionCacheRef.current.invalidate(sentWorkspace, sentSessionId);
+    textDeltaBatch(sentSessionId).discard();
+    updateSessionRun(sentSessionId, (current) => {
+      const hasPendingPrevious = pendingSessionRefreshRef.current.has(sentSessionId)
+        && current.events.length > 0;
+      const archivedPrevious = hasPendingPrevious
+        ? [
+            ...(current.previousTurnEvents ?? []),
+            ...anchorRunEventsToLatestTurn(current.events, baseMessages, current.turnIndex),
+          ]
+        : undefined;
+      return {
+        busy: true,
+        events: [],
+        toolProgress: null,
+        metrics: null,
+        status: translate("mainRuntime.agentThinking"),
+        turnIndex: targetTurnIndex,
+        runAttemptId,
+        mode: modeForSend,
+        ...(archivedPrevious?.length ? { previousTurnEvents: archivedPrevious } : {}),
+      };
+    });
+    if (modeForSend === "plan" && sessionIdRef.current === sentSessionId) {
+      setInspectorTab("plan");
+      setInspector(true);
+    }
+    setStatus(translate("mainRuntime.agentThinking"));
+    const completionTracker = { notified: false, terminal: false, startedAt: Date.now() };
+    openRunRequestsRef.current.set(sentSessionId, runAttemptId);
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(targetSession.id)}/run`, {
         method: "POST",
@@ -3337,13 +4127,16 @@ function App() {
           reasoningEffort: selectedReasoningEffort,
           permissionMode,
           sessionMode: modeForSend,
+          ...(sentFolder ? { folderId: sentFolder.id } : {}),
+          ...(override?.planHandoff ? { planHandoff: true } : {}),
           ...(queuedPromptId ? { queuedPromptId } : {}),
         }),
       });
       if (!response.ok || !response.body) throw new Error((await response.text()) || `HTTP ${response.status}`);
+      if (activeRunAttemptRef.current.get(sentSessionId) !== runAttemptId) return;
       setSession((current) => current?.id !== sentSessionId ? current : {
         ...current,
-        messages: [
+        messages: override?.planHandoff ? current.messages : [
           ...(current.messages ?? []),
           {
             role: "user",
@@ -3364,15 +4157,27 @@ function App() {
         buffer += decoder.decode(value, { stream: !done });
         const frames = buffer.split(/\r?\n\r?\n/);
         buffer = frames.pop() ?? "";
-        for (const frame of frames) processFrame(frame, sentSessionId, sentWorkspace, completionTracker);
+        for (const frame of frames) {
+          processFrame(
+            frame,
+            sentSessionId,
+            sentWorkspace,
+            completionTracker,
+            runAttemptId,
+            targetTurnIndex,
+          );
+        }
         if (done) break;
       }
       // A finished answer must not stay in the running state while a separate
       // session-list/detail refresh is waiting on the backend. The streamed
       // transcript is already visible; reconcile durable session state in the
       // background after the turn has ended.
+      sessionCacheRef.current.invalidate(sentWorkspace, sentSessionId);
       if (sameWorkspacePath(workspaceRef.current, sentWorkspace)) {
-        void refreshSessions(sessionIdRef.current ?? undefined, sentWorkspace);
+        void refreshSessions(sessionIdRef.current ?? undefined, sentWorkspace, {
+          refreshActiveDetail: false,
+        });
       } else if (window.vibeHarness) {
         const desktop = window.vibeHarness;
         const revision = workspaceSessionSnapshotGateRef.current.begin(sentWorkspace);
@@ -3386,14 +4191,51 @@ function App() {
       const refreshTail = sessionCacheRef.current.get(sentWorkspace, sentSessionId)?.tailApplied === 0
         ? 0
         : DEFAULT_SESSION_MESSAGE_TAIL;
+      pendingSessionRefreshRef.current.add(sentSessionId);
       void fetchSessionDetail(sentSessionId, sentWorkspace, refreshTail)
         .then((fresh) => {
+          if (activeRunAttemptRef.current.get(sentSessionId) !== runAttemptId) return;
+          pendingSessionRefreshRef.current.delete(sentSessionId);
           setSession((current) => current?.id === sentSessionId
             ? { ...current, ...fresh }
             : current);
+          const reconciledLatestTurn = Math.max(
+            1,
+            (fresh.messages ?? []).reduce((count, message) =>
+              count + Number(message.role === "user"), 0),
+          );
+          const retiredEventTypes = new Set([
+            "assistant_stream",
+            "assistant_reasoning_stream",
+            "tool_start",
+            "tool_result",
+            "done",
+            "turn_interrupted",
+            "steer_message",
+          ]);
+          updateSessionRun(sentSessionId, (current) => {
+            if (current.runAttemptId !== runAttemptId) return current;
+            const remainingEvents = current.events
+              .filter((event) => !retiredEventTypes.has(event.type ?? "")
+                && !(modeForSend === "plan" && (event.type === "text_delta" || event.type === "reasoning_delta")))
+              .map((event) => event.turnIndex === targetTurnIndex
+                ? { ...event, turnIndex: reconciledLatestTurn }
+                : event);
+            return {
+              ...current,
+              events: remainingEvents,
+              turnIndex: undefined,
+              previousTurnEvents: undefined,
+            };
+          });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (activeRunAttemptRef.current.get(sentSessionId) === runAttemptId) {
+            pendingSessionRefreshRef.current.delete(sentSessionId);
+          }
+        });
     } catch (error) {
+      if (activeRunAttemptRef.current.get(sentSessionId) !== runAttemptId) return;
       const message = error instanceof Error ? error.message : String(error);
       setSessionRunStatus(sentSessionId, message);
       if (!completionTracker.notified) {
@@ -3406,6 +4248,7 @@ function App() {
           {},
           sentWorkspace,
         );
+        if (activeRunAttemptRef.current.get(sentSessionId) !== runAttemptId) return;
         const lastUserMessage = [...(result.session.messages ?? [])].reverse()
           .find((message) => message.role === "user");
         if ((result.session.messages?.length ?? 0) > initialMessageCount
@@ -3415,13 +4258,19 @@ function App() {
         // Keep the submitted message visible if the session cannot be reloaded.
       }
     } finally {
-      textDeltaBatch(sentSessionId).flush();
-      updateSessionRun(sentSessionId, (current) => ({
-        ...current,
-        busy: false,
-        events: current.events.filter((event) => event.type !== "steer_message"),
-      }));
-      if (sessionIdRef.current === sentSessionId) textareaRef.current?.focus();
+      if (openRunRequestsRef.current.get(sentSessionId) === runAttemptId) {
+        openRunRequestsRef.current.delete(sentSessionId);
+        setRunRequestRevision((revision) => revision + 1);
+      }
+      if (activeRunAttemptRef.current.get(sentSessionId) === runAttemptId) {
+        textDeltaBatch(sentSessionId).flush();
+        updateSessionRun(sentSessionId, (current) => ({
+          ...current,
+          busy: false,
+          events: current.events.filter((event) => event.type !== "steer_message"),
+        }));
+        if (sessionIdRef.current === sentSessionId) textareaRef.current?.focus();
+      }
     }
   }
 
@@ -3432,11 +4281,11 @@ function App() {
   ) {
     const source = session;
     if (!source || busy || contextCompacting || historyEditRef.current) {
-      setStatus("请等待当前回合或会话切换完成后，再编辑历史消息。");
+      setStatus(translate("mainRuntime.waitBeforeEdit"));
       return;
     }
     historyEditRef.current = true;
-    setStatus("正在从编辑的消息位置创建分支…");
+    setStatus(translate("mainRuntime.branchingFromEdit"));
     try {
       const result = await api<{ session: Pick<Session, "id"> }>(
         `/api/sessions/${encodeURIComponent(source.id)}/branch`,
@@ -3469,33 +4318,6 @@ function App() {
 
   async function useQueuedPrompt(prompt: QueuedPrompt) {
     if (!session) return;
-    if (busy) {
-      try {
-        await api(`/api/sessions/${encodeURIComponent(session.id)}/steer`, {
-          method: "POST",
-          body: JSON.stringify({ message: prompt.text, queueId: prompt.id }),
-        }, sessionWorkspaceRef.current.get(session.id) ?? workspace);
-        setSession((current) => current?.id !== session.id ? current : {
-          ...current,
-          queuedPrompts: (current.queuedPrompts ?? []).filter((item) => item.id !== prompt.id),
-        });
-        updateSessionRun(session.id, (current) => ({
-          ...current,
-          events: [...current.events.filter((event) => event.type !== "steer_message"
-            || event.queueId !== prompt.id), {
-            type: "steer_message",
-            queueId: prompt.id,
-            text: prompt.text,
-            status: "queued",
-            receivedAt: Date.now(),
-          } as AgentEvent],
-        }));
-        setStatus("已插入当前对话，等待 Agent 在安全步骤接收");
-      } catch (error) {
-        setStatus(error instanceof Error ? error.message : String(error));
-      }
-      return;
-    }
     setDraft(prompt.text);
     setDraftQueueId(prompt.id);
     textareaRef.current?.focus();
@@ -3525,7 +4347,7 @@ function App() {
     if (!session || !busy || stoppingSessionIds.has(session.id)) return;
     const targetSessionId = session.id;
     setStoppingSessionIds((current) => new Set(current).add(targetSessionId));
-    setStatus("正在停止本轮…");
+    setStatus(translate("mainRuntime.stoppingTurn"));
     try {
       const result = await api<{ aborted: boolean }>(`/api/sessions/${encodeURIComponent(targetSessionId)}/abort`, {
         method: "POST",
@@ -3555,9 +4377,9 @@ function App() {
         method: "POST",
         body: JSON.stringify({ callId, answers }),
       }, ask?.workspacePath ?? workspace);
-      if (!result.answered) throw new Error("这个问题已不再等待回答。");
+      if (!result.answered) throw new Error(translate("mainRuntime.askExpired"));
       setAskRequests((items) => items.filter((item) => item.callId !== callId));
-      setStatus("回答已提交，Agent 将继续处理");
+      setStatus(translate("mainRuntime.answerSubmitted"));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -3567,21 +4389,26 @@ function App() {
     frame: string,
     runSessionId: string,
     runWorkspace: string,
-    completionTracker: { notified: boolean; terminal: boolean; goalStopReason?: string },
+    completionTracker: { notified: boolean; terminal: boolean; startedAt: number; goalStopReason?: string },
+    runAttemptId?: string,
+    runTurnIndex?: number,
   ) {
+    if (runAttemptId && activeRunAttemptRef.current.get(runSessionId) !== runAttemptId) return;
     const parsed = parseSseFrame(frame);
     if (!parsed) return;
     const batch = textDeltaBatch(runSessionId);
     const data = {
       ...JSON.parse(parsed.data),
       receivedAt: Date.now(),
+      ...(runTurnIndex === undefined ? {} : { turnIndex: runTurnIndex }),
+      ...(runAttemptId === undefined ? {} : { runAttemptId }),
     } as AgentEvent;
     if (data.type === "goal_continuation") {
       batch.flush();
       completionTracker.terminal = false;
       const status = typeof data.progress === "string" && data.progress
-        ? `目标继续推进：${data.progress}`
-        : "目标继续推进…";
+        ? translate("mainRuntime.goalProgress", { progress: data.progress })
+        : translate("mainRuntime.goalProgressing");
       updateSessionRun(runSessionId, (current) => ({ ...current, busy: true, toolProgress: null, status }));
       if (sessionIdRef.current === runSessionId) setStatus(status);
       return;
@@ -3592,6 +4419,11 @@ function App() {
       return;
     }
     if (shouldIgnoreRunEventAfterTerminal(completionTracker.terminal, data.type)) return;
+    if (data.type === "text_delta" || data.type === "reasoning_delta") {
+      batch.push(data);
+      return;
+    }
+    batch.flush();
     const completion = runCompletionFromEvent(data);
     if (completion && !completionTracker.notified) {
       completionTracker.notified = true;
@@ -3614,27 +4446,22 @@ function App() {
         ? data.error as { message?: unknown; name?: unknown }
         : undefined;
       const goalStopLabels: Record<string, string> = {
-        no_progress: "没有检测到新的目标进度，已停止自动续作",
-        queued_prompt: "检测到排队的新消息，已停止自动续作",
-        goal_complete: "目标已完成",
-        goal_blocked: "目标已阻塞",
-        goal_paused: "目标已暂停",
+        no_progress: translate("mainRuntime.goalStopNoProgress"),
+        queued_prompt: translate("mainRuntime.goalStopQueued"),
+        goal_complete: translate("mainRuntime.goalStopComplete"),
+        goal_blocked: translate("mainRuntime.goalStopBlocked"),
+        goal_paused: translate("mainRuntime.goalStopPaused"),
       };
       const terminalStatus = completion.status === "completed"
-        ? goalStopLabels[completionTracker.goalStopReason ?? ""] ?? "就绪"
+        ? goalStopLabels[completionTracker.goalStopReason ?? ""] ?? translate("mainRuntime.ready")
         : completion.status === "budget_exhausted"
           ? translate("main.runError")
           : completion.status === "aborted"
-            ? "本轮已停止"
-            : String(error?.message ?? "Agent 错误");
+            ? translate("main.turnStopped")
+            : String(error?.message ?? translate("mainRuntime.agentError"));
       updateSessionRun(runSessionId, (current) => finishSessionRun(current, terminalStatus));
       if (sessionIdRef.current === runSessionId) setStatus(terminalStatus);
     }
-    if (data.type === "text_delta" || data.type === "reasoning_delta") {
-      batch.push(data);
-      return;
-    }
-    batch.flush();
     if (parsed.event === "approval") {
       const approval = { ...data, workspacePath: runWorkspace } as unknown as Approval;
       bumpApprovalRevision(runWorkspace);
@@ -3643,7 +4470,7 @@ function App() {
         : [...items, approval]);
       if (sessionIdRef.current === runSessionId) {
         setView("chat");
-        setSessionRunStatus(runSessionId, `等待批准：${String(data.tool)}`);
+        setSessionRunStatus(runSessionId, translate("mainRuntime.waitingApproval", { tool: String(data.tool) }));
       }
       return;
     }
@@ -3663,20 +4490,41 @@ function App() {
         completionTracker.notified = true;
         notifyAgentRunEnded(runSessionId, runWorkspace, "failed", `${runSessionId}:${data.receivedAt}`);
       }
-      const message = String(data.error ?? "服务端错误");
+      const message = String(data.error ?? translate("mainRuntime.serverError"));
       updateSessionRun(runSessionId, (current) => finishSessionRun(current, message));
       if (sessionIdRef.current === runSessionId) setStatus(message);
       return;
     }
     if (data.type === "turn_journal_error") {
-      const message = typeof data.message === "string" ? data.message : "运行记录保存失败";
+      const message = typeof data.message === "string" ? data.message : translate("mainRuntime.journalError");
       setSessionRunStatus(runSessionId, message);
+      return;
+    }
+    if (data.type === "usage") return;
+    if (data.type === "session_usage") {
+      const nextUsage = data.usage as Session["usage"] | undefined;
+      if (!nextUsage) return;
+      setSession((current) => current?.id === runSessionId
+        ? { ...current, usage: nextUsage }
+        : current);
+      const cached = sessionCacheRef.current.get(runWorkspace, runSessionId);
+      if (cached) {
+        sessionCacheRef.current.set(
+          runWorkspace,
+          runSessionId,
+          { ...cached.session, usage: nextUsage },
+          cached.tailApplied,
+        );
+      }
       return;
     }
     if (data.type === "run_metrics") {
       updateSessionRun(runSessionId, (current) => ({
         ...current,
-        metrics: data as unknown as RunMetrics,
+        metrics: {
+          ...(data as unknown as RunMetrics),
+          estimated: false,
+        },
       }));
       return;
     }
@@ -3687,40 +4535,52 @@ function App() {
         ? data.breakdown as { system: number; tools: number; skills: number; messages: number; other: number }
         : { system: 0, tools: 0, skills: 0, messages: 0, other: 0 };
       const contextWindow = typeof data.contextWindow === "number" ? data.contextWindow : undefined;
-      updateSessionRun(runSessionId, (current) => ({
-        ...current,
-        metrics: {
-          usage: { inputTokens, outputTokens },
-          cache: null,
-          durationMs: current.metrics?.durationMs ?? 0,
-          timeToFirstTokenMs: current.metrics?.timeToFirstTokenMs ?? null,
-          estimated: true,
-          contextUsage: {
-            usedTokens: inputTokens,
-            source: "estimate",
-            ...(contextWindow === undefined ? {} : { contextWindow }),
-            breakdown,
-            skillCount: typeof data.skillCount === "number" ? data.skillCount : 0,
-          },
-        },
-      }));
-      return;
-    }
-    if (data.type === "tool_call_progress") {
-      const progress: ToolProgressSummary = {
-        count: typeof data.count === "number" ? data.count : 0,
-        ...(Array.isArray(data.names)
-          ? { names: data.names.filter((name): name is string => typeof name === "string") }
-          : {}),
-        ...(typeof data.path === "string" ? { path: data.path } : {}),
+      const contextUsage = {
+        usedTokens: inputTokens,
+        source: "estimate" as const,
+        ...(contextWindow === undefined ? {} : { contextWindow }),
+        breakdown,
+        skillCount: typeof data.skillCount === "number" ? data.skillCount : 0,
       };
-      const message = toolProgressTarget(progress) ?? toolPreparingLabel(progress) ?? "正在准备工具调用…";
-      updateSessionRun(runSessionId, (current) => ({ ...current, toolProgress: progress, status: message }));
-      if (sessionIdRef.current === runSessionId) setStatus(message);
+      updateSessionRun(runSessionId, (current) => {
+        const durationMs = typeof data.durationMs === "number"
+          ? data.durationMs
+          : (current.metrics?.durationMs ?? 0);
+        const timeToFirstTokenMs = typeof data.timeToFirstTokenMs === "number"
+          ? data.timeToFirstTokenMs
+          : (current.metrics?.timeToFirstTokenMs ?? null);
+        if (current.metrics && current.metrics.estimated === false) {
+          return {
+            ...current,
+            metrics: {
+              ...current.metrics,
+              durationMs,
+              timeToFirstTokenMs,
+              contextUsage,
+            },
+          };
+        }
+        return {
+          ...current,
+          metrics: {
+            usage: { inputTokens, outputTokens },
+            cache: null,
+            durationMs,
+            timeToFirstTokenMs,
+            estimated: true,
+            contextUsage,
+          },
+        };
+      });
       return;
     }
+    if (data.type === "tool_call_progress") return;
     if (data.type === "tool_result" && data.tool === "ask_user") {
       setAskRequests((items) => items.filter((item) => item.callId !== data.callId));
+    }
+    if (data.type === "tool_result" && data.tool === "distill_skill") {
+      refreshSlashSkillsRef.current();
+      window.dispatchEvent(new CustomEvent("vibe-harness:skills-changed"));
     }
     if (data.type === "steer_delivered") {
       const queueId = typeof data.queueId === "string" ? data.queueId : undefined;
@@ -3759,10 +4619,14 @@ function App() {
       if (data.type === "permission_blocked" && typeof data.toolCallId === "string"
         && current.events.some((item) => item.type === "permission_blocked"
           && item.toolCallId === data.toolCallId)) return current;
-      return { ...current, events: [...current.events, data] };
+      const elapsedMs = Date.now() - completionTracker.startedAt;
+      const metrics = (data.type === "tool_start" || data.type === "tool_result") && current.metrics
+        ? { ...current.metrics, durationMs: Math.max(current.metrics.durationMs, elapsedMs) }
+        : current.metrics;
+      return { ...current, metrics, events: [...current.events, data] };
     });
     if (data.type === "tool_start") {
-      const message = `正在运行 ${String(data.tool)}…`;
+      const message = translate("mainRuntime.runningTool", { tool: String(data.tool) });
       updateSessionRun(runSessionId, (current) => ({ ...current, toolProgress: null, status: message }));
       if (sessionIdRef.current === runSessionId) setStatus(message);
     }
@@ -3784,13 +4648,13 @@ function App() {
       bumpApprovalRevision(item.workspacePath ?? workspace);
       setApprovals((items) => items.filter((candidate) => candidate.approvalId !== item.approvalId));
       setStatus(approved
-        ? remember ? `已记住并批准 ${item.tool}` : `已批准 ${item.tool}`
-        : `已拒绝 ${item.tool}`);
+        ? remember ? translate("mainRuntime.approvedRemembered", { tool: item.tool }) : translate("mainRuntime.approvedTool", { tool: item.tool })
+        : translate("mainRuntime.deniedTool", { tool: item.tool }));
       if (remember) await refreshApprovalRules();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setApprovalErrors((items) => ({ ...items, [item.approvalId]: message }));
-      setStatus(`审批未生效：${message}`);
+      setStatus(translate("main.approvalError", { error: message }));
     } finally {
       setApprovalActions((items) => {
         const next = new Set(items);
@@ -3819,7 +4683,7 @@ function App() {
   }
 
   async function clearApprovalRules() {
-    if (!window.confirm("清除当前工作区的全部审批规则？之后这些操作会再次要求批准。")) return;
+    if (!window.confirm(translate("mainRuntime.confirmClearApprovals"))) return;
     await api("/api/approval-rules?all=1", { method: "DELETE" });
     await refreshApprovalRules();
   }
@@ -3827,7 +4691,7 @@ function App() {
   async function login() {
     setOpenAIConnecting(true);
     setOpenAIConnectionError("");
-    setStatus("正在打开 OpenAI 登录…");
+    setStatus(translate("mainRuntime.openingOpenAILogin"));
     try {
       const { profile } = await api<{ profile: BuiltInAccountProfile & {
         reasoningEffort?: string;
@@ -3839,7 +4703,7 @@ function App() {
       setOpenAIReasoningSummary(profile.reasoningSummary ?? "none");
       const availableModels = await loadModels(true);
       const accountModels = availableModels.filter((item) => item.provider === "openai");
-      setStatus(accountModels.length > 0 ? "" : "OpenAI 账户已登录，但未返回可选模型");
+      setStatus(accountModels.length > 0 ? "" : translate("mainRuntime.openAINoModels"));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setOpenAIConnectionError(message);
@@ -4028,7 +4892,7 @@ function App() {
       setDraft((current) => `${current}${current && !/\s$/.test(current) ? " " : ""}${references.join(" ")} `);
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
-    if (rejected.length) setStatus(`${rejected.length} 个路径位于当前工作区外，未添加。请使用 @ 路径引用仅限当前工作区的文件。`);
+    if (rejected.length) setStatus(translate("mainRuntime.outsideWorkspacePaths", { count: rejected.length }));
   }
 
   async function polishDraft() {
@@ -4041,29 +4905,107 @@ function App() {
         body: JSON.stringify({ text: source, model: model || undefined }),
       });
       setDraft(result.text);
-      setStatus("提示词已优化，可继续编辑后发送。");
+      setStatus(translate("mainRuntime.promptPolished"));
       textareaRef.current?.focus();
     } catch (error) {
-      setStatus(`提示词优化失败：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.promptPolishFailed", { error: error instanceof Error ? error.message : String(error) }));
     } finally {
       setPolishing(false);
     }
   }
 
-  async function refreshGit() {
+  function resolveActiveGitFolderId(repos: readonly GitRepoSummary[], preferredFolderId?: string): string {
+    return resolveGitFolderSelection(repos, preferredFolderId ?? selectedGitFolderIdRef.current);
+  }
+
+  async function gitApi<T>(path: string, init: RequestInit = {}, root = gitWorkspaceRef.current || workspace): Promise<T> {
+    const readOnly = !init.method || init.method === "GET";
+    if (!readOnly) {
+      if (gitMutationRef.current) throw new Error(translate("git.operationInProgress"));
+      gitMutationRef.current = true;
+      setGitMutationPending(true);
+    }
+    try {
+      return await api<T>(path, {
+        ...init,
+        signal: init.signal ?? (readOnly ? AbortSignal.timeout(35_000) : undefined),
+      }, root);
+    } finally {
+      if (!readOnly) {
+        gitMutationRef.current = false;
+        setGitMutationPending(false);
+      }
+    }
+  }
+
+  function selectGitFolder(root: string, folderId: string) {
+    if (gitWorkspaceRef.current === root && selectedGitFolderIdRef.current === folderId) return;
+    gitWorkspaceRef.current = root;
+    selectedGitFolderIdRef.current = folderId;
+    setGitWorkspace(root);
+    setSelectedGitFolderId(folderId);
+    setGitStatus(null);
+    setGitDiff("");
+    setGitFile("");
+    setGitCommits([]);
+    gitCommitsRef.current = [];
+    ++gitHistoryRequest.current;
+    setGitHistoryLoading(false);
+    setGitHistoryMore(false);
+    setGitBranches([]);
+    ++gitStashRequest.current;
+    setGitStashes([]);
+    setGitStashLoading(false);
+    setGitAmend(null);
+    setGitCommitHash("");
+    setGitCommitDetail(null);
+    setGitBranchMenuOpen(false);
+    setCommitMessage("");
+    gitSelection.current = { path: "", staged: false };
+    ++gitDiffRequest.current;
+    ++gitCommitRequest.current;
+    void refreshGit(folderId);
+  }
+
+  async function refreshGit(preferredFolderId?: string, background = false) {
+    if (background && gitRefreshInFlight.current) return;
     const request = ++gitRefreshRequest.current;
-    setGitLoading(true);
+    const root = gitWorkspaceRef.current || workspace;
+    gitRefreshInFlight.current = true;
+    if (!background) setGitLoading(true);
     setGitError("");
     try {
-      const result = await api<GitStatus>("/api/git/status");
+      const { repos } = await gitApi<{ repos: GitRepoSummary[] }>("/api/git/repos", {}, root);
       if (request !== gitRefreshRequest.current) return;
-      setGitStatus(result);
-      const [history, branches] = await Promise.all([
-        api<{ commits: GitCommit[] }>("/api/git/log?limit=30"),
-        api<{ branches: GitBranch[] }>("/api/git/branches"),
+      setGitRepos(repos);
+      setGitRepoCache((previous) => ({ ...previous, [root]: repos }));
+      const folderId = resolveActiveGitFolderId(repos, preferredFolderId);
+      selectedGitFolderIdRef.current = folderId;
+      setSelectedGitFolderId(folderId);
+      const folderQuery = folderId ? `?folder=${encodeURIComponent(folderId)}` : "";
+      const folderAmp = folderId ? `&folder=${encodeURIComponent(folderId)}` : "";
+      if (!repos.some((repo) => repo.folderId === folderId && repo.isRepo)) {
+        setGitStatus(null);
+        setGitCommits([]);
+        setGitBranches([]);
+        setGitFile("");
+        setGitDiff("");
+        return;
+      }
+      const [result, history, branches] = await Promise.all([
+        gitApi<GitStatus>(`/api/git/status${folderQuery}`, {}, root),
+        gitApi<{ commits: GitCommit[] }>(`/api/git/log?limit=31${folderAmp}`, {}, root),
+        gitApi<{ branches: GitBranch[] }>(`/api/git/branches${folderQuery}`, {}, root),
       ]);
       if (request !== gitRefreshRequest.current) return;
-      setGitCommits(history.commits);
+      setGitStatus(result);
+      const previousHistory = gitCommitsRef.current;
+      if (!previousHistory.length || previousHistory[0]?.hash !== history.commits[0]?.hash) {
+        ++gitHistoryRequest.current;
+        setGitHistoryLoading(false);
+        setGitCommits(history.commits.slice(0, 30));
+        setGitHistoryMore(history.commits.length > 30);
+      }
       setGitBranches(branches.branches);
       const selection = gitSelection.current;
       const selectedPath = result.files.some((file) => file.path === selection.path)
@@ -4075,7 +5017,7 @@ function App() {
         const hasStaged = !selected?.untracked && Boolean(selected?.index.trim());
         const hasUnstaged = Boolean(selected?.untracked || selected?.worktree.trim());
         const staged = hasStaged && (!hasUnstaged || (selection.path === selectedPath && selection.staged));
-        await loadGitDiff(selectedPath, staged);
+        void loadGitDiff(selectedPath, staged, folderId);
       }
       else {
         ++gitDiffRequest.current;
@@ -4088,29 +5030,55 @@ function App() {
       setGitStatus(null);
       setGitError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (request === gitRefreshRequest.current) setGitLoading(false);
+      if (request === gitRefreshRequest.current) {
+        gitRefreshInFlight.current = false;
+        setGitLoading(false);
+      }
     }
   }
 
   async function refreshComposerGit() {
+    if (composerFolderIdRef.current !== composerFolder?.id) return;
+    const request = ++composerGitRequest.current;
+    const folderId = composerFolder?.id;
+    setComposerGitStatus((previous) => previous && composerFolder && sameWorkspacePath(previous.root, composerFolder.path)
+      ? previous : null);
+    if (!folderId) setComposerGitBranches([]);
+    if (!folderId) return;
     try {
+      const { repos } = await api<{ repos: GitRepoSummary[] }>("/api/git/repos");
+      if (request !== composerGitRequest.current || !repos.some((repo) => repo.folderId === folderId && repo.isRepo)) return;
+      const folderQuery = `?folder=${encodeURIComponent(folderId)}`;
       const [status, branches] = await Promise.all([
-        api<GitStatus>("/api/git/status"),
-        api<{ branches: GitBranch[] }>("/api/git/branches"),
+        api<GitStatus>(`/api/git/status${folderQuery}`),
+        api<{ branches: GitBranch[] }>(`/api/git/branches${folderQuery}`),
       ]);
-      setGitStatus(status);
-      setGitBranches(branches.branches);
+      if (request !== composerGitRequest.current) return;
+      setComposerGitStatus(status);
+      setComposerGitBranches(branches.branches);
     } catch {
-      setGitStatus(null);
-      setGitBranches([]);
+      if (request === composerGitRequest.current) {
+        setComposerGitStatus(null);
+        setComposerGitBranches([]);
+      }
     }
   }
 
   useEffect(() => {
-    if (workspace) void refreshComposerGit();
-  }, [workspace]);
+    void refreshComposerGit();
+    return () => { ++composerGitRequest.current; };
+  }, [workspace, composerFolder?.id, workspaceDefinitions]);
 
-  async function loadGitDiff(filePath: string, staged = false) {
+  function selectComposerFolder(folderId: string) {
+    if (!composerFolderOptions.some((folder) => folder.id === folderId)) return;
+    const next = { ...composerFolders, [composerFolderKey]: folderId };
+    setComposerFolders(next);
+    try { localStorage.setItem("vibeharness.composer-folders", JSON.stringify(next)); } catch { /* Storage is optional. */ }
+    setProjectOpen(false);
+    setBranchOpen(false);
+  }
+
+  async function loadGitDiff(filePath: string, staged = false, explicitFolderId?: string) {
     const sameSelection = gitSelection.current.path === filePath && gitSelection.current.staged === staged;
     const request = ++gitDiffRequest.current;
     gitSelection.current = { path: filePath, staged };
@@ -4121,19 +5089,22 @@ function App() {
       setGitDiff("");
       setGitDiffLoading(true);
     }
+    const folderId = explicitFolderId ?? selectedGitFolderIdRef.current;
+    const folderAmp = folderId ? `&folder=${encodeURIComponent(folderId)}` : "";
     try {
-      const result = await api<{ diff: string }>(
-        `/api/git/diff?path=${encodeURIComponent(filePath)}&staged=${staged}`,
+      const result = await gitApi<{ diff: string }>(
+        `/api/git/diff?path=${encodeURIComponent(filePath)}&staged=${staged}${folderAmp}`,
       );
       if (request === gitDiffRequest.current) {
         setGitDiff(result.diff);
         setGitDiffLoading(false);
       }
     } catch (error) {
-      if (request !== gitDiffRequest.current) return;
-      setGitDiff("");
-      setGitDiffLoading(false);
-      setGitError(error instanceof Error ? error.message : String(error));
+      if (request === gitDiffRequest.current) {
+        setGitDiff("");
+        setGitDiffLoading(false);
+        setGitError(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -4142,9 +5113,11 @@ function App() {
     setGitCommitHash(hash);
     setGitCommitDetail(null);
     setGitError("");
+    const folderId = selectedGitFolderIdRef.current;
+    const folderAmp = folderId ? `&folder=${encodeURIComponent(folderId)}` : "";
     try {
-      const detail = await api<{ commit: GitCommit; body: string; patch: string }>(
-        `/api/git/commit-detail?hash=${encodeURIComponent(hash)}`,
+      const detail = await gitApi<{ commit: GitCommit; body: string; patch: string }>(
+        `/api/git/commit-detail?hash=${encodeURIComponent(hash)}${folderAmp}`,
       );
       if (request === gitCommitRequest.current) setGitCommitDetail(detail);
     } catch (error) {
@@ -4152,11 +5125,90 @@ function App() {
     }
   }
 
-  async function updateGitStage(filePath: string, staged: boolean) {
+  async function loadMoreGitHistory() {
+    if (gitHistoryLoading || !gitHistoryMore) return;
+    const request = ++gitHistoryRequest.current;
+    const folderId = selectedGitFolderIdRef.current;
+    const skip = gitCommits.length;
+    setGitHistoryLoading(true);
     try {
-      await api(`/api/git/${staged ? "stage" : "unstage"}`, {
+      const result = await gitApi<{ commits: GitCommit[] }>(
+        `/api/git/log?limit=31&skip=${skip}&folder=${encodeURIComponent(folderId)}`,
+      );
+      if (request !== gitHistoryRequest.current) return;
+      setGitCommits((previous) => [...previous, ...result.commits.slice(0, 30)]);
+      setGitHistoryMore(result.commits.length > 30);
+    } catch (error) {
+      if (request === gitHistoryRequest.current) setGitError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (request === gitHistoryRequest.current) setGitHistoryLoading(false);
+    }
+  }
+
+  async function loadGitStashes() {
+    const folderId = selectedGitFolderIdRef.current;
+    const root = gitWorkspaceRef.current || workspace;
+    if (!folderId) return;
+    const request = ++gitStashRequest.current;
+    setGitStashLoading(true);
+    try {
+      const result = await gitApi<{ stashes: GitStashItem[] }>(`/api/git/stashes?folder=${encodeURIComponent(folderId)}`, {}, root);
+      if (request === gitStashRequest.current) setGitStashes(result.stashes);
+    } catch (error) {
+      if (request === gitStashRequest.current) setGitError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (request === gitStashRequest.current) setGitStashLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (view === "git" && gitAuxTab === "stashes" && selectedGitFolderId && gitStatus) void loadGitStashes();
+    return () => { ++gitStashRequest.current; };
+  }, [view, gitAuxTab, gitWorkspace, selectedGitFolderId, Boolean(gitStatus)]);
+
+  async function manageGit(action: GitManageAction): Promise<string | null> {
+    const folderId = selectedGitFolderIdRef.current;
+    const root = gitWorkspaceRef.current || workspace;
+    if (!folderId) return translate("git.folderNotRepository");
+    let failure: string | null = null;
+    try {
+      await gitApi("/api/git/manage", { method: "POST", body: JSON.stringify({ ...action, folder: folderId }) }, root);
+    } catch (error) {
+      failure = error instanceof ApiResponseError && error.status === 404 && error.message === "Route not found."
+        ? translate("git.serverUpdateRequired")
+        : error instanceof Error ? error.message : String(error);
+    } finally {
+      if (root === gitWorkspaceRef.current && folderId === selectedGitFolderIdRef.current) {
+        await refreshGit();
+        if (gitAuxTab === "stashes") await loadGitStashes();
+        if (failure) setGitError(failure);
+      }
+    }
+    return failure;
+  }
+
+  async function openGitAmend() {
+    const head = gitCommitsRef.current[0]?.hash;
+    const folder = selectedGitFolderIdRef.current;
+    const root = gitWorkspaceRef.current || workspace;
+    if (!head || !folder) return;
+    try {
+      const detail = await gitApi<{ commit: GitCommit; body: string }>(
+        `/api/git/commit-detail?hash=${encodeURIComponent(head)}&folder=${encodeURIComponent(folder)}`, {}, root,
+      );
+      if (root !== gitWorkspaceRef.current || folder !== selectedGitFolderIdRef.current) return;
+      setGitAmend({ head, message: [detail.commit.subject, detail.body].filter(Boolean).join("\n\n"), error: "" });
+    } catch (error) {
+      setGitError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function updateGitStage(filePath: string, staged: boolean) {
+    const folderId = selectedGitFolderIdRef.current;
+    try {
+      await gitApi(`/api/git/${staged ? "stage" : "unstage"}`, {
         method: "POST",
-        body: JSON.stringify({ paths: [filePath] }),
+        body: JSON.stringify({ paths: [filePath], ...(folderId ? { folder: folderId } : {}) }),
       });
       await refreshGit();
     } catch (error) {
@@ -4165,20 +5217,47 @@ function App() {
   }
 
   async function stageAllGit() {
+    const folderId = selectedGitFolderIdRef.current;
     try {
-      await api("/api/git/stage-all", { method: "POST", body: "{}" });
+      await gitApi("/api/git/stage-all", {
+        method: "POST",
+        body: JSON.stringify(folderId ? { folder: folderId } : {}),
+      });
       await refreshGit();
     } catch (error) {
       setGitError(error instanceof Error ? error.message : String(error));
     }
   }
 
+  async function unstageAllGit() {
+    const folderId = selectedGitFolderIdRef.current;
+    const root = gitWorkspaceRef.current || workspace;
+    const paths = gitStatus?.files.filter((file) => !file.untracked && file.index.trim()).map((file) => file.path) ?? [];
+    let failure = "";
+    try {
+      for (let index = 0; index < paths.length; index += 200) {
+        await gitApi("/api/git/unstage", {
+          method: "POST",
+          body: JSON.stringify({ paths: paths.slice(index, index + 200), folder: folderId }),
+        }, root);
+      }
+    } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (root === gitWorkspaceRef.current && folderId === selectedGitFolderIdRef.current) {
+        await refreshGit();
+        if (failure) setGitError(failure);
+      }
+    }
+  }
+
   async function createGitCommit() {
     if (!commitMessage.trim()) return;
+    const folderId = selectedGitFolderIdRef.current;
     try {
-      await api("/api/git/commit", {
+      await gitApi("/api/git/commit", {
         method: "POST",
-        body: JSON.stringify({ message: commitMessage }),
+        body: JSON.stringify({ message: commitMessage, ...(folderId ? { folder: folderId } : {}) }),
       });
       setCommitMessage("");
       await refreshGit();
@@ -4190,12 +5269,14 @@ function App() {
   async function generateGitCommitMessage() {
     setCommitMessageGenerating(true);
     setGitError("");
+    const folderId = selectedGitFolderIdRef.current;
     try {
-      const result = await api<{ message: string }>("/api/git/commit-message", {
+      const result = await gitApi<{ message: string }>("/api/git/commit-message", {
         method: "POST",
         body: JSON.stringify({
           ...(session?.id ? { sessionId: session.id } : {}),
           ...(model ? { model } : {}),
+          ...(folderId ? { folder: folderId } : {}),
         }),
       });
       setCommitMessage(result.message);
@@ -4206,17 +5287,30 @@ function App() {
     }
   }
 
-  async function changeGitBranch(action: "create" | "switch", name: string) {
+  async function changeGitBranch(action: "create" | "switch", name: string, explicitFolderId?: string) {
+    if (gitBranchChanging.current) return false;
+    gitBranchChanging.current = true;
+    const folderId = explicitFolderId ?? selectedGitFolderIdRef.current;
     try {
-      await api("/api/git/branch", {
+      await (explicitFolderId ? api : gitApi)("/api/git/branch", {
         method: "POST",
-        body: JSON.stringify({ action, name }),
+        body: JSON.stringify({ action, name, ...(folderId ? { folder: folderId } : {}) }),
       });
-      await refreshGit();
+      if (explicitFolderId) await refreshComposerGit();
+      else {
+        ++gitCommitRequest.current;
+        setGitCommitHash("");
+        setGitCommitDetail(null);
+        await refreshGit();
+      }
       return true;
     } catch (error) {
-      setGitError(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setGitError(message);
+      if (explicitFolderId) setStatus(message);
       return false;
+    } finally {
+      gitBranchChanging.current = false;
     }
   }
 
@@ -4228,23 +5322,24 @@ function App() {
       return;
     }
     setGitConfirmation(null);
+    const folderId = selectedGitFolderIdRef.current;
     try {
       if (confirmation.action === "discard") {
-        await api("/api/git/discard", {
+        await gitApi("/api/git/discard", {
           method: "POST",
-          body: JSON.stringify({ paths: confirmation.paths }),
+          body: JSON.stringify({ paths: confirmation.paths, ...(folderId ? { folder: folderId } : {}) }),
         });
       } else if (confirmation.action === "pull") {
-        const result = await api<{ summary: string }>("/api/git/pull", {
+        const result = await gitApi<{ summary: string }>("/api/git/pull", {
           method: "POST",
-          body: "{}",
+          body: JSON.stringify(folderId ? { folder: folderId } : {}),
         });
         setGitError("");
         setStatus(result.summary);
       } else {
-        const result = await api<{ summary: string }>("/api/git/push", {
+        const result = await gitApi<{ summary: string }>("/api/git/push", {
           method: "POST",
-          body: JSON.stringify({ force: confirmation.force }),
+          body: JSON.stringify({ force: confirmation.force, ...(folderId ? { folder: folderId } : {}) }),
         });
         setGitError("");
         setStatus(result.summary);
@@ -4257,7 +5352,7 @@ function App() {
 
   async function chooseWorkspace() {
     if (!window.vibeHarness) {
-      setStatus("工作区选择需要桌面宿主提供目录选择器。");
+      setStatus(translate("mainRuntime.workspacePickerDesktop"));
       return;
     }
     if (addingWorkspace) return;
@@ -4266,7 +5361,17 @@ function App() {
       const result = await window.vibeHarness.addWorkspace();
       if (result.cancelled || !result.workspace) return;
       if (result.workspaces) setWorkspaces(result.workspaces);
-      setStatus(`已添加工作区：${workspaceNames[result.workspace] ?? workspaceName(result.workspace)}`);
+      const defs = await window.vibeHarness.listWorkspaceDefinitions?.().catch(() => undefined);
+      if (Array.isArray(defs)) {
+        setWorkspaceDefinitions(Object.fromEntries(defs.map((item) => [item.id, item])));
+        setWorkspaceNames((current) => ({
+          ...Object.fromEntries(defs.map((item) => [item.id, item.name])),
+          ...current,
+        }));
+      }
+      setStatus(translate("mainRuntime.workspaceAdded", {
+        name: workspaceNames[result.workspace] ?? workspaceDefinitions[result.workspace]?.name ?? workspaceName(result.workspace),
+      }));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     } finally {
@@ -4274,17 +5379,41 @@ function App() {
     }
   }
 
+  async function addFolderToWorkspaceUi(workspaceId: string) {
+    try {
+      const addFn = window.vibeHarness?.addWorkspaceFolder;
+      if (!addFn) return;
+      const result = await addFn(workspaceId);
+      if (result.cancelled) return;
+      setWorkspaceDefinitions(Object.fromEntries(result.workspaces.map((item) => [item.id, item])));
+      setWorkspaceMenu(null);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function removeFolderFromWorkspaceUi(workspaceId: string, folderId: string) {
+    try {
+      const removeFn = window.vibeHarness?.removeWorkspaceFolder;
+      if (!removeFn) return;
+      const result = await removeFn(workspaceId, folderId);
+      setWorkspaceDefinitions(Object.fromEntries(result.workspaces.map((item) => [item.id, item])));
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   async function removeWorkspaceFromList(path: string) {
     if (sameWorkspacePath(path, workspace)) {
-      setStatus("请先切换到其他工作区，再从列表移除当前工作区。");
+      setStatus(translate("mainRuntime.switchWorkspaceBeforeRemove"));
       return;
     }
     if (!window.vibeHarness) {
-      setStatus("移除工作区需要桌面宿主提供工作区管理。 ");
+      setStatus(translate("mainRuntime.workspaceRemoveDesktop"));
       return;
     }
     const name = workspaceNames[path] ?? workspaceName(path);
-    if (!window.confirm(`从工作区列表移除“${name}”？会话和磁盘文件都会保留。`)) return;
+    if (!window.confirm(translate("mainRuntime.confirmRemoveWorkspace", { name }))) return;
     try {
       const result = await window.vibeHarness.removeWorkspace(path);
       setWorkspaces(result.workspaces);
@@ -4293,7 +5422,7 @@ function App() {
         Object.entries(current).filter(([key]) => !sameWorkspacePath(key, path)),
       ));
       setWorkspaceMenu(null);
-      setStatus(`已从列表移除工作区：${name}`);
+      setStatus(translate("mainRuntime.workspaceRemoved", { name }));
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
     }
@@ -4315,7 +5444,7 @@ function App() {
     } catch (error) {
       if (workspaceSessionSnapshotGateRef.current.isCurrent(path, revision)) {
         setWorkspaceSessions((current) => ({ ...current, [path]: [] }));
-        setStatus(`无法读取工作区对话：${error instanceof Error ? error.message : String(error)}`);
+        setStatus(translate("mainRuntime.loadWorkspaceSessionsError", { error: error instanceof Error ? error.message : String(error) }));
       }
     } finally {
       setLoadingWorkspaceSessions((current) => {
@@ -4361,7 +5490,9 @@ function App() {
     setContextMenuOpen(false);
     setWorkflowNodeId(null);
     setOpenedSubagentSession(null);
-    setStatus("正在打开工作区…");
+    setSideChatSession(null);
+    setSideChatError("");
+    setStatus(translate("mainRuntime.openingWorkspace"));
   }
 
   async function openWorkspaceSession(path: string, sessionId: string, clickedSummary?: Session) {
@@ -4373,7 +5504,7 @@ function App() {
       return;
     }
     if (!window.vibeHarness) {
-      setStatus("打开工作区对话需要桌面宿主提供工作区服务。");
+      setStatus(translate("mainRuntime.openWorkspaceDesktop"));
       return;
     }
     ++sessionSelectionSequenceRef.current;
@@ -4428,23 +5559,24 @@ function App() {
   }
 
   async function selectWorkflowProfile(profile: WorkflowProfileId) {
-    if (!session) return;
+    setWorkflowMenuOpen(false);
     try {
+      const target = session ?? await createSession(workspace);
+      if (!target) return;
       await api("/api/workflow/selection", {
         method: "POST",
-        body: JSON.stringify({ sessionId: session.id, profile }),
+        body: JSON.stringify({ sessionId: target.id, profile }),
       });
       setWorkflowProfile(profile);
       setWorkflowNodeId(null);
-      setWorkflowMenuOpen(false);
     } catch (error) {
-      setStatus(`无法切换 Agent 类型：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.switchWorkflowError", { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
   async function activateWorkspace(path: string) {
     if (!window.vibeHarness) {
-      setStatus("切换工作区需要桌面宿主提供工作区服务。");
+      setStatus(translate("mainRuntime.switchWorkspaceDesktop"));
       return;
     }
     ++sessionSelectionSequenceRef.current;
@@ -4455,6 +5587,9 @@ function App() {
       enterWorkspaceView(nextWorkspace);
       if (result.workspaces) setWorkspaces(result.workspaces);
       await refreshSessions(undefined, nextWorkspace);
+      void api<{ profiles: WorkflowOption[] }>("/api/workflow/profiles")
+        .then(({ profiles }) => setWorkflowOptions(profiles))
+        .catch(() => undefined);
       void loadModels();
       void loadProviders();
     } catch (error) {
@@ -4468,7 +5603,7 @@ function App() {
       return;
     }
     if (!window.vibeHarness) {
-      setStatus("切换工作区需要桌面宿主提供工作区服务。");
+      setStatus(translate("mainRuntime.switchWorkspaceDesktop"));
       return;
     }
     ++sessionSelectionSequenceRef.current;
@@ -4492,91 +5627,115 @@ function App() {
     const name = workspaceRenameDraft.trim();
     if (!name) return;
     try {
-      if (!window.vibeHarness) throw new Error("工作区名称需要桌面宿主保存。");
+      if (!window.vibeHarness) throw new Error(translate("mainRuntime.saveWorkspaceNameDesktop"));
       const names = await window.vibeHarness.setWorkspaceName(path, name);
       setWorkspaceNames(names);
+      setWorkspaceDefinitions((current) => {
+        const entry = current[path];
+        if (!entry) return current;
+        return { ...current, [path]: { ...entry, name } };
+      });
       setWorkspaceToRename(null);
     } catch (error) {
-      setStatus(`无法保存工作区名称：${error instanceof Error ? error.message : String(error)}`);
+      setStatus(translate("mainRuntime.saveWorkspaceNameError", { error: error instanceof Error ? error.message : String(error) }));
     }
   }
 
   const empty = !session?.messages?.length
     && events.length === 0
-    && !busy
-    && !toolProgress;
+    && !(currentRun.previousTurnEvents?.length)
+    && !busy;
   const persistedToolEvents = useMemo(
-    () => buildPersistedTrajectoryRows(session?.messages ?? [], session?.turns ?? [])
-      .map((row) => row.event)
-      .filter((event) => event.type === "tool_start" || event.type === "tool_result"),
-    [session?.messages, session?.turns],
+    () => {
+      const messages = session?.messages ?? [];
+      const firstVisibleTimestamp = session?.hasMoreBefore
+        ? messages
+            .map((message) => (message.createdAt ? Date.parse(message.createdAt) : Number.NaN))
+            .find((ts) => Number.isFinite(ts))
+        : undefined;
+      return buildPersistedTrajectoryRows(messages, session?.turns ?? [])
+        .map((row) => row.event)
+        .filter((event) => {
+          if (event.type === "tool_start" || event.type === "tool_result") return true;
+          if (event.type === "turn_interrupted" && event.turnStatus === "aborted") {
+            if (firstVisibleTimestamp !== undefined && typeof event.receivedAt === "number") {
+              return event.receivedAt >= firstVisibleTimestamp;
+            }
+            return true;
+          }
+          return false;
+        });
+    },
+    [session?.hasMoreBefore, session?.messages, session?.turns],
   );
   const chatEvents = useMemo(
-    () => removePersistedAssistantDuplicates(
-      session?.messages ?? [],
-      mergeToolLifecycleEvents(
-        combinePersistedAndLiveToolEvents(persistedToolEvents, anchorRunEventsToLatestTurn(
+    () => {
+      const liveEvents = [
+        ...(currentRun.previousTurnEvents ?? []),
+        ...anchorRunEventsToLatestTurn(
           events,
           session?.messages ?? [],
-        ), {
-          preferPersistedOutcomes: !busy,
-        }),
-        { closeUnfinished: !busy },
-      ),
-    ),
-    [busy, events, persistedToolEvents, session?.messages],
+          currentRun.turnIndex,
+        ),
+      ];
+      const liveAbortedTurns = new Set(
+        liveEvents
+          .filter((event) => event.type === "error"
+            && (event.error as { name?: unknown } | undefined)?.name === "AbortError"
+            && typeof event.turnIndex === "number")
+          .map((event) => event.turnIndex as number),
+      );
+      const visiblePersisted = persistedToolEvents.filter((event) =>
+        event.type !== "turn_interrupted"
+        || typeof event.turnIndex !== "number"
+        || !liveAbortedTurns.has(event.turnIndex));
+      return removePersistedAssistantDuplicates(
+        session?.messages ?? [],
+        mergeToolLifecycleEvents(
+          combinePersistedAndLiveToolEvents(visiblePersisted, liveEvents, {
+            preferPersistedOutcomes: !busy,
+          }),
+          { closeUnfinished: !busy },
+        ),
+      );
+    },
+    [busy, currentRun.previousTurnEvents, currentRun.turnIndex, events, persistedToolEvents, session?.messages],
   );
+  const showWorkingIndicator = shouldShowWorkingIndicator(busy, session?.messages ?? [], chatEvents);
   const planProgress = useMemo(() => latestPlanProgress(chatEvents), [chatEvents]);
   const planReplyIndex = useMemo(
     () => latestPlanReplyMessageIndex(session?.messages ?? [], session?.turns ?? []),
     [session?.messages, session?.turns],
   );
   const planReply = planReplyIndex >= 0 ? session?.messages?.[planReplyIndex]?.content : undefined;
+  const planStreaming = busy && currentRun.mode === "plan";
+  const showingLivePlan = currentRun.mode === "plan" && currentRun.turnIndex !== undefined;
+  const livePlan = useMemo(
+    () => showingLivePlan ? currentPlanStream(currentRun.events) : "",
+    [showingLivePlan, currentRun.events],
+  );
+  const savedReviewedPlan = useMemo(() => {
+    if (!session?.id || !planReply) return null;
+    try { return readReviewedPlan(localStorage, session.id, planReply); } catch { return null; }
+  }, [session?.id, planReply]);
   const reviewedPlan = session && planReply
     && reviewedPlanDraft?.sessionId === session.id
     && reviewedPlanDraft.sourcePlan === planReply
     ? reviewedPlanDraft.content
-    : planReply;
-  const openedSubagentEvents = useMemo(
-    () => openedSubagentSession
-      ? buildPersistedTrajectoryRows(openedSubagentSession.messages ?? [], openedSubagentSession.turns ?? [])
-        .map((row) => row.event)
-        .filter((event) => event.type === "tool_start" || event.type === "tool_result")
-      : [],
-    [openedSubagentSession?.messages, openedSubagentSession?.turns],
-  );
-  const subagentRunning = openedSubagentSession
-    ? (sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN).busy
-      || subagentRuns.some((run) => run.childSessionId === openedSubagentSession.id && run.status === "running")
-    : false;
-  const openedSubagentRun = openedSubagentSession
-    ? sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN
-    : EMPTY_SESSION_RUN;
-  const subagentChatEvents = useMemo(
-    () => removePersistedAssistantDuplicates(
-      openedSubagentSession?.messages ?? [],
-      mergeToolLifecycleEvents(
-        combinePersistedAndLiveToolEvents(openedSubagentEvents, anchorRunEventsToLatestTurn(
-          openedSubagentRun.events,
-          openedSubagentSession?.messages ?? [],
-        ), {
-          preferPersistedOutcomes: !openedSubagentRun.busy,
-        }),
-        { closeUnfinished: !openedSubagentRun.busy },
-      ),
-    ),
-    [openedSubagentEvents, openedSubagentRun.busy, openedSubagentRun.events, openedSubagentSession?.messages],
-  );
+    : savedReviewedPlan?.content ?? planReply;
+  const activeChildId = inspectorTab === "sidechat"
+    ? sideChatSession?.id
+    : openedSubagentSession?.id;
   const approvalSelection = selectVisibleApproval({
     approvals,
     workspacePath: workspace,
     ...(session?.id === undefined ? {} : { sessionId: session.id }),
-    ...(openedSubagentSession?.id === undefined ? {} : { childSessionId: openedSubagentSession.id }),
+    ...(activeChildId === undefined ? {} : { childSessionId: activeChildId }),
     sameWorkspacePath,
   });
   const visibleApproval = approvalSelection.approval;
-  const activeSubagentCount = subagentRuns.filter(
-    (run) => run.parentSessionId === session?.id && run.status === "running",
+  const activeSubagentCount = parentSubagentRuns.filter(
+    (run) => run.status === "running",
   ).length;
   const openSearch = () => {
     setSearchQuery("");
@@ -4593,7 +5752,7 @@ function App() {
   const revealWorkspace = async (path = workspace) => {
     try {
       const error = await window.vibeHarness?.revealWorkspace(path);
-      if (error) setStatus(`无法打开工作区目录：${error}`);
+      if (error) setStatus(translate("mainRuntime.revealWorkspaceError", { error }));
     } catch (cause) {
       setStatus(cause instanceof Error ? cause.message : String(cause));
     }
@@ -4622,25 +5781,41 @@ function App() {
   const selectedReasoningEffort = advertisedReasoningEfforts.some((level) => level.value === configuredReasoningEffort)
     ? configuredReasoningEffort
     : selectedModel?.recommendedReasoningEffort ?? advertisedReasoningEfforts[0]?.value ?? "";
-  const openedSubagentSettings = openedSubagentSession
-    ? subagentSettings[openedSubagentSession.id] ?? {}
-    : {};
-  const subagentEffectiveModel = openedSubagentSettings.model ?? model;
-  const subagentEffectiveReasoning = openedSubagentSettings.reasoningEffort
-    ?? (openedSubagentSettings.model ? "" : selectedReasoningEffort);
-  const parentPermissionForSubagent = subagentInheritedPermission && subagentInheritedPermission.sessionId === openedSubagentSession?.id
-    ? subagentInheritedPermission.mode : permissionMode;
-  const subagentEffectivePermission = resolveSubagentPermissionMode(openedSubagentSettings.permissionMode, parentPermissionForSubagent);
-  const subagentPermissionLabel = translate(subagentEffectivePermission === "read-only"
-    ? "main.readOnly"
-    : subagentEffectivePermission === "ask"
-      ? "main.askEveryTime"
-      : subagentEffectivePermission === "auto"
-        ? "main.workspaceAuto"
-        : "main.fullAccess");
-  const subagentPermissionSource = openedSubagentSettings.permissionMode
-    ? translate("main.customPermission")
-    : translate("main.inheritParentPermission");
+  const sideChatRun = sideChatSession
+    ? sessionRuns[sideChatSession.id] ?? EMPTY_SESSION_RUN
+    : EMPTY_SESSION_RUN;
+  const openedSubagentRun = openedSubagentSession
+    ? sessionRuns[openedSubagentSession.id] ?? EMPTY_SESSION_RUN
+    : EMPTY_SESSION_RUN;
+  const refreshSlashLists = useCallback(() => {
+    const now = Date.now();
+    if (now - lastSlashRefreshAtRef.current < 15_000) return;
+    lastSlashRefreshAtRef.current = now;
+    refreshSlashSkillsRef.current();
+    refreshSlashCommandsRef.current();
+  }, []);
+  const installChildSlashSkill = useCallback(async (
+    skill: SlashSkillSuggestion,
+    onError: (message: string) => void,
+  ): Promise<boolean> => {
+    try {
+      await api("/api/marketplace/install", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "skill",
+          id: skill.id,
+          ...(skill.channel ? { channel: skill.channel } : {}),
+        }),
+      });
+      setSlashSkills((items) => items.map((item) => item.id === skill.id
+        ? { ...item, installed: true }
+        : item));
+      return true;
+    } catch (error) {
+      onError(translate("mainRuntime.installSkillError", { error: error instanceof Error ? error.message : String(error) }));
+      return false;
+    }
+  }, []);
   const hasAskRequest = askRequests.some((ask) => ask.sessionId === session?.id);
 
   const searchRows = useMemo(() => flattenSessionSearchRows(searchResults), [searchResults]);
@@ -4689,7 +5864,7 @@ function App() {
       </div>}
     </header>
     <div className="mc-body">
-      <nav className="mc-rail" aria-label="主导航">
+      <nav className="mc-rail" aria-label={translate("main.navAria")}>
         {navItems.map(([id, Icon, labelKey]) => {
           const label = translate(labelKey);
           return <button key={id} className="mc-rail__btn" data-active={view === id} title={label} aria-label={label} onClick={() => setView(id)}><Icon size={18} /></button>;
@@ -4703,11 +5878,15 @@ function App() {
       >
         <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
           {view === "architecture" ? <ArchitectureNavigation
-            sessionId={session?.id}
-            profile={workflowProfile}
+            profile={architectureProfile}
             onSelectProfile={(nextProfile) => {
-              setWorkflowProfile(nextProfile);
+              setArchitectureProfile(nextProfile);
               setWorkflowNodeId(null);
+            }}
+            onProfilesChange={(profiles) => {
+              const nextProfiles = profiles.map(({ id, name }) => ({ id, name }));
+              setWorkflowOptions(nextProfiles);
+              setWorkflowProfile((current) => nextProfiles.some((item) => item.id === current) ? current : "standard");
             }}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
@@ -4724,8 +5903,8 @@ function App() {
                 <button
                   className="mc-convpanel__add-workspace"
                   type="button"
-                  title="添加工作区"
-                  aria-label="添加工作区"
+                  title={translate("main.addWorkspace")}
+                  aria-label={translate("main.addWorkspace")}
                   disabled={addingWorkspace}
                   onClick={() => void chooseWorkspace()}
                 >
@@ -4733,35 +5912,34 @@ function App() {
                   <span>{translate(addingWorkspace ? "main.selecting" : "main.add")}</span>
                 </button>
               </div>
-              {(workspaces.length > 0 ? workspaces : workspace ? [workspace] : [])
-                .filter((path) => typeof path === "string" && path.trim().length > 0)
-                .map((path) => {
-                  const active = sameWorkspacePath(path, workspace);
-                  const displayName = workspaceNames[path] ?? workspaceName(path);
-                  return <div className="mc-convpanel__group" key={workspaceDisclosureKey(path)}>
-                    <div
-                      className="mc-convpanel__grouprow"
-                      data-active={active}
-                      onPointerEnter={() => {
-                        if (!active) void window.vibeHarness?.prewarmWorkspace(path);
-                      }}
-                    >
-                      <button
-                        className="mc-convpanel__groupname"
-                        type="button"
-                        title={path}
-                        aria-label={`切换到工作区仓库 ${displayName}`}
-                        aria-current={active ? "true" : undefined}
-                        onClick={() => {
-                          if (!active) void activateWorkspace(path).then(() => refreshGit());
-                        }}
-                      >
-                        <LuFolder className="mc-convpanel__folder" size={14} />
-                        <span className="mc-truncate">{displayName}</span>
-                      </button>
-                    </div>
-                  </div>;
-                })}
+            <div className="git-workspaces" aria-label={translate("git.workspaceRepositories")}>
+              {(workspaces.length ? workspaces : workspace ? [workspace] : []).map((root) => {
+                const expanded = expandedGitWorkspaces.has(root);
+                const folders = workspaceDefinitions[root]?.folders ?? [];
+                return <div className="git-workspaces__group" key={root}>
+                  <button type="button" className="git-workspaces__toggle" aria-expanded={expanded}
+                    onClick={() => setExpandedGitWorkspaces((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(root)) next.delete(root); else next.add(root);
+                      return next;
+                    })}>
+                    {expanded ? <LuChevronDown size={14} /> : <LuChevronRight size={14} />}
+                    {expanded ? <LuFolderOpen size={16} /> : <LuFolder size={16} />}
+                    <span>{workspaceNames[root] ?? workspaceDefinitions[root]?.name ?? workspaceName(root)}</span>
+                  </button>
+                  {expanded && <div className="git-workspaces__folders">
+                    {folders.map((folder) => <button type="button" key={folder.id}
+                      className="git-workspaces__folder" title={folder.path}
+                      aria-current={gitWorkspace === root && selectedGitFolderId === folder.id ? "true" : undefined}
+                      onClick={() => selectGitFolder(root, folder.id)}>
+                      {gitRepoCache[root]?.find((repo) => repo.folderId === folder.id)?.isRepo
+                        ? <LuGitBranch size={14} /> : <LuFolder size={14} />}
+                      <span>{folder.alias}</span>
+                    </button>)}
+                  </div>}
+                </div>;
+              })}
+            </div>
             </div>
             <div className="session-footer"><img className="avatar" src={emptyLogo} alt="" /><span>VibeHarness</span><button className="icon-btn" title={translate("main.settings")} onClick={() => setView("settings")}><LuSettings size={16} /></button></div>
           </section> : <section className="mc-panel mc-panel--conversations mc-convpanel">
@@ -4777,8 +5955,8 @@ function App() {
                 <button
                   className="mc-convpanel__add-workspace"
                   type="button"
-                  title="添加工作区"
-                  aria-label="添加工作区"
+                  title={translate("main.addWorkspace")}
+                  aria-label={translate("main.addWorkspace")}
                   disabled={addingWorkspace}
                   onClick={() => void chooseWorkspace()}
                 >
@@ -4812,15 +5990,14 @@ function App() {
                       className="mc-convpanel__grouprow"
                       data-active={active}
                       data-menu={workspaceMenu === path}
-                      onPointerEnter={() => {
-                        if (!active) void window.vibeHarness?.prewarmWorkspace(path);
-                      }}
                     >
                       <button
                         className="mc-convpanel__groupname"
                         type="button"
                         title={path}
-                        aria-label={`${collapsed ? "展开" : "折叠"}工作区 ${workspaceNames[path] ?? workspaceName(path)}`}
+                        aria-label={translate(collapsed ? "main.expandWorkspace" : "main.collapseWorkspace", {
+                          name: workspaceNames[path] ?? workspaceName(path),
+                        })}
                         aria-expanded={!collapsed}
                         onClick={(event) => {
                         event.preventDefault();
@@ -4849,8 +6026,8 @@ function App() {
                         <button
                           className="mc-convpanel__groupbtn"
                           type="button"
-                          title={`在 ${workspaceNames[path] ?? workspaceName(path)} 新建对话`}
-                          aria-label={`在 ${workspaceNames[path] ?? workspaceName(path)} 新建对话`}
+                          title={translate("main.newChatInWorkspace", { name: workspaceNames[path] ?? workspaceName(path) })}
+                          aria-label={translate("main.newChatInWorkspace", { name: workspaceNames[path] ?? workspaceName(path) })}
                           onClick={() => void newChatInWorkspace(path)}
                         >
                           <LuSquarePen size={13} />
@@ -4858,8 +6035,8 @@ function App() {
                         <button
                           className="mc-convpanel__groupbtn"
                           type="button"
-                          title="工作区操作"
-                          aria-label={`工作区操作：${workspaceNames[path] ?? workspaceName(path)}`}
+                          title={translate("main.workspaceActions")}
+                          aria-label={translate("main.workspaceActionsFor", { name: workspaceNames[path] ?? workspaceName(path) })}
                           aria-expanded={workspaceMenu === path}
                           onClick={() => setWorkspaceMenu((current) =>
                             current === path ? null : path,
@@ -4872,7 +6049,7 @@ function App() {
                         <div
                           className="mc-convpanel__menu"
                           role="menu"
-                          aria-label="工作区操作"
+                          aria-label={translate("main.workspaceActions")}
                           onKeyDown={(event) => {
                             if (event.key === "Escape") setWorkspaceMenu(null);
                           }}
@@ -4884,15 +6061,60 @@ function App() {
                             onClick={() => {
                               setWorkspaceToRename(path);
                               setWorkspaceRenameDraft(
-                                workspaceNames[path] ?? workspaceName(path),
+                                workspaceNames[path] ?? workspaceDefinitions[path]?.name ?? workspaceName(path),
                               );
                               setWorkspaceMenu(null);
                             }}
                           >
                             <LuPencil size={14} />
-                            编辑显示名称
+                            {translate("main.editDisplayName")}
+                          </button>
+                          <button
+                            className="mc-convpanel__menuitem"
+                            role="menuitem"
+                            type="button"
+                            onClick={() => void addFolderToWorkspaceUi(path)}
+                          >
+                            <LuFolderPlus size={14} />
+                            {translate("main.addFolderToWorkspace")}
                           </button>
                           <div className="mc-convpanel__menusep" />
+                          {(workspaceDefinitions[path]?.folders.length ?? 0) > 0 && (
+                            <div className="mc-convpanel__menufolders">
+                              <div className="mc-convpanel__menuseclabel">{translate("main.manageFolders")}</div>
+                              {(workspaceDefinitions[path]?.folders ?? []).map((folder) => {
+                                const canRemoveFolder = (workspaceDefinitions[path]?.folders.length ?? 0) > 1;
+                                return (
+                                  <div className="mc-convpanel__menufolderrow" key={folder.id}>
+                                    <button
+                                      className="mc-convpanel__menufoldermain"
+                                      type="button"
+                                      title={folder.path}
+                                      onClick={() => {
+                                        setWorkspaceMenu(null);
+                                        void window.vibeHarness?.revealWorkspace(path, folder.path);
+                                      }}
+                                    >
+                                      <LuFolderOpen size={13} />
+                                      <span className="mc-truncate">{folder.alias}</span>
+                                    </button>
+                                    {canRemoveFolder && (
+                                      <button
+                                        className="mc-convpanel__menufolderdel"
+                                        type="button"
+                                        title={translate("main.removeFolderFromWorkspace")}
+                                        aria-label={translate("main.removeFolderFromWorkspace")}
+                                        onClick={() => void removeFolderFromWorkspaceUi(path, folder.id)}
+                                      >
+                                        <LuTrash2 size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              <div className="mc-convpanel__menusep" />
+                            </div>
+                          )}
                           <button
                             className="mc-convpanel__menuitem"
                             role="menuitem"
@@ -4903,7 +6125,7 @@ function App() {
                             }}
                           >
                             <LuFolderOpen size={14} />
-                            在资源管理器中打开
+                            {translate("main.revealInExplorer")}
                           </button>
                           {!active && <>
                             <div className="mc-convpanel__menusep" />
@@ -4914,7 +6136,7 @@ function App() {
                               onClick={() => void removeWorkspaceFromList(path)}
                             >
                               <LuTrash2 size={14} />
-                              从工作区列表移除
+                              {translate("main.removeWorkspaceFromList")}
                             </button>
                           </>}
                         </div>
@@ -4929,7 +6151,6 @@ function App() {
                               type="button"
                               data-active={active && item.id === session?.id}
                               onPointerEnter={() => {
-                                if (!active) void window.vibeHarness?.prewarmWorkspace(path);
                                 if (hoverPrefetchTimerRef.current !== null) {
                                   window.clearTimeout(hoverPrefetchTimerRef.current);
                                 }
@@ -4945,7 +6166,6 @@ function App() {
                                 }
                               }}
                               onFocus={() => {
-                                if (!active) void window.vibeHarness?.prewarmWorkspace(path);
                                 prefetchSession(path, item.id);
                               }}
                               onClick={() => {
@@ -4960,8 +6180,8 @@ function App() {
                                 className="mc-convpanel__statusdot"
                                 data-state="running"
                                 role="status"
-                                aria-label="此会话正在运行"
-                                title="此会话正在运行"
+                                aria-label={translate("chat.sessionRunning")}
+                                title={translate("chat.sessionRunning")}
                               />}
                               <span className="mc-convpanel__itemtitle">{sessionTitle(item)}</span>
                               <span className="mc-convpanel__itemtime">
@@ -4972,7 +6192,7 @@ function App() {
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--rename"
                               type="button"
                               title={translate("chat.renameSession")}
-                              aria-label={`重命名会话：${sessionTitle(item)}`}
+                              aria-label={translate("main.renameSessionLabel", { title: sessionTitle(item) })}
                               onClick={() => {
                                 sessionWorkspaceRef.current.set(item.id, path);
                                 setSessionToRename(item);
@@ -4984,8 +6204,8 @@ function App() {
                             <button
                               className="mc-convpanel__rowbtn mc-convpanel__rowbtn--branch"
                               type="button"
-                              title="从此对话创建分支"
-                              aria-label="从此对话创建分支"
+                              title={translate("main.branchSession")}
+                              aria-label={translate("main.branchSession")}
                               onClick={() => {
                                 sessionWorkspaceRef.current.set(item.id, path);
                                 void branchSession(item);
@@ -4997,7 +6217,7 @@ function App() {
                               className="mc-convpanel__rowbtn"
                               type="button"
                               title={translate("chat.deleteSession")}
-                              aria-label={`删除会话：${sessionTitle(item)}`}
+                              aria-label={translate("main.deleteSessionLabel", { title: sessionTitle(item) })}
                               onClick={() => {
                                 sessionWorkspaceRef.current.set(item.id, path);
                                 setDeleteError("");
@@ -5030,7 +6250,7 @@ function App() {
             className="mc-listresize"
             role="separator"
             aria-orientation="vertical"
-            aria-label="调整会话栏宽度"
+            aria-label={translate("chat.resizeSessions")}
             aria-valuemin={panelResizeBounds("list").minimum}
             aria-valuemax={panelResizeBounds("list").maximum}
             aria-valuenow={listWidth}
@@ -5040,6 +6260,7 @@ function App() {
             onPointerLeave={(event) => event.currentTarget.style.setProperty("--cursor-y", "50%")}
             onPointerUp={endPanelResize}
             onPointerCancel={endPanelResize}
+            onLostPointerCapture={endPanelResize}
             onKeyDown={(event) => {
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 event.preventDefault();
@@ -5048,11 +6269,11 @@ function App() {
             }}
           />
         </aside>
-        <main className={`mc-panel mc-panel--content${empty ? " mc-panel--content-empty" : ""}`}>
+        <main className={`mc-panel mc-panel--content${empty && view === "chat" ? " mc-panel--content-empty" : ""}`}>
           {view === "chat" ? <>
             <header className="mc-header"><div className="mc-header__bar">
               <div className="mc-header__title"><div className="mc-header__titles"><span className="mc-header__name">{sessionTitle(session)}</span><span className="mc-header__cwd">{workspace || status}</span></div></div>
-              <div className="mc-viewtabs" role="tablist" aria-label="主视图">
+              <div className="mc-viewtabs" role="tablist" aria-label={translate("main.mainViewAria")}>
                 <button
                   type="button"
                   className="mc-viewtabs__tab"
@@ -5072,23 +6293,23 @@ function App() {
                 <div className="mc-header__actions">
                   <button
                     className="icon-btn"
-                    title="导出对话为 Markdown"
-                    aria-label="导出对话为 Markdown"
+                    title={translate("main.exportMarkdown")}
+                    aria-label={translate("main.exportMarkdown")}
                     onClick={() => void exportSession()}
                   >
                     <LuDownload size={16} />
                   </button>
                   <button
                     className="icon-btn"
-                    title="搜索对话（Ctrl+K）"
-                    aria-label="搜索对话"
+                    title={translate("main.searchChatsShortcut")}
+                    aria-label={translate("main.searchChats")}
                     onClick={openSearch}
                   >
                     <LuSearch size={16} />
                   </button>
                   <button
                     className="icon-btn"
-                    title="切换检查器"
+                    title={translate("main.toggleInspector")}
                     onClick={() => setInspector((value) => !value)}
                   >
                     <LuPanelRight size={16} />
@@ -5116,6 +6337,7 @@ function App() {
                     const stream = event.currentTarget;
                     stickToBottomRef.current =
                       stream.scrollHeight - stream.scrollTop - stream.clientHeight < 64;
+                    setShowJumpToLatest(stream.scrollHeight - stream.scrollTop - stream.clientHeight > 120);
                   }}
                 >
                   <div className="mc-stream__bg">
@@ -5134,16 +6356,14 @@ function App() {
                   <div className="mc-stream__inner">
                     {session && loadingSessionId === session.id && !(session.messages?.length) ? <div className="mc-empty">
                       <div className="mc-empty__emblem" aria-hidden="true">
-                        <span className="mc-empty__orbit" />
                         <img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} />
                       </div>
                       <div className="mc-empty__copy">
                         <p className="mc-empty__text">{sessionTitle(session)}</p>
-                        <span className="empty-description">正在加载对话记录…</span>
+                        <span className="empty-description">{translate("main.loadingTranscript")}</span>
                       </div>
                     </div> : empty ? <div className="mc-empty">
                       <div className="mc-empty__emblem" aria-hidden="true">
-                        <span className="mc-empty__orbit" />
                         <img className="mc-empty__logo" src={emptyLogo} alt="" draggable={false} />
                       </div>
                       <div className="mc-empty__copy">
@@ -5158,9 +6378,7 @@ function App() {
                           disabled={loadingFullHistory}
                           onClick={() => void loadFullSessionHistory()}
                         >
-                          {loadingFullHistory
-                            ? "正在加载完整历史记录…"
-                            : `仅展示最近 ${session.messages?.length ?? 0} 条消息（共 ${session.totalMessageCount ?? session.messages?.length ?? 0} 条）· 点击加载全部`}
+                          {translate(loadingFullHistory ? "main.loadingFullHistory" : "main.loadFullHistoryHint")}
                         </button>
                       </div>}
                       <ChatTimeline
@@ -5168,17 +6386,27 @@ function App() {
                         events={chatEvents}
                         running={busy}
                         renderEvent={renderTimelineEvent}
+                        hiddenPlanMessageIndex={planReplyIndex >= 0 ? planReplyIndex : undefined}
+                        hiddenPlanTurnIndex={currentRun.mode === "plan" ? currentRun.turnIndex : undefined}
                         onEditUserMessage={!busy && !contextCompacting
                           ? handleEditUserMessage
                           : undefined}
                       />
-                      {busy && toolProgress && (
-                        <ToolPreparationCard progress={toolProgress} />
-                      )}
-                      {busy && !toolProgress && <div className="thinking"><span /> {translate("chat.processing")}</div>}
+                      {showWorkingIndicator && <WorkingIndicator />}
                     </div>}
                   </div>
                 </div>
+                {showJumpToLatest && !empty && <button
+                  type="button"
+                  className="mc-jump-latest"
+                  title={translate("chat.jumpToLatest")}
+                  aria-label={translate("chat.jumpToLatest")}
+                  onClick={() => {
+                    const stream = streamRef.current;
+                    if (!stream) return;
+                    stream.scrollTo({ top: stream.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+                  }}
+                ><LuChevronDown size={17} /><span>{translate("chat.jumpToLatest")}</span></button>}
               </div>
               <div className="mc-composerwrap"><div className="mc-composerstack"><ComposerFrame
                 ask={hasAskRequest}
@@ -5218,7 +6446,7 @@ function App() {
                     <img src={image.dataUrl} alt={image.name} />
                     <button
                       type="button"
-                      aria-label={`移除图片：${image.name}`}
+                      aria-label={translate("main.removeImage", { name: image.name })}
                       onClick={() => setComposerImages((current) =>
                         current.filter((item) => item.id !== image.id))}
                     ><LuX size={13} /></button>
@@ -5231,6 +6459,12 @@ function App() {
                     request={ask}
                     onAnswer={answerAsk}
                   />)}
+                {pendingComposerMessages.filter((item) => item.sessionId === session?.id).map((item) => <div className="mc-queued" key={item.id}>
+                  <span className="mc-queued__text" title={item.text}>{item.text || translate("main.pendingImages")}</span>
+                  <button type="button" className="mc-queued__action mc-queued__action--danger"
+                    onClick={() => setPendingComposerMessages((items) => items.filter((entry) => entry.id !== item.id))}
+                  >{translate("main.delete")}</button>
+                </div>)}
                 {session?.queuedPrompts?.length ? <div className="mc-queuedlist mc-queuedlist--recovered">
                   <div className="mc-queuedlist__head">{translate("main.queuedHead")}</div>
                   {session.queuedPrompts.map((prompt) => <div className="mc-queued" key={prompt.id}>
@@ -5240,19 +6474,19 @@ function App() {
                         className="mc-queued__action mc-queued__action--steer"
                         type="button"
                         onClick={() => void useQueuedPrompt(prompt)}
-                      >{busy ? <><LuCornerDownLeft size={13} />{translate("main.steerInsert")}</> : translate("main.putInComposer")}</button>
+                      >{translate("main.putInComposer")}</button>
                       <button
                         className="mc-queued__action mc-queued__action--danger"
                         type="button"
-                        aria-label="删除待发送消息"
+                        aria-label={translate("main.deleteQueuedPrompt")}
                         onClick={() => void discardQueuedPrompt(prompt)}
                       >{translate("main.delete")}</button>
                     </div>
                   </div>)}
                 </div> : null}
-                {mentionQuery && <div className="mc-mention" role="listbox" aria-label="工作区文件">
+                {mentionQuery && <div className="mc-mention" role="listbox" aria-label={translate("main.workspaceFilesAria")}>
                   <div className="mc-mention__head">
-                    <LuAtSign size={14} />选择工作区文件
+                    <LuAtSign size={14} />{translate("chat.pickWorkspaceFile")}
                     <span className="mc-mention__hint">{translate("main.mentionHint")}</span>
                   </div>
                   {mentionEntries.length > 0 ? <ul className="mc-mention__list">
@@ -5286,7 +6520,7 @@ function App() {
                   onActiveIndexChange={setSlashCommandActiveIndex}
                   onSelectCommand={insertSlashSuggestion}
                   onSelectSkill={(skill) => void selectSlashSkill(skill)}
-                  ariaLabel="斜杠命令与技能"
+                  ariaLabel={translate("main.slashCommandsAria")}
                     idPrefix="main"
                 />}
                 {selectedSlashCommand && <div className="mc-composer__skillrow">
@@ -5301,7 +6535,7 @@ function App() {
                     <button
                       className="mc-skillchip__x"
                       type="button"
-                      aria-label="移除命令"
+                      aria-label={translate("main.removeCommand")}
                       onClick={() => setSelectedSlashCommand(null)}
                     ><LuX size={12} /></button>
                   </span>
@@ -5318,13 +6552,14 @@ function App() {
                     <button
                       className="mc-skillchip__x"
                       type="button"
-                      aria-label={`移除 Skill：${skill.name}`}
+                      aria-label={translate("main.removeSkill", { name: skill.name })}
                       onClick={() => setSelectedSlashSkills((items) =>
                         items.filter((item) => item.id !== skill.id))}
                     ><LuX size={12} /></button>
                   </span>)}
                 </div>}
-                {workspace ? (
+                <div className="mc-composer__header">
+                {workspace && composerFolder ? (
                   <div
                     className="mc-composer__context"
                     data-open={projectOpen || branchOpen}
@@ -5334,8 +6569,12 @@ function App() {
                       type="button"
                       aria-haspopup="menu"
                       aria-expanded={projectOpen}
-                      title={workspace}
+                      aria-disabled={busy}
+                      aria-description={busy ? translate("main.runContextLocked") : undefined}
+                      data-disabled-hint={busy ? translate("main.runContextLocked") : undefined}
+                      title={busy ? undefined : composerFolder.path}
                       onClick={() => {
+                        if (busy) return;
                         setBranchOpen(false);
                         setProjectOpen((open) => !open);
                       }}
@@ -5344,18 +6583,22 @@ function App() {
                         <LuFolder size={15} />
                       </span>
                       <span className="mc-composer__projname mc-truncate">
-                        {workspaceName(workspace)}
+                        {composerFolder.alias}
                       </span>
                     </button>
-                    {gitStatus?.branch && (
+                    {composerGitStatus?.branch && sameWorkspacePath(composerGitStatus.root, composerFolder.path) && (
                       <div className="mc-composer__branchwrap">
                         <button
                           className="mc-composer__branch"
                           type="button"
                           aria-haspopup="listbox"
                           aria-expanded={branchOpen}
-                          title={`当前分支：${gitStatus.branch}`}
+                          aria-disabled={busy}
+                          aria-description={busy ? translate("main.runContextLocked") : undefined}
+                          data-disabled-hint={busy ? translate("main.runContextLocked") : undefined}
+                          title={busy ? undefined : translate("main.currentBranchTitle", { branch: composerGitStatus.branch })}
                           onClick={() => {
+                            if (busy) return;
                             setProjectOpen(false);
                             setBranchOpen((open) => !open);
                             void refreshComposerGit();
@@ -5363,14 +6606,14 @@ function App() {
                         >
                           <LuGitBranch size={15} aria-hidden="true" />
                           <span className="mc-composer__branchname">
-                            {gitStatus.branch}
+                            {composerGitStatus.branch}
                           </span>
                           <LuChevronDown size={12} aria-hidden="true" />
                         </button>
                         {branchOpen && (
-                          <div className="mc-projmenu" role="listbox" aria-label="Git 分支">
+                          <div className="mc-projmenu" role="listbox" aria-label={translate("git.branchesAria")}>
                             <div className="mc-projmenu__list">
-                              {gitBranches.map((branch) => (
+                              {composerGitBranches.map((branch) => (
                                 <button
                                   className="mc-projmenu__item"
                                   key={branch.name}
@@ -5380,7 +6623,7 @@ function App() {
                                   onClick={() => {
                                     setBranchOpen(false);
                                     if (!branch.current) {
-                                      void changeGitBranch("switch", branch.name);
+                                      void changeGitBranch("switch", branch.name, composerFolder.id);
                                     }
                                   }}
                                 >
@@ -5390,63 +6633,35 @@ function App() {
                                 </button>
                               ))}
                             </div>
-                            <div className="mc-projmenu__sep" />
-                            <button
-                              className="mc-projmenu__item"
-                              type="button"
-                              onClick={() => {
-                                setBranchOpen(false);
-                                setBranchDialogOpen(true);
-                              }}
-                            >
-                              <LuGitBranch size={14} />
-                              管理分支…
-                            </button>
                           </div>
                         )}
                       </div>
                     )}
                     {projectOpen && (
-                      <div className="mc-projmenu" role="menu" aria-label="切换工作区">
+                      <div className="mc-projmenu" role="menu" aria-label={translate("main.selectWorkspaceFolder")}>
                         <div className="mc-projmenu__list">
-                          {(workspaces.length ? workspaces : [workspace]).map((path) => (
+                          {composerFolderOptions.map((folder) => (
                             <button
                               className="mc-projmenu__item"
-                              key={path}
+                              key={folder.id}
                               type="button"
                               role="menuitemradio"
-                              aria-checked={sameWorkspacePath(path, workspace)}
-                              onPointerEnter={() => {
-                                if (!sameWorkspacePath(path, workspace)) {
-                                  void window.vibeHarness?.prewarmWorkspace(path);
-                                }
-                              }}
-                              onClick={() => {
-                                setProjectOpen(false);
-                                if (!sameWorkspacePath(path, workspace)) void activateWorkspace(path);
-                              }}
+                              aria-checked={folder.id === composerFolder.id}
+                              title={folder.path}
+                              onClick={() => selectComposerFolder(folder.id)}
                             >
                               <LuFolder size={14} />
-                              <span className="mc-truncate">{workspaceName(path)}</span>
-                              {sameWorkspacePath(path, workspace) && <LuCheck className="mc-projmenu__check" size={14} />}
+                              <span className="mc-truncate">{folder.alias}</span>
+                              {folder.id === composerFolder.id && <LuCheck className="mc-projmenu__check" size={14} />}
                             </button>
                           ))}
                         </div>
-                        <div className="mc-projmenu__sep" />
-                        <button
-                          className="mc-projmenu__item"
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setProjectOpen(false);
-                            void chooseWorkspace();
-                          }}
-                        >
-                          <LuFolderPlus size={14} />
-                          添加工作区…
-                        </button>
                       </div>
                     )}
+                  </div>
+                ) : workspace ? (
+                  <div className="mc-composer__context">
+                    <span className="mc-composer__projpill"><LuFolder size={15} />{workspaceNames[workspace] ?? workspaceName(workspace)}</span>
                   </div>
                 ) : (
                   <div className="mc-composer__context">
@@ -5456,10 +6671,26 @@ function App() {
                       onClick={() => void chooseWorkspace()}
                     >
                       <LuFolder size={14} />
-                      选择工作区
+                      {translate("main.chooseWorkspace")}
                     </button>
                   </div>
                 )}
+                {visibleComposerMode(composerMode, draft) !== "default" && <ComposerModeChip
+                  mode={visibleComposerMode(composerMode, draft)}
+                  onExit={() => {
+                    const exitDraft = resolveModeChipExitDraft({
+                      mode: composerMode,
+                      draft,
+                      defaultLearnPrompt: translate("chat.learnDefaultPrompt"),
+                    });
+                    if (exitDraft) {
+                      setDraft(exitDraft.text);
+                      setDraftCaret(exitDraft.caret);
+                    }
+                    void persistComposerMode("default");
+                  }}
+                />}
+                </div>
                 <textarea
                   className="mc-composer__input"
                   ref={textareaRef}
@@ -5576,7 +6807,9 @@ function App() {
                       void send();
                     }
                   }}
-                  placeholder={translate("chat.composerPlaceholder")}
+                  placeholder={visibleComposerMode(composerMode, draft) === "learn"
+                    ? translate("chat.learnComposerPlaceholder")
+                    : translate("chat.composerPlaceholder")}
                   rows={3}
                   readOnly={polishing}
                 />
@@ -5587,12 +6820,12 @@ function App() {
                 <div className="mc-composer__bar">
                   <div className="mc-composer__left">
                     <div className="mc-pluswrap">
-                      <button className="mc-composer__icon" type="button" title="添加附件 / 切换模式"
-                        aria-label="添加附件或切换模式" aria-haspopup="menu" aria-expanded={plusMenuOpen}
+                      <button className="mc-composer__icon" type="button" title={translate("main.plusMenuTitle")}
+                        aria-label={translate("main.plusMenuAria")} aria-haspopup="menu" aria-expanded={plusMenuOpen}
                         onClick={() => { setPlusFlyout(null); setPlusMenuOpen((current) => !current); }}>
                         <LuPlus size={18} />
                       </button>
-                      {plusMenuOpen && <div className="mc-plusmenu" role="menu" aria-label="添加附件与模式">
+                      {plusMenuOpen && <div className="mc-plusmenu" role="menu" aria-label={translate("main.plusMenuDialogAria")}>
                         <button className="mc-plusmenu__item" type="button" role="menuitem"
                           disabled={busy || composerImages.length >= MAX_COMPOSER_IMAGES}
                           onClick={() => { setPlusMenuOpen(false); imageInputRef.current?.click(); }}>
@@ -5607,12 +6840,22 @@ function App() {
                           <LuFolder size={15} /><span>{translate("chat.addFolder")}</span>
                         </button>
                         <div className="mc-plusmenu__divider" />
-                        {(["plan", "goal"] as const).map((mode) => <button key={mode}
+                        {(["plan", "goal", "learn"] as const).map((mode) => <button key={mode}
                           className="mc-plusmenu__item" type="button" role="menuitemradio"
                           aria-checked={composerMode === mode} data-active={composerMode === mode}
-                          onClick={() => { toggleSessionComposerMode(mode); setPlusMenuOpen(false); }}>
-                          {mode === "plan" ? <LuListChecks size={15} /> : <LuTarget size={15} />}
-                          <span>{mode === "plan" ? translate("chat.planMode") : translate("chat.goalMode")}</span>
+                          onClick={() => {
+                            if (mode === "plan") {
+                              if (composerModeRef.current !== "plan") toggleSessionComposerMode(mode);
+                              setInspector(true);
+                              setInspectorTab("plan");
+                            } else if (mode === "goal") {
+                              if (composerModeRef.current !== "goal") toggleSessionComposerMode(mode);
+                              openGoalPanel();
+                            } else toggleSessionComposerMode(mode);
+                            setPlusMenuOpen(false);
+                          }}>
+                          {mode === "plan" ? <LuListChecks size={15} /> : mode === "goal" ? <LuTarget size={15} /> : <LuSparkles size={15} />}
+                          <span>{mode === "plan" ? translate("chat.planMode") : mode === "goal" ? translate("chat.goalMode") : translate("chat.learnMode")}</span>
                           {composerMode === mode && <LuCheck size={14} />}
                         </button>)}
                         <div className="mc-plusmenu__divider" />
@@ -5622,7 +6865,7 @@ function App() {
                             onClick={() => setPlusFlyout(plusFlyout === "plugins" ? null : "plugins")}>
                             <LuPuzzle size={15} /><span>{translate("main.plugins")}</span><LuChevronRight size={14} />
                           </button>
-                          {plusFlyout === "plugins" && <div className="mc-plusmenu__flyout" role="menu" aria-label="选择插件命令">
+                          {plusFlyout === "plugins" && <div className="mc-plusmenu__flyout" role="menu" aria-label={translate("main.selectPluginCmdAria")}>
                             <div className="mc-plusmenu__group">{translate("main.pluginCommands", { count: slashCommands.filter(isPluginCommand).length })}</div>
                             {slashCommands.filter(isPluginCommand).slice(0, 12).map((command) => <button
                               className="mc-plusmenu__item" type="button" role="menuitem" key={`${command.source}:${command.name}`}
@@ -5639,7 +6882,7 @@ function App() {
                             onClick={() => setPlusFlyout(plusFlyout === "skills" ? null : "skills")}>
                             <LuSparkles size={15} /><span>{translate("main.skills")}</span><LuChevronRight size={14} />
                           </button>
-                          {plusFlyout === "skills" && <div className="mc-plusmenu__flyout" role="menu" aria-label="选择技能">
+                          {plusFlyout === "skills" && <div className="mc-plusmenu__flyout" role="menu" aria-label={translate("main.selectSkillAria")}>
                             <div className="mc-plusmenu__group">{translate("main.availableSkills", { count: slashSkills.length })}</div>
                             {slashSkills.slice(0, 12).map((skill) => <button className="mc-plusmenu__item" type="button"
                               role="menuitem" key={skill.id} onClick={() => {
@@ -5666,18 +6909,18 @@ function App() {
                       >
                         <LuShieldAlert size={14} />
                         <span className="mc-composer__pilllabel">{{
-                          "read-only": "只读",
-                          ask: "每次询问",
-                          auto: "工作区内自动",
-                          full: "完全访问",
+                          "read-only": translate("main.readOnly"),
+                          ask: translate("main.askEveryTime"),
+                          auto: translate("main.workspaceAuto"),
+                          full: translate("main.fullAccess"),
                         }[permissionMode]}</span>
                       </button>
-                      {permissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label="权限模式">
+                      {permissionMenuOpen && <div className="mc-permmenu" role="menu" aria-label={translate("main.permissionModeAria")}>
                         {([
-                          ["read-only", "只读", "默认只读；写入或命令需要你逐项批准后才会执行。"],
-                          ["ask", "每次询问", "执行写入或终端操作前请求批准。"],
-                          ["auto", "工作区内自动", "自动执行工作区文件修改和低风险命令。"],
-                          ["full", "完全访问", "自动批准工具操作，包括终端命令。"],
+                          ["read-only", translate("main.readOnly"), translate("main.permReadOnlyDesc")],
+                          ["ask", translate("main.askEveryTime"), translate("main.permAskDesc")],
+                          ["auto", translate("main.workspaceAuto"), translate("main.permAutoDesc")],
+                          ["full", translate("main.fullAccess"), translate("main.permFullDesc")],
                         ] as const).map(([value, label, description]) => (
                           <button
                             key={value}
@@ -5704,16 +6947,25 @@ function App() {
                         aria-expanded={workflowMenuOpen}
                         onClick={() => {
                           setPermissionMenuOpen(false);
-                          setWorkflowMenuOpen((open) => !open);
+                          setWorkflowMenuOpen((open) => {
+                            if (!open) {
+                              void api<{ profiles: WorkflowOption[] }>("/api/workflow/profiles")
+                                .then(({ profiles }) => setWorkflowOptions(profiles))
+                                .catch(() => undefined);
+                            }
+                            return !open;
+                          });
                         }}
                       >
                         <LuSparkles size={15} />
                         <span className="mc-composer__pilllabel">
-                          {workflowOptions.find((item) => item.id === workflowProfile)?.name
-                            ?? "标准 Agent"}
+                          {translateWorkflowProfileName(
+                            workflowProfile,
+                            workflowOptions.find((item) => item.id === workflowProfile)?.name ?? translate("architecture.standard"),
+                          )}
                         </span>
                       </button>
-                      {workflowMenuOpen && <div className="mc-permmenu mc-agentmenu" role="menu" aria-label="Agent 类型">
+                      {workflowMenuOpen && <div className="mc-permmenu mc-agentmenu" role="menu" aria-label={translate("main.agentTypeAria")}>
                         {workflowOptions.map((option) => (
                           <button
                             key={option.id}
@@ -5724,7 +6976,7 @@ function App() {
                             data-active={workflowProfile === option.id}
                             onClick={() => void selectWorkflowProfile(option.id)}
                           >
-                            <span className="mc-permmenu__label">{option.name}</span>
+                            <span className="mc-permmenu__label">{translateWorkflowProfileName(option.id, option.name)}</span>
                             <span className="mc-permmenu__desc">{translate("main.workflowPermission")}</span>
                             {workflowProfile === option.id && <LuCheck className="mc-permmenu__check" size={14} />}
                           </button>
@@ -5734,20 +6986,13 @@ function App() {
                           className="mc-permmenu__item mc-agentmenu__manage"
                           type="button"
                           onClick={() => {
+                            setArchitectureProfile(workflowProfile);
                             setWorkflowMenuOpen(false);
                             setView("architecture");
                           }}
                         >{translate("main.manageArchitecture")}</button>
                       </div>}
                     </div>
-                    {visibleComposerMode(composerMode, draft) !== "default" && <ComposerModeChip
-                      mode={visibleComposerMode(composerMode, draft)}
-                      onExit={() => {
-                        const typedMode = parseModeSlashCommand(draft);
-                        if (typedMode) setDraft(typedMode.task);
-                        void persistComposerMode("default");
-                      }}
-                    />}
                   </div>
                   <div className="mc-composer__right">
                     <div className="mc-composer__ctxwrap">
@@ -5783,8 +7028,8 @@ function App() {
 <button
                       className="mc-composer__icon mc-composer__polish"
                       type="button"
-                      title="优化提示词"
-                      aria-label="优化提示词"
+                      title={translate("main.polishPrompt")}
+                      aria-label={translate("main.polishPrompt")}
                       aria-busy={polishing}
                       disabled={!draft.trim() || polishing || busy}
                       onClick={() => void polishDraft()}
@@ -5793,8 +7038,8 @@ function App() {
                       : <LuSparkles size={15} />}</button>
                     {busy && <button
                       className="mc-sendbtn"
-                      aria-label={stoppingSessionIds.has(session?.id ?? "") ? "正在停止本轮" : translate("chat.stop")}
-                      title={stoppingSessionIds.has(session?.id ?? "") ? "正在停止本轮" : translate("chat.stop")}
+                      aria-label={stoppingSessionIds.has(session?.id ?? "") ? translate("main.stoppingTurn") : translate("chat.stop")}
+                      title={stoppingSessionIds.has(session?.id ?? "") ? translate("main.stoppingTurn") : translate("chat.stop")}
                       aria-busy={stoppingSessionIds.has(session?.id ?? "")}
                       disabled={stoppingSessionIds.has(session?.id ?? "")}
                       onClick={() => void stopRun()}
@@ -5805,10 +7050,10 @@ function App() {
                     </button>}
                     <button
                       className="mc-sendbtn"
-                      disabled={!draft.trim() && composerImages.length === 0}
+                      disabled={visibleComposerMode(composerMode, draft) !== "learn" && !draft.trim() && composerImages.length === 0}
                       onClick={() => void send()}
-                      title={translate(busy ? "chat.queue" : "chat.send")}
-                      aria-label={translate(busy ? "chat.queue" : "chat.send")}
+                      title={translate(busy ? "main.sendAfterTurn" : "chat.send")}
+                      aria-label={translate(busy ? "main.sendAfterTurn" : "chat.send")}
                     >
                       <LuArrowUp size={17} />
                     </button>
@@ -5816,26 +7061,33 @@ function App() {
                 </div>
               </ComposerFrame><div className="composer-hint">{translate("chat.composerHint")}</div></div></div>
             </div>}
-          </> : view === "git" ? <section className="git-view">
+          </> : view === "git" ? <div className="git-layout">
+            <section className="git-view">
             <header className="git-view__header">
               <div>
-                <span className="inspector-eyebrow">WORKSPACE SOURCE CONTROL</span>
+                <span className="inspector-eyebrow">{translate("git.eyebrow")}</span>
                 <h1>Git</h1>
-                <p>{gitStatus?.root ?? workspace}{gitStatus?.upstream ? ` · ${gitStatus.upstream}` : ""}</p>
+                <p>{gitStatus?.root ?? workspaceDefinitions[gitWorkspace]?.folders.find((folder) => folder.id === selectedGitFolderId)?.path ?? (workspaceNames[gitWorkspace] ?? gitWorkspace)}{gitStatus?.upstream ? ` · ${gitStatus.upstream}` : ""}</p>
               </div>
               <div className="git-header-actions">
-                <button className="btn-quiet" disabled={gitLoading || !gitStatus?.upstream}
+                <button className="btn-quiet" disabled={gitLoading || gitMutationPending || !gitStatus}
+                  onClick={() => void manageGit({ action: "fetch" })}>{translate("git.fetch")}</button>
+                <button className="btn-quiet" disabled={gitLoading || gitMutationPending || !gitStatus?.upstream}
                   onClick={() => setGitConfirmation({ action: "pull" })}>{translate("main.gitPull")}</button>
-                <button className="btn-quiet" disabled={gitLoading || gitStatus?.branch === "HEAD"}
+                <button className="btn-quiet" disabled={gitLoading || gitMutationPending || !gitStatus || gitStatus.branch === "HEAD"}
                   onClick={() => setGitConfirmation({ action: "push", force: false, step: 1 })}>{translate("main.gitPush")}</button>
-                {gitStatus?.upstream && <button className="btn-quiet git-force-push" disabled={gitLoading}
+                {gitStatus?.upstream && <button className="btn-quiet git-force-push" disabled={gitLoading || gitMutationPending}
                   onClick={() => setGitConfirmation({ action: "push", force: true, step: 1 })}>{translate("main.gitForcePush")}</button>}
                 <button className="btn-quiet" onClick={() => void refreshGit()} disabled={gitLoading}>
-                  {gitLoading ? "刷新中…" : "刷新状态"}
+                  {translate(gitLoading ? "git.refreshing" : "git.refreshStatus")}
                 </button>
               </div>
             </header>
             {gitError && <div className="git-error">{gitError}</div>}
+            {gitMutationPending && <p className="muted-note" role="status">{translate("git.operationInProgress")}</p>}
+            {!gitStatus && !gitLoading && !gitError && gitRepos.some((repo) => repo.folderId === selectedGitFolderId && !repo.isRepo) && (
+              <div className="git-empty"><LuFolder size={24} /><p>{translate("git.folderNotRepository")}</p></div>
+            )}
             {gitStatus && <>
               <div className="git-summary">
                 <div><span>{translate("main.currentBranch")}</span><strong><LuGitBranch size={14} />{gitStatus.branch}{gitStatus.upstream ? ` → ${gitStatus.upstream}` : ""}</strong></div>
@@ -5843,19 +7095,66 @@ function App() {
                 <div><span>{translate("main.aheadBehind")}</span><strong>{gitStatus.ahead} / {gitStatus.behind}</strong></div>
               </div>
               <div className="git-toolbar">
-                <div className="git-tabs" role="tablist" aria-label="Git 视图">
-                  <button data-active={gitTab === "changes"} onClick={() => setGitTab("changes")}>{translate("main.changes")}</button>
-                  <button data-active={gitTab === "history"} onClick={() => setGitTab("history")}>{translate("main.history")}</button>
+                <div className="git-tabs" role="tablist" aria-label={translate("git.tabsAria")}>
+                  <button role="tab" aria-selected={!gitAuxTab && gitTab === "changes"} data-active={!gitAuxTab && gitTab === "changes"}
+                    onClick={() => { setGitAuxTab(null); setGitTab("changes"); }}>{translate("main.changes")}</button>
+                  <button role="tab" aria-selected={!gitAuxTab && gitTab === "history"} data-active={!gitAuxTab && gitTab === "history"}
+                    onClick={() => { setGitAuxTab(null); setGitTab("history"); }}>{translate("main.history")}</button>
+                  <button role="tab" aria-selected={gitAuxTab === "branches"} data-active={gitAuxTab === "branches"}
+                    onClick={() => setGitAuxTab("branches")}>{translate("git.localBranches")}</button>
+                  <button role="tab" aria-selected={gitAuxTab === "stashes"} data-active={gitAuxTab === "stashes"}
+                    onClick={() => setGitAuxTab("stashes")}>{translate("git.stashes")}</button>
                 </div>
-                <label className="git-branch-select"><LuGitBranch size={13} />
-                  <select aria-label="切换分支" value={gitStatus.branch}
-                    onChange={(event) => void changeGitBranch("switch", event.target.value)}>
-                    {gitBranches.map((branch) => <option key={branch.name} value={branch.name}>{branch.name}</option>)}
-                  </select>
-                </label>
-                <button className="btn-quiet" onClick={() => setBranchDialogOpen(true)}>{translate("main.newBranch")}</button>
+                <div className="git-branch-picker" ref={gitMenuRef}
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setGitBranchMenuOpen(false);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      setGitBranchMenuOpen(false);
+                      gitMenuRef.current?.querySelector("button")?.focus();
+                    }
+                  }}>
+                  <button type="button" className="git-branch-select" disabled={gitMutationPending} aria-label={translate("git.switchBranchAria")}
+                    aria-haspopup="menu" aria-expanded={gitBranchMenuOpen}
+                    onClick={() => {
+                      setGitBranchQuery("");
+                      setGitBranchMenuOpen((open) => !open);
+                    }}>
+                    <LuGitBranch size={14} />{gitStatus.branch}<LuChevronDown size={13} />
+                  </button>
+                  {gitBranchMenuOpen && <div className="git-branch-menu" role="menu">
+                    <label className="git-search">
+                      <LuSearch size={14} />
+                      <input autoFocus value={gitBranchQuery} onChange={(event) => setGitBranchQuery(event.target.value)}
+                        placeholder={translate("git.searchBranches")} aria-label={translate("git.searchBranches")} />
+                    </label>
+                    {gitBranches.filter((branch) => branch.name.toLowerCase().includes(gitBranchQuery.trim().toLowerCase())).map((branch) => <button type="button" key={branch.name} role="menuitemradio"
+                      aria-checked={branch.current} onClick={() => {
+                        setGitBranchMenuOpen(false);
+                        if (!branch.current) void changeGitBranch("switch", branch.name);
+                      }}>
+                      <LuGitBranch size={14} /><span>{branch.name}{branch.upstream && <small>{branch.upstream}</small>}</span>{branch.current && <LuCheck size={14} />}
+                    </button>)}
+                    {!gitBranches.some((branch) => branch.name.toLowerCase().includes(gitBranchQuery.trim().toLowerCase())) &&
+                      <p className="muted-note">{translate("git.noMatches")}</p>}
+                  </div>}
+                </div>
+                <button className="btn-quiet" disabled={gitMutationPending} onClick={() => setBranchDialogOpen(true)}>{translate("main.newBranch")}</button>
               </div>
-              {gitTab === "history" ? gitCommitHash ? <section className="git-diff">
+              <details className="git-guide">
+                <summary>{translate("git.guideTitle")}</summary>
+                <p>{translate("git.guideChanges")}</p>
+                <p>{translate("git.guideBranches")}</p>
+                <p>{translate("git.guideRemote")}</p>
+              </details>
+              {gitAuxTab ? <GitManagementPanel key={`${gitWorkspace}:${selectedGitFolderId}:${gitAuxTab}`}
+                section={gitAuxTab} branches={gitBranches} stashes={gitStashes} stashLoading={gitStashLoading}
+                busy={gitMutationPending} hasChanges={gitStatus.files.length > 0}
+                hasTrackedChanges={gitStatus.files.some((file) => !file.untracked)}
+                onSwitch={(name) => void changeGitBranch("switch", name)}
+                onAction={manageGit} onCreateBranch={() => setBranchDialogOpen(true)} />
+                : gitTab === "history" ? gitCommitHash ? <section className="git-diff">
                 <button className="btn-quiet" onClick={() => {
                   ++gitCommitRequest.current;
                   setGitCommitHash("");
@@ -5867,91 +7166,89 @@ function App() {
                   {gitCommitDetail.body && <pre>{gitCommitDetail.body}</pre>}
                   {gitCommitDetail.patch && <GitDiffView patch={gitCommitDetail.patch} />}
                 </> : <p className="muted-note">…</p>}
-              </section> : <div className="git-history">
-                {gitCommits.length === 0 ? <p className="muted-note">{translate("main.noCommits")}</p> : gitCommits.map((commit) => <article className="git-history__item" key={commit.hash}>
-                  <code>{commit.shortHash}</code>
-                  <button className="git-history__open" onClick={() => void loadGitCommit(commit.hash)}>
-                    <strong>{commit.subject}</strong><small>{commit.author} · {formatDate(new Date(commit.timestamp * 1000), { dateStyle: "short", timeStyle: "short" })}</small>
-                  </button>
-                </article>)}
-              </div> : <>
+              </section> : <GitHistoryPanel commits={gitCommits} hasMore={gitHistoryMore} loading={gitHistoryLoading}
+                onOpen={(hash) => void loadGitCommit(hash)} onMore={() => void loadMoreGitHistory()} /> : <>
                 <section className="git-commitbox">
-                  <input aria-label="提交说明" value={commitMessage} maxLength={8_000}
-                    onChange={(event) => setCommitMessage(event.target.value)} placeholder="提交说明" />
-                  <button className="btn-quiet" disabled={commitMessageGenerating || gitStatus.files.length === 0}
+                  <div className="git-commitbox__heading"><strong>{translate("git.commitTitle")}</strong>
+                    <span>{translate("git.stagedCount", { count: gitStatus.files.filter((file) => !file.untracked && file.index.trim()).length })}</span></div>
+                  <textarea aria-label={translate("git.commitPlaceholder")} value={commitMessage} maxLength={8_000} rows={2}
+                    onChange={(event) => setCommitMessage(event.target.value)} placeholder={translate("git.commitPlaceholder")} />
+                  <button className="btn-quiet" disabled={gitMutationPending || commitMessageGenerating || gitStatus.files.length === 0}
                     onClick={() => void generateGitCommitMessage()}>
-                    {commitMessageGenerating ? "生成中…" : "AI 生成"}
+                    {translate(commitMessageGenerating ? "git.generating" : "git.aiGenerate")}
                   </button>
-                  <button className="btn-primary" disabled={!commitMessage.trim() || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
+                  <button className="btn-quiet" disabled={gitMutationPending || !gitCommits.length}
+                    onClick={() => void openGitAmend()}>{translate("git.amend")}</button>
+                  <button className="btn-primary" disabled={gitMutationPending || !commitMessage.trim() || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
                     onClick={() => void createGitCommit()}>{translate("main.commitStaged")}</button>
                 </section>
                 <div className="git-browser">
-                  <section className="git-files">
-                    <div className="git-files__heading"><h2>{translate("main.changedFiles")}</h2>
-                      <button className="btn-quiet" disabled={!gitStatus.files.length} onClick={() => void stageAllGit()}>{translate("main.stageAll")}</button>
-                    </div>
-                    {gitStatus.files.length === 0 && <p className="muted-note">{translate("main.cleanWorkspace")}</p>}
-                    {([true, false] as const).map((staged) => {
-                      const files = gitStatus.files.filter((file) => staged ? !file.untracked && Boolean(file.index.trim()) : Boolean(file.worktree.trim() || file.untracked));
-                      if (!files.length) return null;
-                      return <div className="vh-git-group" key={String(staged)}>
-                        <h3>{translate(staged ? "toolCard.staged" : "toolCard.unstaged")} · {files.length}</h3>
-                        {files.map((file) => <div className="git-file-row" key={file.path}>
-                        <button className="git-file" data-active={gitFile === file.path && gitFileStaged === staged}
-                          onClick={() => void loadGitDiff(file.path, staged)}>
-                          <span>{file.path}</span>
-                          <small>{file.untracked ? translate("main.untracked") : `${file.index}${file.worktree}`.trim()}</small>
-                        </button>
-                        {!staged ? <button className="git-file-action" title="暂存文件"
-                          onClick={() => void updateGitStage(file.path, true)}>{translate("main.stage")}</button> : null}
-                        {staged ? <button className="git-file-action" title="取消暂存"
-                          onClick={() => void updateGitStage(file.path, false)}>{translate("main.revert")}</button> : null}
-                        {!staged ? <button className="git-file-action git-file-action--danger" title="丢弃工作区更改"
-                          onClick={() => setGitConfirmation({ action: "discard", paths: [file.path] })}>{translate("main.discard")}</button> : null}
-                      </div>)}
-                      </div>;
-                    })}
-                  </section>
+                  <GitChangesPanel key={`${gitWorkspace}:${selectedGitFolderId}`} files={gitStatus.files} busy={gitMutationPending}
+                    selected={gitFile} staged={gitFileStaged} onSelect={(path, staged) => void loadGitDiff(path, staged)}
+                    onStage={(path, stage) => void updateGitStage(path, stage)} onStageAll={() => void stageAllGit()}
+                    onUnstageAll={() => void unstageAllGit()} onDiscard={(paths) => setGitConfirmation({ action: "discard", paths })} />
                   <section className="git-diff">
                     <h2>{gitFile || translate("main.diffPreview")}</h2>
                     {gitDiff ? <GitDiffView patch={gitDiff} /> : <p className="muted-note">{gitFile
                       ? gitDiffLoading
-                        ? "正在加载差异…"
-                        : "此文件暂无可显示的文本差异（可能是二进制文件）。"
-                      : "选择一个更改文件以查看差异。"}</p>}
+                        ? translate("git.loadingDiff")
+                        : translate("git.noTextDiff")
+                      : translate("git.selectFileDiff")}</p>}
                   </section>
                 </div>
               </>}
             </>}
-            {gitConfirmation && <div className="git-confirm-backdrop" role="presentation">
-              <section className="git-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="git-confirm-title">
+            {gitAmend && <GitConfirmDialog onClose={() => { if (!gitMutationPending) setGitAmend(null); }}>
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                if (!gitAmend.message.trim() || gitMutationPending) return;
+                void manageGit({ action: "amend", head: gitAmend.head, message: gitAmend.message }).then((error) => {
+                  if (error) setGitAmend((current) => current ? { ...current, error } : null);
+                  else setGitAmend(null);
+                });
+              }}>
+                <h2 id="git-confirm-title">{translate("git.amend")}</h2>
+                <p>{translate("git.amendHelp")}</p>
+                <label className="git-confirm-dialog__field">
+                  <span>{translate("git.commitPlaceholder")}</span>
+                  <textarea autoFocus maxLength={8000} rows={5}
+                  value={gitAmend.message} onChange={(event) => setGitAmend({ ...gitAmend, message: event.target.value })} />
+                </label>
+                {gitAmend.error && <p role="alert" className="git-error">{gitAmend.error}</p>}
+                <div className="git-confirm-dialog__actions">
+                  <button type="button" className="btn-quiet" disabled={gitMutationPending} onClick={() => setGitAmend(null)}>{translate("main.cancel")}</button>
+                  <button type="submit" className="btn-danger" disabled={gitMutationPending || !gitAmend.message.trim()}>{translate("git.amend")}</button>
+                </div>
+              </form>
+            </GitConfirmDialog>}
+            {gitConfirmation && <GitConfirmDialog onClose={() => setGitConfirmation(null)}>
                 <span className="inspector-eyebrow">{translate("main.confirmGit")}</span>
                 <h2 id="git-confirm-title">{gitConfirmation.action === "discard"
-                  ? "丢弃选中的工作区更改？"
+                  ? translate("git.confirmDiscard")
                   : gitConfirmation.action === "pull"
-                    ? "从上游拉取更改？"
+                    ? translate("git.confirmPull")
                     : gitConfirmation.force
-                      ? gitConfirmation.step === 1 ? "强制推送会覆盖远端历史" : "再次确认强制推送"
-                      : "推送当前分支？"}</h2>
+                      ? translate(gitConfirmation.step === 1 ? "git.confirmForcePush1" : "git.confirmForcePush2")
+                      : translate("git.confirmPush")}</h2>
                 <p>{gitConfirmation.action === "discard"
-                  ? gitConfirmation.paths.join("、")
+                  ? gitConfirmation.paths.join(", ")
                   : gitConfirmation.action === "pull"
-                    ? "仅执行 fast-forward；如果本地与远端分叉，Git 会拒绝这次拉取。"
+                    ? translate("git.pullDesc")
                     : gitConfirmation.force
-                      ? "使用 --force-with-lease。第二次确认后才会开始操作。"
-                      : "提交将发送到当前分支的上游。首次推送会设置 origin 上游。"}</p>
+                      ? translate("git.forcePushDesc")
+                      : translate("git.pushDesc")}</p>
                 <div className="git-confirm-dialog__actions">
-                  <button className="btn-quiet" onClick={() => setGitConfirmation(null)}>{translate("main.cancel")}</button>
+                  <button autoFocus className="btn-quiet" onClick={() => setGitConfirmation(null)}>{translate("main.cancel")}</button>
                   <button className={gitConfirmation.action === "discard" || (gitConfirmation.action === "push" && gitConfirmation.force) ? "btn-danger" : "btn-primary"}
                     onClick={() => void confirmGitAction()}>
-                    {gitConfirmation.action === "push" && gitConfirmation.force && gitConfirmation.step === 1
-                      ? "继续确认"
-                      : "确认操作"}
+                    {translate(gitConfirmation.action === "push" && gitConfirmation.force && gitConfirmation.step === 1
+                      ? "git.continueConfirm"
+                      : "git.confirmAction")}
                   </button>
                 </div>
-              </section>
-            </div>}
-          </section> : view === "settings" ? <SettingsContent
+            </GitConfirmDialog>}
+            </section>
+          </div> : view === "settings" ? <SettingsContent
             section={settingsSection}
             onSection={setSettingsSection}
             onOpenBrowser={(url) => {
@@ -5959,6 +7256,8 @@ function App() {
               openBrowserTab(url);
             }}
             workspace={workspace}
+            workspaces={workspaces}
+            workspaceNames={workspaceNames}
             model={model}
             models={models}
             modelError={openAIModelError}
@@ -6012,6 +7311,11 @@ function App() {
             onWallpaperChange={updateWallpaper}
             onImportWallpaper={importWallpaper}
             onRemoveWallpaper={removeWallpaper}
+            notificationSound={notificationSound}
+            onNotificationSoundChange={updateNotificationSound}
+            onImportNotificationSound={() => void importNotificationSound()}
+            onResetNotificationSound={() => void resetNotificationSound()}
+            onPreviewNotificationSound={previewNotificationSound}
             onModel={selectModel}
             onRefreshModels={() => void refreshOpenAIModels()}
             onWorkspace={() => void chooseWorkspace()}
@@ -6022,17 +7326,17 @@ function App() {
             onClearApprovalRules={clearApprovalRules}
             sessionId={session?.id}
           /> : view === "plugins" ? <PluginView category={pluginCategory} /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView
-            profile={workflowProfile}
+            profile={architectureProfile}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
-          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{navItems.find(([id]) => id === view)?.[2]}</h1><p>{translate("main.runtimeSettings")}</p></section>}
+          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{translate(navItems.find(([id]) => id === view)?.[2] ?? "")}</h1><p>{translate("main.runtimeSettings")}</p></section>}
         </main>
         {inspector && view === "chat" && contentTab === "chat" && <>
           <div
             className="mc-inspresize"
             role="separator"
             aria-orientation="vertical"
-            aria-label="调整右侧栏宽度"
+            aria-label={translate("main.resizeInspector")}
             aria-valuemin={panelResizeBounds("inspector").minimum}
             aria-valuemax={panelResizeBounds("inspector").maximum}
             aria-valuenow={inspectorWidth}
@@ -6042,6 +7346,7 @@ function App() {
             onPointerLeave={(event) => event.currentTarget.style.setProperty("--cursor-y", "50%")}
             onPointerUp={endPanelResize}
             onPointerCancel={endPanelResize}
+            onLostPointerCapture={endPanelResize}
             onKeyDown={(event) => {
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
                 event.preventDefault();
@@ -6054,7 +7359,7 @@ function App() {
             <div className="inspector-tabs" role="tablist" aria-label={translate("main.resizeInspector")}>
               {openInspectorTabs.map((tab) => {
                 const active = inspectorTab === tab;
-                const label = tab === "session" ? "起始页"
+                const label = tab === "session" ? translate("inspector.homeTab")
                   : tab === "workspace" ? translate("main.workspace")
                     : tab === "browser" ? translate("tool.browser")
                       : tab === "subagents" ? translate("main.subagents")
@@ -6096,7 +7401,7 @@ function App() {
                   {canClose && <button
                     type="button"
                     className="inspector-tab__close"
-                    aria-label={`关闭 ${label}`}
+                    aria-label={translate("main.closeTab", { label })}
                     onClick={(event) => {
                       event.stopPropagation();
                       closeInspectorTab(tab);
@@ -6109,8 +7414,8 @@ function App() {
               <button
                 type="button"
                 className="inspector-tab__add"
-                title="新建标签页"
-                aria-label="新建标签页"
+                title={translate("main.newTab")}
+                aria-label={translate("main.newTab")}
                 onClick={() => setInspectorTab("session")}
               >
                 <LuPlus size={14} />
@@ -6120,242 +7425,168 @@ function App() {
               <LuX size={16} />
             </button>
           </div>
-          {inspectorTab === "terminal" ? <TerminalPanel workspace={workspace} />
-            : inspectorTab === "browser" ? <BrowserPanel
-              pendingNavigation={browserPendingNav}
-              suspended={!inspector || view !== "chat" || searchOpen || quickOpenOpen}
-              onOpenSettings={() => {
-                setSettingsSection("browser");
-                setView("settings");
-              }}
-            />
-            : inspectorTab === "sidechat" ? <SideChatPanel workspace={workspace} />
-            : inspectorTab === "plan" ? <PlanReviewPanel
-            plan={reviewedPlan}
+          {openInspectorTabs.includes("terminal") && (
+            <div style={{ display: inspectorTab === "terminal" ? "contents" : "none" }}>
+              <TerminalPanel workspace={workspace} folders={workspaceDefinitions[workspace]?.folders} />
+            </div>
+          )}
+          {openInspectorTabs.includes("browser") && (
+            <div style={{ display: inspectorTab === "browser" ? "contents" : "none" }}>
+              <BrowserPanel
+                pendingNavigation={browserPendingNav}
+                suspended={!inspector || inspectorTab !== "browser" || view !== "chat" || searchOpen || quickOpenOpen
+                  || branchDialogOpen || Boolean(visibleApproval || sessionToDelete || sessionToRename
+                    || workspaceToRename || fullAccessConfirmation)}
+                onOpenSettings={() => {
+                  setSettingsSection("browser");
+                  setView("settings");
+                }}
+              />
+            </div>
+          )}
+          {openInspectorTabs.includes("sidechat") && (
+            <div style={{ display: inspectorTab === "sidechat" ? "contents" : "none" }}>
+              <ChildAgentChatView
+                variant="sidechat"
+                childSession={sideChatSession}
+                sessionTitleText={translate("tool.sideChat")}
+                workspaceLabel={workspaceNames[workspace] ?? workspaceDefinitions[workspace]?.name ?? workspaceName(workspace)}
+                loading={sideChatLoading}
+                running={sideChatRunning}
+                stopping={Boolean(sideChatSession && stoppingSessionIds.has(sideChatSession.id))}
+                runState={sideChatRun}
+                askRequests={askRequests}
+                onAnswerAsk={answerAsk}
+                models={models}
+                parentModel={model}
+                parentReasoningEffort={selectedReasoningEffort}
+                parentPermissionMode={(sideChatSession && childInheritedPermissions[sideChatSession.id]) ?? permissionMode}
+                childSettings={sideChatSession ? (subagentSettings[sideChatSession.id] ?? {}) : sideChatPendingSettings}
+                onChangePermission={(mode) => changeSubagentPermission(sideChatSession?.id ?? "pending-sidechat", mode)}
+                onUpdateSettings={(patch) => {
+                  if (sideChatSession) {
+                    updateSubagentSettings(sideChatSession.id, patch);
+                  } else {
+                    setSideChatPendingSettings((current) => ({ ...current, ...patch }));
+                  }
+                }}
+                onPersistMode={(next) => persistChildComposerMode(
+                  sideChatSession,
+                  next,
+                  setSideChatSession,
+                  setSideChatError,
+                )}
+                onSend={sendSideChatMessage}
+                onStop={() => { if (sideChatSession) void stopSubagent(sideChatSession.id); }}
+                onNewSideChat={() => void startNewSideChat()}
+                onOpenModelsSettings={() => { setSettingsSection("models"); setView("settings"); }}
+                slashCommands={slashCommands}
+                slashSkills={slashSkills}
+                slashIcons={slashIcons}
+                onInstallSkill={(skill) => installChildSlashSkill(skill, setSideChatError)}
+                error={sideChatError}
+                onComposerError={setSideChatError}
+                onClearError={() => setSideChatError("")}
+                onSlashMenuVisible={refreshSlashLists}
+              />
+            </div>
+          )}
+          {openInspectorTabs.includes("workspace") && (
+            <div style={{ display: inspectorTab === "workspace" ? "contents" : "none" }}>
+              <WorkspacePanel
+                workspacePath={workspace}
+                folders={workspaceDefinitions[workspace]?.folders}
+                visible={inspector && inspectorTab === "workspace" && view === "chat"}
+              />
+            </div>
+          )}
+          {inspectorTab === "plan" ? <PlanReviewPanel
+            plan={showingLivePlan ? livePlan : reviewedPlan}
+            streaming={planStreaming}
+            editSignal={planEditSignal}
             renderPlanContent={(content) => <Markdown content={content} />}
             progress={planProgress}
             busy={busy || contextCompacting}
-            onPlanChange={planReply && session ? (content) => setReviewedPlanDraft({
-              sessionId: session.id,
-              sourcePlan: planReply,
-              content,
-            }) : undefined}
+            onPlanChange={planReply && session ? (content) => {
+              const reviewed = { sessionId: session.id, sourcePlan: planReply, content };
+              try {
+                if (!writeReviewedPlan(localStorage, reviewed)) return false;
+              } catch { return false; }
+              setReviewedPlanDraft(reviewed);
+              return true;
+            } : undefined}
             onImplement={planReply ? (content) => void implementLatestPlan(content) : undefined}
           /> : inspectorTab === "goal" ? <GoalPanel
             goal={session?.goal}
             busy={busy || contextCompacting}
             editSignal={goalEditSignal}
-            onAction={(action, objective) => {
-              if (action === "resume") void resumeGoal();
-              else void changeGoal(action, objective);
+            onAction={async (action, objective) => {
+              if (action === "resume") return Boolean(await resumeGoal());
+              const updated = await changeGoal(action, objective);
+              if (action === "set" && updated?.goal?.status === "active") {
+                void send({ content: updated.goal.objective, mode: "goal", session: updated, preserveComposerDraft: true });
+              }
+              return Boolean(updated);
             }}
-          /> : inspectorTab === "workspace" ? <WorkspacePanel workspacePath={workspace} /> : inspectorTab === "subagents" ? (
-            openedSubagentSession ? <section className="subagent-session-view">
-              <header className="subagent-session-view__head">
-                <button type="button" className="subagent-session-view__back" onClick={() => setOpenedSubagentSession(null)}>
-                  <LuChevronRight size={14} /> {translate("main.subagents")}
-                </button>
-                <span className="subagent-session-view__title" title={sessionTitle(openedSubagentSession)}>
-                  {sessionTitle(openedSubagentSession)}
-                </span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={translate("main.closeSubchat")}
-                  aria-label={translate("main.closeSubchat")}
-                  onClick={() => setOpenedSubagentSession(null)}
-                ><LuX size={15} /></button>
-              </header>
-              <div className="subagent-session-view__body">
-                {askRequests.filter((ask) => ask.sessionId === openedSubagentSession.id).map((ask) => <AskUserCard
-                  key={ask.callId}
-                  request={ask}
-                  onAnswer={answerAsk}
-                />)}
-                <ChatTimeline
-                  messages={openedSubagentSession.messages ?? []}
-                  events={subagentChatEvents}
-                  running={subagentRunning}
-                  renderEvent={(event) => <EventCard event={event as AgentEvent} />}
-                />
-                {openedSubagentLoading && <div className="subagent-session-view__loading">{translate("main.loadingSubchat")}</div>}
-              </div>
-              {subagentComposerError && <div className="approval-error subagent-composer__error" role="alert">{subagentComposerError}</div>}
-              <div className="mc-composerwrap subagent-composerwrap">
-                <ComposerFrame className="subagent-composer">
-                  <div className="mc-composer__context" aria-label={translate("main.subagentWorkspace")}>
-                    <span className="mc-composer__projpill">
-                      <span className="mc-composer__projicon" aria-hidden="true"><LuFolder size={15} /></span>
-                      <span className="mc-composer__projname mc-truncate">{workspaceNames[sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace] ?? workspaceName(sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace)}</span>
-                    </span>
-                  </div>
-                  {subagentComposerMode !== "default" && <button className="mc-mode-chip" type="button"
-                    title={translate("main.exitSubagentMode")}
-                    onClick={() => void persistSubagentComposerMode("default")}>
-                    {subagentComposerMode === "plan" ? <LuListChecks size={13} /> : <LuTarget size={13} />}
-                    {subagentComposerMode === "plan" ? translate("main.planReadOnly") : translate("main.goal")}<LuX size={12} />
-                  </button>}
-                  {subagentSelectedCommand && <div className="mc-composer__skillrow">
-                    <span className="mc-skillchip">
-                      {slashIcons[subagentSelectedCommand.source]
-                        ? <img className="mc-skillchip__icon" src={slashIcons[subagentSelectedCommand.source]} alt="" />
-                        : <LuPuzzle className="mc-skillchip__icon" size={13} />}
-                      {subagentSelectedCommand.pluginName ?? subagentSelectedCommand.name}
-                      <button type="button" aria-label={translate("main.removeCommand")} onClick={() => setSubagentSelectedCommand(null)}><LuX size={12} /></button>
-                    </span>
-                  </div>}
-                  {subagentSelectedSkills.length > 0 && <div className="mc-composer__skillrow">
-                    {subagentSelectedSkills.map((skill) => <span className="mc-skillchip" key={skill.id}>
-                      {slashIcons[`skill:${skill.id}`]
-                        ? <img className="mc-skillchip__icon" src={slashIcons[`skill:${skill.id}`]} alt="" />
-                        : <LuSparkles className="mc-skillchip__icon" size={14} />}
-                      <span className="mc-skillchip__name">{skill.name}</span>
-                      <button type="button" aria-label={translate("main.removeSkill", { name: skill.name })} onClick={() => setSubagentSelectedSkills((items) => items.filter((item) => item.id !== skill.id))}><LuX size={12} /></button>
-                    </span>)}
-                  </div>}
-                  {subagentSlashQuery !== null && <SlashCommandMenu
-                    commands={subagentSlashSuggestions}
-                    skills={subagentSlashSkillSuggestions}
-                    icons={slashIcons}
-                    activeIndex={subagentSlashActiveIndex}
-                    onActiveIndexChange={setSubagentSlashActiveIndex}
-                    onSelectCommand={selectSubagentSlashCommand}
-                    onSelectSkill={(skill) => void selectSubagentSlashSkill(skill)}
-                    ariaLabel={translate("main.subagentCommands")}
-                    idPrefix="subagent"
-                  />}
-                  <textarea
-                    ref={subagentTextareaRef}
-                    className="mc-composer__input"
-                    value={subagentDraft}
-                    aria-expanded={subagentSlashQuery !== null && subagentSlashChoiceCount > 0}
-                    aria-activedescendant={subagentSlashActiveIndex < subagentSlashSuggestions.length
-                      ? `slash-command-subagent-${subagentSlashActiveIndex}`
-                      : subagentSlashActiveIndex < subagentSlashChoiceCount
-                        ? `slash-skill-subagent-${subagentSlashActiveIndex - subagentSlashSuggestions.length}`
-                        : undefined}
-                    placeholder={translate("main.continueSubagent")}
-                    rows={2}
-                    onChange={(event) => {
-                      setSubagentDraft(event.target.value);
-                      setSubagentDraftCaret(event.target.selectionStart);
-                      setSubagentHistoryState(INITIAL_INPUT_HISTORY_STATE);
-                      setSubagentSlashActiveIndex(0);
-                      setSubagentComposerError("");
-                    }}
-                    onClick={(event) => setSubagentDraftCaret(event.currentTarget.selectionStart)}
-                    onKeyUp={(event) => setSubagentDraftCaret(event.currentTarget.selectionStart)}
-                    onSelect={(event) => setSubagentDraftCaret(event.currentTarget.selectionStart)}
-                    onKeyDown={(event) => {
-                      if (subagentSlashChoiceCount > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                        event.preventDefault();
-                        setSubagentSlashActiveIndex((index) => event.key === "ArrowDown"
-                          ? moveSlashCommandIndex(index, "next", subagentSlashChoiceCount)
-                          : moveSlashCommandIndex(index, "previous", subagentSlashChoiceCount));
-                        return;
-                      }
-                      if (subagentSlashChoiceCount > 0 && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
-                        event.preventDefault();
-                        if (subagentSlashActiveIndex < subagentSlashSuggestions.length) {
-                          const command = subagentSlashSuggestions[subagentSlashActiveIndex];
-                          if (command) selectSubagentSlashCommand(command);
-                        } else {
-                          const skill = subagentSlashSkillSuggestions[subagentSlashActiveIndex - subagentSlashSuggestions.length];
-                          if (skill) void selectSubagentSlashSkill(skill);
-                        }
-                        return;
-                      }
-                      if ((event.key === "ArrowUp" || event.key === "ArrowDown")
-                        && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-                        const step = stepInputHistory({
-                          direction: event.key === "ArrowUp" ? "up" : "down",
-                          history: subagentInputHistory,
-                          state: subagentHistoryState,
-                          draft: subagentDraft,
-                          selectionStart: event.currentTarget.selectionStart,
-                          selectionEnd: event.currentTarget.selectionEnd,
-                        });
-                        if (step.handled) {
-                          event.preventDefault();
-                          setSubagentDraft(step.nextText);
-                          setSubagentDraftCaret(step.nextCaret);
-                          setSubagentHistoryState(step.nextState);
-                          requestAnimationFrame(() =>
-                            subagentTextareaRef.current?.setSelectionRange(step.nextCaret, step.nextCaret));
-                          return;
-                        }
-                      }
-                      if (event.key === "Enter" && !event.shiftKey) {
-                        event.preventDefault();
-                        void sendSubagentMessage();
-                      }
-                    }}
-                  />
-                  <div className="mc-composer__bar">
-                    <div className="mc-composer__left">
-                      <div className="mc-composer__accesswrap" ref={subagentPermissionMenuRef}>
-                        <button className="mc-composer__access" type="button" data-mode={subagentEffectivePermission}
-                          aria-haspopup="menu" aria-expanded={subagentPermissionMenuOpen}
-                          aria-label={`${translate("main.currentPermission", { permission: subagentPermissionLabel })} · ${subagentPermissionSource}`}
-                          title={`${translate("main.currentPermission", { permission: subagentPermissionLabel })} · ${subagentPermissionSource}`}
-                          onClick={() => setSubagentPermissionMenuOpen((open) => !open)}>
-                          <LuShieldAlert size={14} />
-                          <span className="mc-composer__pilllabel">{subagentPermissionLabel}</span>
-                          <LuChevronDown size={12} />
-                        </button>
-                        {subagentPermissionMenuOpen && createPortal(<div ref={subagentPermissionPopupRef}
-                          className="mc-permmenu" role="menu" aria-label="子 Agent 权限模式"
-                          style={{ position: "fixed", left: subagentPermissionPopupPosition.left,
-                            bottom: subagentPermissionPopupPosition.bottom, zIndex: 1100,
-                            maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 24px)", overflowY: "auto" }}>
-                          <button className="mc-permmenu__item" type="button" role="menuitemradio"
-                            aria-checked={!openedSubagentSettings.permissionMode}
-                            onClick={() => void changeSubagentPermission(openedSubagentSession.id, undefined)}>
-                            <span className="mc-permmenu__label">{translate("main.defaultPermission")}</span>
-                            {!openedSubagentSettings.permissionMode && <LuCheck className="mc-permmenu__check" size={14} />}
-                          </button>
-                          {([ ["read-only", "只读"], ["ask", "每次询问"], ["auto", "工作区内自动"], ["full", "完全访问"] ] as const).map(([value, label]) =>
-                            <button key={value} className="mc-permmenu__item" type="button" role="menuitemradio"
-                              aria-checked={openedSubagentSettings.permissionMode === value}
-                              onClick={() => void changeSubagentPermission(openedSubagentSession.id, value)}>
-                              <span className="mc-permmenu__label">{label}</span>
-                              {openedSubagentSettings.permissionMode === value && <LuCheck className="mc-permmenu__check" size={14} />}
-                            </button>)}
-                        </div>, document.body)}
-                      </div>
-                          <span className="subagent-composer__inherit">{subagentPermissionSource}</span>
-                    </div>
-                    <div className="mc-composer__right">
-                      {!openedSubagentSettings.model && !openedSubagentSettings.reasoningEffort && <span className="subagent-composer__inherit">{translate("main.inheritModelReasoning")}</span>}
-                      {openedSubagentSettings.model && <button type="button" className="subagent-composer__reset"
-                        title={translate("main.inheritParentModel")} onClick={() => updateSubagentSettings(openedSubagentSession.id, { model: undefined, reasoningEffort: undefined })}>{translate("main.inheritModel")}</button>}
-                      {openedSubagentSettings.reasoningEffort && <button type="button" className="subagent-composer__reset"
-                        title={translate("main.inheritParentReasoning")} onClick={() => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: undefined })}>{translate("main.inheritReasoning")}</button>}
-                      <ModelSelector
-                        models={models}
-                        selectedId={subagentEffectiveModel}
-                        reasoningEffort={subagentEffectiveReasoning}
-                        onSelect={(nextModel) => updateSubagentSettings(openedSubagentSession.id, { model: nextModel, reasoningEffort: undefined })}
-                        onReasoningEffortChange={(effort) => updateSubagentSettings(openedSubagentSession.id, { reasoningEffort: effort })}
-                        onManage={() => { setSettingsSection("models"); setView("settings"); }}
-                      />
-                      {subagentRunning && <button type="button" className="mc-sendbtn" title={stoppingSessionIds.has(openedSubagentSession.id) ? "正在停止子 Agent" : "停止子 Agent"} aria-label={stoppingSessionIds.has(openedSubagentSession.id) ? "正在停止子 Agent" : "停止子 Agent"} aria-busy={stoppingSessionIds.has(openedSubagentSession.id)} disabled={stoppingSessionIds.has(openedSubagentSession.id)} onClick={() => void stopSubagent(openedSubagentSession.id)}>{stoppingSessionIds.has(openedSubagentSession.id) ? <LuLoaderCircle size={15} className="mc-composer__polishspin" /> : <LuSquare size={13} />}</button>}
-                      <button type="button" className="mc-sendbtn" title={subagentRunning ? "Steer 子 Agent" : "发送给子 Agent"} aria-label={subagentRunning ? "Steer 子 Agent" : "发送给子 Agent"} disabled={!subagentDraft.trim() && !subagentSelectedCommand && subagentSelectedSkills.length === 0} onClick={() => void sendSubagentMessage()}><LuArrowUp size={17} /></button>
-                    </div>
-                  </div>
-                </ComposerFrame>
-              </div>
-            </section> : <>
+          /> : inspectorTab === "subagents" ? (
+            openedSubagentSession ? <ChildAgentChatView
+              variant="subagent"
+              childSession={openedSubagentSession}
+              sessionTitleText={sessionTitle(openedSubagentSession)}
+              workspaceLabel={workspaceNames[sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace]
+                ?? workspaceName(sessionWorkspaceRef.current.get(openedSubagentSession.id) ?? workspace)}
+              loading={openedSubagentLoading}
+              running={openedSubagentRunning}
+              stopping={stoppingSessionIds.has(openedSubagentSession.id)}
+              runState={openedSubagentRun}
+              askRequests={askRequests}
+              onAnswerAsk={answerAsk}
+              models={models}
+              parentModel={model}
+              parentReasoningEffort={selectedReasoningEffort}
+              parentPermissionMode={childInheritedPermissions[openedSubagentSession.id] ?? permissionMode}
+              childSettings={subagentSettings[openedSubagentSession.id] ?? {}}
+              onChangePermission={(mode) => changeSubagentPermission(openedSubagentSession.id, mode)}
+              onUpdateSettings={(patch) => updateSubagentSettings(openedSubagentSession.id, patch)}
+              onPersistMode={(next) => persistChildComposerMode(
+                openedSubagentSession,
+                next,
+                setOpenedSubagentSession,
+                setSubagentComposerError,
+              )}
+              onSend={async ({ message, mode, onAccepted }) => {
+                await sendChildSessionMessage({
+                  child: openedSubagentSession,
+                  message,
+                  mode,
+                  onAccepted,
+                  setSessionState: setOpenedSubagentSession,
+                  setErrorState: setSubagentComposerError,
+                });
+              }}
+              onStop={() => void stopSubagent(openedSubagentSession.id)}
+              onBack={() => setOpenedSubagentSession(null)}
+              onClose={() => setOpenedSubagentSession(null)}
+              onOpenModelsSettings={() => { setSettingsSection("models"); setView("settings"); }}
+              slashCommands={slashCommands}
+              slashSkills={slashSkills}
+              slashIcons={slashIcons}
+              onInstallSkill={(skill) => installChildSlashSkill(skill, setSubagentComposerError)}
+              error={subagentComposerError}
+              onComposerError={setSubagentComposerError}
+              onClearError={() => setSubagentComposerError("")}
+              onSlashMenuVisible={refreshSlashLists}
+            /> : <>
               {openedSubagentLoading && <div className="subagent-session-view__loading">{translate("main.loadingSubchat")}</div>}
             <SubagentsPanel
-              runs={subagentRuns.filter((run) => run.parentSessionId === session?.id)}
-              onOpen={(id) => void openSubagentSession(id)}
-              onStop={(id) => void stopSubagent(id)}
-              onSteer={steerSubagent}
-              onContinue={continueSubagent}
+              runs={parentSubagentRuns}
+              onOpen={handleOpenSubagent}
+              onStop={handleStopSubagent}
+              onSteer={handleSteerSubagent}
+              onContinue={handleContinueSubagent}
             />
             </>
-          ) : <InspectorHome
+          ) : inspectorTab === "session" ? <InspectorHome
             workspace={workspace}
             sessionId={session?.id ?? null}
             provider={selectedModel?.provider ?? model.split("/")[0] ?? ""}
@@ -6386,10 +7617,12 @@ function App() {
             onOpenSearch={openSearch}
             onOpenReview={() => setView("git")}
             onOpenSubagents={() => setInspectorTab("subagents")}
+            onOpenGoal={openGoalPanel}
+            onOpenPlan={() => { setInspector(true); setInspectorTab("plan"); }}
             onOpenSideChat={() => { setInspectorTab("sidechat"); setInspector(true); }}
             onOpenTerminal={() => { setInspectorTab("terminal"); setInspector(true); }}
             onOpenBrowser={(url) => openBrowserTab(url)}
-          />}
+          /> : null}
           </aside>
         </>}
       </div>
@@ -6480,7 +7713,7 @@ function App() {
                     <span
                       className={`mc-sesssearch__role mc-sesssearch__role--${row.snippet.role}`}
                     >
-                      {row.snippet.role === "user" ? "你" : "AI"}
+                      {translate(row.snippet.role === "user" ? "main.roleYou" : "main.roleAi")}
                     </span>
                     <span className="mc-sesssearch__snippet">
                       {row.snippet.prefix ? "…" : ""}
@@ -6500,6 +7733,7 @@ function App() {
     )}
     <QuickOpenDialog
       open={quickOpenOpen}
+      workspace={workspace}
       onClose={() => setQuickOpenOpen(false)}
       onPick={openWorkspaceFile}
     />
@@ -6517,20 +7751,20 @@ function App() {
           aria-labelledby="mc-session-delete-title"
         >
           <span className="mc-dialog__title" id="mc-session-delete-title">
-            删除这段对话？
+            {translate("main.deleteChatTitle")}
           </span>
           <p>{translate("main.deleteWarning")}</p>
           {deleteError && <p className="git-error" style={{ marginTop: 10 }}>{deleteError}</p>}
           <div className="mc-session-delete-dialog__actions">
             <button className="btn-quiet" disabled={deletingSession} onClick={() => { setDeleteError(""); setSessionToDelete(null); }}>
-              取消
+              {translate("confirm.cancel")}
             </button>
             <button
               className="btn-danger"
               disabled={deletingSession || (busy && sessionToDelete.id === session?.id)}
               onClick={() => void deleteSession(sessionToDelete)}
             >
-              {deletingSession ? "删除中…" : "删除对话"}
+              {translate(deletingSession ? "main.deleting" : "main.deleteChat")}
             </button>
           </div>
         </section>
@@ -6550,7 +7784,7 @@ function App() {
           aria-labelledby="mc-session-rename-title"
         >
           <span className="mc-dialog__title" id="mc-session-rename-title">
-            重命名对话
+            {translate("main.renameChatTitle")}
           </span>
           <input
             className="mc-session-rename-input"
@@ -6561,18 +7795,18 @@ function App() {
             onKeyDown={(event) => {
               if (event.key === "Enter") void renameSession(sessionToRename);
             }}
-            aria-label="会话标题"
+            aria-label={translate("main.chatTitleAria")}
           />
           <div className="mc-session-delete-dialog__actions">
             <button className="btn-quiet" onClick={() => setSessionToRename(null)}>
-              取消
+              {translate("confirm.cancel")}
             </button>
             <button
               className="btn-primary"
               disabled={!renameDraft.trim() || renameDraft.trim() === sessionTitle(sessionToRename)}
               onClick={() => void renameSession(sessionToRename)}
             >
-              保存
+              {translate("main.save")}
             </button>
           </div>
         </section>
@@ -6592,7 +7826,7 @@ function App() {
           aria-labelledby="mc-workspace-rename-title"
         >
           <span className="mc-dialog__title" id="mc-workspace-rename-title">
-            编辑工作区名称
+            {translate("main.renameWorkspaceTitle")}
           </span>
           <p className="mc-workspace-rename-path">{workspaceToRename}</p>
           <input
@@ -6605,23 +7839,36 @@ function App() {
               if (event.key === "Enter") saveWorkspaceName(workspaceToRename);
               if (event.key === "Escape") setWorkspaceToRename(null);
             }}
-            aria-label="工作区显示名称"
+            aria-label={translate("main.workspaceDisplayNameAria")}
           />
           <div className="mc-session-delete-dialog__actions">
             <button className="btn-quiet" onClick={() => setWorkspaceToRename(null)}>
-              取消
+              {translate("confirm.cancel")}
             </button>
             <button
               className="btn-primary"
               disabled={!workspaceRenameDraft.trim()}
               onClick={() => saveWorkspaceName(workspaceToRename)}
             >
-              保存
+              {translate("main.save")}
             </button>
           </div>
         </section>
       </div>
     )}
+    {fullAccessConfirmation && <FullAccessConfirmDialog
+      target={fullAccessConfirmation}
+      onCancel={() => setFullAccessConfirmation(null)}
+      onConfirm={() => {
+        const confirmed = fullAccessConfirmation;
+        setFullAccessConfirmation(null);
+        if (confirmed.kind === "parent") {
+          void applyParentPermission("full");
+        } else {
+          void applySubagentPermission(confirmed.sessionId, "full");
+        }
+      }}
+    />}
     {visibleApproval && <ApprovalDialog
       approval={visibleApproval}
       workspaceLabel={workspaceNames[visibleApproval.workspacePath ?? workspace]
@@ -6678,7 +7925,7 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
         <div
           className="context-usage-meter"
           role="meter"
-          aria-label="最近模型请求的上下文用量"
+          aria-label={translate("context.recentMeterAria")}
           aria-valuemin={0}
           aria-valuemax={contextWindow}
           aria-valuenow={Math.min(usedTokens, contextWindow)}
@@ -6687,19 +7934,23 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
         </div>
       )}
       <p className="muted-note">
-        {contextUsage?.source === "usage"
-          ? "以最近一次 Provider 用量为锚点，估算其后的新增消息"
-          : contextUsage?.source === "estimate"
-            ? "当前模型请求实时估算，分类包含系统提示、工具、Skill 和消息；请求结束后由 Provider 用量校准"
-            : "最近请求 Provider 用量"}
+        {translate(
+          contextUsage?.source === "usage"
+            ? "context.sourceUsage"
+            : contextUsage?.source === "estimate"
+              ? "context.sourceEstimate"
+              : "context.sourceLatest",
+        )}
         {latest && ` · ${latest.model} · ${formatDate(new Date(latest.timestamp), { dateStyle: "short", timeStyle: "short" })}`}
       </p>
       {latest
         && (latest.cacheReadTokens !== undefined || latest.cacheWriteTokens !== undefined) && (
         <p className="muted-note">
-          未缓存输入 {formatNumber(latest.inputTokens)}
-          {" · 缓存命中 "}{latest.cacheReadTokens === undefined ? "0" : formatNumber(latest.cacheReadTokens)}
-          {" · 缓存写入 "}{latest.cacheWriteTokens === undefined ? "0" : formatNumber(latest.cacheWriteTokens)} Token
+          {translate("context.breakdownLine", {
+            input: formatNumber(latest.inputTokens),
+            read: latest.cacheReadTokens === undefined ? "0" : formatNumber(latest.cacheReadTokens),
+            write: latest.cacheWriteTokens === undefined ? "0" : formatNumber(latest.cacheWriteTokens),
+          })}
         </p>
       )}
     </>
@@ -6720,11 +7971,11 @@ function ContextPopover({
   actionMessage: string;
 }) {
   const categories = [
-    { key: "system", label: "系统提示词" },
-    { key: "tools", label: "系统工具" },
-    { key: "skills", label: `Skill（${usage?.skillCount ?? 0}个）` },
-    { key: "messages", label: "消息" },
-    { key: "other", label: "其他" },
+    { key: "system", label: translate("context.catSystem") },
+    { key: "tools", label: translate("context.catTools") },
+    { key: "skills", label: translate("context.catSkills", { count: usage?.skillCount ?? 0 }) },
+    { key: "messages", label: translate("context.catMessages") },
+    { key: "other", label: translate("context.catOther") },
   ] as const;
   const breakdown = usage?.breakdown;
   const values = breakdown ? categories.map((category) => ({
@@ -6746,10 +7997,10 @@ function ContextPopover({
     return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}%`;
   };
 
-  return <div className="mc-ctxpop mc-contextpop" role="dialog" aria-label="上下文用量">
+  return <div className="mc-ctxpop mc-contextpop" role="dialog" aria-label={translate("main.contextUsage")}>
     <div className="mc-ctxpop__head">
       <span className="mc-ctxpop__title">{translate("main.contextUsage")}</span>
-      <button className="mc-ctxpop__close" type="button" onClick={onClose} aria-label="关闭">
+      <button className="mc-ctxpop__close" type="button" onClick={onClose} aria-label={translate("window.close")}>
         <LuX size={13} />
       </button>
     </div>
@@ -6758,9 +8009,9 @@ function ContextPopover({
         {window ? `${Number((ratio * 100).toFixed(1))}%` : "—"}
       </span>
       <span className="mc-ctxpop__nums">
-        已使用 {window
-          ? `${formatContextTokens(used)} / ${formatContextTokens(window)}`
-          : `${formatNumber(used)} tokens`}
+        {window
+          ? translate("context.usedOfWindow", { used: formatContextTokens(used), window: formatContextTokens(window) })
+          : translate("context.usedTokens", { used: formatNumber(used) })}
       </span>
     </div>
     {hasBreakdown && <>
@@ -6784,17 +8035,17 @@ function ContextPopover({
     </>}
     <p className="mc-ctxpop__hint">
       {!hasBreakdown && usage?.source === "usage"
-        ? "根据模型最近一次请求用量统计。"
+        ? translate("context.hintUsageOnly")
         : usage?.source === "usage"
-          ? "压缩会把早期对话折叠成摘要，界面上的历史和会话文件都完整保留。"
+          ? translate("context.hintCompact")
           : usage?.source === "estimate"
-            ? "当前模型请求实时估算；流式输出期间持续更新，收到 Provider 实报后自动校准。缓存用量仍以 Provider 报告为准。"
-            : "根据当前会话消息估算；运行模型请求后会显示提示词、工具与消息分类。"}
+            ? translate("context.hintEstimate")
+            : translate("context.hintMessages")}
     </p>
     {actionMessage && <p className="mc-contextpop__action" role="status" aria-live="polite">{actionMessage}</p>}
     {hasBreakdown && <button className="mc-ctxpop__compact" type="button" onClick={onCompact} disabled={compacting}>
       {compacting ? <LuLoaderCircle className="mc-contextmeter__spin" size={14} /> : <LuMinus size={14} />}
-      {compacting ? "正在压缩…" : "立即压缩上下文"}
+      {translate(compacting ? "context.compacting" : "context.compactNow")}
     </button>}
   </div>;
 }
@@ -6811,8 +8062,12 @@ function ContextMeterRing({
   const level = ratio > 0.9 ? "danger" : ratio > 0.7 ? "warn" : "idle";
   const remaining = usage?.contextWindow ? Math.max(0, usage.contextWindow - usage.usedTokens) : null;
   const title = remaining === null
-    ? "上下文剩余量：等待模型窗口信息"
-    : `上下文剩余 ${formatContextTokens(remaining)} / ${formatContextTokens(usage!.contextWindow!)}（已用 ${(ratio * 100).toFixed(1)}%）`;
+    ? translate("context.remainingWaiting")
+    : translate("context.remaining", {
+      remaining: formatContextTokens(remaining),
+      window: formatContextTokens(usage!.contextWindow!),
+      percent: (ratio * 100).toFixed(1),
+    });
   return <svg className="mc-contextmeter__ring" data-level={level} viewBox="0 0 18 18" role="img" aria-label={title}>
     <circle className="mc-contextmeter__track" cx="9" cy="9" r="7" />
     <circle
@@ -6831,54 +8086,6 @@ function formatContextTokens(tokens: number): string {
   if (tokens < 1_000) return `${Math.round(tokens)}`;
   if (tokens < 1_000_000) return `${(tokens / 1_000).toFixed(tokens >= 10_000 ? 0 : 1)}k`;
   return `${(tokens / 1_000_000).toFixed(tokens >= 10_000_000 ? 0 : 1)}m`;
-}
-
-function EventCard({ event, compact = false }: { event: AgentEvent; compact?: boolean }) {
-  const type = String(event.type ?? "event");
-  if (type === "permission_blocked") {
-    return <div className="event-note event-note--permission">
-      只读模式已拒绝 {String(event.tool ?? "此操作")}。只读模式不会弹出审批；如需执行，请切换到“每次询问”后重试。
-    </div>;
-  }
-  if (type === "assistant_reasoning_stream") {
-    return <ReasoningEventCard text={String(event.text ?? "")} streaming={event.streaming === true} />;
-  }
-  if (type === "text_delta" || type === "assistant_stream") {
-    return <div className="message message--assistant">
-      <div className="message-author">VibeHarness</div>
-      <div className="message-content">
-        <Markdown
-          content={String(event.text ?? "")}
-          streaming={event.streaming === true}
-        />
-      </div>
-    </div>;
-  }
-  if (type === "tool_result" || type === "tool_start") {
-    return <ToolEventCard event={event} compact={compact} />;
-  }
-  if (type === "file_changed" || type === "plan_updated") return null;
-  if (type === "error") {
-    const error = event.error as { message?: string; name?: string } | undefined;
-    if (error?.name === "AbortError") return <div className="event-note">{translate("main.turnStopped")}</div>;
-    return <div className="error-event">{String(error?.message ?? translate("main.runError"))}</div>;
-  }
-  if (type === "model_fallback") {
-    return <div className="event-note">{translate("main.modelUnavailable", { model: String(event.toModel ?? "") })}</div>;
-  }
-  if (type === "provider_retry") {
-    const phase = String(event.phase ?? "");
-    if (phase === "started") {
-      const reason = typeof event.reason === "string" ? `：${event.reason}` : "";
-      return <div className="event-note">
-        模型连接中断，将在 {Math.ceil(Number(event.delayMs ?? 0) / 1_000)} 秒后重试
-        （{String(event.attempt ?? "?")}/{String(event.maxAttempts ?? "?")}）{reason}
-      </div>;
-    }
-    if (phase === "recovered") return <div className="event-note">{translate("main.modelRecovered")}</div>;
-    if (phase === "stopped") return <div className="event-note">{translate("main.modelRetryStopped")}</div>;
-  }
-  return <div className="event-note">{type === "done" ? translate("main.turnComplete") : type === "budget_exhausted" ? translate("main.runError") : type}</div>;
 }
 
 const rendererContainer = document.getElementById("root")!;

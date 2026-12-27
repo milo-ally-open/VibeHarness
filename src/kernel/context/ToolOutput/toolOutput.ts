@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, realpath, readdir, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, realpath, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  isReadOnlyOrPermissionError,
+  resolveGlobalAppTempRoot,
+  resolveOwnedDirectorySegments,
+} from "../../platform/storagePaths.js";
 import { estimateTextTokens } from "../Window/tokenBudget.js";
 
 export const TOOL_OUTPUT_DIRECTORY = ".vibeharness/tool-output";
@@ -98,20 +103,64 @@ export function truncateToTokens(
   };
 }
 
-export async function persistToolOutput(
-  workspace: string,
+export function globalToolOutputDirectory(): string {
+  return join(resolveGlobalAppTempRoot(), "tool-output");
+}
+
+export async function toolOutputReadRoots(): Promise<string[]> {
+  const baseRoot = resolveGlobalAppTempRoot();
+  const directory = await resolveOwnedDirectorySegments(
+    baseRoot,
+    ["tool-output"],
+    false,
+    "Tool output",
+  ).catch(() => null);
+  return directory ? [directory] : [];
+}
+
+async function writeToolOutputArtifact(
+  outputDirectory: string,
   tool: string,
   text: string,
 ): Promise<string> {
-  const root = await realpath(resolve(workspace));
-  const appDirectory = await ensureOwnedDirectory(root, ".vibeharness");
-  const outputDirectory = await ensureOwnedDirectory(appDirectory, "tool-output");
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const filename = `${safeToolName(tool)}-${timestamp}-${randomUUID().slice(0, 8)}.log`;
   const target = resolve(outputDirectory, filename);
   await writeFile(target, text, { encoding: "utf8", flag: "wx", mode: 0o600 });
   await cleanupToolOutput(outputDirectory);
-  return relative(root, target).split(sep).join("/");
+  return target;
+}
+
+export async function persistToolOutput(
+  workspace: string,
+  tool: string,
+  text: string,
+): Promise<string> {
+  try {
+    const root = await realpath(resolve(workspace));
+    const appDirectory = await ensureOwnedDirectory(root, ".vibeharness");
+    const outputDirectory = await ensureOwnedDirectory(appDirectory, "tool-output");
+    const target = await writeToolOutputArtifact(outputDirectory, tool, text);
+    return relative(root, target).split(sep).join("/");
+  } catch (error) {
+    if (!isReadOnlyOrPermissionError(error)) {
+      const code = typeof error === "object" && error !== null && "code" in error
+        ? String((error as NodeJS.ErrnoException).code)
+        : "";
+      if (code !== "ENOENT") throw error;
+    }
+    const info = await lstat(resolve(workspace)).catch(() => null);
+    if (info?.isSymbolicLink()) throw error;
+  }
+
+  const fallbackDirectory = await resolveOwnedDirectorySegments(
+    resolveGlobalAppTempRoot(),
+    ["tool-output"],
+    true,
+    "Tool output",
+  );
+  if (!fallbackDirectory) throw new Error("Global tool output directory is unavailable.");
+  return writeToolOutputArtifact(fallbackDirectory, tool, text);
 }
 
 export async function boundToolOutput(

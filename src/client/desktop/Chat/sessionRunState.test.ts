@@ -70,5 +70,6 @@ test("terminal SSE streams ignore late activity but accept trailing diagnostics"
   expect(shouldIgnoreRunEventAfterTerminal(true, "assistant_reasoning_stream")).toBe(true);
   expect(shouldIgnoreRunEventAfterTerminal(true, "tool_result")).toBe(true);
   expect(shouldIgnoreRunEventAfterTerminal(true, "run_metrics")).toBe(false);
+  expect(shouldIgnoreRunEventAfterTerminal(true, "session_usage")).toBe(false);
   expect(shouldIgnoreRunEventAfterTerminal(true, "turn_journal_error")).toBe(false);
 });

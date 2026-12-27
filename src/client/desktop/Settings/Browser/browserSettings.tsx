@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { LuCookie, LuGlobe, LuRefreshCw, LuTrash2 } from "react-icons/lu";
+import { translate } from "../../I18n/i18n.js";
 import { CustomSelect } from "../customSelect.js";
+import { normalizeBrowserAddress } from "../../Browser/browserAddress.js";
+import "./browserSettings.css";
 
 export type BrowserSettingsData = {
   readonly openLinksInEmbeddedBrowser: boolean;
@@ -32,7 +35,7 @@ export function BrowserSettingsView({
 }: {
   readonly onOpenBrowser?: (url?: string) => void;
 }) {
-  const desktopBrowser = window.vibeHarness?.browser;
+  const desktopBrowser = typeof window !== "undefined" ? window.vibeHarness?.browser : undefined;
   const [settings, setSettings] = useState<BrowserSettingsData>(DEFAULT_SETTINGS);
   const [homeDraft, setHomeDraft] = useState(DEFAULT_SETTINGS.homeUrl);
   const [cookies, setCookies] = useState<CookieSummary>({ count: 0, domains: [] });
@@ -68,9 +71,9 @@ export function BrowserSettingsView({
       const saved = await desktopBrowser.updateSettings(patch);
       setSettings(saved);
       setHomeDraft(saved.homeUrl);
-      setStatusMessage("浏览器配置已保存");
+      setStatusMessage(translate("browserSettings.saved"));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "保存失败");
+      setStatusMessage(error instanceof Error ? error.message : translate("browserSettings.saveFailed"));
     }
   }
 
@@ -80,7 +83,9 @@ export function BrowserSettingsView({
     try {
       const next = await desktopBrowser.clearCookies(domain);
       setCookies(next);
-      setStatusMessage(domain ? `已清除 ${domain} 的 Cookie` : "已清除全部 Cookie");
+      setStatusMessage(domain
+        ? translate("browserSettings.clearedDomain", { domain })
+        : translate("browserSettings.clearedAllCookies"));
     } finally {
       setLoadingCookies(false);
     }
@@ -92,7 +97,7 @@ export function BrowserSettingsView({
     try {
       const next = await desktopBrowser.clearStorage();
       setCookies(next);
-      setStatusMessage("已清除全部 Cookie、本地存储与 HTTP 缓存");
+      setStatusMessage(translate("browserSettings.clearedAllStorage"));
     } finally {
       setLoadingCookies(false);
     }
@@ -102,14 +107,14 @@ export function BrowserSettingsView({
     <div className="mc-settings__inner">
       <section className="mc-settings__section">
         <header className="mc-settings__sectionhead">
-          <h2>内置浏览器行为</h2>
-          <p>配置链接跳转、OAuth 登录与桌面端 Mini 浏览器的默认工作方式。</p>
+          <h2>{translate("browserSettings.behaviorTitle")}</h2>
+          <p>{translate("browserSettings.behaviorDesc")}</p>
         </header>
 
         <div className="mc-settings__row">
           <div>
-            <strong>应用内链接使用内置浏览器打开</strong>
-            <span>点击对话中的网页链接、预览链接或工具链接时，直接在右侧内置浏览器标签页打开。</span>
+            <strong>{translate("browserSettings.openInEmbedded")}</strong>
+            <span>{translate("browserSettings.openInEmbeddedDesc")}</span>
           </div>
           <label className="mc-wallpaper__toggle">
             <input
@@ -122,8 +127,8 @@ export function BrowserSettingsView({
 
         <div className="mc-settings__row">
           <div>
-            <strong>持久化 Cookie 与站点数据</strong>
-            <span>重启应用后保留登录态、Cookie、LocalStorage 与缓存；关闭则使用临时无痕分区。</span>
+            <strong>{translate("browserSettings.persistStorage")}</strong>
+            <span>{translate("browserSettings.persistStorageDesc")}</span>
           </div>
           <label className="mc-wallpaper__toggle">
             <input
@@ -136,8 +141,8 @@ export function BrowserSettingsView({
 
         <div className="mc-settings__row">
           <div>
-            <strong>拦截页内新窗口弹窗</strong>
-            <span>关闭时，网页内的新标签/弹窗链接会在当前内置浏览器中直接跳转打开。</span>
+            <strong>{translate("browserSettings.blockPopups")}</strong>
+            <span>{translate("browserSettings.blockPopupsDesc")}</span>
           </div>
           <label className="mc-wallpaper__toggle">
             <input
@@ -151,23 +156,23 @@ export function BrowserSettingsView({
 
       <section className="mc-settings__section">
         <header className="mc-settings__sectionhead">
-          <h2>常规与兼容性</h2>
-          <p>自定义默认搜索引擎、主页与浏览器身份标识。</p>
+          <h2>{translate("browserSettings.generalTitle")}</h2>
+          <p>{translate("browserSettings.generalDesc")}</p>
         </header>
 
         <div className="mc-settings__row">
           <div>
-            <strong>默认搜索引擎</strong>
-            <span>在地址栏输入非网址关键词时使用的搜索引擎。</span>
+            <strong>{translate("browserSettings.searchEngine")}</strong>
+            <span>{translate("browserSettings.searchEngineDesc")}</span>
           </div>
           <CustomSelect
             value={settings.searchEngine}
-            ariaLabel="默认搜索引擎"
+            ariaLabel={translate("browserSettings.searchEngine")}
             options={[
               { value: "google", label: "Google" },
               { value: "bing", label: "Bing" },
               { value: "duckduckgo", label: "DuckDuckGo" },
-              { value: "baidu", label: "百度" },
+              { value: "baidu", label: translate("browserSettings.baidu") },
             ]}
             onChange={(value) => void applyPatch({
               searchEngine: value as BrowserSettingsData["searchEngine"],
@@ -177,14 +182,14 @@ export function BrowserSettingsView({
 
         <div className="mc-settings__row">
           <div>
-            <strong>主页地址</strong>
-            <span>点击浏览器工具栏主页按钮时打开的页面。</span>
+            <strong>{translate("browserSettings.homeUrl")}</strong>
+            <span>{translate("browserSettings.homeUrlDesc")}</span>
           </div>
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+          <div className="mc-browser-settings__home-actions">
             <input
               type="text"
               value={homeDraft}
-              aria-label="主页地址"
+              aria-label={translate("browserSettings.homeUrl")}
               onChange={(event) => setHomeDraft(event.target.value)}
               onBlur={() => {
                 if (homeDraft.trim() && homeDraft !== settings.homeUrl) {
@@ -197,23 +202,18 @@ export function BrowserSettingsView({
                   void applyPatch({ homeUrl: homeDraft });
                 }
               }}
-              style={{
-                width: "220px",
-                padding: "6px 10px",
-                borderRadius: "8px",
-                border: "1px solid var(--border)",
-                background: "var(--surface-2)",
-                color: "var(--text)",
-                fontSize: "12.5px",
-              }}
             />
             {onOpenBrowser && (
               <button
                 type="button"
                 className="btn-quiet"
-                onClick={() => onOpenBrowser(settings.homeUrl)}
+                disabled={!homeDraft.trim()}
+                onClick={() => {
+                  const url = normalizeBrowserAddress(homeDraft, settings.searchEngine);
+                  if (url) onOpenBrowser(url);
+                }}
               >
-                <LuGlobe size={13} /> 打开
+                <LuGlobe size={13} /> {translate("browserSettings.open")}
               </button>
             )}
           </div>
@@ -221,15 +221,15 @@ export function BrowserSettingsView({
 
         <div className="mc-settings__row">
           <div>
-            <strong>User-Agent 兼容模式</strong>
-            <span>部分站点会拦截内置标识，切换为桌面 Chrome 模式可提高兼容性。</span>
+            <strong>{translate("browserSettings.uaMode")}</strong>
+            <span>{translate("browserSettings.uaModeDesc")}</span>
           </div>
           <CustomSelect
             value={settings.userAgentMode}
-            ariaLabel="User-Agent 模式"
+            ariaLabel={translate("browserSettings.uaMode")}
             options={[
-              { value: "default", label: "默认" },
-              { value: "desktop_chrome", label: "桌面 Chrome 兼容" },
+              { value: "default", label: translate("browserSettings.uaDefault") },
+              { value: "desktop_chrome", label: translate("browserSettings.uaChrome") },
             ]}
             onChange={(value) => void applyPatch({
               userAgentMode: value as BrowserSettingsData["userAgentMode"],
@@ -240,8 +240,8 @@ export function BrowserSettingsView({
 
       <section className="mc-settings__section">
         <header className="mc-settings__sectionhead">
-          <h2>Cookie 与存储管理</h2>
-          <p>当前分区已保存 {cookies.count} 条 Cookie（{cookies.domains.length} 个站点）。</p>
+          <h2>{translate("browserSettings.cookiesTitle")}</h2>
+          <p>{translate("browserSettings.cookiesSummary", { count: cookies.count, domains: cookies.domains.length })}</p>
         </header>
 
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "10px" }}>
@@ -251,7 +251,7 @@ export function BrowserSettingsView({
             disabled={loadingCookies}
             onClick={() => void refreshCookies()}
           >
-            <LuRefreshCw size={13} /> 刷新统计
+            <LuRefreshCw size={13} /> {translate("browserSettings.refreshStats")}
           </button>
           <button
             type="button"
@@ -259,7 +259,7 @@ export function BrowserSettingsView({
             disabled={loadingCookies || cookies.count === 0}
             onClick={() => void handleClearCookies()}
           >
-            <LuCookie size={13} /> 清除全部 Cookie
+            <LuCookie size={13} /> {translate("browserSettings.clearAllCookies")}
           </button>
           <button
             type="button"
@@ -267,7 +267,7 @@ export function BrowserSettingsView({
             disabled={loadingCookies}
             onClick={() => void handleClearStorage()}
           >
-            <LuTrash2 size={13} /> 清除全部浏览数据
+            <LuTrash2 size={13} /> {translate("browserSettings.clearAllData")}
           </button>
         </div>
 
@@ -279,7 +279,7 @@ export function BrowserSettingsView({
               <li key={item.domain}>
                 <div>
                   <strong>{item.domain}</strong>
-                  <span>{item.count} 条 Cookie</span>
+                  <span>{translate("browserSettings.cookieCount", { count: item.count })}</span>
                 </div>
                 <button
                   type="button"
@@ -287,7 +287,7 @@ export function BrowserSettingsView({
                   disabled={loadingCookies}
                   onClick={() => void handleClearCookies(item.domain)}
                 >
-                  清除
+                  {translate("browserSettings.clear")}
                 </button>
               </li>
             ))}

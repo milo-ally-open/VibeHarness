@@ -1,3 +1,5 @@
+import { toolDisplayName } from "./toolDisplayName.js";
+import { displayBrowserAddress } from "../Browser/browserAddress.js";
 import { useId, useState } from "react";
 import {
   LuCircle,
@@ -9,7 +11,7 @@ import {
   LuLoaderCircle,
   LuSparkles,
 } from "react-icons/lu";
-import { toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary } from "./toolProgress.js";
+import { formatReasoningPreview, toolPreparingLabel, toolProgressPlaceholder, type ToolProgressSummary } from "./toolProgress.js";
 import { Markdown } from "./markdown.js";
 import { translate } from "../I18n/i18n.js";
 import {
@@ -34,6 +36,8 @@ import {
   parseWebSearchOutput,
 } from "./toolOutput.js";
 import "./toolEventCard.css";
+import "./liveText.css";
+import { LiveText } from "./liveText.js";
 
 type ToolEventImage = {
   readonly data: string;
@@ -67,7 +71,7 @@ function renderToolEventImages(images: readonly ToolEventImage[]) {
       key={`${image.mimeType}-${index}`}
       className="tool-card__image"
       src={`data:${image.mimeType};base64,${image.data}`}
-      alt={`Screenshot ${index + 1}`}
+      alt={translate("toolCard.imagePreview", { index: index + 1 })}
       loading="lazy"
     />)}
   </div>;
@@ -81,19 +85,19 @@ export function ReasoningEventCard({
   readonly text: string;
   readonly streaming?: boolean;
 }) {
-  const preview = text.split(/\s+/u).join(" ").replaceAll("**", "").trim().slice(-120);
+  const preview = formatReasoningPreview(text);
   const [open, setOpen] = useState(false);
   const detailId = useId();
   return <div className="mc-toolrow mc-toolrow--reasoning" data-status={streaming ? "running" : "ok"}>
     <button className="mc-toolrow__head" type="button" aria-expanded={open} aria-controls={detailId} onClick={() => setOpen((value) => !value)}>
       <span className="mc-toolrow__icon mc-reasoning-card__icon" aria-hidden="true">
         {streaming
-          ? <LuLoaderCircle className="mc-toolrow__spin" size={14} />
+          ? <LuSparkles size={14} />
           : <LuSparkles size={14} />}
       </span>
-      <span className="mc-toolrow__label">{translate(streaming ? "toolCard.thinking" : "toolCard.reasoning")}</span>
-      {preview && <span className="mc-toolrow__chip" title={preview}><span className="mc-toolrow__chiptext">{preview}</span></span>}
-      <span className="mc-toolrow__meta"><span className="mc-toolrow__note">{streaming ? translate("toolCard.generating") : ""}</span></span>
+      <span className="mc-toolrow__label">{streaming ? <LiveText text={translate("toolCard.thinking")} /> : translate("toolCard.reasoning")}</span>
+      {preview && <span className="mc-toolrow__chip" title={preview}><span className="mc-toolrow__chiptext">{streaming ? <LiveText text={preview} /> : preview}</span></span>}
+      <span className="mc-toolrow__meta" />
       <LuChevronRight className="mc-toolrow__chev" size={13} data-open={open} aria-hidden="true" />
     </button>
     <div className="mc-toolrow__collapse" id={detailId} data-open={open}>
@@ -131,20 +135,20 @@ function label(tool: string, input: Record<string, unknown>): string {
     || stringValue(input.pattern)
     || stringValue(input.query)
     || stringValue(input.url)
-    || stringValue(input.description).slice(0, 100)
-    || stringValue(input.task).slice(0, 100)
+    || stringValue(input.description)
+    || stringValue(input.task)
     || stringValue(input.name)
     || stringValue(input.tool)
     || (tool === "update_plan" && Array.isArray(input.steps)
       ? translate("tool.stepsCount", { count: input.steps.length })
       : "")
     || action;
-  const translatedTitle = translate(`tool.name.${tool}`);
-  const title = translatedTitle === `tool.name.${tool}` ? tool : translatedTitle;
+  const title = toolDisplayName(tool);
   const resolvedDetail = tool === "move_file"
     ? [stringValue(input.from), stringValue(input.to)].filter(Boolean).join(" → ") || detail
     : detail;
-  return [title, resolvedDetail].filter(Boolean).join(" · ");
+  const displayDetail = /^https?:\/\//i.test(resolvedDetail) ? displayBrowserAddress(resolvedDetail) : resolvedDetail;
+  return [title, displayDetail].filter(Boolean).join(" · ");
 }
 
 function renderNumberedOutput(output: string) {
@@ -849,15 +853,15 @@ export function ToolEventCard({ event, compact = false }: {
       >
         <span className="mc-toolrow__icon" aria-hidden="true">
           {running
-            ? <LuLoaderCircle size={16} className="mc-toolrow__spin" />
+            ? <LuCircle size={16} />
             : failed ? <LuCircleX size={16} /> : <LuCircleCheck size={16} />}
         </span>
-        <span className="mc-toolrow__label">{operation}</span>
+        <span className="mc-toolrow__label">{running ? <LiveText text={operation} /> : operation}</span>
         {detail && detail !== operation ? <span className="mc-toolrow__chip" title={detail}>
-          <span className="mc-toolrow__chiptext">{detail}</span>
+          <span className="mc-toolrow__chiptext">{running ? <LiveText text={detail} /> : detail}</span>
         </span> : null}
         <span className="mc-toolrow__meta">
-          <span className="mc-toolrow__note">{translate(running ? "toolCard.running" : failed ? "toolCard.failure" : "toolCard.completed")}</span>
+          {running ? null : <span className="mc-toolrow__note">{translate(failed ? "toolCard.failure" : "toolCard.completed")}</span>}
         </span>
         <LuChevronRight size={14} className="mc-toolrow__chev" data-open={open} aria-hidden="true" />
       </button>

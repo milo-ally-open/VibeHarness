@@ -9,6 +9,15 @@ import { extname, relative, resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
 import { readWorkspaceFile } from "../ReadTool/readTool.js";
+import { userSkillReadRoots } from "../../context/Skills/skills.js";
+import { toolOutputReadRoots } from "../../context/ToolOutput/toolOutput.js";
+import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
+import {
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_READ_MANY_PATHS = 12;
 const DEFAULT_READ_LINES = 400;
@@ -18,16 +27,20 @@ const TOTAL_READ_BUDGET_TOKENS = 3_500;
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
   protectedRoot: z.string().min(1),
+  homeDirectory: z.string().min(1).optional(),
+  builtinSkillsDirectory: z.string().min(1).optional(),
 });
 
 const inputSchema = z.object({
   paths: z.array(z.string().trim().min(1)).min(1).max(MAX_READ_MANY_PATHS),
+  folder: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
 });
 
-function dedupeKey(root: string, path: string): string {
+function dedupeKey(root: string, path: string, folder?: string): string {
   const normalized = relative(root, resolve(root, path)).replace(/\\/g, "/");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  const prefixed = folder ? `${folder}:${normalized}` : normalized;
+  return process.platform === "win32" ? prefixed.toLowerCase() : prefixed;
 }
 
 function displayPath(path: string): string {
@@ -47,9 +60,13 @@ export const readMany = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken, ExtensionSkillRootsToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
+  const extensionSkillRoots = context.has(ExtensionSkillRootsToken)
+    ? context.get(ExtensionSkillRootsToken)
+    : undefined;
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
   const lineLimitProgram = createNumericToolProgram({
     toolId: "read_many",
@@ -74,11 +91,22 @@ export const readMany = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ paths, limit }) => {
+    execute: async ({ paths, folder, limit }, execution) => {
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+      const [skillRoots, outputRoots] = await Promise.all([
+        userSkillReadRoots(
+          context.config.homeDirectory,
+          context.config.builtinSkillsDirectory,
+          extensionSkillRoots?.(),
+        ),
+        toolOutputReadRoots(),
+      ]);
+      const additionalReadRoots = [...skillRoots, ...outputRoots];
       const unique: string[] = [];
       const seen = new Set<string>();
       for (const path of paths) {
-        const key = dedupeKey(root, path);
+        const key = dedupeKey(root, path, folder);
         if (seen.has(key)) continue;
         seen.add(key);
         unique.push(path);
@@ -96,6 +124,10 @@ export const readMany = definePlugin({
               ? limit ?? DEFAULT_READ_LINES
               : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value()),
             budgetTokens: budgetPerFile,
+            workspaceFolders,
+            ...(folder ? { folder } : {}),
+            additionalReadRoots,
+            ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
           });
           content = result.content;
         } catch (error) {

@@ -7,6 +7,7 @@ test("active Agent runs can be aborted by session and released after completion"
 
   expect(runs.abort("session-a", "No run.")).toBe(false);
   expect(runs.register("session-a", controller)).toBe(true);
+  expect(runs.size).toBe(1);
   expect(runs.has("session-a")).toBe(true);
   expect(runs.register("session-a", new AbortController())).toBe(false);
   expect(runs.abort("session-a", "Stopped by user.")).toBe(true);
@@ -14,6 +15,7 @@ test("active Agent runs can be aborted by session and released after completion"
   expect((controller.signal.reason as DOMException).message).toBe("Stopped by user.");
 
   runs.finish("session-a", controller);
+  expect(runs.size).toBe(0);
   expect(runs.has("session-a")).toBe(false);
   expect(runs.abort("session-a", "No run.")).toBe(false);
 });

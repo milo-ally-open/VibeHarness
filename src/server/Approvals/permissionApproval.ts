@@ -4,6 +4,7 @@ import {
   matchApprovalRule,
   previewToolDiff,
   readApprovalRules,
+  type WorkspaceFolderEntry,
 } from "@vibeharness/agent";
 import type { ApprovalBroker } from "./approvalBroker.js";
 import {
@@ -12,14 +13,19 @@ import {
 } from "./approvalTargets.js";
 
 export type PermissionMode = "read-only" | "ask" | "auto" | "full";
-export type SessionMode = "default" | "plan" | "goal";
+export type SessionMode = "default" | "plan" | "goal" | "learn";
 
 export function createHostApprovalHandler(options: {
   readonly broker: ApprovalBroker;
   readonly workspaceRoot: string;
+  readonly workspaceFolders?: () => readonly WorkspaceFolderEntry[];
   readonly permissionModeForSession: (sessionId: string) => PermissionMode | Promise<PermissionMode>;
   readonly sessionModeForSession?: (sessionId: string) => SessionMode | Promise<SessionMode>;
 }): (request: ToolApprovalRequest) => Promise<boolean> {
+  const resolveTarget = (): string | readonly WorkspaceFolderEntry[] => {
+    const folders = options.workspaceFolders?.();
+    return folders && folders.length > 0 ? folders : options.workspaceRoot;
+  };
   return async (request) => {
     if (await options.sessionModeForSession?.(request.context.sessionId) === "plan") {
       // Read-only research does not request approval. Anything that reaches the
@@ -31,7 +37,7 @@ export function createHostApprovalHandler(options: {
     if (mode === "read-only") {
       // Read-only remains the default. A user can explicitly authorize this
       // individual write/command through the same broker used by Ask mode.
-      return requestWithFreshPreview(options.workspaceRoot, options.broker, request);
+      return requestWithFreshPreview(resolveTarget(), options.broker, request);
     }
 
     const args = asRecord(request.arguments);
@@ -40,7 +46,7 @@ export function createHostApprovalHandler(options: {
       : undefined;
     if (mode === "auto") {
       if (command !== undefined && !assessCommandRisk(command)) return true;
-      if (["write", "edit", "multi_edit", "patch", "mkdir", "delete_file", "move_file"]
+      if (["write", "edit", "multi_edit", "patch", "mkdir", "delete_file", "move_file", "distill_skill"]
         .includes(request.tool)) return true;
     }
     if (command !== undefined && !assessCommandRisk(command)) {
@@ -52,28 +58,28 @@ export function createHostApprovalHandler(options: {
       }
     }
     // Ask mode must remain suspended until the renderer returns an explicit decision.
-    return requestWithFreshPreview(options.workspaceRoot, options.broker, request);
+    return requestWithFreshPreview(resolveTarget(), options.broker, request);
   };
 }
 
 async function requestWithFreshPreview(
-  workspaceRoot: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   broker: ApprovalBroker,
   request: ToolApprovalRequest,
 ): Promise<boolean> {
-  const before = await captureApprovalTargetVersions(workspaceRoot, request.tool, request.arguments);
-  const preview = await previewToolDiff(workspaceRoot, request.tool, request.arguments);
+  const before = await captureApprovalTargetVersions(workspaceOrFolders, request.tool, request.arguments);
+  const preview = await previewToolDiff(workspaceOrFolders, request.tool, request.arguments);
   if (!await broker.request(request, preview)) return false;
 
-  const afterFirstDecision = await captureApprovalTargetVersions(workspaceRoot, request.tool, request.arguments);
+  const afterFirstDecision = await captureApprovalTargetVersions(workspaceOrFolders, request.tool, request.arguments);
   if (sameApprovalTargetVersions(before, afterFirstDecision)) return true;
 
   // The user approved a preview for an older file version. Refresh the preview
   // and require a new explicit decision; never authorize a changed target by
   // carrying the first decision forward.
-  const refreshedPreview = await previewToolDiff(workspaceRoot, request.tool, request.arguments);
+  const refreshedPreview = await previewToolDiff(workspaceOrFolders, request.tool, request.arguments);
   if (!await broker.request(request, refreshedPreview)) return false;
-  const afterSecondDecision = await captureApprovalTargetVersions(workspaceRoot, request.tool, request.arguments);
+  const afterSecondDecision = await captureApprovalTargetVersions(workspaceOrFolders, request.tool, request.arguments);
   return sameApprovalTargetVersions(afterFirstDecision, afterSecondDecision);
 }
 

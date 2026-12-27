@@ -4,6 +4,10 @@ export type SessionRunState<TEvent, TProgress, TMetrics> = {
   readonly toolProgress: TProgress | null;
   readonly metrics: TMetrics | null;
   readonly status: string;
+  readonly turnIndex?: number;
+  readonly runAttemptId?: string;
+  readonly mode?: "default" | "plan" | "goal" | "learn";
+  readonly previousTurnEvents?: TEvent[];
 };
 
 /** Terminal events must end the busy indicator for every completion outcome. */
@@ -25,7 +29,9 @@ export function shouldIgnoreRunEventAfterTerminal(
   eventType: unknown,
 ): boolean {
   if (!terminalSeen) return false;
-  return eventType !== "run_metrics" && eventType !== "turn_journal_error";
+  return eventType !== "run_metrics"
+    && eventType !== "session_usage"
+    && eventType !== "turn_journal_error";
 }
 
 export function updateSessionRunState<TEvent, TProgress, TMetrics>(

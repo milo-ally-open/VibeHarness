@@ -8,6 +8,7 @@ import {
   encodePluginCommandPrompt,
   encodeTypedPluginCommand,
   insertSlashCommand,
+  mergeSlashSkills,
   modeChangesActiveRun,
   moveSlashCommandIndex,
   parsePluginCommandPrompt,
@@ -17,33 +18,48 @@ import {
   parseModeSlashCommand,
   parseGoalSlashCommand,
   resolveComposerModeAfterSessionLoad,
+  resolveLearnModeDraftTransition,
+  resolveLearnModeSubmissionText,
+  resolveModeChipExitDraft,
   visibleComposerMode,
   toggleComposerMode,
 } from "./slashCommands.js";
 
-test("built-in plan and goal slash commands match the native mode command behavior", () => {
+test("built-in plan, goal, and learn slash commands match the native mode command behavior", () => {
   expect(filterSlashCommands(MODE_SLASH_COMMANDS, "").map(({ name }) => name))
-    .toEqual(["goal", "plan"]);
+    .toEqual(["goal", "learn", "plan"]);
   expect(MODE_SLASH_COMMANDS.find(({ name }) => name === "plan")?.description)
     .toContain("直接写在最终回复中");
   expect(MODE_SLASH_COMMANDS.find(({ name }) => name === "goal")?.description)
     .toContain("持续推进工作流");
+  expect(MODE_SLASH_COMMANDS.find(({ name }) => name === "learn")?.description)
+    .toContain("蒸馏");
   expect(parseModeSlashCommand("/plan")).toEqual({ mode: "plan", task: "" });
+  expect(parseModeSlashCommand("/learn  把刚才的排查过程蒸馏成 skill")).toEqual({
+    mode: "learn",
+    task: "把刚才的排查过程蒸馏成 skill",
+  });
   expect(parseModeSlashCommand("/goal   finish the migration\nverify tests ")).toEqual({
     mode: "goal",
     task: "finish the migration\nverify tests",
   });
   expect(parseModeSlashCommand("/planets are interesting")).toBeNull();
+  expect(parseModeSlashCommand("/learning tips")).toBeNull();
   expect(parseModeSlashCommand("explain /plan")).toBeNull();
   expect(toggleComposerMode("default", "plan")).toBe("plan");
+  expect(toggleComposerMode("default", "learn")).toBe("learn");
+  expect(toggleComposerMode("learn", "learn")).toBe("default");
   expect(toggleComposerMode("plan", "plan")).toBe("default");
   expect(toggleComposerMode("plan", "goal")).toBe("goal");
   expect(modeChangesActiveRun("goal", "default")).toBe(true);
+  expect(modeChangesActiveRun("learn", "default")).toBe(true);
   expect(modeChangesActiveRun("goal", "goal")).toBe(false);
   expect(modeChangesActiveRun("default", "plan")).toBe(true);
   expect(visibleComposerMode("default", "/plan")).toBe("plan");
+  expect(visibleComposerMode("default", "/learn")).toBe("learn");
   expect(visibleComposerMode("default", "/goal inspect the workflow")).toBe("goal");
   expect(visibleComposerMode("goal", "/plan")).toBe("plan");
+  expect(visibleComposerMode("plan", "/learn summarize steps")).toBe("learn");
   expect(visibleComposerMode("plan", "/goal inspect the workflow")).toBe("goal");
   expect(visibleComposerMode("default", "/planning")).toBe("default");
   expect(resolveComposerModeAfterSessionLoad({
@@ -181,4 +197,145 @@ test("skill choices search metadata and encode multiple references into the prom
     ],
     body: "Review this page.",
   });
+});
+
+test("learn mode auto-loads a default prompt when entered empty, clears it on exit if untouched, and falls back when sent empty", () => {
+  const defaultPrompt = "Review the current conversation and distill reusable skills.";
+
+  expect(resolveLearnModeDraftTransition({
+    previousMode: "default",
+    nextMode: "learn",
+    draft: "",
+    defaultPrompt,
+  })).toEqual({
+    text: defaultPrompt,
+    caret: defaultPrompt.length,
+  });
+
+  // Custom draft text is preserved when entering learn mode.
+  expect(resolveLearnModeDraftTransition({
+    previousMode: "default",
+    nextMode: "learn",
+    draft: "Focus on debugging Windows paths",
+    defaultPrompt,
+  })).toBeNull();
+
+  // Leaving learn mode clears an untouched auto-filled prompt, but keeps edited drafts.
+  expect(resolveLearnModeDraftTransition({
+    previousMode: "learn",
+    nextMode: "default",
+    draft: defaultPrompt,
+    defaultPrompt,
+  })).toEqual({ text: "", caret: 0 });
+  expect(resolveLearnModeDraftTransition({
+    previousMode: "learn",
+    nextMode: "plan",
+    draft: `${defaultPrompt}\nFocus on build scripts.`,
+    defaultPrompt,
+  })).toBeNull();
+
+  // Sending in learn mode with an empty draft falls back to the default prompt.
+  expect(resolveLearnModeSubmissionText({
+    mode: "learn",
+    content: "",
+    defaultPrompt,
+  })).toBe(defaultPrompt);
+  expect(resolveLearnModeSubmissionText({
+    mode: "learn",
+    content: "  ",
+    defaultPrompt,
+    hasImages: true,
+  })).toBe("  ");
+  expect(resolveLearnModeSubmissionText({
+    mode: "plan",
+    content: "",
+    defaultPrompt,
+  })).toBe("");
+
+  expect(resolveModeChipExitDraft({
+    mode: "learn",
+    draft: defaultPrompt,
+    defaultLearnPrompt: defaultPrompt,
+  })).toEqual({ text: "", caret: 0 });
+  expect(resolveModeChipExitDraft({
+    mode: "default",
+    draft: "/learn",
+    defaultLearnPrompt: defaultPrompt,
+  })).toEqual({ text: "", caret: 0 });
+  expect(resolveModeChipExitDraft({
+    mode: "learn",
+    draft: "Keep custom focus",
+    defaultLearnPrompt: defaultPrompt,
+  })).toBeNull();
+});
+
+test("filterSlashCommands retains mode, workspace, and plugin commands beyond 8 items", () => {
+  const pluginCommands = Array.from({ length: 10 }, (_, index) => ({
+    name: `cmd-${index + 1}`,
+    description: `Plugin command ${index + 1}`,
+    source: `plugin:p${index + 1}`,
+  }));
+  const filtered = filterSlashCommands([...MODE_SLASH_COMMANDS, ...pluginCommands], "");
+  expect(filtered).toHaveLength(13);
+  expect(filtered.slice(0, 3).map((item) => item.name)).toEqual(["goal", "learn", "plan"]);
+  expect(filtered.some((item) => item.name === "cmd-10")).toBe(true);
+});
+
+test("mergeSlashSkills renders installed/distilled skills immediately without waiting on remote catalogs and preserves installed metadata", () => {
+  const installed = [
+    { name: "local-video-access", description: "Inspect local videos", source: "project" },
+    { name: "browser-use", description: "Control browser locally", source: "user" },
+  ];
+
+  const immediate = mergeSlashSkills({ installedSkills: installed });
+  expect(immediate).toEqual([
+    { id: "local-video-access", name: "local-video-access", description: "Inspect local videos", source: "project", installed: true },
+    { id: "browser-use", name: "browser-use", description: "Control browser locally", source: "user", installed: true },
+  ]);
+
+  const withCatalogs = mergeSlashSkills({
+    installedSkills: installed,
+    officialEntries: [
+      {
+        id: "browser-use",
+        type: "skill",
+        name: "浏览器控制 (Browser Use)",
+        description: "Catalog description",
+        source: "official",
+        installed: false,
+        installable: true,
+      },
+      {
+        id: "frontend-design",
+        type: "skill",
+        name: "Frontend Design",
+        description: "Design polished pages",
+        source: "official",
+        installed: false,
+        installable: true,
+      },
+    ],
+    communityEntries: [
+      {
+        id: "community-helper",
+        type: "skill",
+        name: "Community Helper",
+        description: "Remote catalog skill",
+        source: "community",
+        installed: false,
+        installable: true,
+        channel: "community",
+      },
+    ],
+  });
+
+  expect(withCatalogs.find((item) => item.id === "browser-use")).toEqual({
+    id: "browser-use",
+    name: "browser-use",
+    description: "Control browser locally",
+    source: "user",
+    installed: true,
+  });
+  expect(withCatalogs.find((item) => item.id === "frontend-design")?.installed).toBe(false);
+  expect(withCatalogs.find((item) => item.id === "community-helper")?.channel).toBe("community");
 });

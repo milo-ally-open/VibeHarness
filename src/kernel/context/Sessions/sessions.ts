@@ -23,6 +23,7 @@ import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
 import { AsyncKeyedWriteQueue } from "../Persistence/writeQueue.js";
 import { sanitizeStoredSessionTitle } from "./titleGenerator.js";
+import { isSessionModeContextNote } from "./sessionModeContext.js";
 import {
   deleteIndexedSession,
   getIndexedSession,
@@ -44,16 +45,20 @@ function defaultDirectory(): string {
   const dataRoot = process.env.XDG_DATA_HOME
     ?? process.env.LOCALAPPDATA
     ?? join(homedir(), ".local", "share");
+  const explicitId = process.env.VIBEHARNESS_WORKSPACE_ID?.trim();
   const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd());
   const applicationRoot = process.env.VIBEHARNESS_PROJECT_ROOT
     ? resolve(process.env.VIBEHARNESS_PROJECT_ROOT)
     : undefined;
-  if (applicationRoot === workspace) {
+  const identity = process.platform === "win32" ? workspace.toLocaleLowerCase() : workspace;
+  const legacyKey = createHash("sha256").update(identity).digest("hex").slice(0, 24);
+  if (applicationRoot === workspace && (!explicitId || explicitId === legacyKey)) {
     return join(dataRoot, "VibeHarness", "sessions");
   }
 
-  const identity = process.platform === "win32" ? workspace.toLocaleLowerCase() : workspace;
-  const workspaceKey = createHash("sha256").update(identity).digest("hex").slice(0, 24);
+  const workspaceKey = explicitId && /^[A-Za-z0-9_-]{6,128}$/.test(explicitId)
+    ? explicitId
+    : legacyKey;
   return join(dataRoot, "VibeHarness", "workspaces", workspaceKey, "sessions");
 }
 
@@ -462,7 +467,7 @@ export interface PersistentSessionSummary {
   readonly updatedAt: Date;
   readonly title?: string;
   readonly preview: string;
-  readonly mode: "default" | "plan" | "goal";
+  readonly mode: "default" | "plan" | "goal" | "learn";
 }
 
 const SESSION_SUMMARY_HEADER_BYTES = 64 * 1024;
@@ -577,7 +582,7 @@ export async function listPersistentSessionSummaries(
       updatedAt: new Date(row.updated_at),
       ...(sanitizedTitle ? { title: sanitizedTitle } : {}),
       preview: row.preview,
-      mode: (row.mode === "plan" || row.mode === "goal" ? row.mode : "default"),
+      mode: (row.mode === "plan" || row.mode === "goal" || row.mode === "learn" ? row.mode : "default"),
     };
   });
 }
@@ -759,7 +764,7 @@ export interface PersistentSessionMetadata {
   readonly workflowProfile?: string;
   readonly model?: string;
   readonly traceId?: string;
-  readonly mode?: "default" | "plan" | "goal";
+  readonly mode?: "default" | "plan" | "goal" | "learn";
   readonly goal?: PersistentSessionGoal | undefined;
 }
 
@@ -1169,7 +1174,7 @@ async function readSessionMetadataPath(path: string): Promise<PersistentSessionM
       ...(typeof record.traceId === "string" && record.traceId.trim()
         ? { traceId: record.traceId.trim() }
         : {}),
-      ...(record.mode === "plan" || record.mode === "goal"
+      ...(record.mode === "plan" || record.mode === "goal" || record.mode === "learn"
         ? { mode: record.mode }
         : {}),
       ...(goal === undefined ? {} : { goal }),
@@ -1465,16 +1470,16 @@ export async function writePersistentSessionModel(
 export async function readPersistentSessionMode(
   directory: string,
   sessionId: string,
-): Promise<"default" | "plan" | "goal"> {
+): Promise<"default" | "plan" | "goal" | "learn"> {
   return (await readSessionMetadataPath(sessionMetadataPath(directory, sessionId))).mode ?? "default";
 }
 
 export async function writePersistentSessionMode(
   directory: string,
   sessionId: string,
-  mode: "default" | "plan" | "goal",
+  mode: "default" | "plan" | "goal" | "learn",
 ): Promise<void> {
-  if (mode !== "default" && mode !== "plan" && mode !== "goal") {
+  if (mode !== "default" && mode !== "plan" && mode !== "goal" && mode !== "learn") {
     throw new Error("A valid session mode is required.");
   }
   await updateSessionMetadata(directory, sessionId, { mode });
@@ -1524,7 +1529,7 @@ export async function readPersistentSessionMetadataBundle(
 ): Promise<{
   readonly title?: string;
   readonly model?: string;
-  readonly mode: "default" | "plan" | "goal";
+  readonly mode: "default" | "plan" | "goal" | "learn";
   readonly goal?: PersistentSessionGoal;
   readonly traceId: string;
 }> {
@@ -1543,7 +1548,7 @@ export async function readPersistentSessionMetadataBundle(
     return {
       ...(indexed.title ? { title: indexed.title } : {}),
       ...(indexed.model ? { model: indexed.model } : {}),
-      mode: indexed.mode === "plan" || indexed.mode === "goal" ? indexed.mode : "default",
+      mode: indexed.mode === "plan" || indexed.mode === "goal" || indexed.mode === "learn" ? indexed.mode : "default",
       ...(parsedGoal === undefined ? {} : { goal: parsedGoal }),
       traceId: indexed.trace_id || sessionId,
     };
@@ -1588,20 +1593,48 @@ export async function deletePersistentSession(
   return true;
 }
 
+/** Returns the largest prefix length whose assistant tool calls all have matching tool outputs. */
+export function balancedSessionTranscriptLength(messages: readonly Session["messages"][number][]): number {
+  const pendingToolCalls = new Set<string>();
+  let balancedCount = 0;
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]!;
+    if (message.role === "assistant" && message.toolCalls?.length) {
+      for (const call of message.toolCalls) pendingToolCalls.add(call.id);
+    } else if (message.role === "tool" && message.toolCallId) {
+      pendingToolCalls.delete(message.toolCallId);
+    }
+    if (pendingToolCalls.size === 0) balancedCount = index + 1;
+  }
+  return balancedCount;
+}
+
+export interface BranchPersistentSessionOptions {
+  readonly sessionId?: string;
+  readonly title?: string;
+  readonly mode?: "default" | "plan" | "goal" | "learn";
+  readonly stripModeNotes?: boolean;
+}
+
 export async function branchPersistentSession(
   directory: string,
   source: Session,
   messageCount = source.messages.length,
+  options?: BranchPersistentSessionOptions,
 ): Promise<Session> {
   if (!Number.isSafeInteger(messageCount) || messageCount < 0 || messageCount > source.messages.length) {
     throw new RangeError("A session branch message count must be within the source transcript.");
   }
   const now = new Date();
+  const sliced = source.messages.slice(0, messageCount);
+  const messages = options?.stripModeNotes
+    ? sliced.filter((message) => !isSessionModeContextNote(message))
+    : sliced;
   const branch: Session = {
-    id: randomUUID(),
+    id: options?.sessionId ?? randomUUID(),
     createdAt: now,
     updatedAt: now,
-    messages: source.messages.slice(0, messageCount),
+    messages,
   };
   const root = resolve(directory);
   const target = sessionJsonlPath(root, branch.id);
@@ -1617,17 +1650,28 @@ export async function branchPersistentSession(
   } finally {
     await unlink(temporary).catch(() => undefined);
   }
-  const sourceTitle = await readPersistentSessionTitle(root, source.id);
-  if (sourceTitle) {
-    await writePersistentSessionTitle(root, branch.id, `${sourceTitle}（分支）`.slice(0, 100));
+  const customTitle = options?.title?.trim();
+  if (customTitle) {
+    await writePersistentSessionTitle(root, branch.id, customTitle.slice(0, 100));
+  } else {
+    const sourceTitle = await readPersistentSessionTitle(root, source.id);
+    if (sourceTitle) {
+      await writePersistentSessionTitle(root, branch.id, `${sourceTitle}（分支）`.slice(0, 100));
+    }
   }
   const workflowProfile = await readPersistentWorkflowProfile(root, source.id);
   if (workflowProfile) await writePersistentWorkflowProfile(root, branch.id, workflowProfile);
   const model = await readPersistentSessionModel(root, source.id);
   if (model) await writePersistentSessionModel(root, branch.id, model);
-  await writePersistentSessionMode(root, branch.id, await readPersistentSessionMode(root, source.id));
-  const goal = await readPersistentSessionGoal(root, source.id);
-  if (goal) await writePersistentSessionGoal(root, branch.id, goal);
+  await writePersistentSessionMode(
+    root,
+    branch.id,
+    options?.mode ?? await readPersistentSessionMode(root, source.id),
+  );
+  if (options?.mode === undefined || options.mode === "goal") {
+    const goal = await readPersistentSessionGoal(root, source.id);
+    if (goal) await writePersistentSessionGoal(root, branch.id, goal);
+  }
   await writePersistentSessionTraceId(
     root,
     branch.id,

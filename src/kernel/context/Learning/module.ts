@@ -48,6 +48,8 @@ export interface LearningService {
   snapshot(): Promise<LearningSnapshot>;
   consolidate(input: Omit<LearningTurnInput, "trace" | "signal" | "provider"> & {
     readonly provider?: ModelProvider;
+    readonly scope?: "user" | "project";
+    readonly focus?: string;
   }): Promise<LearningTurnResult | undefined>;
   manageSkill(
     action: "delete" | "reactivate" | "rollback",
@@ -77,7 +79,7 @@ export const LearningServiceToken: ServiceToken<LearningService> = createService
 );
 
 const configSchema = z.object({
-  enabled: z.boolean().default(process.env.VIBEHARNESS_SELF_LEARNING === "1"),
+  enabled: z.boolean().default(false),
   workspaceRoot: z.string().min(1).optional(),
   homeDirectory: z.string().min(1).optional(),
   maxSkills: z.number().int().positive().max(200).default(20),
@@ -139,6 +141,13 @@ export const learning = definePlugin({
         readLedger(roots.user),
         readJournal(roots.project, 50),
       ]);
+      const todayDate = new Date().toISOString().slice(0, 10);
+      const userCount = userLedger.dailyCalls.date === todayDate ? userLedger.dailyCalls.count : 0;
+      const projectCount = projectLedger.dailyCalls.date === todayDate ? projectLedger.dailyCalls.count : 0;
+      const combinedCount = userCount + projectCount;
+      const dailyDate = combinedCount > 0
+        ? todayDate
+        : userLedger.dailyCalls.date || projectLedger.dailyCalls.date || "";
       return {
         enabled,
         profile: [...userProfile.traits, ...projectProfile.traits],
@@ -149,11 +158,16 @@ export const learning = definePlugin({
         ],
         ledger: { ...userLedger.perAdaptation, ...projectLedger.perAdaptation },
         journal,
-        dailyCalls: projectLedger.dailyCalls,
+        dailyCalls: {
+          date: dailyDate,
+          count: combinedCount > 0
+            ? combinedCount
+            : (userLedger.dailyCalls.count + projectLedger.dailyCalls.count),
+        },
       };
     },
     async consolidate(input) {
-      if (!enabled || busy) return undefined;
+      if (busy) return { applied: [], rejected: [], reason: "busy" };
       busy = true;
       try {
         return await consolidateLearning({

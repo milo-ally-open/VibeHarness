@@ -13,7 +13,7 @@ import {
 import { Markdown } from "../../Chat/module.js";
 import { ManualMcpDialog } from "./MCP/manualMcpDialog.js";
 import { ConfirmDialog, type ConfirmDialogState } from "../confirmDialog.js";
-import { translate } from "../../I18n/i18n.js";
+import { formatNumber, translate, translateCategoryLabel } from "../../I18n/i18n.js";
 
 type CatalogType = "skill" | "mcp";
 type Channel = "official" | "community" | "thirdparty" | "mine";
@@ -243,6 +243,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       setError("");
       if (channel === "mine") await refresh();
       else setChannel("mine");
+      window.dispatchEvent(new CustomEvent("vibe-harness:skills-changed"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -275,6 +276,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
       await refresh();
+      window.dispatchEvent(new CustomEvent("vibe-harness:skills-changed"));
+      if (entry.type === "plugin") {
+        window.dispatchEvent(new CustomEvent("vibe-harness:extensions-changed"));
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -329,6 +334,10 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
       const result = await response.json() as { error?: string };
       if (!response.ok) throw new Error(result.error ?? "HTTP " + response.status);
       await refresh();
+      window.dispatchEvent(new CustomEvent("vibe-harness:skills-changed"));
+      if (entry.type === "plugin") {
+        window.dispatchEvent(new CustomEvent("vibe-harness:extensions-changed"));
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -348,7 +357,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
   return <section className="mc-plugin-view mc-market-catalog">
     <header className="mc-plugin-view__header">
       <div>
-        <span className="inspector-eyebrow">VIBEHARNESS MARKETPLACE</span>
+        <span className="inspector-eyebrow">{translate(type === "skill" ? "market.skillEyebrow" : "market.mcpEyebrow")}</span>
         <h1>{title}</h1>
         <p>{type === "skill"
           ? translate("market.skillHelp")
@@ -444,7 +453,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
               </div>
               <div className="mc-plugin-card__body">
                 <strong>{entry.name}</strong>
-                <span>{entry.category} · {entry.source} · v{entry.version}</span>
+                <span>{translateCategoryLabel(entry.category)} · {entry.source} · v{entry.version}</span>
                 <span>{entry.description}</span>
                 {channel === "mine" && entry.type === "mcp" && entry.mcpStatus && <span>
                   {entry.mcpStatus === "ready" ? translate("market.connectedTools", { count: entry.toolCount ?? 0 })
@@ -455,7 +464,7 @@ export function MarketplaceCatalog({ type }: { readonly type: CatalogType }) {
                 </span>}
                 {channel === "thirdparty" && <span>
                   {entry.author ? `${translate("market.author", { name: entry.author })} · ` : ""}
-                  {entry.downloads === undefined ? "" : translate("market.downloads", { count: entry.downloads.toLocaleString() })}
+                  {entry.downloads === undefined ? "" : translate("market.downloads", { count: formatNumber(entry.downloads) })}
                 </span>}
                 {entry.updateAvailable && <span>{translate("market.updateAvailable")}</span>}
                 {entry.type === "mcp" && entry.requiresEnv?.length

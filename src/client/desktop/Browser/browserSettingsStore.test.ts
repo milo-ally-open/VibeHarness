@@ -38,6 +38,7 @@ test("browserSettingsStore persists sanitized browser settings and reloads clean
     searchEngine: "bing",
     homeUrl: "github.com",
     userAgentMode: "desktop_chrome",
+    pageZoom: 0.85,
   });
   expect(updated).toMatchObject({
     openLinksInEmbeddedBrowser: false,
@@ -45,8 +46,27 @@ test("browserSettingsStore persists sanitized browser settings and reloads clean
     searchEngine: "bing",
     homeUrl: "https://github.com",
     userAgentMode: "desktop_chrome",
+    pageZoom: 0.85,
   });
 
   const reloaded = createBrowserSettingsStore({ getFilePath: () => filePath });
   expect(reloaded.getSettings()).toEqual(updated);
+});
+
+test("search engine changes follow the homepage while preserving custom URLs", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vh-browser-home-"));
+  dirs.push(dir);
+  const store = createBrowserSettingsStore({ getFilePath: () => join(dir, "settings.json") });
+  expect(store.updateSettings({ searchEngine: "duckduckgo" })).toMatchObject({
+    searchEngine: "duckduckgo", homeUrl: "https://duckduckgo.com",
+  });
+  expect(store.updateSettings({ searchEngine: "baidu" })).toMatchObject({
+    homeUrl: "https://www.baidu.com",
+  });
+  store.updateSettings({ homeUrl: "https://example.com/start" });
+  expect(store.updateSettings({ searchEngine: "bing" })).toMatchObject({
+    searchEngine: "bing", homeUrl: "https://example.com/start",
+  });
+  expect(store.updateSettings({ searchEngine: "google", homeUrl: "https://example.org" }))
+    .toMatchObject({ homeUrl: "https://example.org" });
 });

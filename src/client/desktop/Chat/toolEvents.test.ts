@@ -438,3 +438,33 @@ test("closes a persisted tool start when rendering an idle recovered session", (
     result: "No tool result was recorded before this run ended or the session was reopened.",
   });
 });
+
+test("closes trailing streaming reasoning and deduplicates persisted reasoning across earlier turns", () => {
+  const merged = mergeToolLifecycleEvents([
+    { type: "reasoning_delta", text: "Earlier turn thought", turnIndex: 1 },
+  ], { closeUnfinished: true });
+  expect(merged[0]).toMatchObject({
+    type: "assistant_reasoning_stream",
+    text: "Earlier turn thought",
+    streaming: false,
+    turnIndex: 1,
+  });
+
+  const filtered = removePersistedAssistantDuplicates([
+    { role: "user", content: "Turn 1" },
+    {
+      role: "assistant",
+      content: "",
+      reasoning: "Earlier turn thought",
+    },
+    { role: "tool", content: "aborted" },
+    { role: "user", content: "Continue" },
+  ], [
+    ...merged,
+    { type: "assistant_reasoning_stream", text: "Turn 2 thought", streaming: false, turnIndex: 2 },
+  ]);
+
+  expect(filtered).toEqual([
+    { type: "assistant_reasoning_stream", text: "Turn 2 thought", streaming: false, turnIndex: 2 },
+  ]);
+});

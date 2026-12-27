@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LuChevronDown,
   LuChevronRight,
@@ -12,10 +12,19 @@ import type { WorkspaceEntry } from "@vibeharness/agent";
 import { formatNumber, translate } from "../I18n/i18n.js";
 import {
   clampWorkspaceTreeWidth,
+  readWorkspaceFileViewPosition,
   readWorkspacePanelState,
+  writeWorkspaceFileViewPosition,
   writeWorkspacePanelState,
 } from "../Renderer/uiStateStorage.js";
-import { workspaceDirectoriesToRefresh, workspaceEntriesForRender } from "./workspaceTree.js";
+import {
+  buildWorkspaceTabLabels,
+  decodeFolderTreeKey,
+  encodeFolderTreeKey,
+  workspaceEntriesForRender,
+  workspaceMultiDirectoriesToRefresh,
+  type WorkspaceTreeFolder,
+} from "./workspaceTree.js";
 import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
 import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
 import "./workspacePanel.css";
@@ -181,6 +190,8 @@ function WorkspaceBinaryPreview({ bytes, path, mime }: { readonly bytes: Uint8Ar
 
 type WorkspaceChange = {
   readonly paths: readonly string[];
+  readonly prefixedPaths?: readonly string[];
+  readonly folderIds?: readonly string[];
 };
 
 async function request<T>(path: string, workspacePath: string, init?: RequestInit): Promise<T> {
@@ -192,9 +203,33 @@ async function request<T>(path: string, workspacePath: string, init?: RequestIni
   return value;
 }
 
-export function WorkspacePanel({ workspacePath }: { readonly workspacePath: string }) {
+const DIR_RENDER_STEP = 250;
+const PANEL_STATE_PERSIST_DEBOUNCE_MS = 280;
+const FOCUS_TREE_REFRESH_COOLDOWN_MS = 3_000;
+const CHANGE_EVENT_COALESCE_MS = 200;
+
+export const WorkspacePanel = memo(function WorkspacePanel({
+  workspacePath,
+  folders: propFolders,
+  visible = true,
+}: {
+  readonly workspacePath: string;
+  readonly folders?: readonly WorkspaceTreeFolder[];
+  readonly visible?: boolean;
+}) {
+  const [fetchedFolders, setFetchedFolders] = useState<readonly WorkspaceTreeFolder[]>([]);
+  const activeFolders = propFolders && propFolders.length > 0 ? propFolders : fetchedFolders;
+  const isMultiFolder = activeFolders.length > 1;
+  const activeFoldersRef = useRef(activeFolders);
+  activeFoldersRef.current = activeFolders;
+  const foldersSignature = activeFolders.map((item) => `${item.id}:${item.alias}`).join("|");
   const [entriesByDirectory, setEntriesByDirectory] = useState<Record<string, readonly WorkspaceEntry[]>>({});
+  const entriesByDirectoryRef = useRef(entriesByDirectory);
+  entriesByDirectoryRef.current = entriesByDirectory;
   const [expandedDirectories, setExpandedDirectories] = useState<ReadonlySet<string>>(new Set());
+  const expandedDirectoriesRef = useRef(expandedDirectories);
+  expandedDirectoriesRef.current = expandedDirectories;
+  const [directoryRenderLimits, setDirectoryRenderLimits] = useState<Record<string, number>>({});
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(new Set());
   const [directoryErrors, setDirectoryErrors] = useState<Record<string, string>>({});
   const [tabs, setTabs] = useState<readonly WorkspaceEditorTab[]>([]);
@@ -204,6 +239,17 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   const [treeFilter, setTreeFilter] = useState("");
   const [treeWidth, setTreeWidth] = useState(190);
   const treeResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const editorSurfaceRef = useRef<HTMLDivElement>(null);
+  const tabsScrollerRef = useRef<HTMLDivElement>(null);
+  const tabElementsRef = useRef(new Map<string, HTMLDivElement>());
+  const scrollSaveTimersRef = useRef(new Map<string, number>());
+  const panelPersistTimerRef = useRef<number | null>(null);
+  const pendingChangedDirsRef = useRef(new Set<string>());
+  const changeFlushTimerRef = useRef<number | null>(null);
+  const staleTreeWhileHiddenRef = useRef(false);
+  const lastFocusRefreshAtRef = useRef(0);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const tabsRef = useRef<readonly WorkspaceEditorTab[]>(tabs);
   const activePathRef = useRef<string | null>(activePath);
   const workspacePathRef = useRef(workspacePath);
@@ -249,13 +295,23 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       delete next[path];
       return next;
     });
+    const folders = activeFoldersRef.current;
+    const multi = folders.length > 1;
+    const decoded = decodeFolderTreeKey(path, folders);
+    const folderQuery = decoded.folder ? `folder=${encodeURIComponent(decoded.folder.id)}&` : "";
     try {
       const result = await request<{ entries: WorkspaceEntry[] }>(
-        `/api/workspace/files?path=${encodeURIComponent(path)}`,
+        `/api/workspace/files?${folderQuery}path=${encodeURIComponent(decoded.relPath)}`,
         workspacePath,
       );
       if (directoryRequestIdsRef.current.get(path) === requestId) {
-        setEntriesByDirectory((current) => ({ ...current, [path]: result.entries }));
+        const remapped = multi && decoded.folder
+          ? result.entries.map((entry) => ({
+              ...entry,
+              path: encodeFolderTreeKey(decoded.folder!.id, entry.path, true),
+            }))
+          : result.entries;
+        setEntriesByDirectory((current) => ({ ...current, [path]: remapped }));
       }
     } catch (cause) {
       if (directoryRequestIdsRef.current.get(path) === requestId) {
@@ -276,7 +332,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   }
 
   function refreshWorkspaceTree() {
-    for (const path of workspaceDirectoriesToRefresh(expandedDirectories)) {
+    for (const path of workspaceMultiDirectoriesToRefresh(expandedDirectoriesRef.current, activeFoldersRef.current)) {
       void loadDirectory(path);
     }
   }
@@ -290,26 +346,33 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     if (tab.status !== "dirty") return tab.status !== "error";
 
     const snapshot = tab;
+    const folders = activeFoldersRef.current;
+    const multi = folders.length > 1;
+    const decoded = decodeFolderTreeKey(path, folders);
+    const folderId = decoded.folder?.id;
+    const relPath = decoded.relPath;
     updateTab(path, (current) => current.revision === snapshot.revision
       ? { ...current, status: "saving", error: undefined }
       : current);
-    const binaryKind = isBinaryWorkspaceKind(workspaceFileKind(path));
-    const convertedPath = convertedWorkspaceBinaryPath(path);
-    const convertedBinary = convertedPath !== null;
-    const binarySavePath = convertedPath ?? path;
+    const binaryKind = isBinaryWorkspaceKind(workspaceFileKind(relPath));
+    const convertedRel = convertedWorkspaceBinaryPath(relPath);
+    const convertedBinary = convertedRel !== null;
+    const binarySavePath = convertedRel ?? relPath;
     const save = (binaryKind ? request<{ path: string; revision: string; size: number }>(`/api/workspace/raw`, workspacePath, {
       method: convertedBinary ? "POST" : "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
+        ...(folderId ? { folder: folderId } : {}),
         path: binarySavePath,
         contentBase64: toBase64(snapshot.binaryContent ?? new Uint8Array()),
         ...(convertedBinary ? {} : { expectedRevision: snapshot.binaryRevision }),
       }),
     }).then((saved) => {
       if (workspacePathRef.current !== savingWorkspace) return true;
+      const savedKey = folderId ? encodeFolderTreeKey(folderId, saved.path, multi) : saved.path;
       updateTab(path, (current) => ({
         ...current,
-        path: saved.path,
+        path: savedKey,
         savedContent: current.content,
         binaryRevision: saved.revision,
         size: saved.size,
@@ -317,17 +380,18 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         error: undefined,
       }));
       if (convertedBinary) {
-        activePathRef.current = saved.path;
-        setActivePath(saved.path);
+        activePathRef.current = savedKey;
+        setActivePath(savedKey);
       }
-      locallySavedPathsRef.current.add(saved.path);
-      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [saved.path] } }));
+      locallySavedPathsRef.current.add(savedKey);
+      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [savedKey, saved.path] } }));
       return true;
     }) : request<WorkspaceFile>(`/api/workspace/file`, workspacePath, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        path,
+        ...(folderId ? { folder: folderId } : {}),
+        path: relPath,
         content: snapshot.content,
         expectedContent: snapshot.savedContent,
       }),
@@ -341,7 +405,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         error: undefined,
       }));
       locallySavedPathsRef.current.add(path);
-      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [path] } }));
+      window.dispatchEvent(new CustomEvent("vibe-workspace-changed", { detail: { paths: [path, relPath] } }));
       return true;
     })).catch((cause: unknown) => {
       if (workspacePathRef.current !== savingWorkspace) return true;
@@ -355,10 +419,21 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     return save;
   }
 
-  async function openFile(path: string, options?: { readonly silentIfMissing?: boolean }): Promise<boolean> {
+  async function openFile(
+    rawPath: string,
+    options?: { readonly silentIfMissing?: boolean; readonly activate?: boolean },
+  ): Promise<boolean> {
+    const folders = activeFoldersRef.current;
+    const multi = folders.length > 1;
+    const decoded = decodeFolderTreeKey(rawPath, folders);
+    const folderId = decoded.folder?.id;
+    const relPath = decoded.relPath;
+    const path = folderId && multi ? encodeFolderTreeKey(folderId, relPath, true) : relPath;
+    const folderQuery = folderId ? `folder=${encodeURIComponent(folderId)}&` : "";
+    const shouldActivate = options?.activate !== false;
     const existing = tabsRef.current.find((tab) => tab.path === path);
     if (existing) {
-      setActivePath(path);
+      if (shouldActivate) setActivePath(path);
       return true;
     }
     if (openingPathsRef.current.has(path)) return false;
@@ -366,13 +441,16 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     const openingWorkspace = workspacePath;
     if (!options?.silentIfMissing) setEditorError("");
     try {
-      const kind = workspaceFileKind(path);
+      const kind = workspaceFileKind(relPath);
       if (isBinaryWorkspaceKind(kind)) {
-        const raw = await request<WorkspaceRawFile>(`/api/workspace/raw?path=${encodeURIComponent(path)}`, workspacePath);
+        const raw = await request<WorkspaceRawFile>(
+          `/api/workspace/raw?${folderQuery}path=${encodeURIComponent(relPath)}`,
+          workspacePath,
+        );
         if (workspacePathRef.current !== openingWorkspace) return false;
         const bytes = fromBase64(raw.contentBase64);
         const tab: WorkspaceEditorTab = {
-          path: raw.path,
+          path,
           content: "",
           size: raw.size,
           binaryContent: bytes,
@@ -387,16 +465,17 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           tabsRef.current = next;
           return next;
         });
-        setActivePath(path);
+        if (shouldActivate) setActivePath(path);
         return true;
       }
       const file = await request<WorkspaceFile>(
-        `/api/workspace/file?path=${encodeURIComponent(path)}`,
+        `/api/workspace/file?${folderQuery}path=${encodeURIComponent(relPath)}`,
         workspacePath,
       );
       if (workspacePathRef.current !== openingWorkspace) return false;
       const tab: WorkspaceEditorTab = {
         ...file,
+        path,
         savedContent: file.content,
         status: "saved",
         revision: 0,
@@ -406,7 +485,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         tabsRef.current = next;
         return next;
       });
-      setActivePath(path);
+      if (shouldActivate) setActivePath(path);
       return true;
     } catch (cause) {
       if (!options?.silentIfMissing) {
@@ -419,9 +498,17 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   }
 
   async function reloadFile(path: string) {
+    const folders = activeFoldersRef.current;
+    const decoded = decodeFolderTreeKey(path, folders);
+    const folderId = decoded.folder?.id;
+    const relPath = decoded.relPath;
+    const folderQuery = folderId ? `folder=${encodeURIComponent(folderId)}&` : "";
     try {
-      if (isBinaryWorkspaceKind(workspaceFileKind(path))) {
-        const raw = await request<WorkspaceRawFile>(`/api/workspace/raw?path=${encodeURIComponent(path)}`, workspacePath);
+      if (isBinaryWorkspaceKind(workspaceFileKind(relPath))) {
+        const raw = await request<WorkspaceRawFile>(
+          `/api/workspace/raw?${folderQuery}path=${encodeURIComponent(relPath)}`,
+          workspacePath,
+        );
         if (workspacePathRef.current !== workspacePath) return;
         const current = tabsRef.current.find((tab) => tab.path === path);
         if (current?.binaryRevision === raw.revision && current.status === "saved") return;
@@ -441,7 +528,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         return;
       }
       const file = await request<WorkspaceFile>(
-        `/api/workspace/file?path=${encodeURIComponent(path)}`,
+        `/api/workspace/file?${folderQuery}path=${encodeURIComponent(relPath)}`,
         workspacePath,
       );
       if (workspacePathRef.current !== workspacePath) return;
@@ -449,6 +536,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       if (current?.savedContent === file.content && current.status === "saved") return;
       updateTab(path, () => ({
         ...file,
+        path,
         savedContent: file.content,
         status: "saved",
         revision: (tabsRef.current.find((tab) => tab.path === path)?.revision ?? 0) + 1,
@@ -563,8 +651,11 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     const savedPanel = readWorkspacePanelState(workspacePath);
     setEntriesByDirectory({});
     setExpandedDirectories(new Set(savedPanel.expandedDirectories));
+    setDirectoryRenderLimits({});
     setLoadingDirectories(new Set());
     setDirectoryErrors({});
+    pendingChangedDirsRef.current.clear();
+    staleTreeWhileHiddenRef.current = false;
     setTabs([]);
     tabsRef.current = [];
     setActivePath(null);
@@ -572,8 +663,28 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     setTreeFilter(savedPanel.treeFilter);
     setTreeWidth(savedPanel.treeWidth);
     setEditorError("");
-    for (const directory of workspaceDirectoriesToRefresh(new Set(savedPanel.expandedDirectories))) {
-      void loadDirectory(directory);
+    if (propFolders && propFolders.length > 0) {
+      for (const directory of workspaceMultiDirectoriesToRefresh(new Set(savedPanel.expandedDirectories), propFolders)) {
+        void loadDirectory(directory);
+      }
+    } else {
+      let active = true;
+      void request<{ folders?: WorkspaceTreeFolder[] }>("/api/workspace/folders", workspacePath)
+        .then((body) => {
+          if (!active) return;
+          const loaded = Array.isArray(body.folders) ? body.folders : [];
+          setFetchedFolders(loaded);
+          for (const directory of workspaceMultiDirectoriesToRefresh(new Set(savedPanel.expandedDirectories), loaded)) {
+            void loadDirectory(directory);
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          setFetchedFolders([]);
+          for (const directory of workspaceMultiDirectoriesToRefresh(new Set(savedPanel.expandedDirectories), [])) {
+            void loadDirectory(directory);
+          }
+        });
     }
     if (savedPanel.openTabs.length === 0) {
       restoringWorkspaceRef.current = null;
@@ -582,7 +693,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         const openedPaths: string[] = [];
         for (const filePath of savedPanel.openTabs) {
           if (workspacePathRef.current !== workspacePath) return;
-          if (await openFile(filePath, { silentIfMissing: true })) {
+          if (await openFile(filePath, { silentIfMissing: true, activate: false })) {
             openedPaths.push(filePath);
           }
         }
@@ -604,9 +715,23 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
   }, [workspacePath]);
 
   useEffect(() => {
+    if (!foldersSignature) return;
+    if (isMultiFolder && activeFolders[0]) {
+      const firstRootKey = encodeFolderTreeKey(activeFolders[0].id, "", true);
+      if (![...expandedDirectories].some((key) => key.endsWith("::"))) {
+        setExpandedDirectories((current) => new Set([...current, firstRootKey]));
+      }
+    }
+    for (const directory of workspaceMultiDirectoriesToRefresh(expandedDirectories, activeFolders)) {
+      void loadDirectory(directory);
+    }
+  }, [foldersSignature]);
+
+  useEffect(() => {
     if (!workspacePath) return;
     const restoring = restoringWorkspaceRef.current === workspacePath;
-    writeWorkspacePanelState(workspacePath, {
+    if (panelPersistTimerRef.current !== null) window.clearTimeout(panelPersistTimerRef.current);
+    const snapshot = {
       expandedDirectories: [...expandedDirectories],
       treeWidth: clampWorkspaceTreeWidth(treeWidth),
       treeFilter,
@@ -616,16 +741,77 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           openTabs: tabs.map((tab) => tab.path),
           activePath,
         }),
-    });
+    };
+    const targetWorkspace = workspacePath;
+    panelPersistTimerRef.current = window.setTimeout(() => {
+      panelPersistTimerRef.current = null;
+      writeWorkspacePanelState(targetWorkspace, snapshot);
+    }, PANEL_STATE_PERSIST_DEBOUNCE_MS);
+    return () => {
+      if (panelPersistTimerRef.current !== null) {
+        window.clearTimeout(panelPersistTimerRef.current);
+        panelPersistTimerRef.current = null;
+      }
+    };
   }, [workspacePath, expandedDirectories, treeWidth, treeFilter, tabs, activePath]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (staleTreeWhileHiddenRef.current) {
+      staleTreeWhileHiddenRef.current = false;
+      const pending = [...pendingChangedDirsRef.current];
+      pendingChangedDirsRef.current.clear();
+      if (pending.length > 0) {
+        for (const directory of pending) void loadDirectory(directory);
+      } else {
+        refreshWorkspaceTree();
+      }
+    }
+  }, [visible]);
 
   useEffect(() => () => {
     for (const timer of saveTimersRef.current.values()) window.clearTimeout(timer);
+    for (const timer of scrollSaveTimersRef.current.values()) window.clearTimeout(timer);
+    if (changeFlushTimerRef.current !== null) window.clearTimeout(changeFlushTimerRef.current);
+    if (panelPersistTimerRef.current !== null) window.clearTimeout(panelPersistTimerRef.current);
   }, []);
+
+  function scheduleViewPositionSave(
+    filePath: string,
+    position: { readonly scrollTop: number; readonly lineNumber?: number; readonly column?: number },
+  ) {
+    if (!workspacePath || !filePath) return;
+    const key = `${workspacePath}::${filePath}`;
+    const existing = scrollSaveTimersRef.current.get(key);
+    if (existing !== undefined) window.clearTimeout(existing);
+    const timer = window.setTimeout(() => {
+      scrollSaveTimersRef.current.delete(key);
+      writeWorkspaceFileViewPosition(workspacePath, filePath, position);
+    }, 120);
+    scrollSaveTimersRef.current.set(key, timer);
+  }
+
+  useLayoutEffect(() => {
+    const surface = editorSurfaceRef.current;
+    if (!surface || !workspacePath || !activePath) return;
+    const saved = readWorkspaceFileViewPosition(workspacePath, activePath);
+    if (!saved || saved.scrollTop <= 0) {
+      surface.scrollTop = 0;
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      if (editorSurfaceRef.current) editorSurfaceRef.current.scrollTop = saved.scrollTop;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [workspacePath, activePath]);
 
   useEffect(() => {
     const refreshVisibleTree = () => {
-      if (document.visibilityState === "visible") refreshWorkspaceTree();
+      if (document.visibilityState !== "visible" || !visibleRef.current) return;
+      const now = Date.now();
+      if (now - lastFocusRefreshAtRef.current < FOCUS_TREE_REFRESH_COOLDOWN_MS) return;
+      lastFocusRefreshAtRef.current = now;
+      refreshWorkspaceTree();
     };
     window.addEventListener("focus", refreshVisibleTree);
     document.addEventListener("visibilitychange", refreshVisibleTree);
@@ -633,21 +819,58 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       window.removeEventListener("focus", refreshVisibleTree);
       document.removeEventListener("visibilitychange", refreshVisibleTree);
     };
-  }, [expandedDirectories]);
+  }, []);
 
   useEffect(() => {
+    const flushPendingDirectories = () => {
+      changeFlushTimerRef.current = null;
+      if (!visibleRef.current) {
+        staleTreeWhileHiddenRef.current = true;
+        return;
+      }
+      const directories = [...pendingChangedDirsRef.current];
+      pendingChangedDirsRef.current.clear();
+      for (const directory of directories) void loadDirectory(directory);
+    };
     const refresh = (event: Event) => {
       const change = (event as CustomEvent<WorkspaceChange>).detail;
-      if (!change?.paths.length) return;
-      const affectedDirectories = new Set<string>();
-      for (const changedPath of change.paths) {
-        const parent = changedPath.includes("/") ? changedPath.slice(0, changedPath.lastIndexOf("/")) : "";
-        if (entriesByDirectory[parent]) affectedDirectories.add(parent);
+      const changedList = change?.prefixedPaths?.length ? change.prefixedPaths : (change?.paths ?? []);
+      if (!changedList.length) {
+        if (!visibleRef.current) staleTreeWhileHiddenRef.current = true;
+        else refreshWorkspaceTree();
+        return;
       }
-      for (const directory of affectedDirectories) void loadDirectory(directory);
+      const folders = activeFoldersRef.current;
+      const multi = folders.length > 1;
+      const currentEntries = entriesByDirectoryRef.current;
+      const changedKeys = new Set<string>();
+      for (const rawChanged of changedList) {
+        if (multi) {
+          const decoded = decodeFolderTreeKey(rawChanged, folders);
+          const fid = decoded.folder?.id;
+          const rel = decoded.relPath;
+          if (fid) {
+            changedKeys.add(encodeFolderTreeKey(fid, rel, true));
+            const relParent = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+            const parentKey = encodeFolderTreeKey(fid, relParent, true);
+            if (currentEntries[parentKey]) pendingChangedDirsRef.current.add(parentKey);
+          }
+        } else {
+          changedKeys.add(rawChanged);
+          const parent = rawChanged.includes("/") ? rawChanged.slice(0, rawChanged.lastIndexOf("/")) : "";
+          if (currentEntries[parent]) pendingChangedDirsRef.current.add(parent);
+        }
+      }
+      if (pendingChangedDirsRef.current.size > 0) {
+        if (!visibleRef.current) {
+          staleTreeWhileHiddenRef.current = true;
+        } else if (changeFlushTimerRef.current === null) {
+          changeFlushTimerRef.current = window.setTimeout(flushPendingDirectories, CHANGE_EVENT_COALESCE_MS);
+        }
+      }
       for (const tab of tabsRef.current) {
-        if (change.paths.includes(tab.path) && locallySavedPathsRef.current.delete(tab.path)) continue;
-        if (change.paths.includes(tab.path) && tab.status === "saved") void reloadFile(tab.path);
+        if ((changedKeys.has(tab.path) || change.paths.includes(tab.path)) && locallySavedPathsRef.current.delete(tab.path)) continue;
+        if ((changedKeys.has(tab.path) || change.paths.includes(tab.path)) && tab.status === "saved") void reloadFile(tab.path);
       }
     };
     window.addEventListener("vibe-workspace-changed", refresh);
@@ -660,7 +883,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       window.removeEventListener("vibe-workspace-changed", refresh);
       window.removeEventListener("vibe-open-workspace-file", openDiagnosticFile);
     };
-  }, [entriesByDirectory, expandedDirectories]);
+  }, []);
 
   function toggleDirectory(path: string) {
     const willExpand = !expandedDirectories.has(path);
@@ -697,14 +920,19 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
     const visibleEntries = filter
       ? entries.filter((entry) => entry.name.toLowerCase().includes(filter))
       : entries;
+    const renderLimit = directoryRenderLimits[path] ?? DIR_RENDER_STEP;
+    const slicedEntries = visibleEntries.length > renderLimit
+      ? visibleEntries.slice(0, renderLimit)
+      : visibleEntries;
+    const remainingCount = visibleEntries.length - slicedEntries.length;
     return <>
-      {visibleEntries.map((entry) => entry.type === "directory" ? <div key={entry.path}>
+      {slicedEntries.map((entry) => entry.type === "directory" ? <div key={entry.path}>
         <button
           type="button"
           className="workspace-tree__row"
           data-directory="true"
           aria-expanded={expandedDirectories.has(entry.path)}
-          title={entry.path}
+          title={decodeFolderTreeKey(entry.path, activeFolders).relPath || entry.name}
           style={{ paddingLeft: 7 + depth * 14 }}
           onClick={() => toggleDirectory(entry.path)}
         >
@@ -718,21 +946,45 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
         key={entry.path}
         className="workspace-tree__row"
         data-active={activePath === entry.path}
-        title={entry.path}
+        title={(() => {
+          const d = decodeFolderTreeKey(entry.path, activeFolders);
+          return isMultiFolder && d.folder ? `${d.folder.alias}/${d.relPath}` : d.relPath;
+        })()}
         style={{ paddingLeft: 21 + depth * 14 }}
         onClick={() => void openFile(entry.path)}
       >
-        <WorkspaceFileIcon path={entry.path} />
+        <WorkspaceFileIcon path={decodeFolderTreeKey(entry.path, activeFolders).relPath} />
         <span>{entry.name}</span>
         {tabs.find((tab) => tab.path === entry.path)?.status === "dirty" && <i aria-label={translate("workspace.unsaved")} />}
       </button>)}
+      {remainingCount > 0 && <button
+        type="button"
+        className="workspace-tree__showmore"
+        onClick={() => setDirectoryRenderLimits((current) => ({
+          ...current,
+          [path]: (current[path] ?? DIR_RENDER_STEP) + DIR_RENDER_STEP,
+        }))}
+      >
+        {translate("workspace.showMore", { count: remainingCount })}
+      </button>}
       {visibleEntries.length === 0 && <div className="workspace-tree__message" style={{ paddingLeft: 21 + depth * 14 }}>{translate("workspace.noMatch")}</div>}
     </>;
   }
 
+  const tabLabels = buildWorkspaceTabLabels(tabs.map((tab) => tab.path), activeFolders);
+  const tabMetaByPath = new Map(tabLabels.map((item) => [item.path, item]));
   const activeTab = tabs.find((tab) => tab.path === activePath) ?? null;
+  const activeMeta = activeTab ? (tabMetaByPath.get(activeTab.path) ?? null) : null;
   const activeLines = activeTab?.content.split("\n") ?? [];
-  const activeKind = activeTab ? workspaceFileKind(activeTab.path) : null;
+  const activeKind = activeMeta ? workspaceFileKind(activeMeta.relPath) : null;
+
+  useEffect(() => {
+    if (!activePath) return;
+    tabElementsRef.current.get(activePath)?.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [activePath, tabs.length]);
   const startTreeResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     treeResizeRef.current = { startX: event.clientX, startWidth: treeWidth };
@@ -759,9 +1011,30 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       <label className="workspace-tree__filter">
         <input value={treeFilter} onChange={(event) => setTreeFilter(event.target.value)} placeholder={translate("workspace.filter")} aria-label={translate("workspace.filter")} />
       </label>
-      <div className="workspace-tree__list" aria-busy={loadingDirectories.has("")}>
-        {renderDirectory("", 0)}
-        {entriesByDirectory[""]?.length === 0 && <div className="workspace-tree__message">{translate("workspace.empty")}</div>}
+      <div className="workspace-tree__list" aria-busy={!isMultiFolder && loadingDirectories.has("")}>
+        {isMultiFolder ? activeFolders.map((folder) => {
+          const rootKey = encodeFolderTreeKey(folder.id, "", true);
+          const expanded = expandedDirectories.has(rootKey);
+          return <div className="workspace-tree__root-group" key={folder.id}>
+            <button
+              type="button"
+              className="workspace-tree__row workspace-tree__root-row"
+              data-directory="true"
+              aria-expanded={expanded}
+              title={folder.path}
+              style={{ paddingLeft: 7 }}
+              onClick={() => toggleDirectory(rootKey)}
+            >
+              {expanded ? <LuChevronDown size={13} /> : <LuChevronRight size={13} />}
+              {expanded ? <LuFolderOpen size={14} /> : <LuFolder size={14} />}
+              <span className="workspace-tree__root-alias">{folder.alias}</span>
+            </button>
+            {expanded && renderDirectory(rootKey, 1)}
+          </div>;
+        }) : <>
+          {renderDirectory("", 0)}
+          {entriesByDirectory[""]?.length === 0 && <div className="workspace-tree__message">{translate("workspace.empty")}</div>}
+        </>}
       </div>
     </aside>
     <div
@@ -775,17 +1048,56 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       onPointerCancel={stopTreeResize}
     />
     <main className="workspace-editor">
-      {tabs.length > 0 && <div className="workspace-editor__tabs" role="tablist" aria-label={translate("workspace.openFiles")}>
-        {tabs.map((tab) => <div className="workspace-editor__tab" data-active={activePath === tab.path} key={tab.path}>
-          <button type="button" role="tab" aria-selected={activePath === tab.path} title={tab.path} onClick={() => setActivePath(tab.path)}>
-            <WorkspaceFileIcon path={tab.path} /><span>{tab.path.split("/").at(-1)}</span>{tab.status === "dirty" && <i aria-label={translate("workspace.unsaved")} />}
-          </button>
-          <button type="button" className="workspace-editor__close" aria-label={`${translate("workspace.close")} ${tab.path}`} title={tab.status === "editing" ? translate("workspace.waitSave") : translate("workspace.close")} disabled={tab.status === "editing"} onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
-        </div>)}
+      {tabs.length > 0 && <div
+        ref={tabsScrollerRef}
+        className="workspace-editor__tabs"
+        role="tablist"
+        aria-label={translate("workspace.openFiles")}
+        onWheel={(event) => {
+          const el = tabsScrollerRef.current;
+          if (!el || el.scrollWidth <= el.clientWidth) return;
+          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+            el.scrollLeft += event.deltaY;
+          }
+        }}
+      >
+        {tabs.map((tab) => {
+          const meta = tabMetaByPath.get(tab.path)!;
+          return <div
+            ref={(node) => {
+              if (node) tabElementsRef.current.set(tab.path, node);
+              else tabElementsRef.current.delete(tab.path);
+            }}
+            className="workspace-editor__tab"
+            data-active={activePath === tab.path}
+            key={tab.path}
+            onAuxClick={(event) => {
+              if (event.button === 1 && tab.status !== "editing") {
+                event.preventDefault();
+                void closeTab(tab.path);
+              }
+            }}
+          >
+            <button type="button" role="tab" aria-selected={activePath === tab.path} title={meta.display} onClick={() => setActivePath(tab.path)}>
+              <WorkspaceFileIcon path={meta.relPath} /><span>{meta.name}</span>{meta.disambiguator && <em className="workspace-editor__tab-folder">{meta.disambiguator}</em>}{tab.status === "dirty" && <i aria-label={translate("workspace.unsaved")} />}
+            </button>
+            <button type="button" className="workspace-editor__close" aria-label={`${translate("workspace.close")} ${meta.display}`} title={tab.status === "editing" ? translate("workspace.waitSave") : translate("workspace.close")} disabled={tab.status === "editing"} onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
+          </div>;
+        })}
       </div>}
-      {activeTab ? <>
+      {activeTab && activeMeta ? <>
         <div className="workspace-editor__toolbar">
-          <span title={activeTab.path}>{activeTab.path}</span>
+          <div className="workspace-editor__breadcrumb" title={activeMeta.display}>
+            <WorkspaceFileIcon path={activeMeta.relPath} />
+            <span className="workspace-editor__breadcrumb-path">
+              {activeMeta.display.includes("/") ? <>
+                <span className="workspace-editor__breadcrumb-dir">
+                  {activeMeta.display.slice(0, activeMeta.display.lastIndexOf("/") + 1).replace(/\//g, " / ")}
+                </span>
+                <span className="workspace-editor__breadcrumb-name">{activeMeta.name}</span>
+              </> : <span className="workspace-editor__breadcrumb-name">{activeMeta.name}</span>}
+            </span>
+          </div>
           <span className={`workspace-editor__save-state is-${activeTab.status}`}>
             {activeTab.status === "editing" ? translate("workspace.editing") : activeTab.status === "dirty" ? translate("workspace.unsaved") : activeTab.status === "saving" ? translate("workspace.saving") : activeTab.status === "error" ? translate("workspace.saveError") : translate("workspace.saved")}
           </span>
@@ -796,12 +1108,19 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           <button type="button" onClick={() => activeKind && isBinaryWorkspaceKind(activeKind) ? void discardBinaryEditsAndReload(activeTab.path) : void reloadFile(activeTab.path)}>{translate("workspace.reload")}</button>
           {!activeTab.error.includes(translate("workspace.conflict")) && <button type="button" onClick={() => updateTab(activeTab.path, (current) => ({ ...current, status: "dirty", error: undefined }))}>{translate("workspace.retrySave")}</button>}
         </div>}
-        <div className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-office" ? " is-office" : ""}`}>
+        <div
+          ref={editorSurfaceRef}
+          onScroll={(event) => {
+            if (!activeTab) return;
+            scheduleViewPositionSave(activeTab.path, { scrollTop: event.currentTarget.scrollTop });
+          }}
+          className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-office" ? " is-office" : ""}`}
+        >
           <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
           {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingSheet")}</div>}>
             <SpreadsheetEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
-              path={activeTab.path}
+              path={activeMeta.relPath}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
@@ -816,7 +1135,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           </Suspense> : activeKind === "slides" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingSlides")}</div>}>
             <SlidesEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
-              path={activeTab.path}
+              path={activeMeta.relPath}
               workspacePath={workspacePath}
               bytes={activeTab.binaryContent}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
@@ -826,7 +1145,7 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
             <LegacyWordEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
-              path={activeTab.path}
+              path={activeMeta.relPath}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
@@ -834,13 +1153,13 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
             <ExtendedOfficeEditor
               key={`${activeTab.path}:${activeTab.binaryRevision ?? "initial"}`}
               bytes={activeTab.binaryContent}
-              path={activeTab.path}
+              path={activeMeta.relPath}
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeTab.path} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingMarkdown")}</div>}>
+          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeMeta.relPath} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingMarkdown")}</div>}>
             <WorkspaceMarkdown
-              path={activeTab.path}
+              path={activeMeta.relPath}
               workspacePath={workspacePath}
               content={activeTab.content}
               onChange={(value) => editFile(activeTab.path, value)}
@@ -855,10 +1174,12 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
           >
             <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingCode")}</div>}>
               <WorkspaceMonacoEditor
-                path={activeTab.path}
+                path={activeMeta.relPath}
                 value={activeTab.content}
                 onChange={(value) => editFile(activeTab.path, value)}
                 onSave={() => void saveFile(activeTab.path)}
+                initialViewPosition={readWorkspaceFileViewPosition(workspacePath, activeTab.path)}
+                onViewPositionChange={(_filePath, position) => scheduleViewPositionSave(activeTab.path, position)}
               />
             </Suspense>
           </WorkspaceEditorBoundary>}
@@ -873,4 +1194,4 @@ export function WorkspacePanel({ workspacePath }: { readonly workspacePath: stri
       </footer>
     </main>
   </section>;
-}
+});

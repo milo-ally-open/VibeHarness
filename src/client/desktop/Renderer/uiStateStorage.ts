@@ -47,6 +47,12 @@ export interface PersistedWorkspacePanelState {
   readonly treeFilter: string;
 }
 
+export interface WorkspaceFileViewPosition {
+  readonly scrollTop: number;
+  readonly lineNumber?: number;
+  readonly column?: number;
+}
+
 export interface LoadedModelSelection {
   readonly modelId: string;
   readonly shouldPersist: boolean;
@@ -56,6 +62,7 @@ const UI_VIEW_STORAGE_KEY = "vibeharness.uiState";
 const WORKSPACE_SESSIONS_KEY = "vibeharness.workspaceSessions";
 const COMPOSER_DRAFTS_KEY = "vibeharness.composerDrafts";
 const WORKSPACE_PANELS_KEY = "vibeharness.workspacePanels";
+const WORKSPACE_VIEW_POSITIONS_KEY = "vibeharness.workspaceViewPositions";
 const BROWSER_URL_KEY = "vibeharness.browser.url";
 
 const VALID_VIEWS = new Set<string>(["chat", "architecture", "git", "plugins", "automation", "settings"]);
@@ -341,6 +348,71 @@ export function writeWorkspacePanelState(
   map[key] = next;
   writeJsonRecord(WORKSPACE_PANELS_KEY, map, 25, storage);
   return next;
+}
+
+export function readWorkspaceFileViewPosition(
+  workspacePath: string,
+  filePath: string,
+  storage = defaultStorage(),
+): WorkspaceFileViewPosition | null {
+  const wsKey = normalizeWorkspacePathKey(workspacePath);
+  const trimmedFile = filePath.trim();
+  if (!wsKey || !trimmedFile) return null;
+  const all = readJsonRecord<Record<string, unknown>>(WORKSPACE_VIEW_POSITIONS_KEY, storage);
+  const perWorkspace = all[wsKey];
+  if (!perWorkspace || typeof perWorkspace !== "object" || Array.isArray(perWorkspace)) return null;
+  const candidate = perWorkspace[trimmedFile];
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
+  const raw = candidate as Record<string, unknown>;
+  const scrollTop = typeof raw.scrollTop === "number" && Number.isFinite(raw.scrollTop) && raw.scrollTop >= 0
+    ? Math.round(raw.scrollTop)
+    : 0;
+  const lineNumber = typeof raw.lineNumber === "number" && Number.isSafeInteger(raw.lineNumber) && raw.lineNumber >= 1
+    ? raw.lineNumber
+    : undefined;
+  const column = typeof raw.column === "number" && Number.isSafeInteger(raw.column) && raw.column >= 1
+    ? raw.column
+    : undefined;
+  return {
+    scrollTop,
+    ...(lineNumber === undefined ? {} : { lineNumber }),
+    ...(column === undefined ? {} : { column }),
+  };
+}
+
+export function writeWorkspaceFileViewPosition(
+  workspacePath: string,
+  filePath: string,
+  position: WorkspaceFileViewPosition,
+  storage = defaultStorage(),
+): void {
+  const wsKey = normalizeWorkspacePathKey(workspacePath);
+  const trimmedFile = filePath.trim();
+  if (!wsKey || !trimmedFile) return;
+  const all = readJsonRecord<Record<string, WorkspaceFileViewPosition>>(WORKSPACE_VIEW_POSITIONS_KEY, storage);
+  const currentWorkspaceMap = all[wsKey] && typeof all[wsKey] === "object" && !Array.isArray(all[wsKey])
+    ? { ...all[wsKey] }
+    : {};
+  delete currentWorkspaceMap[trimmedFile];
+  const scrollTop = Number.isFinite(position.scrollTop) && position.scrollTop >= 0
+    ? Math.round(position.scrollTop)
+    : 0;
+  currentWorkspaceMap[trimmedFile] = {
+    scrollTop,
+    ...(position.lineNumber !== undefined && Number.isSafeInteger(position.lineNumber) && position.lineNumber >= 1
+      ? { lineNumber: position.lineNumber }
+      : {}),
+    ...(position.column !== undefined && Number.isSafeInteger(position.column) && position.column >= 1
+      ? { column: position.column }
+      : {}),
+  };
+  const entries = Object.entries(currentWorkspaceMap);
+  const trimmedWorkspaceMap = entries.length > 30
+    ? Object.fromEntries(entries.slice(entries.length - 30))
+    : currentWorkspaceMap;
+  delete all[wsKey];
+  all[wsKey] = trimmedWorkspaceMap;
+  writeJsonRecord(WORKSPACE_VIEW_POSITIONS_KEY, all, 25, storage);
 }
 
 export function readBrowserLastUrl(storage = defaultStorage()): string {

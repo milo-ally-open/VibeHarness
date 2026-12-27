@@ -34,6 +34,7 @@
   object-fit: contain;
 }
 .mc-model-trigger__name {
+  min-width: 0;
   overflow: hidden;
   color: var(--fg);
   text-overflow: ellipsis;

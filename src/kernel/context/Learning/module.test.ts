@@ -282,14 +282,25 @@ test("manually consolidates a session and exposes skill lifecycle controls", asy
   }
 });
 
-test("manual consolidation is gated by the persisted learning preference", async () => {
+test("active skill distillation works when automatic learning is disabled and defaults to project scope", async () => {
   const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-toggle-"));
   const homeDirectory = join(workspace, "home");
   temporaryDirectories.push(workspace);
   await mkdir(homeDirectory);
   let calls = 0;
   const runtime = await createLearningRuntime(
-    createProvider(() => { calls += 1; return "[]"; }),
+    createProvider(() => {
+      calls += 1;
+      return JSON.stringify([
+        {
+          op: "skill",
+          scope: "project",
+          name: "distilled-active-workflow",
+          description: "Reusable workflow distilled when automatic learning is off",
+          content: "## When\nWhen running checks.\n\n## Steps\n1. Run `bun run test`.",
+        },
+      ]);
+    }),
     workspace,
     homeDirectory,
   );
@@ -298,13 +309,20 @@ test("manual consolidation is gated by the persisted learning preference", async
   try {
     service.setEnabled(false);
     expect((await service.snapshot()).enabled).toBe(false);
-    expect(await service.consolidate({
+    const result = await service.consolidate({
       sessionId: "disabled-session",
       messages: [{ role: "user", content: "Review this session." }],
-    })).toBeUndefined();
-    expect(calls).toBe(0);
-    service.setEnabled(true);
-    expect((await service.snapshot()).enabled).toBe(true);
+    });
+    expect(calls).toBe(1);
+    expect(result?.applied).toEqual(["project:skill:distilled-active-workflow"]);
+    const after = await service.snapshot();
+    expect(after.dailyCalls.count).toBe(1);
+    expect(after.skills).toEqual([
+      expect.objectContaining({
+        name: "distilled-active-workflow",
+        scope: "project",
+      }),
+    ]);
   } finally {
     await runtime.dispose();
   }

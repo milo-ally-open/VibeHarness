@@ -20,7 +20,7 @@ export interface IndexedSessionUpsert {
   readonly id: string;
   readonly title?: string | null;
   readonly preview?: string;
-  readonly mode?: "default" | "plan" | "goal";
+  readonly mode?: "default" | "plan" | "goal" | "learn";
   readonly model?: string | null;
   readonly traceId?: string | null;
   readonly goalJson?: string | null;
@@ -292,7 +292,7 @@ export function replaceIndexedSessionMetadata(
   sessionId: string,
   metadata: {
     readonly title?: string;
-    readonly mode?: "default" | "plan" | "goal";
+    readonly mode?: "default" | "plan" | "goal" | "learn";
     readonly model?: string;
     readonly traceId?: string;
     readonly goalJson?: string;

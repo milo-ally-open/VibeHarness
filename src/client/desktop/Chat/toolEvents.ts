@@ -185,28 +185,41 @@ export function mergeToolLifecycleEvents(
       };
       starts.delete(callId);
     }
+    const last = merged.at(-1);
+    if ((last?.type === "assistant_reasoning_stream" || last?.type === "assistant_stream")
+      && last.streaming === true) {
+      merged[merged.length - 1] = { ...last, streaming: false };
+    }
   }
 
   return merged;
 }
 
-/** Remove live assistant blocks already present in the current persisted turn. */
+/** Remove live assistant blocks already present in their persisted user turn. */
 export function removePersistedAssistantDuplicates(
-  messages: readonly { readonly role: string; readonly content: string; readonly reasoning?: string }[],
+  messages: readonly {
+    readonly role: string;
+    readonly content: string;
+    readonly reasoning?: string;
+    readonly metadata?: Readonly<Record<string, unknown>>;
+  }[],
   events: readonly ToolLifecycleEvent[],
 ): ToolLifecycleEvent[] {
-  let lastUserIndex = -1;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index]?.role === "user") {
-      lastUserIndex = index;
-      break;
-    }
-  }
-  if (lastUserIndex < 0) return [...events];
+  const countsByTurn = new Map<number, Map<string, number>>();
+  let turnIndex = 0;
 
-  const persistedCounts = new Map<string, number>();
-  for (const message of messages.slice(lastUserIndex + 1)) {
-    if (message.role !== "assistant") continue;
+  for (const message of messages) {
+    if (message.metadata?.["vibeharness.context-note"] === "session-mode") continue;
+    if (message.role === "user") {
+      turnIndex += 1;
+      continue;
+    }
+    if (turnIndex === 0 || message.role !== "assistant") continue;
+    let persistedCounts = countsByTurn.get(turnIndex);
+    if (!persistedCounts) {
+      persistedCounts = new Map<string, number>();
+      countsByTurn.set(turnIndex, persistedCounts);
+    }
     if (message.content) {
       const key = `assistant_stream:${message.content}`;
       persistedCounts.set(key, (persistedCounts.get(key) ?? 0) + 1);
@@ -216,11 +229,17 @@ export function removePersistedAssistantDuplicates(
       persistedCounts.set(key, (persistedCounts.get(key) ?? 0) + 1);
     }
   }
-  if (persistedCounts.size === 0) return [...events];
+  if (turnIndex === 0 || countsByTurn.size === 0) return [...events];
+  const latestTurn = turnIndex;
 
   return events.filter((event) => {
     if ((event.type !== "assistant_stream" && event.type !== "assistant_reasoning_stream")
       || event.streaming === true) return true;
+    const targetTurn = typeof event.turnIndex === "number" && Number.isInteger(event.turnIndex)
+      ? event.turnIndex
+      : latestTurn;
+    const persistedCounts = countsByTurn.get(targetTurn);
+    if (!persistedCounts) return true;
     const content = typeof event.text === "string" ? event.text : "";
     const key = `${event.type}:${content}`;
     const matches = persistedCounts.get(key) ?? 0;
@@ -298,7 +317,6 @@ export function filterPersistedToolDuplicates(
   const represented = new Map<string, number>();
   for (const event of persistedToolEvents) {
     const turnIndex = event.turnIndex ?? latestTurn;
-    if (turnIndex !== latestTurn) continue;
     const key = signature(event);
     if (key) {
       const turnKey = `${turnIndex}:${key}`;

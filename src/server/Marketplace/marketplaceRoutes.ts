@@ -21,6 +21,7 @@ export async function handleMarketplaceRoutes(input: {
   readonly mcpManager: McpManager;
   readonly extensions?: ExtensionHost;
   readonly onPluginsChanged?: () => Promise<void>;
+  readonly onSkillsChanged?: () => void;
   readonly homeDirectory: string;
   readonly skillsDirectory: string;
   readonly markerDirectory: string;
@@ -76,11 +77,13 @@ export async function handleMarketplaceRoutes(input: {
       return true;
     }
     try {
-      sendJson(response, 200, await input.thirdParty.install({
+      const installed = await input.thirdParty.install({
         id: body.id.trim(),
         skillsDirectory: input.skillsDirectory,
         markerDirectory: input.markerDirectory,
-      }));
+      });
+      input.onSkillsChanged?.();
+      sendJson(response, 200, installed);
     } catch (error) {
       sendError(response, error);
     }
@@ -129,6 +132,7 @@ export async function handleMarketplaceRoutes(input: {
         skillsDirectory: input.skillsDirectory,
         markerDirectory: input.markerDirectory,
       });
+      input.onSkillsChanged?.();
       sendJson(response, 201, { skill });
     } catch (error) {
       sendJson(response, error instanceof ManualSkillImportError ? error.statusCode : 400, {
@@ -179,6 +183,7 @@ export async function handleMarketplaceRoutes(input: {
         })
         : await store.install(type, body.id);
       if (type === "mcp") await reloadMcp(input);
+      if (type === "skill") input.onSkillsChanged?.();
       if (type === "plugin" && input.extensions) {
         await input.extensions.discover();
         const extension = await input.extensions.setEnabled(body.id, true);
@@ -205,6 +210,7 @@ export async function handleMarketplaceRoutes(input: {
       }
       await store.uninstall(type, body.id);
       if (type === "mcp") await reloadMcp(input);
+      if (type === "skill") input.onSkillsChanged?.();
       if (type === "plugin" && input.extensions) {
         await input.extensions.discover();
         await input.onPluginsChanged?.();
@@ -220,12 +226,14 @@ export async function handleMarketplaceRoutes(input: {
 
 async function reloadMcp(input: {
   readonly mcpManager: McpManager;
+  readonly extensions?: ExtensionHost;
   readonly homeDirectory: string;
   readonly workspaceRoot: string;
 }): Promise<void> {
   const config = await readMcpConfig({
     homeDirectory: input.homeDirectory,
     workspaceRoot: input.workspaceRoot,
+    ...(input.extensions ? { pluginRoots: input.extensions.activePluginPaths() } : {}),
   });
   await input.mcpManager.restart(config.servers);
 }

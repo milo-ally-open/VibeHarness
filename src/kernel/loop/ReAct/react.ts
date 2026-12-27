@@ -23,6 +23,8 @@ import { z } from "zod";
 import { WorkspaceInstructionProviderToken } from "../../context/Instructions/module.js";
 import { CacheDiagnosticsToken } from "../../context/Cache/cacheDiagnostics.js";
 import { buildFileMentionContext } from "../../context/FileMentions/fileMentions.js";
+import { WorkspaceFolderRegistryToken } from "../../workspace/Folders/workspaceFolders.js";
+import { currentWorkspaceFolderId } from "../../workspace/Folders/workspaceFolderScope.js";
 import { formatToolRejection, serializeToolArguments } from "./toolFeedback.js";
 import { applyReadCoverage } from "../../context/ReadState/readCoverage.js";
 import { boundToolOutput } from "../../context/ToolOutput/toolOutput.js";
@@ -279,6 +281,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
   ],
   optionalInject: [
     WorkspaceInstructionProviderToken,
+    WorkspaceFolderRegistryToken,
     MemoryExtractionServiceToken,
     WorkflowSessionToken,
     SubagentToolPolicyToken,
@@ -291,7 +294,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
 }, (context) => {
   const activeRuns = new Map<string, AbortController>();
   const activeSessions = new Set<string>();
-  const backgroundLearningTasks = new Set<Promise<void>>();
   const backgroundMaintenanceTasks = new Set<Promise<void>>();
   const modelInfoCache = new Map<string, CachedModelInfo>();
   const steeringQueue = createSteeringQueue();
@@ -339,7 +341,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         controller.abort(new DOMException("Agent loop disposed.", "AbortError"));
       }
       for (const sessionId of activeSessions) steeringQueue.finish(sessionId);
-      await Promise.allSettled([...backgroundLearningTasks, ...backgroundMaintenanceTasks]);
+      await Promise.allSettled([...backgroundMaintenanceTasks]);
     },
   };
 
@@ -507,6 +509,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       let turnHadWorkspaceMutations = false;
       let planEndGateUsed = false;
       let planEndGatePending = false;
+      let planAskedUser = false;
+      let planQuestionReminder = false;
       await runtime.sessions.append(input.sessionId, {
         role: messageRole,
         content: input.message,
@@ -524,13 +528,20 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           // Outcome tracking must not interrupt the user's turn.
         }
       }
-      const workspaceRoot = context.has(WorkspaceInstructionProviderToken)
-        ? context.get(WorkspaceInstructionProviderToken).workspaceRoot
+      const workspaceFolders = context.has(WorkspaceFolderRegistryToken)
+        ? context.get(WorkspaceFolderRegistryToken).list()
         : undefined;
+      const workspaceRoot = workspaceFolders?.[0]?.path
+        ?? (context.has(WorkspaceInstructionProviderToken)
+          ? context.get(WorkspaceInstructionProviderToken).workspaceRoot
+          : undefined);
       const loadFileMentionContext = async (): Promise<string | undefined> => {
-        if (!workspaceRoot) return undefined;
+        if (!workspaceRoot && !workspaceFolders?.length) return undefined;
         try {
-          return await buildFileMentionContext(workspaceRoot, input.message);
+          return await buildFileMentionContext(
+            workspaceFolders?.length ? workspaceFolders : workspaceRoot!,
+            input.message,
+          );
         } catch {
           // File mention failures must not block the user's turn.
           return undefined;
@@ -681,7 +692,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           : new Set(availableTools
               .map((tool) => tool.definition.name)
               .filter((name) => name === "task" || name === "update_plan"
+                || (input.sessionMode === "plan" && name === "ask_user")
                 || (input.sessionMode === "goal" && name === "update_goal")
+                || (input.sessionMode === "learn" && name === "distill_skill")
                 || (rootAgentTools.has(name) && (subagentTools === undefined || subagentTools.has(name)))));
         const planAllowedToolNames = input.sessionMode === "plan"
           ? new Set(availableTools.filter((tool) =>
@@ -693,12 +706,20 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               modelToolAllowlist === undefined || modelToolAllowlist.has(name),
             ))
           : modelToolAllowlist;
+        const needsPlanQuestion = input.sessionMode === "plan" && !planAskedUser
+          && effectiveToolAllowlist?.has("ask_user") === true;
         const rootAgentPrompt = !isSubagentSession
           ? workflowRuntime?.rootAgentPrompt
           : undefined;
         const instructions = [
           input.instructions ?? rootAgentPrompt ?? context.config.instructions,
           workspaceInstructions,
+          ...(() => {
+            const selected = workspaceFolders?.find((folder) => folder.id === currentWorkspaceFolderId());
+            return selected ? [
+              `Current working folder: ${selected.alias} (${selected.path}). Resolve relative paths and commands against this folder. Use explicit folder references to access other linked folders.`,
+            ] : [];
+          })(),
           learningNote,
           workflowInstructions,
         ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
@@ -722,11 +743,18 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 content: "[plan] This turn changed files but the checklist still has unfinished steps. Update the checklist now: mark work completed accurately and leave only unfinished steps open.",
               }]
             : []),
+          ...(needsPlanQuestion && planQuestionReminder ? [{ role: "user" as const,
+            content: "[Plan review] Call ask_user with a meaningful clarification about the requested scope or priorities before finishing.",
+          }] : []),
         ];
         const prepared = await runtime.context.prepare({
           session,
           messages: contextMessages,
-          instructions,
+          instructions: [instructions, ...(needsPlanQuestion ? [
+            "Plan mode requires a clarification round through ask_user before delivering the plan. "
+              + "Inspect the request first, then ask about consequential scope, priorities, constraints or acceptance criteria. "
+              + "Offer concise options and use the answers to refine the plan.",
+          ] : [])].join("\n\n"),
           tools: toolsForModel(runtime, effectiveToolAllowlist, webSearchAvailable),
           ...(selectedModel === undefined ? {} : { model: selectedModel }),
           signal: controller.signal,
@@ -864,6 +892,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             if (graphToolAllowlist
               && call.name !== "task"
               && !(input.sessionMode === "goal" && call.name === "update_goal")
+              && !(input.sessionMode === "learn" && call.name === "distill_skill")
               && !graphToolAllowlist.has(call.name)) {
               return {
                 content: `Tool '${call.name}' is excluded by the workflow root Agent tool policy.`,
@@ -924,6 +953,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 content: await applyReadCoverage({
                   sessionId: input.sessionId,
                   workspaceRoot,
+                  ...(workspaceFolders?.length ? { workspaceFolders } : {}),
                   ...(context.has(SessionDirectoryToken)
                     ? { storageDirectory: context.get(SessionDirectoryToken) }
                     : {}),
@@ -1024,7 +1054,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               draft.content = (draft.content + event.text).slice(0, MAX_PARTIAL_RESPONSE_CHARS);
               schedulePartialWrite();
             }
-            if (!mayNeedPlanEndGate) {
+            if (!mayNeedPlanEndGate && !needsPlanQuestion) {
               yield { type: "text_delta", text: event.text };
               if (performance.now() - lastEstimateAt >= 100) {
                 lastEstimateAt = performance.now();
@@ -1121,6 +1151,25 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         if (!sawDone) throw new Error("Model stream ended before its completion event.");
         estimatedOutputTokens = estimateCurrentOutputTokens();
         yield* emitUsageEstimate();
+        if (needsPlanQuestion && toolCalls.length === 0) {
+          if (!planQuestionReminder) {
+            planQuestionReminder = true;
+            await clearActivePartial();
+            if (reportedUsage) {
+              await persistUsage(reportedUsage, "chat", `${runId}:${iteration}`, actualRequestModel ?? runtime.model.id);
+              yield { type: "usage", ...reportedUsage };
+            }
+            continue;
+          }
+          const chinese = /[\u4e00-\u9fff]/.test(input.message);
+          toolCalls.push({
+            id: crypto.randomUUID(), name: "ask_user",
+            arguments: chinese
+              ? { question: "这份计划应优先考虑哪方面？", options: ["完整覆盖需求", "优先最小可用改动", "优先风险与验证"] }
+              : { question: "What should this plan prioritize?", options: ["Full scope", "Smallest viable change", "Risk reduction and verification"] },
+          });
+          text.length = 0;
+        }
         if (mayNeedPlanEndGate && toolCalls.length === 0) {
           planEndGateUsed = true;
           planEndGatePending = true;
@@ -1132,10 +1181,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               `${runId}:${iteration}`,
               actualRequestModel ?? runtime.model.id,
             );
+            yield { type: "usage", ...reportedUsage };
           }
           continue;
         }
-        if (mayNeedPlanEndGate) {
+        if (mayNeedPlanEndGate || needsPlanQuestion) {
           for (const part of text) yield { type: "text_delta", text: part };
         }
         schedulePartialWrite(true);
@@ -1189,6 +1239,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
                 : { contextWindow: modelInfo.contextWindow }),
             },
           );
+          yield { type: "usage", ...reportedUsage };
         }
 
         if (toolCalls.length === 0) {
@@ -1199,40 +1250,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             continue;
           }
           scheduleCompactionWarmup(request, reportedUsage);
-          if (context.has(LearningServiceToken)) {
-            const latest = await runtime.sessions.getOrCreate(input.sessionId);
-            let learningRound = 0;
-            try {
-              const releaseLearning = context.acquireOperation();
-              const learningTask = Promise.resolve()
-                .then(() => context.get(LearningServiceToken).afterTurn({
-                  sessionId: input.sessionId,
-                  messages: latest.messages.slice(turnStartIndex),
-                  trace: learningTrace,
-                  provider: runtime.model,
-                  ...(selectedModel === undefined ? {} : { model: selectedModel }),
-                  signal: AbortSignal.timeout(90_000),
-                  onUsage: async (usage) => {
-                    learningRound += 1;
-                    await persistUsage(
-                      usage,
-                      "learning",
-                      `${runId}:learning:${learningRound}`,
-                      selectedModel ?? runtime.model.id,
-                    );
-                  },
-                }))
-                .then(() => undefined)
-                .catch(() => undefined)
-                .finally(() => {
-                  releaseLearning();
-                });
-              backgroundLearningTasks.add(learningTask);
-              void learningTask.finally(() => backgroundLearningTasks.delete(learningTask));
-            } catch {
-              // An inactive loop can decline background work without blocking the completed turn.
-            }
-          }
           if (context.has(MemoryExtractionServiceToken)) {
             const latest = await runtime.sessions.getOrCreate(input.sessionId);
             try {
@@ -1274,6 +1291,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           result: Awaited<ReturnType<typeof executeToolCall>>,
           trackForLoop = true,
         ): Promise<AgentEventPayload[]> => {
+          if (call.name === "ask_user" && !result.isError) planAskedUser = true;
           if (trackForLoop) {
             recordToolCall(learningTrace, {
               name: call.name,

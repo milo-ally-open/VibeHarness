@@ -1,8 +1,8 @@
 import type { ImageAttachment } from "@vibeharness/model";
+import { MAX_MESSAGE_IMAGES, MAX_IMAGE_BASE64_LENGTH, MAX_RUN_REQUEST_BYTES } from "@vibeharness/model";
 
-export const MAX_RUN_IMAGES = 3;
-export const MAX_IMAGE_BASE64_LENGTH = 2_600_000;
-export const MAX_RUN_REQUEST_BYTES = 8_000_000;
+export const MAX_RUN_IMAGES = MAX_MESSAGE_IMAGES;
+export { MAX_IMAGE_BASE64_LENGTH, MAX_RUN_REQUEST_BYTES };
 
 const SUPPORTED_IMAGE_TYPES = new Set([
   "image/png",

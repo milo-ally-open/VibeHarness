@@ -63,17 +63,20 @@ it("keeps paths inside the workspace and skips binary files", async () => {
   expect(binary).not.toContain("secret");
 });
 
-it("shows a bounded tree for a mentioned directory", async () => {
+it("shows a bounded tree for a mentioned directory while ignoring .vibeharness and node_modules", async () => {
   const workspace = await makeWorkspace();
   await mkdir(join(workspace, "src"));
   await mkdir(join(workspace, "node_modules"));
+  await mkdir(join(workspace, ".vibeharness", "harness"), { recursive: true });
   await writeFile(join(workspace, "src", "main.ts"), "export {};", "utf8");
   await writeFile(join(workspace, "node_modules", "ignored.js"), "ignored", "utf8");
+  await writeFile(join(workspace, ".vibeharness", "harness", "standard.json"), "{}", "utf8");
 
-  const context = await buildFileMentionContext(workspace, "Inspect @src");
+  const context = await buildFileMentionContext(workspace, "Inspect @.");
 
   expect(context).toContain("main.ts");
   expect(context).not.toContain("ignored.js");
+  expect(context).not.toContain("standard.json");
 });
 
 it("rejects a symlink that resolves outside the workspace", async () => {

@@ -6,7 +6,7 @@
     "outDir": "../build/src",
     "tsBuildInfoFile": "../build/.tsbuildinfo/src.tsbuildinfo"
   },
-  "include": ["client/desktop/launch.ts"],
+  "include": ["client/desktop/launch.ts", "client/desktop/winLaunchElevation.ts"],
   "exclude": ["build", "dist", "**/*.test.ts"],
   "references": [
     { "path": "./packages/system" },

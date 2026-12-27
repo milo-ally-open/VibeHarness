@@ -269,6 +269,57 @@
   margin: 3px 4px;
   background: var(--border);
 }
+.mc-convpanel__menufolders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mc-convpanel__menuseclabel {
+  padding: 2px 8px;
+  color: var(--fg-subtlest);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.mc-convpanel__menufolderrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+}
+.mc-convpanel__menufoldermain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: var(--fs-xs) var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+.mc-convpanel__menufoldermain:hover { background: var(--surface-hover); }
+.mc-convpanel__menufolderdel {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-subtlest);
+  cursor: pointer;
+}
+.mc-convpanel__menufolderdel:hover {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
 
 /* 空项目占位：与会话条目同缩进 */
 .mc-convpanel__nochats {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -179,9 +179,9 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
     const rootTools = await fetch(`${baseUrl}/api/workflow/tools?role=root`);
     expect(rootTools.status).toBe(200);
     const rootToolNames = (await rootTools.json() as { tools: string[] }).tools;
-    expect(rootToolNames).toContain("admit");
     expect(rootToolNames).toContain("task");
     expect(rootToolNames).toContain("enhance");
+    expect(rootToolNames).toContain("write");
     const implementerTools = await fetch(`${baseUrl}/api/workflow/tools?role=implementer`);
     expect(implementerTools.status).toBe(200);
     const implementerToolNames = (await implementerTools.json() as { tools: string[] }).tools;
@@ -270,5 +270,58 @@ test("workflow routes load profile seeds, persist edits, and reject invalid docu
     expect(invalidProfile.status).toBe(400);
   } finally {
     await server.close();
+  }
+});
+
+test("custom workflow profiles created in one workspace are globally visible in another without writing workspace .vibeharness", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-workflow-cross-ws-"));
+  temporaryDirectories.push(root);
+  const workspaceA = join(root, "workspace-a");
+  const workspaceB = join(root, "workspace-b");
+  await mkdir(workspaceA);
+  await mkdir(workspaceB);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspaceA;
+  const serverA = await startServer({ port: 0 });
+  let createdProfileId = "";
+  try {
+    const createResponse = await fetch(`http://127.0.0.1:${serverA.port}/api/workflow/profiles`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Global Architect", cloneFrom: "standard" }),
+    });
+    expect(createResponse.status).toBe(201);
+    const created = await createResponse.json() as { profile: string };
+    createdProfileId = created.profile;
+    await expect(stat(join(workspaceA, ".vibeharness"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await serverA.close();
+  }
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspaceB;
+  const serverB = await startServer({ port: 0 });
+  try {
+    const listResponse = await fetch(`http://127.0.0.1:${serverB.port}/api/workflow/profiles`);
+    expect(listResponse.status).toBe(200);
+    const listed = await listResponse.json() as {
+      profiles: Array<{ id: string; name: string; builtin: boolean }>;
+    };
+    expect(listed.profiles).toContainEqual({
+      id: createdProfileId,
+      name: "Global Architect",
+      builtin: false,
+    });
+
+    const docResponse = await fetch(
+      `http://127.0.0.1:${serverB.port}/api/workflow?profile=${encodeURIComponent(createdProfileId)}`,
+    );
+    expect(docResponse.status).toBe(200);
+    const loaded = await docResponse.json() as { document: { metadata?: { name?: string } } };
+    expect(loaded.document.metadata?.name).toBe("Global Architect");
+    await expect(stat(join(workspaceB, ".vibeharness"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await serverB.close();
   }
 });

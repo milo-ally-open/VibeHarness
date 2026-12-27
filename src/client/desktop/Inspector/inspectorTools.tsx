@@ -8,6 +8,7 @@ import {
   LuMessageSquare,
   LuSearch,
   LuTerminal,
+  LuTarget,
   LuUsers,
 } from "react-icons/lu";
 import { translate } from "../I18n/i18n.js";
@@ -20,6 +21,8 @@ type InspectorToolsProps = {
   onOpenSearch: () => void;
   onOpenReview: () => void;
   onOpenSubagents: () => void;
+  onOpenGoal: () => void;
+  onOpenPlan: () => void;
   onOpenSideChat: () => void;
   onOpenTerminal: () => void;
   onOpenBrowser: (url?: string) => void;
@@ -33,6 +36,8 @@ const tools = [
   { id: "browser", label: "tool.browser", icon: LuGlobe },
   { id: "review", label: "tool.review", icon: LuListChecks },
   { id: "subagents", label: "tool.subagents", icon: LuUsers },
+  { id: "goal", label: "main.goal", icon: LuTarget },
+  { id: "plan", label: "main.plan", icon: LuListChecks },
 ] as const;
 
 export function InspectorTools(props: InspectorToolsProps) {
@@ -44,6 +49,8 @@ export function InspectorTools(props: InspectorToolsProps) {
     search: props.onOpenSearch,
     review: props.onOpenReview,
     subagents: props.onOpenSubagents,
+    goal: props.onOpenGoal,
+    plan: props.onOpenPlan,
     sidechat: props.onOpenSideChat,
     terminal: props.onOpenTerminal,
     browser: () => props.onOpenBrowser(),
@@ -81,8 +88,8 @@ export function InspectorTools(props: InspectorToolsProps) {
         <input
           type="text"
           value={addressDraft}
-          placeholder="Search or enter a URL"
-          aria-label="Search or enter a URL"
+          placeholder={translate("inspector.addressPlaceholder")}
+          aria-label={translate("inspector.addressPlaceholder")}
           onChange={(event) => setAddressDraft(event.target.value)}
         />
       </form>

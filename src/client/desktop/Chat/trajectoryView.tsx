@@ -12,7 +12,8 @@ import {
 } from "./trajectoryRows.js";
 import { loadTrajectoryToolCatalog, type TrajectoryToolDefinition } from "./toolCatalog.js";
 import { filterPersistedToolDuplicates, type ToolLifecycleEvent } from "./toolEvents.js";
-import { translate } from "../I18n/i18n.js";
+import { translate, useLocale } from "../I18n/i18n.js";
+import { toolDisplayName } from "./toolDisplayName.js";
 import "./trajectoryView.css";
 
 type TurnGroup = { readonly index?: number; readonly rows: TrajectoryRow[] };
@@ -87,7 +88,7 @@ function RowDetails({
         ...(output === undefined ? [] : [{ label: translate("chat.output"), value: output }]),
       ]
     : row.lane === "model"
-      ? [{ label: row.label === "思考" ? translate("chat.thinking") : translate("chat.output"), value: event.text ?? event.error }]
+      ? [{ label: row.event.type === "assistant_reasoning_stream" ? translate("chat.thinking") : translate("chat.output"), value: event.text ?? event.error }]
       : [{ label: translate("chat.details"), value: event.text ?? event.error ?? event }];
   const currentStatus = row.status === "failed" ? translate("chat.failed") : row.status === "running" ? translate("chat.running") : translate("chat.success");
 
@@ -95,7 +96,7 @@ function RowDetails({
     <dl className="mc-traj__kv">
       <dt>{translate("chat.turnShort")}</dt><dd>#{turn.index ?? "—"}{turn.rows[0]?.summary ? " · " + turn.rows[0].summary : ""}</dd>
       <dt>{translate("chat.status")}</dt><dd data-status={row.status === "failed" ? "error" : row.status}>{row.turnStatus ? turnStatusLabel(row.turnStatus) : currentStatus}</dd>
-      {toolName && <><dt>{translate("chat.tool")}</dt><dd data-lane="tool">{toolName}</dd></>}
+      {toolName && <><dt>{translate("chat.tool")}</dt><dd data-lane="tool">{toolDisplayName(toolName)}</dd></>}
       {startedAt && <><dt>{translate("chat.time")}</dt><dd>{startedAt}</dd></>}
       {row.durationMs !== undefined && <><dt>{translate("chat.duration")}</dt><dd>{durationLabel(row.durationMs)}</dd></>}
       {turn.rows[0]?.turnDurationMs !== undefined && row.lane !== "tool" && <>
@@ -112,7 +113,7 @@ function RowDetails({
         <pre>{section.value === undefined ? translate("chat.noContent") : pretty(section.value)}</pre>
       </details>)}
       {definition && <details className="mc-traj__insblock mc-traj__insblock--schema">
-        <summary>Schema · {definition.name}</summary>
+        <summary>Schema · {toolDisplayName(definition.name)}</summary>
         <p className="mc-traj__insdesc">{definition.description}</p>
         <pre>{pretty(definition.parameters)}</pre>
       </details>}
@@ -139,10 +140,11 @@ export function TrajectoryView({
   readonly checkpoints: readonly TrajectoryCheckpoint[];
   readonly running: boolean;
 }) {
+  const locale = useLocale();
   const history = useMemo(() => buildPersistedTrajectoryRows(messages, turns, {
     compactions,
     checkpoints,
-  }), [checkpoints, compactions, messages, turns]);
+  }), [checkpoints, compactions, locale, messages, turns]);
   const historicalIdentities = useMemo(() => new Set(
     history.map((row) => eventIdentity(row.event)).filter((value): value is string => Boolean(value)),
   ), [history]);
@@ -157,7 +159,7 @@ export function TrajectoryView({
     return buildTrajectoryRows(reconciledEvents)
       .filter((row) => !historicalIdentities.has(eventIdentity(row.event) ?? ""))
       .map((row) => ({ ...row, ...(activeTurn === undefined ? {} : { turnIndex: activeTurn }) }));
-  }, [events, historicalIdentities, history, running, turns.length]);
+  }, [events, historicalIdentities, history, locale, running, turns.length]);
   const rows = useMemo(() => [...history, ...liveRows], [history, liveRows]);
   const groups = useMemo(() => {
     const grouped: TurnGroup[] = [];

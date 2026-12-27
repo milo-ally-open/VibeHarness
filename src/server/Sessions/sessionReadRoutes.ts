@@ -22,6 +22,7 @@ import {
   summarizePersistentSessionUsage,
   SessionDirectoryToken,
   clearPartialResponse,
+  type WorkspaceFolderEntry,
 } from "@vibeharness/agent";
 import { sendJson } from "../Http/module.js";
 import type { ActiveRuns } from "../Runtime/module.js";
@@ -33,6 +34,7 @@ export async function handleSessionReadRoutes(input: {
   readonly response: ServerResponse;
   readonly runtime: AgentRuntime;
   readonly workspaceRoot: string;
+  readonly workspaceFolders?: () => readonly WorkspaceFolderEntry[];
   readonly activeRuns: ActiveRuns;
   readonly mutatingSessions: Set<string>;
   readonly broadcast: (event: string, value: unknown) => void;
@@ -44,6 +46,7 @@ export async function handleSessionReadRoutes(input: {
     response,
     runtime,
     workspaceRoot,
+    workspaceFolders,
     activeRuns,
     mutatingSessions,
     broadcast,
@@ -74,7 +77,7 @@ export async function handleSessionReadRoutes(input: {
     }
     const contexts = await readChildContexts(sessionsDirectory);
     const runs = contexts
-      .filter((child) => child.parentSessionId === parentSessionId)
+      .filter((child) => child.parentSessionId === parentSessionId && child.roleId !== "sidechat")
       .flatMap((child) => {
         const latest = child.runs.at(-1);
         return [{
@@ -162,11 +165,14 @@ export async function handleSessionReadRoutes(input: {
       }
       mutatingSessions.add(sessionId);
       try {
+        const folders = workspaceFolders?.();
+        const allowedRoots = folders?.length ? folders.map((item) => item.path) : [workspaceRoot];
         const checkpoint = await restoreWorkspaceCheckpoint({
           sessionsDirectory,
           sessionId,
           checkpointId,
           workspaceRoot,
+          allowedWorkspaceRoots: allowedRoots,
         });
         broadcast("checkpoint-restored", { sessionId, checkpointId });
         sendJson(response, 200, { checkpoint });
@@ -235,15 +241,30 @@ export async function handleSessionReadRoutes(input: {
     const tailCount = Number.isFinite(requestedTail) && requestedTail > 0
       ? Math.trunc(requestedTail)
       : 0;
-    const visibleMessages = tailCount > 0 && filteredMessages.length > tailCount
-      ? filteredMessages.slice(-tailCount)
+    let tailStart = tailCount > 0 && filteredMessages.length > tailCount
+      ? filteredMessages.length - tailCount
+      : 0;
+    if (tailStart > 0) {
+      // Align tail windows backward to the nearest user prompt boundary so a
+      // turn is not split in half with orphaned assistant/tool messages at the top.
+      const minStart = Math.max(0, tailStart - 120);
+      let aligned = tailStart;
+      while (aligned > minStart && filteredMessages[aligned]?.role !== "user") {
+        aligned -= 1;
+      }
+      if (filteredMessages[aligned]?.role === "user") {
+        tailStart = aligned;
+      }
+    }
+    const visibleMessages = tailStart > 0
+      ? filteredMessages.slice(tailStart)
       : filteredMessages;
     sendJson(response, 200, {
       session: {
         ...session,
         messages: visibleMessages,
         totalMessageCount: filteredMessages.length,
-        hasMoreBefore: tailCount > 0 && filteredMessages.length > tailCount,
+        hasMoreBefore: tailStart > 0,
         title: metadata.title,
         model: metadata.model,
         mode: metadata.mode,

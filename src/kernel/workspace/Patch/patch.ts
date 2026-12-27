@@ -1,5 +1,6 @@
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { resolveFolderPathTarget, type WorkspaceFolderEntry } from "../Folders/workspaceFolders.js";
 import { readTextFile } from "../Files/textFile.js";
 
 const MAX_PATCH_BYTES = 1024 * 1024;
@@ -16,11 +17,15 @@ export interface PatchOperation {
 
 export interface PlannedPatchFile {
   readonly path: string;
+  readonly workspaceRoot: string;
+  readonly relativePath: string;
+  readonly displayPath: string;
   readonly target: string;
   readonly kind: PatchKind;
   readonly before: Buffer | null;
   readonly after: Buffer | null;
   readonly mode?: number;
+  readonly outsideWorkspace?: boolean;
 }
 
 export class PatchError extends Error {
@@ -241,20 +246,52 @@ function applyHunks(path: string, content: string, hunks: PatchOperation["hunks"
 }
 
 export async function planPatch(
-  workspaceRoot: string,
+  workspaceRootOrFolders: string | readonly WorkspaceFolderEntry[],
   protectedRoot: string,
   patchText: string,
+  options: { readonly allowOutsideWorkspace?: boolean } = {},
 ): Promise<PlannedPatchFile[]> {
   const operations = parsePatch(patchText);
   const plans: PlannedPatchFile[] = [];
   const seenTargets = new Set<string>();
+  const singleRoot = typeof workspaceRootOrFolders === "string"
+    ? await realpath(resolve(workspaceRootOrFolders))
+    : undefined;
+  const canonicalProtected = await realpath(resolve(protectedRoot)).catch(() => resolve(protectedRoot));
   for (const operation of operations) {
-    const target = await resolvePatchPath(
-      workspaceRoot,
-      protectedRoot,
-      operation.path,
-      operation.kind === "add",
-    );
+    let target: string;
+    let folderRoot: string;
+    let relativePath: string;
+    let displayPath: string;
+    let outsideWorkspace = false;
+    if (singleRoot) {
+      target = await resolvePatchPath(
+        singleRoot,
+        canonicalProtected,
+        operation.path,
+        operation.kind === "add",
+      );
+      folderRoot = singleRoot;
+      relativePath = relative(singleRoot, target).split(sep).join("/");
+      displayPath = relativePath;
+    } else {
+      const resolved = await resolveFolderPathTarget(
+        workspaceRootOrFolders as readonly WorkspaceFolderEntry[],
+        canonicalProtected,
+        operation.path,
+        {
+          allowMissing: operation.kind === "add",
+          ...(options.allowOutsideWorkspace !== undefined
+            ? { allowOutsideWorkspace: options.allowOutsideWorkspace }
+            : {}),
+        },
+      );
+      target = resolved.path;
+      folderRoot = resolved.canonicalFolderRoot;
+      relativePath = resolved.relativePath;
+      displayPath = resolved.displayPath;
+      outsideWorkspace = resolved.outsideWorkspace === true;
+    }
     const targetKey = process.platform === "win32" ? target.toLowerCase() : target;
     if (seenTargets.has(targetKey)) {
       throw new PatchError(`${operation.path}: multiple operations resolve to the same file.`);
@@ -269,17 +306,32 @@ export async function planPatch(
       if (info) throw new PatchError(`${operation.path} already exists.`);
       plans.push({
         path: operation.path,
+        workspaceRoot: folderRoot,
+        relativePath,
+        displayPath,
         target,
         kind: "add",
         before: null,
         after: Buffer.from(`${operation.addedLines.join("\n")}\n`, "utf8"),
+        ...(outsideWorkspace ? { outsideWorkspace: true } : {}),
       });
       continue;
     }
     if (!info?.isFile()) throw new PatchError(`${operation.path} does not exist as a regular file.`);
     const before = await readFile(target);
     if (operation.kind === "delete") {
-      plans.push({ path: operation.path, target, kind: "delete", before, after: null, mode: info.mode });
+      plans.push({
+        path: operation.path,
+        workspaceRoot: folderRoot,
+        relativePath,
+        displayPath,
+        target,
+        kind: "delete",
+        before,
+        after: null,
+        mode: info.mode,
+        ...(outsideWorkspace ? { outsideWorkspace: true } : {}),
+      });
       continue;
     }
     const source = await readTextFile(target);
@@ -288,11 +340,15 @@ export async function planPatch(
     const storedAfter = `${source.file.bom ? "\uFEFF" : ""}${after}`;
     plans.push({
       path: operation.path,
+      workspaceRoot: folderRoot,
+      relativePath,
+      displayPath,
       target,
       kind: "update",
       before,
       after: Buffer.from(storedAfter, "utf8"),
       mode: info.mode,
+      ...(outsideWorkspace ? { outsideWorkspace: true } : {}),
     });
   }
   return plans;

@@ -195,6 +195,12 @@
       "config": { "workspaceRoot": "$workspace" }
     },
     {
+      "name": "@vibeharness/agent.distill-skill",
+      "entry": "./tools/DistillSkillTool/distillSkillTool.ts",
+      "exportName": "distillSkill",
+      "config": { "workspaceRoot": "$workspace" }
+    },
+    {
       "name": "@vibeharness/agent.exec",
       "entry": "./tools/module.ts",
       "exportName": "exec",
@@ -256,6 +262,12 @@
     }
   ],
   "context": [
+    {
+      "name": "@vibeharness/agent.workspace-folder-registry",
+      "entry": "./workspace/Folders/workspaceFolders.ts",
+      "exportName": "workspaceFolderRegistry",
+      "config": { "workspaceRoot": "$workspace" }
+    },
     {
       "name": "@vibeharness/agent.sessions",
       "entry": "./context/Sessions/sessions.ts",

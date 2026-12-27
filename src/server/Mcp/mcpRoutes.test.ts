@@ -177,3 +177,76 @@ test("MCP API creates, toggles, redacts, and removes scoped server configuration
     await server.close();
   }
 }, 20_000);
+
+test("plug-and-play watcher loads workspace and global mcp.json writes automatically with global precedence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-plugplay-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  await mkdir(workspace, { recursive: true });
+  await mkdir(home, { recursive: true });
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0, mcpHomeDirectory: home });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    // Initially neither workspace nor global has MCP servers configured.
+    const initial = await fetch(`${baseUrl}/api/mcp`).then((r) => r.json()) as {
+      servers: Record<string, { status: string }>;
+    };
+    expect(initial.servers).toEqual({});
+
+    // User/Agent writes workspace/.vibeharness/mcp.json directly -> auto-loaded without manual reload.
+    await mkdir(join(workspace, ".vibeharness"), { recursive: true });
+    await writeFile(join(workspace, ".vibeharness", "mcp.json"), JSON.stringify({
+      mcpServers: {
+        shared_srv: { command: "${VIBEHARNESS_WORKSPACE_SHARED_CMD}" },
+        ws_only: { command: "${VIBEHARNESS_WS_ONLY_CMD}" },
+      },
+    }));
+
+    let snapshot!: {
+      servers: Record<string, { status: string; missingEnv?: string[] }>;
+      configuredServers: Array<{ name: string; scope: string; active: boolean }>;
+    };
+    for (let i = 0; i < 25; i += 1) {
+      snapshot = await fetch(`${baseUrl}/api/mcp`).then((r) => r.json());
+      if (
+        snapshot.servers.ws_only?.status === "unconfigured"
+        && snapshot.servers.shared_srv?.status === "unconfigured"
+      ) break;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    expect(snapshot.servers.ws_only?.status).toBe("unconfigured");
+    expect(snapshot.servers.shared_srv?.missingEnv).toEqual(["VIBEHARNESS_WORKSPACE_SHARED_CMD"]);
+
+    // Global home/.vibeharness/mcp.json written directly -> auto-reloads and overrides workspace shared_srv.
+    await mkdir(join(home, ".vibeharness"), { recursive: true });
+    await writeFile(join(home, ".vibeharness", "mcp.json"), JSON.stringify({
+      mcpServers: {
+        shared_srv: { command: "${VIBEHARNESS_GLOBAL_SHARED_CMD}" },
+      },
+    }));
+
+    for (let i = 0; i < 25; i += 1) {
+      snapshot = await fetch(`${baseUrl}/api/mcp`).then((r) => r.json());
+      if (snapshot.servers.shared_srv?.missingEnv?.[0] === "VIBEHARNESS_GLOBAL_SHARED_CMD") break;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    expect(snapshot.servers.shared_srv?.missingEnv).toEqual(["VIBEHARNESS_GLOBAL_SHARED_CMD"]);
+    expect(snapshot.configuredServers).toContainEqual(expect.objectContaining({
+      name: "shared_srv",
+      scope: "user",
+      active: true,
+    }));
+    expect(snapshot.configuredServers).toContainEqual(expect.objectContaining({
+      name: "shared_srv",
+      scope: "workspace",
+      active: false,
+    }));
+  } finally {
+    await server.close();
+  }
+}, 20_000);

@@ -33,13 +33,25 @@ async function writeAuthoredSkill(
   await writeFile(join(directory, "SKILL.md"), `---\n${metadata}\n---\n${body}`);
 }
 
-test("indexes project and user skills with authored project skills taking precedence", async () => {
+test("indexes global user skills ahead of project skills while loading workspace-authored skills", async () => {
   const { workspace, home } = await createRoots();
   await writeAuthoredSkill(
     workspace,
     "shared",
     "name: shared\ndescription: Project authored skill",
     "project body",
+  );
+  await writeAuthoredSkill(
+    workspace,
+    "project-only",
+    "name: project-only\ndescription: Project only workflow",
+    "project only body",
+  );
+  await writeAuthoredSkill(
+    home,
+    "shared",
+    "name: shared\ndescription: Global authored skill wins",
+    "global shared body",
   );
   await writeAuthoredSkill(
     home,
@@ -63,10 +75,12 @@ test("indexes project and user skills with authored project skills taking preced
   });
 
   const index = await loadSkillIndex(workspace, home);
-  expect(index.count).toBe(3);
-  expect(index.text).toContain("Project authored skill");
+  expect(index.count).toBe(4);
+  expect(index.text).toContain("Global authored skill wins");
+  expect(index.text).not.toContain("Project authored skill");
+  expect(index.text).toContain("Project only workflow");
   expect(index.text).not.toContain("Learned duplicate must lose");
-  expect(index.text).toContain(".vibeharness/skills/shared/SKILL.md");
+  expect(index.text).toContain(".vibeharness/skills/project-only/SKILL.md");
   expect(index.text).toContain(join(home, ".vibeharness", "skills", "global-guide", "SKILL.md"));
   expect(index.text).toContain("A learned release checklist");
 });

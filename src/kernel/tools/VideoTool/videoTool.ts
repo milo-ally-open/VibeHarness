@@ -28,8 +28,16 @@ const configSchema = z.object({
   protectedRoot: z.string().min(1),
 });
 
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 const inputSchema = z.object({
   path: z.string().trim().min(1),
+  folder: z.string().trim().min(1).optional(),
   mode: z.enum(["meta", "storyboard", "frames"]).default("meta"),
   start: z.string().optional(),
   end: z.string().optional(),
@@ -41,7 +49,7 @@ export const videoTool = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
-  optionalInject: [ModelProviderToken, VideoProcessRunnerToken],
+  optionalInject: [ModelProviderToken, VideoProcessRunnerToken, WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspaceRoot = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -80,23 +88,23 @@ export const videoTool = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, mode, start, end, timestamps }, execution) => {
+    execute: async ({ path, folder, mode, start, end, timestamps }, execution) => {
       try {
-        const target = await resolveWorkspacePath(
-          workspaceRoot,
+        const workspaceFolders = resolvePluginWorkspaceFolders(context, workspaceRoot);
+        const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+        const target = await resolveFolderPathTarget(
+          workspaceFolders,
           protectedRoot,
           path,
+          {
+            ...(folder ? { folder } : {}),
+            ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+          },
         );
         if (!target.info?.isFile()) {
           return { content: "The selected path is not a regular file.", isError: true };
         }
-        const canonicalTarget = await realpath(target.path);
-        if (!isWithin(workspaceRoot, canonicalTarget)) {
-          return { content: "Resolved video path escapes the task workspace.", isError: true };
-        }
-        if (isWithin(protectedRoot, canonicalTarget)) {
-          return { content: "Agent implementation files are protected.", isError: true };
-        }
+        const canonicalTarget = target.path;
         if (mode !== "meta" && !(await selectedModelSupportsVision(provider, execution.model, visionCache))) {
           return {
             content: 'This model cannot receive video frames. Use mode="meta" or select a model with image input enabled.',

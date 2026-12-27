@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -13,8 +13,17 @@ import {
 } from "./approvalRules.js";
 
 const directories: string[] = [];
+const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+
+beforeEach(async () => {
+  const configDir = await mkdtemp(join(tmpdir(), "vibeharness-approval-config-"));
+  directories.push(configDir);
+  process.env.VIBEHARNESS_CONFIG_DIR = configDir;
+});
 
 afterEach(async () => {
+  if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+  else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
   await Promise.all(directories.splice(0).map((directory) =>
     rm(directory, { recursive: true, force: true })));
 });
@@ -25,8 +34,9 @@ async function makeWorkspace(): Promise<string> {
   return root;
 }
 
-test("persists, replaces, removes, and clears workspace approval rules", async () => {
+test("persists, replaces, removes, and clears workspace approval rules globally without creating workspace .vibeharness", async () => {
   const workspace = await makeWorkspace();
+  const secondWorkspace = await makeWorkspace();
   const first = await addApprovalRule(workspace, {
     tool: "exec",
     kind: "command-exact",
@@ -38,7 +48,9 @@ test("persists, replaces, removes, and clears workspace approval rules", async (
     value: "bun run test",
   });
 
+  await expect(stat(join(workspace, ".vibeharness"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(await readApprovalRules(workspace)).toEqual([replacement]);
+  expect(await readApprovalRules(secondWorkspace)).toEqual([]);
   expect(await removeApprovalRule(workspace, first.id)).toBe(false);
   expect(await removeApprovalRule(workspace, replacement.id)).toBe(true);
   await addApprovalRule(workspace, {
@@ -46,6 +58,25 @@ test("persists, replaces, removes, and clears workspace approval rules", async (
     kind: "command-prefix",
     value: "bun run test",
   });
+  expect(await clearApprovalRules(workspace)).toBe(1);
+  expect(await readApprovalRules(workspace)).toEqual([]);
+});
+
+test("reads legacy workspace-local approval rules as fallback and supersedes them globally on clear", async () => {
+  const workspace = await makeWorkspace();
+  const legacyDir = join(workspace, ".vibeharness");
+  await mkdir(legacyDir, { recursive: true });
+  await writeFile(join(legacyDir, "approvals.json"), JSON.stringify({
+    version: 1,
+    rules: [{
+      id: "legacy-rule",
+      tool: "exec",
+      match: { kind: "command-exact", value: "bun test" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+    }],
+  }), "utf8");
+
+  expect(await readApprovalRules(workspace)).toHaveLength(1);
   expect(await clearApprovalRules(workspace)).toBe(1);
   expect(await readApprovalRules(workspace)).toEqual([]);
 });
@@ -106,9 +137,5 @@ test("refuses to follow a symlinked approval rules directory", async () => {
   const outside = await makeWorkspace();
   await symlink(outside, join(workspace, ".vibeharness"), "junction");
 
-  await expect(addApprovalRule(workspace, {
-    tool: "exec",
-    kind: "command-exact",
-    value: "bun run test",
-  })).rejects.toThrow("cannot be a symbolic link");
+  await expect(readApprovalRules(workspace)).rejects.toThrow("cannot be symbolic links");
 });

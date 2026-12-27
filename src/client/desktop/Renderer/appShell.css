@@ -1,3 +1,8 @@
+body[data-resizing-panel] {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .mc-root {
   display: flex;
   flex-direction: column;
@@ -9,7 +14,12 @@
 }
 /* 亚克力窗口：外框（标题栏 / 导航栏 / 面板间隙）透出系统毛玻璃。
    再按主题压一层色：深色加黑、浅色加白 —— 系统背板本身不保证跟随应用主题。 */
-:root[data-backdrop="acrylic"] .mc-root {
+:root[data-backdrop="acrylic"] body[data-resizing-panel] {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.mc-root {
   background: color-mix(in oklab, var(--bg-chrome) 72%, transparent);
 }
 
@@ -104,7 +114,9 @@
 .mc-listresize:hover::after,
 .mc-listresize[data-dragging="true"]::after,
 .mc-inspresize:hover::after,
+.mc-inspresize[data-dragging="true"]::after,
 .mc-inspresize:active::after {
+  width: 2px;
   opacity: 1;
 }
 
@@ -126,13 +138,13 @@
    且热区中心正好落在缝隙中间。 */
 .mc-inspresize {
   position: relative;
-  width: 6px;
+  width: 10px;
   flex-shrink: 0;
-  margin: 0 -5px;
+  margin: 0 -7px;
   overflow: hidden;
   cursor: col-resize;
   touch-action: none;
-  z-index: 5;
+  z-index: 12;
 }
 
 .mc-inspwrap > .mc-panel--inspector {
@@ -224,6 +236,13 @@
   min-width: 0;
   padding: 4px 0 12px;
   border-bottom: 1px solid var(--border);
+}
+.subagent-session-view__head--sidechat {
+  justify-content: space-between;
+  padding: 12px 14px;
+}
+.subagent-session-view--sidechat .subagent-session-view__body {
+  padding: 14px;
 }
 .subagent-session-view__back {
   display: inline-flex;
@@ -429,8 +448,12 @@
  * --wallpaper-ui（0.2–1）由 AppBackground 写在 :root 上，越小壁纸透得越多；
  * 只动三个大面板和外壳，对话框 / 弹层仍用不透明底色，保证可读性。
  */
-:root[data-wallpaper="true"] body,
-:root[data-wallpaper="true"] .mc-root {
+:root[data-wallpaper="true"] body[data-resizing-panel] {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.mc-root {
   background: transparent;
 }
 :root[data-wallpaper="true"] .mc-panel--conversations,

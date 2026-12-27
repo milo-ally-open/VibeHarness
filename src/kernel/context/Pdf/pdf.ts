@@ -11,6 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { resolveGlobalAppCacheRoot } from "../../platform/storagePaths.js";
 
 export const MAX_PDF_BYTES = 64 * 1024 * 1024;
 export const MAX_PDF_PAGES_PER_REQUEST = 20;
@@ -38,6 +39,7 @@ export interface PdfTextOptions {
   readonly pages?: string;
   readonly maxChars?: number;
   readonly cacheRoot?: string;
+  readonly cache?: boolean;
 }
 
 const defaultPdfLoader: PdfLoader = async (data) => {
@@ -87,9 +89,9 @@ export async function readPdfText(
   const dataHash = createHash("sha256").update(data).digest("hex");
   const maxChars = options.maxChars ?? MAX_PDF_PREVIEW_CHARS;
   const selection = options.pages?.trim() ?? "default";
-  const cacheDir = options.cacheRoot
-    ? await ensurePdfCacheDirectory(options.cacheRoot).catch(() => undefined)
-    : undefined;
+  const cacheDir = options.cache === false
+    ? undefined
+    : await ensurePdfCacheDirectory(options.cacheRoot).catch(() => undefined);
   if (cacheDir) {
     const rangeHash = createHash("sha256")
       .update(`${selection}:${maxChars}`)
@@ -170,19 +172,28 @@ export async function extractPdfText(
   };
 }
 
-async function ensurePdfCacheDirectory(workspaceRoot: string): Promise<string> {
-  const workspace = await realpath(resolve(workspaceRoot));
-  const cacheRoot = join(workspace, ".vibeharness-cache");
-  await mkdir(cacheRoot, { recursive: true });
-  const cacheRootInfo = await lstat(cacheRoot);
-  if (!cacheRootInfo.isDirectory() || cacheRootInfo.isSymbolicLink()) {
-    throw new TypeError("PDF cache root must be a real directory.");
-  }
-  const actualRoot = await realpath(cacheRoot);
-  if (!isWithin(workspace, actualRoot)) {
-    throw new TypeError("PDF cache root escapes the workspace.");
+async function ensurePdfCacheDirectory(customCacheRoot?: string): Promise<string> {
+  const baseRoot = customCacheRoot
+    ? await realpath(resolve(customCacheRoot))
+    : await (async () => {
+      const globalRoot = resolveGlobalAppCacheRoot();
+      await mkdir(globalRoot, { recursive: true });
+      return realpath(globalRoot);
+    })();
+  const cacheRoot = customCacheRoot ? join(baseRoot, ".vibeharness-cache") : baseRoot;
+  if (customCacheRoot) {
+    await mkdir(cacheRoot, { recursive: true });
+    const cacheRootInfo = await lstat(cacheRoot);
+    if (!cacheRootInfo.isDirectory() || cacheRootInfo.isSymbolicLink()) {
+      throw new TypeError("PDF cache root must be a real directory.");
+    }
+    const actualRoot = await realpath(cacheRoot);
+    if (!isWithin(baseRoot, actualRoot)) {
+      throw new TypeError("PDF cache root escapes the workspace.");
+    }
   }
 
+  const actualRoot = await realpath(cacheRoot);
   const pdfDirectory = join(actualRoot, "pdf");
   await mkdir(pdfDirectory, { recursive: true });
   const pdfDirectoryInfo = await lstat(pdfDirectory);
@@ -190,8 +201,8 @@ async function ensurePdfCacheDirectory(workspaceRoot: string): Promise<string> {
     throw new TypeError("PDF cache directory must be a real directory.");
   }
   const actualPdfDirectory = await realpath(pdfDirectory);
-  if (!isWithin(workspace, actualPdfDirectory)) {
-    throw new TypeError("PDF cache directory escapes the workspace.");
+  if (!isWithin(actualRoot, actualPdfDirectory)) {
+    throw new TypeError("PDF cache directory escapes the cache root.");
   }
   return actualPdfDirectory;
 }

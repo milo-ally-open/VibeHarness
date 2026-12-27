@@ -8,6 +8,27 @@ import { ChatGPTPlanProvider } from "./openAISubscription.js";
 const directories: string[] = [];
 const previousCredentialsKey = process.env.VIBEHARNESS_CREDENTIALS_KEY;
 
+test("shares model catalog requests and refreshes after credentials change", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "a".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-model-catalog-"));
+  directories.push(directory);
+  let requests = 0;
+  const provider = new ChatGPTPlanProvider("VibeHarness", join(directory, "profile.enc"), async () => {
+    requests++;
+    return Response.json({ data: [{ id: "gpt-test" }] });
+  });
+  await provider.setApiKey("first-test-key");
+  const [first, second] = await Promise.all([
+    provider.resolveModel("gpt-test"),
+    provider.resolveModel("gpt-test"),
+  ]);
+  expect(first.id).toBe(second.id);
+  expect(requests).toBe(1);
+  await provider.setApiKey("second-test-key");
+  await provider.resolveModel("gpt-test");
+  expect(requests).toBe(2);
+});
+
 afterEach(async () => {
   if (previousCredentialsKey === undefined) delete process.env.VIBEHARNESS_CREDENTIALS_KEY;
   else process.env.VIBEHARNESS_CREDENTIALS_KEY = previousCredentialsKey;

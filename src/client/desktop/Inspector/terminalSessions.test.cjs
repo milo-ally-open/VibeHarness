@@ -30,3 +30,27 @@ test("terminal sessions forward output, resize, write and clean up on exit", () 
   expect(events.at(-1)).toEqual(["exit", { id: terminal.id, exitCode: 0 }]);
   expect(() => sessions.write(terminal.id, "x")).toThrow("终端会话已经关闭");
 });
+
+test("win32 terminal sessions enable useConptyDll and guard double kills safely", () => {
+  const spawnCalls = [];
+  const callbacks = {};
+  const proc = {
+    onData(listener) { callbacks.data = listener; return { dispose() {} }; },
+    onExit(listener) { callbacks.exit = listener; return { dispose() {} }; },
+    write() {},
+    resize() {},
+    kill() { callbacks.exit({ exitCode: 0 }); },
+  };
+  const sessions = createTerminalSessions({
+    emit: () => undefined,
+    spawn: (...args) => { spawnCalls.push(args); return proc; },
+    env: { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    platform: "win32",
+  });
+
+  const terminal = sessions.create({ cwd: "E:\\workspace" });
+  expect(spawnCalls[0][2]).toMatchObject({ useConpty: true, useConptyDll: true });
+  expect(sessions.kill(terminal.id)).toBe(true);
+  expect(sessions.kill(terminal.id)).toBe(false);
+  expect(() => sessions.close()).not.toThrow();
+});

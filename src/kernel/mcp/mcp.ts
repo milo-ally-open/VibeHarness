@@ -20,7 +20,7 @@ import { createMcpTool } from "../tools/MCPTool/mcpTool.js";
 import { McpOAuthProvider } from "./OAuth/oauthProvider.js";
 import { childProcessEnvironment } from "../platform/childEnvironment.js";
 
-const LIST_TOOLS_TIMEOUT_MS = 10_000;
+const LIST_TOOLS_TIMEOUT_MS = 45_000;
 const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 const MAX_RECONNECTS = 3;
 const RECONNECT_DELAYS_MS = [1_000, 4_000, 16_000];

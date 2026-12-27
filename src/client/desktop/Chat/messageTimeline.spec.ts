@@ -14,6 +14,23 @@ mock.module("./markdown.js", () => ({
 }));
 const { ChatTimeline } = await import("./messageTimeline.js");
 
+test("keeps plan output in the inspector during streaming and after persistence", () => {
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages: [
+      { role: "user", content: "Prepare a plan" },
+      { role: "assistant", content: "Persisted plan text" },
+    ],
+    events: [{ type: "text_delta", text: "Live plan text", turnIndex: 1 }],
+    running: true,
+    hiddenPlanMessageIndex: 1,
+    hiddenPlanTurnIndex: 1,
+    renderEvent: (event) => createElement("span", null, String(event.text)),
+  }));
+  expect(markup).toContain("Prepare a plan");
+  expect(markup).not.toContain("Persisted plan text");
+  expect(markup).not.toContain("Live plan text");
+});
+
 test("renders one user-turn activity group and the final answer", () => {
   const markup = renderToStaticMarkup(createElement(ChatTimeline, {
     messages: [
@@ -431,4 +448,64 @@ test("keeps interrupted turn thoughts and tools interleaved and isolated from th
   expect(turnTwoHtml).toContain("mouse");
   expect(turnTwoHtml).not.toContain("本轮已停止");
   expect(turnTwoHtml).not.toContain("wait");
+});
+
+test("never renders new turn summary or reply above the latest user message when history begins mid-turn", () => {
+  const messages = [
+    {
+      role: "assistant",
+      content: "Orphan truncated tail",
+      reasoning: "Old truncated thought",
+      createdAt: "2026-12-26T09:00:00.000Z",
+    },
+    { role: "user", content: "First visible prompt", createdAt: "2026-12-26T09:01:00.000Z" },
+    {
+      role: "assistant",
+      content: "First visible reply",
+      reasoning: "First visible thought",
+      createdAt: "2026-12-26T09:01:05.000Z",
+    },
+    { role: "user", content: "Second visible prompt", createdAt: "2026-12-26T09:02:00.000Z" },
+  ];
+  const events = [
+    {
+      type: "assistant_reasoning_stream",
+      text: "New turn live thought",
+      turnIndex: 2,
+      receivedAt: Date.parse("2026-12-26T09:02:01.000Z"),
+    },
+    {
+      type: "tool_start",
+      callId: "calc-call",
+      tool: "calculator",
+      turnIndex: 2,
+      receivedAt: Date.parse("2026-12-26T09:02:02.000Z"),
+    },
+    {
+      type: "assistant_stream",
+      text: "New turn live reply",
+      turnIndex: 2,
+      receivedAt: Date.parse("2026-12-26T09:02:03.000Z"),
+    },
+  ];
+
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages,
+    events,
+    running: true,
+    defaultActivityOpen: true,
+    renderEvent: (event) => createElement("span", null, String(event.text ?? event.tool ?? event.type)),
+  }));
+
+  const secondPromptIndex = markup.indexOf("Second visible prompt");
+  expect(secondPromptIndex).toBeGreaterThan(-1);
+  const aboveSecondPrompt = markup.slice(0, secondPromptIndex);
+  const belowSecondPrompt = markup.slice(secondPromptIndex);
+
+  expect(aboveSecondPrompt).not.toContain("New turn live thought");
+  expect(aboveSecondPrompt).not.toContain("calculator");
+  expect(aboveSecondPrompt).not.toContain("New turn live reply");
+  expect(belowSecondPrompt).toContain("New turn live thought");
+  expect(belowSecondPrompt).toContain("calculator");
+  expect(belowSecondPrompt).toContain("New turn live reply");
 });

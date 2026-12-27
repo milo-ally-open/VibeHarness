@@ -5,7 +5,14 @@ import { join } from "node:path";
 import { startServer } from "../server.js";
 
 const roots: string[] = [];
-const keys = ["VIBEHARNESS_WORKSPACE_ROOT", "VIBEHARNESS_CONFIG_DIR", "XDG_DATA_HOME"] as const;
+const keys = [
+  "VIBEHARNESS_WORKSPACE_ROOT",
+  "VIBEHARNESS_WORKSPACE_ID",
+  "VIBEHARNESS_WORKSPACE_NAME",
+  "VIBEHARNESS_WORKSPACE_FOLDERS",
+  "VIBEHARNESS_CONFIG_DIR",
+  "XDG_DATA_HOME",
+] as const;
 const previous = new Map(keys.map((key) => [key, process.env[key]]));
 
 afterEach(async () => {
@@ -126,6 +133,70 @@ test("workspace routes browse and read files inside the configured workspace", a
       body: JSON.stringify({ path: "../outside.txt", expectedContent: "", content: "unsafe" }),
     });
     expect(escapedSaveResponse.status).toBe(400);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
+test("workspace routes isolate and write equally across multi-folder workspace definitions", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-multi-workspace-routes-"));
+  roots.push(root);
+  const frontend = join(root, "frontend");
+  const backend = join(root, "backend");
+  await mkdir(join(frontend, "src"), { recursive: true });
+  await mkdir(join(backend, "api"), { recursive: true });
+  await writeFile(join(frontend, "src", "app.ts"), "export const ui = 1;\n", "utf8");
+  await writeFile(join(backend, "api", "server.ts"), "export const api = 2;\n", "utf8");
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = frontend;
+  process.env.VIBEHARNESS_WORKSPACE_ID = "ws-equal-123";
+  process.env.VIBEHARNESS_WORKSPACE_NAME = "Fullstack";
+  process.env.VIBEHARNESS_WORKSPACE_FOLDERS = JSON.stringify([
+    { id: "fe", alias: "frontend", path: frontend },
+    { id: "be", alias: "backend", path: backend, readOnly: true },
+  ]);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const foldersResponse = await fetch(`${baseUrl}/api/workspace/folders`);
+    expect(foldersResponse.status).toBe(200);
+    expect(await foldersResponse.json()).toEqual({
+      id: "ws-equal-123",
+      name: "Fullstack",
+      folders: [
+        { id: "fe", alias: "frontend", path: frontend },
+        { id: "be", alias: "backend", path: backend },
+      ],
+    });
+
+    const backendFile = await fetch(`${baseUrl}/api/workspace/file?folder=be&path=api/server.ts`);
+    expect(backendFile.status).toBe(200);
+    expect(await backendFile.json()).toMatchObject({ content: "export const api = 2;\n" });
+
+    const quickOpen = await fetch(`${baseUrl}/api/workspace/files?recursive=true`);
+    expect(quickOpen.status).toBe(200);
+    expect(await quickOpen.json()).toEqual({
+      files: ["frontend/src/app.ts", "backend/api/server.ts"],
+      items: [
+        { folderId: "fe", alias: "frontend", path: "src/app.ts", displayPath: "frontend/src/app.ts" },
+        { folderId: "be", alias: "backend", path: "api/server.ts", displayPath: "backend/api/server.ts" },
+      ],
+    });
+
+    const readonlyWrite = await fetch(`${baseUrl}/api/workspace/file`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        folder: "backend",
+        path: "api/server.ts",
+        expectedContent: "export const api = 2;\n",
+        content: "export const api = 9;\n",
+      }),
+    });
+    expect(readonlyWrite.status).toBe(200);
   } finally {
     await server.close();
   }

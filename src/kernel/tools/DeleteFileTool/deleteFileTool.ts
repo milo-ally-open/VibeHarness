@@ -11,7 +11,13 @@ import { z } from "zod";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceMutation } from "../../context/Checkpoints/checkpoints.js";
 import { forgetRead } from "../../context/ReadState/readState.js";
-import { resolveWorkspacePath } from "../../workspace/Files/workspacePath.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 import { readTextFile } from "../../workspace/Files/textFile.js";
 import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
@@ -20,13 +26,17 @@ const configSchema = z.object({
   protectedRoot: z.string().min(1),
 });
 
-const inputSchema = z.object({ path: z.string().trim().min(1) }).strict();
+const inputSchema = z.object({
+  path: z.string().trim().min(1),
+  folder: z.string().trim().min(1).optional(),
+}).strict();
 
 export const deleteFile = definePlugin({
   name: "@vibeharness/agent.delete-file",
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspaceRoot = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -52,12 +62,17 @@ export const deleteFile = definePlugin({
       permissions: ["workspace:delete"],
       taskWorkspace: true,
     },
-    execute: async ({ path }, execution) => {
+    execute: async ({ path, folder }, execution) => {
       try {
         if (path.length > pathLengthProgram.value()) {
           throw new Error(`Path exceeds the configured ${pathLengthProgram.value()}-character limit.`);
         }
-        const resolved = await resolveWorkspacePath(workspaceRoot, protectedRoot, path);
+        const workspaceFolders = resolvePluginWorkspaceFolders(context, workspaceRoot);
+        const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+        const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, path, {
+          ...(folder ? { folder } : {}),
+          ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+        });
         const info = resolved.info ?? await lstat(resolved.path);
         if (info.isDirectory() || (!info.isFile() && !resolved.symbolicLink)) {
           return {
@@ -70,8 +85,10 @@ export const deleteFile = definePlugin({
           sessionsDirectory,
           sessionId: execution.sessionId,
           runId: execution.runId,
-          workspaceRoot,
-          path: relative(workspaceRoot, resolved.path),
+          workspaceRoot: resolved.canonicalFolderRoot,
+          path: resolved.relativePath,
+          displayPath: resolved.displayPath,
+          ...(resolved.outsideWorkspace ? { outsideWorkspace: true } : {}),
           mutate: () => unlink(resolved.path),
         });
         forgetRead(resolved.path);
@@ -79,9 +96,9 @@ export const deleteFile = definePlugin({
           ? countTextChangeStats(source.file.originalText, null)
           : undefined;
         return {
-          content: `Deleted ${path}.`,
+          content: `Deleted ${resolved.displayPath || path}.`,
           fileChanges: [{
-            path: relative(workspaceRoot, resolved.path).split(sep).join("/"),
+            path: resolved.displayPath,
             operation: "delete_file",
             ...(change === undefined ? {} : change),
           }],

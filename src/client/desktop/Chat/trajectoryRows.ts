@@ -1,3 +1,5 @@
+import { readableMcpName } from "./toolDisplayName.js";
+import { translate } from "../I18n/i18n.js";
 import { mergeToolLifecycleEvents, type ToolLifecycleEvent } from "./toolEvents.js";
 
 export type TrajectoryLane = "input" | "model" | "tool" | "runtime";
@@ -52,7 +54,7 @@ export type TrajectoryTurn = {
   readonly startedAt: string;
   readonly endedAt?: string;
   readonly model?: string;
-  readonly mode?: "default" | "plan" | "goal";
+  readonly mode?: "default" | "plan" | "goal" | "learn";
   readonly error?: string;
   readonly status?:
     | "completed"
@@ -122,7 +124,7 @@ function summarize(event: ToolLifecycleEvent): string {
     if (counted.length > 0) {
       const added = counted.reduce((sum, change) => sum + (change.added ?? 0), 0);
       const removed = counted.reduce((sum, change) => sum + (change.removed ?? 0), 0);
-      return `${changes.length} 个文件 · +${added} / -${removed} 行`;
+      return translate("trajectory.fileChanges", { count: changes.length, added, removed });
     }
     const input = event.input;
     if (input && typeof input === "object") {
@@ -131,7 +133,7 @@ function summarize(event: ToolLifecycleEvent): string {
         if (typeof record[key] === "string") return text(record[key]).split("\n", 1)[0] ?? "";
       }
     }
-    return text(event.tool);
+    return readableMcpName(text(event.tool));
   }
   const value = text(event.text ?? (event.error as { message?: string } | undefined)?.message);
   return value.replace(/\s+/g, " ").trim().slice(0, 120);
@@ -140,33 +142,33 @@ function summarize(event: ToolLifecycleEvent): string {
 function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "label" | "status"> {
   switch (event.type) {
     case "user_message":
-      return { lane: "input", label: "用户输入", status: "info" };
+      return { lane: "input", label: translate("chat.userInput"), status: "info" };
     case "assistant_reasoning_stream":
-      return { lane: "model", label: "思考", status: event.streaming ? "running" : "complete" };
+      return { lane: "model", label: translate("chat.thinking"), status: event.streaming ? "running" : "complete" };
     case "assistant_stream":
-      return { lane: "model", label: "模型输出", status: "complete" };
+      return { lane: "model", label: translate("chat.modelOutput"), status: "complete" };
     case "tool_start":
-      return { lane: "tool", label: text(event.tool) || "工具", status: "running" };
+      return { lane: "tool", label: event.tool ? readableMcpName(text(event.tool)) : translate("toolCard.tool"), status: "running" };
     case "tool_result":
       return {
         lane: "tool",
-        label: text(event.tool) || "工具",
+        label: event.tool ? readableMcpName(text(event.tool)) : translate("toolCard.tool"),
         status: event.isError === true ? "failed" : "complete",
       };
     case "error":
-      return { lane: "runtime", label: "运行错误", status: "failed" };
+      return { lane: "runtime", label: translate("main.runError"), status: "failed" };
     case "turn_interrupted":
-      return { lane: "runtime", label: "回合中断", status: "info" };
+      return { lane: "runtime", label: translate("trajectory.turnInterrupted"), status: "info" };
     case "turn_budget":
-      return { lane: "runtime", label: "预算耗尽", status: "info" };
+      return { lane: "runtime", label: translate("chat.budget"), status: "info" };
     case "done":
-      return { lane: "runtime", label: "本轮完成", status: "complete" };
+      return { lane: "runtime", label: translate("main.turnComplete"), status: "complete" };
     case "model_fallback":
-      return { lane: "runtime", label: "模型切换", status: "info" };
+      return { lane: "runtime", label: translate("trajectory.modelSwitch"), status: "info" };
     case "provider_retry":
       return {
         lane: "runtime",
-        label: "模型重连",
+        label: translate("trajectory.modelRetry"),
         status: event.phase === "recovered"
           ? "complete"
           : event.phase === "stopped"
@@ -176,7 +178,7 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
     case "compaction":
       return {
         lane: "runtime",
-        label: "上下文压缩",
+        label: translate("trajectory.compaction"),
         status: event.status === "failed"
           ? "failed"
           : event.status === "interrupted"
@@ -188,11 +190,11 @@ function describe(event: ToolLifecycleEvent): Pick<TrajectoryRow, "lane" | "labe
     case "checkpoint":
       return {
         lane: "runtime",
-        label: "文件检查点",
+        label: translate("trajectory.checkpoint"),
         status: event.status === "complete" || event.status === "restored" ? "complete" : "running",
       };
     default:
-      return { lane: "runtime", label: text(event.type) || "运行事件", status: "info" };
+      return { lane: "runtime", label: text(event.type) || translate("trajectory.runtimeEvent"), status: "info" };
   }
 }
 
@@ -279,13 +281,17 @@ export function buildPersistedTrajectoryRows(
   const events: ToolLifecycleEvent[] = [];
   const calls = new Map<string, { name: string; input: unknown }>();
   let messageTurn = 0;
-  let activeTurn = 1;
+  let activeTurn = messages.some((message) => message.role === "user")
+    && messages.find((message) => message.metadata?.["vibeharness.context-note"] !== "session-mode")?.role !== "user"
+    ? 0
+    : 1;
 
   const add = (event: ToolLifecycleEvent) => {
     events.push({ ...event, turnIndex: activeTurn });
   };
 
   for (const message of messages) {
+    if (message.metadata?.["vibeharness.context-note"] === "session-mode") continue;
     const messageTime = message.createdAt ? Date.parse(message.createdAt) : Number.NaN;
     const timestamp = Number.isFinite(messageTime) ? messageTime : undefined;
     if (message.role === "user") {
@@ -349,13 +355,14 @@ export function buildPersistedTrajectoryRows(
     const interrupted = turn.status === "interrupted" || turn.status === "aborted";
     const message = turn.error
       ?? (turn.status === "budget_exhausted"
-        ? "回合未能完成。"
+        ? translate("trajectory.budgetExhaustedMsg")
         : interrupted
-          ? "应用在回合完成前中断。"
-          : "回合执行失败。");
+          ? translate("trajectory.appInterruptedMsg")
+          : translate("trajectory.turnFailedMsg"));
     events.push({
       type: interrupted ? "turn_interrupted" : "error",
       text: message,
+      turnStatus: turn.status,
       error: interrupted ? undefined : { message },
       ...(Number.isFinite(endedAt) ? { receivedAt: endedAt } : {}),
       turnIndex: userTurnAt(
@@ -382,10 +389,10 @@ export function buildPersistedTrajectoryRows(
       model: compaction.model,
       error: compaction.error,
       text: compaction.mode === "provider"
-        ? "服务商原生压缩"
+        ? translate("trajectory.providerCompaction")
         : compaction.mode === "summary"
-          ? "摘要式压缩"
-          : "压缩记录",
+          ? translate("trajectory.summaryCompaction")
+          : translate("trajectory.compactionRecord"),
       ...(Number.isFinite(startedAt) ? { startedAt } : {}),
       ...(Number.isFinite(startedAt) ? { receivedAt: startedAt } : {}),
       ...(compaction.endedAt && Number.isFinite(Date.parse(compaction.endedAt))
@@ -410,13 +417,15 @@ export function buildPersistedTrajectoryRows(
       typeof file.added === "number" && typeof file.removed === "number");
     const addedLines = lineStats.reduce((sum, file) => sum + (file.added ?? 0), 0);
     const removedLines = lineStats.reduce((sum, file) => sum + (file.removed ?? 0), 0);
-    const lineSummary = lineStats.length ? ` · +${addedLines} / -${removedLines} 行` : "";
+    const lineSummary = lineStats.length
+      ? translate("trajectory.checkpointLineSummary", { added: addedLines, removed: removedLines })
+      : "";
     events.push({
       type: "checkpoint",
       id: checkpoint.id,
       status: checkpoint.status,
       files: changedFiles,
-      text: `${paths.length} 个文件检查点${lineSummary}`,
+      text: translate("trajectory.checkpointSummary", { count: paths.length, lineSummary }),
       ...(Number.isFinite(Date.parse(checkpoint.createdAt))
         ? { receivedAt: Date.parse(checkpoint.createdAt) }
         : {}),

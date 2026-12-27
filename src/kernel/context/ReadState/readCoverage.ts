@@ -3,6 +3,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { matchesReadVersion, recordedReadVersion } from "./readState.js";
+import {
+  findWorkspaceFolder,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_FILES_PER_SESSION = 64;
 const MAX_RANGES_PER_FILE = 8;
@@ -49,20 +53,57 @@ function within(root: string, target: string): boolean {
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
 }
 
-async function resolveWorkspaceFile(
-  workspaceRoot: string,
-  inputPath: string,
-): Promise<string | undefined> {
-  if (!inputPath.trim() || isAbsolute(inputPath)) return undefined;
+async function resolveInsideRoot(rootPath: string, candidatePath: string): Promise<string | undefined> {
   try {
-    const root = await realpath(resolve(workspaceRoot));
-    const candidate = resolve(root, inputPath);
+    const root = await realpath(resolve(rootPath));
+    const candidate = isAbsolute(candidatePath) ? resolve(candidatePath) : resolve(root, candidatePath);
     if (!within(root, candidate)) return undefined;
     const target = await realpath(candidate);
     return within(root, target) ? target : undefined;
   } catch {
     return undefined;
   }
+}
+
+async function resolveWorkspaceFile(
+  workspaceRoot: string,
+  inputPath: string,
+  workspaceFolders?: readonly WorkspaceFolderEntry[],
+  folderKey?: string,
+): Promise<string | undefined> {
+  const trimmed = inputPath.trim();
+  if (!trimmed) return undefined;
+  if (workspaceFolders && workspaceFolders.length > 0) {
+    if (folderKey?.trim()) {
+      const explicit = findWorkspaceFolder(workspaceFolders, folderKey);
+      return explicit ? resolveInsideRoot(explicit.path, trimmed) : undefined;
+    }
+    if (isAbsolute(trimmed)) {
+      for (const folder of workspaceFolders) {
+        const hit = await resolveInsideRoot(folder.path, trimmed);
+        if (hit) return hit;
+      }
+      return undefined;
+    }
+    const normalized = trimmed.replace(/\\/g, "/");
+    if (workspaceFolders.length > 1) {
+      for (const folder of workspaceFolders) {
+        const prefix = `${folder.alias}/`;
+        if (normalized.startsWith(prefix)) {
+          return resolveInsideRoot(folder.path, normalized.slice(prefix.length));
+        }
+      }
+      const matches: string[] = [];
+      for (const folder of workspaceFolders) {
+        const hit = await resolveInsideRoot(folder.path, trimmed);
+        if (hit) matches.push(hit);
+      }
+      return matches.length === 1 ? matches[0] : undefined;
+    }
+    return resolveInsideRoot(workspaceFolders[0]!.path, trimmed);
+  }
+  if (isAbsolute(trimmed)) return undefined;
+  return resolveInsideRoot(workspaceRoot, trimmed);
 }
 
 function visibleToolCallIds(messages: readonly ConversationMessage[]): Set<string> {
@@ -147,6 +188,7 @@ async function loadCoverageSnapshot(
   sessionId: string,
   workspaceRoot: string,
   storageDirectory?: string,
+  workspaceFolders?: readonly WorkspaceFolderEntry[],
 ): Promise<void> {
   if (loadedSessions.has(key)) return;
   loadedSessions.delete(key);
@@ -171,8 +213,11 @@ async function loadCoverageSnapshot(
   const record = snapshot as { version?: unknown; files?: unknown };
   if (record.version !== SNAPSHOT_VERSION || !Array.isArray(record.files)) return;
 
-  const root = await realpath(resolve(workspaceRoot)).catch(() => undefined);
-  if (!root) return;
+  const roots = (await Promise.all(
+    [workspaceRoot, ...(workspaceFolders ?? []).map((item) => item.path)]
+      .map((item) => realpath(resolve(item)).catch(() => undefined)),
+  )).filter((item): item is string => Boolean(item));
+  if (!roots.length) return;
   const coverage = sessionCoverage(key);
   for (const value of record.files.slice(0, MAX_FILES_PER_SESSION)) {
     if (typeof value !== "object" || value === null) continue;
@@ -181,7 +226,7 @@ async function loadCoverageSnapshot(
       || !Number.isSafeInteger(file.totalLines) || Number(file.totalLines) < 1
       || !Array.isArray(file.ranges)) continue;
     const target = await realpath(file.path).catch(() => undefined);
-    if (!target || !within(root, target) || target !== file.path) continue;
+    if (!target || !roots.some((root) => within(root, target)) || target !== file.path) continue;
     if (!await matchesReadVersion(target, file.version)) continue;
 
     const ranges = file.ranges.slice(0, MAX_RANGES_PER_FILE).flatMap((range) => {
@@ -233,6 +278,7 @@ export async function applyReadCoverage(
   options: {
     readonly sessionId: string;
     readonly workspaceRoot: string;
+    readonly workspaceFolders?: readonly WorkspaceFolderEntry[];
     readonly storageDirectory?: string;
     readonly messages: readonly ConversationMessage[];
     readonly input: unknown;
@@ -244,7 +290,13 @@ export async function applyReadCoverage(
     ? options.input as Record<string, unknown>
     : {};
   if (typeof args.path !== "string" || args.pages !== undefined) return options.content;
-  const file = await resolveWorkspaceFile(options.workspaceRoot, args.path);
+  const folder = typeof args.folder === "string" && args.folder.trim() ? args.folder : undefined;
+  const file = await resolveWorkspaceFile(
+    options.workspaceRoot,
+    args.path,
+    options.workspaceFolders,
+    folder,
+  );
   if (!file) return options.content;
 
   const key = sessionKey(options.sessionId, options.storageDirectory);
@@ -253,6 +305,7 @@ export async function applyReadCoverage(
     options.sessionId,
     options.workspaceRoot,
     options.storageDirectory,
+    options.workspaceFolders,
   );
   const coverage = sessionCoverage(key);
   const previous = coverage.get(file);

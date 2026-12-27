@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LuBot, LuPlus, LuTrash2 } from "react-icons/lu";
 import { WorkflowEditor, type WorkflowProfileId } from "./workflowEditor.js";
 import type { WorkflowDocument } from "@vibeharness/agent";
-import { translate } from "../I18n/i18n.js";
+import { translate, translateWorkflowNodeName } from "../I18n/i18n.js";
 import { ConfirmDialog, type ConfirmDialogState } from "../Plugins/confirmDialog.js";
 import { WorkflowProfileDialog } from "./workflowProfileDialog.js";
 
@@ -16,11 +16,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return result;
 }
 
-type ProfileSummary = {
+export type WorkflowProfileSummary = {
   readonly id: WorkflowProfileId;
   readonly name: string;
   readonly builtin: boolean;
 };
+
+export const WORKFLOW_PROFILES_CHANGED_EVENT = "vibe-harness:workflow-profiles-changed";
 
 const builtinProfileNames: Record<string, string> = {
   standard: "architecture.standard",
@@ -29,19 +31,20 @@ const builtinProfileNames: Record<string, string> = {
 };
 
 export function ArchitectureNavigation({
-  sessionId,
   profile,
   onSelectProfile,
+  onProfilesChange,
   selectedNodeId,
   onSelectNode,
 }: {
   readonly sessionId?: string;
   readonly profile: WorkflowProfileId;
   readonly onSelectProfile: (profile: WorkflowProfileId) => void;
+  readonly onProfilesChange?: (profiles: readonly WorkflowProfileSummary[]) => void;
   readonly selectedNodeId?: string | null;
   readonly onSelectNode?: (nodeId: string | null) => void;
 }) {
-  const [profiles, setProfiles] = useState<ProfileSummary[]>([
+  const [profiles, setProfiles] = useState<WorkflowProfileSummary[]>([
     { id: "standard", name: translate("architecture.standard"), builtin: true },
     { id: "minimal", name: translate("architecture.minimal"), builtin: true },
     { id: "complex", name: translate("architecture.complex"), builtin: true },
@@ -52,14 +55,24 @@ export function ArchitectureNavigation({
   const [draftName, setDraftName] = useState("");
   const [creating, setCreating] = useState(false);
   const [confirmation, setConfirmation] = useState<ConfirmDialogState | null>(null);
+  const onProfilesChangeRef = useRef(onProfilesChange);
+  onProfilesChangeRef.current = onProfilesChange;
 
-  const refreshProfiles = useCallback(async () => {
+  const refreshProfiles = useCallback(async (notifyGlobal = false): Promise<WorkflowProfileSummary[] | undefined> => {
     try {
-      const result = await request<{ profiles: ProfileSummary[] }>("/api/workflow/profiles");
+      const result = await request<{ profiles: WorkflowProfileSummary[] }>("/api/workflow/profiles");
       setProfiles(result.profiles);
+      onProfilesChangeRef.current?.(result.profiles);
+      if (notifyGlobal && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(WORKFLOW_PROFILES_CHANGED_EVENT, {
+          detail: { profiles: result.profiles },
+        }));
+      }
       setError("");
+      return result.profiles;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return undefined;
     }
   }, []);
 
@@ -76,21 +89,9 @@ export function ArchitectureNavigation({
     return () => { current = false; };
   }, [profile]);
 
-  const selectProfile = async (nextProfile: WorkflowProfileId): Promise<boolean> => {
-    try {
-      if (sessionId) {
-        await request("/api/workflow/selection", {
-          method: "POST",
-          body: JSON.stringify({ sessionId, profile: nextProfile }),
-        });
-      }
-      onSelectProfile(nextProfile);
-      setError("");
-      return true;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      return false;
-    }
+  const selectProfile = (nextProfile: WorkflowProfileId): void => {
+    onSelectProfile(nextProfile);
+    setError("");
   };
 
   const createProfile = async (name: string) => {
@@ -102,8 +103,8 @@ export function ArchitectureNavigation({
         method: "POST",
         body: JSON.stringify({ name, cloneFrom: profile }),
       });
-      await refreshProfiles();
-      await selectProfile(result.profile);
+      await refreshProfiles(true);
+      selectProfile(result.profile);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -118,7 +119,7 @@ export function ArchitectureNavigation({
           method: "PATCH",
           body: JSON.stringify({ profile: editingId, name }),
         });
-        await refreshProfiles();
+        await refreshProfiles(true);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
@@ -126,14 +127,13 @@ export function ArchitectureNavigation({
     setEditingId(null);
   };
 
-  const deleteProfile = async (item: ProfileSummary) => {
+  const deleteProfile = async (item: WorkflowProfileSummary) => {
     if (item.builtin) return;
     try {
-      if (sessionId && profile === item.id && !await selectProfile("standard")) return;
       await request(`/api/workflow/profiles?profile=${encodeURIComponent(item.id)}`, {
         method: "DELETE",
       });
-      await refreshProfiles();
+      await refreshProfiles(true);
       if (profile === item.id) onSelectProfile("standard");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -158,7 +158,7 @@ export function ArchitectureNavigation({
             className="mc-arch__roleitem"
             data-active={profile === item.id}
             aria-pressed={profile === item.id}
-            onClick={() => void selectProfile(item.id)}
+            onClick={() => selectProfile(item.id)}
           >
             <span className="mc-arch__roleicon"><LuBot size={17} /></span>
             <span className="mc-arch__roletext">
@@ -213,7 +213,7 @@ export function ArchitectureNavigation({
         >
           <span className="mc-arch__roleicon"><LuBot size={17} /></span>
           <span className="mc-arch__roletext">
-            <span className="mc-arch__rolelabel">{role.data.name}</span>
+            <span className="mc-arch__rolelabel">{translateWorkflowNodeName(role.data.name)}</span>
             <span className="mc-arch__roleid">{role.data.role ?? role.id}</span>
           </span>
         </button>

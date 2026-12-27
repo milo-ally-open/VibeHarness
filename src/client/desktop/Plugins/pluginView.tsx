@@ -190,6 +190,7 @@ function PluginExtensionView() {
         ));
       }
       setError("");
+      window.dispatchEvent(new CustomEvent("vibe-harness:extensions-changed"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -200,7 +201,7 @@ function PluginExtensionView() {
   const toggleExtension = (extension: Extension) => {
     if (!extension.enabled) {
       setConfirmDialog({
-        eyebrow: "VIBEHARNESS PLUGIN",
+        eyebrow: translate("plugins.eyebrow"),
         title: translate("plugins.enableConfirmTitle", { name: extension.name }),
         message: translate("plugins.enableConfirm", { name: extension.name }),
         confirmLabel: translate("plugins.enable"),
@@ -230,6 +231,7 @@ function PluginExtensionView() {
       setSource("mine");
       setError("");
       await refresh();
+      window.dispatchEvent(new CustomEvent("vibe-harness:extensions-changed"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
@@ -253,6 +255,7 @@ function PluginExtensionView() {
       setError("");
       setNotice(translate("plugins.installNotice", { name: entry.name ?? entry.id }));
       await refresh(true);
+      window.dispatchEvent(new CustomEvent("vibe-harness:extensions-changed"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -270,6 +273,7 @@ function PluginExtensionView() {
       if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
       await refresh();
       setSelectedPluginId("");
+      window.dispatchEvent(new CustomEvent("vibe-harness:extensions-changed"));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -279,7 +283,7 @@ function PluginExtensionView() {
 
   const uninstallExtension = (extension: Extension) => {
     setConfirmDialog({
-      eyebrow: "VIBEHARNESS PLUGIN",
+      eyebrow: translate("plugins.eyebrow"),
       title: translate("plugins.removeTitle", { name: extension.name }),
       message: translate("plugins.uninstallConfirm", { name: extension.name }),
       confirmLabel: translate("plugins.remove"),
@@ -366,7 +370,10 @@ function PluginExtensionView() {
 
     {(source === "mine" || source === "official") && visibleExtensions.length > 0 && <>
       <h2 className="mc-plugin-section-title">
-        {translate(source === "mine" ? "plugins.installed" : "plugins.loaded")}（{visibleExtensions.length}）
+        {translate("plugins.countSuffix", {
+          title: translate(source === "mine" ? "plugins.installed" : "plugins.loaded"),
+          count: visibleExtensions.length,
+        })}
       </h2>
       <div className="mc-plugin-view__list">
         {visibleExtensions.map((extension) => (
@@ -379,9 +386,9 @@ function PluginExtensionView() {
             <div className="mc-plugin-card__body">
               <strong>{extension.name}</strong>
               <span>{extension.id} · {translate("plugins.version", { version: extension.version })} · {translate(extensionSourceLabels[extension.source])}</span>
-              {extension.tools.length > 0 && <span>{translate("plugins.tools", { items: extension.tools.join("、") })}</span>}
+              {extension.tools.length > 0 && <span>{translate("plugins.tools", { items: extension.tools.join(", ") })}</span>}
               {extension.commands && extension.commands.length > 0
-                && <span>{translate("plugins.commands", { items: extension.commands.map((command) => `/${command}`).join("、") })}</span>}
+                && <span>{translate("plugins.commands", { items: extension.commands.map((command) => `/${command}`).join(", ") })}</span>}
               {extension.error && <span className="mc-plugin-card__error">{extension.error}</span>}
             </div>
             <span className="mc-plugin-card__state" data-state={extension.state}>

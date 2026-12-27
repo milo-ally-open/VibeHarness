@@ -1,4 +1,5 @@
 import type { WallpaperKind, WallpaperSettings } from "./Background/wallpaper.js";
+import type { NotificationSoundSettings } from "./Notifications/notificationSound.js";
 
 export {};
 
@@ -10,6 +11,9 @@ declare global {
         sessionId: string;
         workspacePath: string;
         status: "completed" | "failed" | "budget_exhausted" | "aborted";
+        theme?: "light" | "dark";
+        title?: string;
+        body?: string;
       }): Promise<boolean>;
       onNotificationSession(listener: (target: {
         sessionId: string;
@@ -52,6 +56,41 @@ declare global {
       }>;
       prewarmWorkspace(workspace: string): Promise<{ started: boolean }>;
       listWorkspaces(): Promise<string[]>;
+      listWorkspaceDefinitions?(): Promise<Array<{
+        id: string;
+        name: string;
+        legacyRoot?: string;
+        folders: Array<{
+          id: string;
+          alias: string;
+          path: string;
+        }>;
+      }>>;
+      addWorkspaceFolder?(workspace: string): Promise<{
+        cancelled?: boolean;
+        workspace: {
+          id: string;
+          name: string;
+          folders: Array<{ id: string; alias: string; path: string }>;
+        };
+        workspaces: Array<{
+          id: string;
+          name: string;
+          folders: Array<{ id: string; alias: string; path: string }>;
+        }>;
+      }>;
+      removeWorkspaceFolder?(workspace: string, folderIdOrPath: string): Promise<{
+        workspace: {
+          id: string;
+          name: string;
+          folders: Array<{ id: string; alias: string; path: string }>;
+        };
+        workspaces: Array<{
+          id: string;
+          name: string;
+          folders: Array<{ id: string; alias: string; path: string }>;
+        }>;
+      }>;
       listWorkspaceSessions(workspace: string): Promise<Array<{
         id: string;
         createdAt: string;
@@ -68,8 +107,23 @@ declare global {
       }>;
       getWorkspaceNames(): Promise<Record<string, string>>;
       setWorkspaceName(workspace: string, name: string): Promise<Record<string, string>>;
-      revealWorkspace(workspace?: string): Promise<string>;
+      revealWorkspace(workspace?: string, folderPath?: string): Promise<string>;
       getStartupWallpaper(): WallpaperSettings | null;
+      getStartupNotificationSound?(): NotificationSoundSettings | null;
+      getNotificationSoundSettings?(): Promise<NotificationSoundSettings>;
+      importNotificationSound?(): Promise<{
+        canceled: boolean;
+        settings: NotificationSoundSettings;
+      }>;
+      updateNotificationSound?(patch: Partial<NotificationSoundSettings>): Promise<NotificationSoundSettings>;
+      resetNotificationSound?(): Promise<NotificationSoundSettings>;
+      rendererState?: {
+        getSync(): Record<string, string>;
+        set(key: string, value: string): void;
+        remove(key: string): void;
+        clear(): void;
+        flushSync(): boolean;
+      };
       importWallpapers(kind: WallpaperKind): Promise<{
         canceled: boolean;
         imported?: number;
@@ -112,6 +166,15 @@ declare global {
         forward(): Promise<unknown>;
         reload(): Promise<unknown>;
         setBounds(bounds: { x: number; y: number; width: number; height: number; visible: boolean }): Promise<unknown>;
+        setZoom?(zoomFactor: number): Promise<{
+          url: string;
+          title: string;
+          loading: boolean;
+          canGoBack: boolean;
+          canGoForward: boolean;
+          error: string;
+          zoomFactor?: number;
+        }>;
         getState(): Promise<{
           url: string;
           title: string;
@@ -119,6 +182,7 @@ declare global {
           canGoBack: boolean;
           canGoForward: boolean;
           error: string;
+          zoomFactor?: number;
         }>;
         openExternal(url?: string): Promise<void>;
         getSettings?(): Promise<{

@@ -293,6 +293,13 @@ test("read tool can read only files inside the user's trusted skill roots", asyn
     expect(allowed.isError).not.toBe(true);
     expect(allowed.content).toContain("Use concise formatting.");
 
+    const allowedWithUnrelatedFolder = await runtime.get(ToolCatalogToken).execute("read", {
+      path: skillFile,
+      folder: "Alma",
+    }, { sessionId: "session-skill", runId: "run-skill-with-folder" });
+    expect(allowedWithUnrelatedFolder.isError).not.toBe(true);
+    expect(allowedWithUnrelatedFolder.content).toContain("Use concise formatting.");
+
     const learned = await runtime.get(ToolCatalogToken).execute("read", {
       path: learnedSkillFile,
     }, { sessionId: "session-skill", runId: "run-learned-skill" });

@@ -1,0 +1,43 @@
+.mc-working-indicator {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+  color: var(--fg-subtle, #bbb);
+  font-size: var(--fs-sm, 12px);
+}
+
+.mc-working-indicator__copy {
+  display: inline-block;
+  min-width: 0;
+  line-height: 1.6;
+  animation: mc-working-copy-in .45s cubic-bezier(.2,.8,.2,1) backwards;
+  transition: opacity .28s ease, transform .28s ease;
+}
+.mc-working-indicator__copy[data-leaving="true"] {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.mc-working-indicator__glyph {
+  display: inline-block;
+  white-space: pre;
+  animation: mc-live-glyph-lilt 2.8s cubic-bezier(.3,.7,.3,1) infinite;
+}
+.mc-working-indicator__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes mc-working-copy-in {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-working-indicator__copy { animation: none; transition: none; }
+}

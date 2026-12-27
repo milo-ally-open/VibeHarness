@@ -48,6 +48,14 @@ export async function readMcpConfig(roots: {
   const servers: McpServerMap = {};
   const errors: string[] = [];
   const paths: Array<{ readonly path: string; readonly pluginDir?: string }> = [];
+  for (const root of [roots.workspaceRoot]) {
+    try {
+      const path = await mcpConfigPath(root, false);
+      if (path) paths.push({ path });
+    } catch (error) {
+      errors.push(`${join(root, ".vibeharness", "mcp.json")}: ${errorMessage(error)}`);
+    }
+  }
   for (const pluginRoot of roots.pluginRoots ?? []) {
     try {
       const candidate = join(pluginRoot, "mcp.json");
@@ -69,7 +77,7 @@ export async function readMcpConfig(roots: {
       errors.push(`${join(pluginRoot, "mcp.json")}: ${errorMessage(error)}`);
     }
   }
-  for (const root of [roots.homeDirectory, roots.workspaceRoot]) {
+  for (const root of [roots.homeDirectory]) {
     try {
       const path = await mcpConfigPath(root, false);
       if (path) paths.push({ path });

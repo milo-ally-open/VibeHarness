@@ -8,8 +8,45 @@ import { startServer } from "../server.js";
 
 const execFileAsync = promisify(execFile);
 const roots: string[] = [];
-const keys = ["VIBEHARNESS_WORKSPACE_ROOT", "VIBEHARNESS_CONFIG_DIR", "XDG_DATA_HOME"] as const;
+const keys = [
+  "VIBEHARNESS_WORKSPACE_ROOT",
+  "VIBEHARNESS_WORKSPACE_FOLDERS",
+  "VIBEHARNESS_CONFIG_DIR",
+  "XDG_DATA_HOME",
+] as const;
 const previous = new Map(keys.map((key) => [key, process.env[key]]));
+
+test("Git management deletes merged local branches through the HTTP route", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-delete-branch-"));
+  roots.push(root);
+  const workspace = join(root, "repo");
+  await mkdir(workspace);
+  await execFileAsync("git", ["init", "-b", "main", workspace]);
+  await execFileAsync("git", ["-C", workspace, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Initial"]);
+  await execFileAsync("git", ["-C", workspace, "branch", "feature/test"]);
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  delete process.env.VIBEHARNESS_WORKSPACE_FOLDERS;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  const server = await startServer({ port: 0 });
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    const { repos } = await (await fetch(`${base}/api/git/repos`)).json() as { repos: { folderId: string }[] };
+    const post = (name: string) => fetch(`${base}/api/git/manage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "branch-delete", folder: repos[0]!.folderId, name }),
+    });
+    const response = await post("feature/test");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    const branches = await execFileAsync("git", ["-C", workspace, "branch", "--list", "feature/test"]);
+    expect(branches.stdout.trim()).toBe("");
+    expect((await post("main")).ok).toBe(false);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
 
 afterEach(async () => {
   for (const key of keys) {
@@ -40,6 +77,62 @@ test("commit message generation requires staged changes before requesting a mode
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
       error: "There are no changes to generate a commit message for.",
+    });
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
+test("Git routes expose equal repository switcher and target individual folders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-multi-git-routes-"));
+  roots.push(root);
+  const repoA = join(root, "web");
+  const repoB = join(root, "api");
+  const docs = join(root, "docs");
+  await Promise.all([mkdir(repoA), mkdir(repoB), mkdir(docs)]);
+  await execFileAsync("git", ["init", repoA]);
+  await execFileAsync("git", ["init", repoB]);
+  await writeFile(join(repoA, "web.ts"), "export const web = 1;\n", "utf8");
+  await writeFile(join(repoB, "api.ts"), "export const api = 2;\n", "utf8");
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = repoA;
+  process.env.VIBEHARNESS_WORKSPACE_FOLDERS = JSON.stringify([
+    { id: "web", alias: "web", path: repoA },
+    { id: "api", alias: "api", path: repoB },
+    { id: "docs", alias: "docs", path: docs },
+  ]);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const reposResponse = await fetch(`${baseUrl}/api/git/repos`);
+    expect(reposResponse.status).toBe(200);
+    expect(await reposResponse.json()).toEqual({
+      repos: [
+        expect.objectContaining({ folderId: "web", alias: "web", path: repoA, isRepo: true, changedCount: 1 }),
+        expect.objectContaining({ folderId: "api", alias: "api", path: repoB, isRepo: true, changedCount: 1 }),
+        expect.objectContaining({ folderId: "docs", alias: "docs", path: docs, isRepo: false, changedCount: 0 }),
+      ],
+    });
+
+    const apiStatus = await fetch(`${baseUrl}/api/git/status?folder=api`);
+    expect(apiStatus.status).toBe(200);
+    expect(await apiStatus.json()).toMatchObject({
+      files: [{ path: "api.ts", untracked: true }],
+    });
+
+    const stageApi = await fetch(`${baseUrl}/api/git/stage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ folder: "api", paths: ["api.ts"] }),
+    });
+    expect(stageApi.status).toBe(200);
+
+    const stagedApiStatus = await fetch(`${baseUrl}/api/git/status?folder=api`);
+    expect(await stagedApiStatus.json()).toMatchObject({
+      files: [{ path: "api.ts", index: "A", untracked: false }],
     });
   } finally {
     await server.close();
@@ -88,6 +181,62 @@ test("Git routes expose status, stage changes, and return the staged diff", asyn
   }
 }, 20_000);
 
+test("Git routes expose equal repository switcher and target individual folders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-multi-git-routes-"));
+  roots.push(root);
+  const repoA = join(root, "web");
+  const repoB = join(root, "api");
+  const docs = join(root, "docs");
+  await Promise.all([mkdir(repoA), mkdir(repoB), mkdir(docs)]);
+  await execFileAsync("git", ["init", repoA]);
+  await execFileAsync("git", ["init", repoB]);
+  await writeFile(join(repoA, "web.ts"), "export const web = 1;\n", "utf8");
+  await writeFile(join(repoB, "api.ts"), "export const api = 2;\n", "utf8");
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = repoA;
+  process.env.VIBEHARNESS_WORKSPACE_FOLDERS = JSON.stringify([
+    { id: "web", alias: "web", path: repoA },
+    { id: "api", alias: "api", path: repoB },
+    { id: "docs", alias: "docs", path: docs },
+  ]);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const reposResponse = await fetch(`${baseUrl}/api/git/repos`);
+    expect(reposResponse.status).toBe(200);
+    expect(await reposResponse.json()).toEqual({
+      repos: [
+        expect.objectContaining({ folderId: "web", alias: "web", path: repoA, isRepo: true, changedCount: 1 }),
+        expect.objectContaining({ folderId: "api", alias: "api", path: repoB, isRepo: true, changedCount: 1 }),
+        expect.objectContaining({ folderId: "docs", alias: "docs", path: docs, isRepo: false, changedCount: 0 }),
+      ],
+    });
+
+    const apiStatus = await fetch(`${baseUrl}/api/git/status?folder=api`);
+    expect(apiStatus.status).toBe(200);
+    expect(await apiStatus.json()).toMatchObject({
+      files: [{ path: "api.ts", untracked: true }],
+    });
+
+    const stageApi = await fetch(`${baseUrl}/api/git/stage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ folder: "api", paths: ["api.ts"] }),
+    });
+    expect(stageApi.status).toBe(200);
+
+    const stagedApiStatus = await fetch(`${baseUrl}/api/git/status?folder=api`);
+    expect(await stagedApiStatus.json()).toMatchObject({
+      files: [{ path: "api.ts", index: "A", untracked: false }],
+    });
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
 test("commit message route passes staged context and returns a draft without committing", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-git-message-success-"));
   roots.push(root);
@@ -122,6 +271,62 @@ test("commit message route passes staged context and returns a draft without com
     expect(observedPatch).toContain("+export const enabled = true;");
     const status = await execFileAsync("git", ["-C", workspace, "status", "--porcelain"]);
     expect(status.stdout.trim()).toContain("A  feature.ts");
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
+test("Git routes expose equal repository switcher and target individual folders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-multi-git-routes-"));
+  roots.push(root);
+  const repoA = join(root, "web");
+  const repoB = join(root, "api");
+  const docs = join(root, "docs");
+  await Promise.all([mkdir(repoA), mkdir(repoB), mkdir(docs)]);
+  await execFileAsync("git", ["init", repoA]);
+  await execFileAsync("git", ["init", repoB]);
+  await writeFile(join(repoA, "web.ts"), "export const web = 1;\n", "utf8");
+  await writeFile(join(repoB, "api.ts"), "export const api = 2;\n", "utf8");
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = repoA;
+  process.env.VIBEHARNESS_WORKSPACE_FOLDERS = JSON.stringify([
+    { id: "web", alias: "web", path: repoA },
+    { id: "api", alias: "api", path: repoB },
+    { id: "docs", alias: "docs", path: docs },
+  ]);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+
+  const server = await startServer({ port: 0 });
+  try {
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const reposResponse = await fetch(`${baseUrl}/api/git/repos`);
+    expect(reposResponse.status).toBe(200);
+    expect(await reposResponse.json()).toEqual({
+      repos: [
+        expect.objectContaining({ folderId: "web", alias: "web", path: repoA, isRepo: true, changedCount: 1 }),
+        expect.objectContaining({ folderId: "api", alias: "api", path: repoB, isRepo: true, changedCount: 1 }),
+        expect.objectContaining({ folderId: "docs", alias: "docs", path: docs, isRepo: false, changedCount: 0 }),
+      ],
+    });
+
+    const apiStatus = await fetch(`${baseUrl}/api/git/status?folder=api`);
+    expect(apiStatus.status).toBe(200);
+    expect(await apiStatus.json()).toMatchObject({
+      files: [{ path: "api.ts", untracked: true }],
+    });
+
+    const stageApi = await fetch(`${baseUrl}/api/git/stage`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ folder: "api", paths: ["api.ts"] }),
+    });
+    expect(stageApi.status).toBe(200);
+
+    const stagedApiStatus = await fetch(`${baseUrl}/api/git/status?folder=api`);
+    expect(await stagedApiStatus.json()).toMatchObject({
+      files: [{ path: "api.ts", index: "A", untracked: false }],
+    });
   } finally {
     await server.close();
   }

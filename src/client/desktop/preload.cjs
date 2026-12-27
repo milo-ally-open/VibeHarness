@@ -66,6 +66,15 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   listWorkspaces() {
     return ipcRenderer.invoke("vibeharness:list-workspaces");
   },
+  listWorkspaceDefinitions() {
+    return ipcRenderer.invoke("vibeharness:list-workspace-definitions");
+  },
+  addWorkspaceFolder(workspace) {
+    return ipcRenderer.invoke("vibeharness:add-workspace-folder", workspace);
+  },
+  removeWorkspaceFolder(workspace, folderIdOrPath) {
+    return ipcRenderer.invoke("vibeharness:remove-workspace-folder", workspace, folderIdOrPath);
+  },
   listWorkspaceSessions(workspace) {
     return ipcRenderer.invoke("vibeharness:list-workspace-sessions", workspace);
   },
@@ -78,11 +87,43 @@ contextBridge.exposeInMainWorld("vibeHarness", {
   setWorkspaceName(workspace, name) {
     return ipcRenderer.invoke("vibeharness:set-workspace-name", workspace, name);
   },
-  revealWorkspace(workspace) {
-    return ipcRenderer.invoke("vibeharness:reveal-workspace", workspace);
+  revealWorkspace(workspace, folderPath) {
+    return ipcRenderer.invoke("vibeharness:reveal-workspace", workspace, folderPath);
   },
   getStartupWallpaper() {
     return ipcRenderer.sendSync("vibeharness:startup-wallpaper");
+  },
+  getStartupNotificationSound() {
+    return ipcRenderer.sendSync("vibeharness:startup-notification-sound");
+  },
+  getNotificationSoundSettings() {
+    return ipcRenderer.invoke("vibeharness:get-notification-sound");
+  },
+  importNotificationSound() {
+    return ipcRenderer.invoke("vibeharness:import-notification-sound");
+  },
+  updateNotificationSound(patch) {
+    return ipcRenderer.invoke("vibeharness:update-notification-sound", patch);
+  },
+  resetNotificationSound() {
+    return ipcRenderer.invoke("vibeharness:reset-notification-sound");
+  },
+  rendererState: {
+    getSync() {
+      return ipcRenderer.sendSync("vibeharness:renderer-state-get");
+    },
+    set(key, value) {
+      ipcRenderer.send("vibeharness:renderer-state-set", { key, value });
+    },
+    remove(removeKey) {
+      ipcRenderer.send("vibeharness:renderer-state-set", { removeKey });
+    },
+    clear() {
+      ipcRenderer.send("vibeharness:renderer-state-set", { clear: true });
+    },
+    flushSync() {
+      return ipcRenderer.sendSync("vibeharness:renderer-state-flush");
+    },
   },
   importWallpapers(kind) {
     return ipcRenderer.invoke("vibeharness:import-wallpapers", kind);
@@ -122,6 +163,7 @@ contextBridge.exposeInMainWorld("vibeHarness", {
     forward() { return ipcRenderer.invoke("vibeharness:browser-forward"); },
     reload() { return ipcRenderer.invoke("vibeharness:browser-reload"); },
     setBounds(bounds) { return ipcRenderer.invoke("vibeharness:browser-set-bounds", bounds); },
+    setZoom(zoomFactor) { return ipcRenderer.invoke("vibeharness:browser-set-zoom", zoomFactor); },
     getState() { return ipcRenderer.invoke("vibeharness:browser-get-state"); },
     openExternal(url) { return ipcRenderer.invoke("vibeharness:browser-open-external", url); },
     getSettings() { return ipcRenderer.invoke("vibeharness:browser-get-settings"); },

@@ -9,8 +9,13 @@ import {
   LuSparkles,
 } from "react-icons/lu";
 import type { ToolLifecycleEvent } from "./toolEvents.js";
+import { formatReasoningPreview } from "./toolProgress.js";
 import { translate } from "../I18n/i18n.js";
 import "./toolActivityGroup.css";
+import "./liveText.css";
+import { LiveText } from "./liveText.js";
+import { toolDisplayName } from "./toolDisplayName.js";
+import { displayBrowserAddress } from "../Browser/browserAddress.js";
 
 type PlanStep = {
   readonly title: string;
@@ -66,34 +71,30 @@ function extractPlanSteps(
 function actionSummary(event: ToolLifecycleEvent | undefined) {
   if (!event) return undefined;
   if (event.type === "assistant_reasoning_stream") {
-    const detail = typeof event.text === "string"
-      ? event.text.replace(/\s+/gu, " ").replaceAll("**", "").trim()
-      : "";
+    const detail = formatReasoningPreview(event.text);
     return {
       label: translate(event.streaming === true ? "toolCard.thinking" : "toolCard.reasoning"),
       detail,
-      status: translate(event.streaming === true ? "toolCard.generating" : "toolCard.completed"),
+      status: event.streaming === true ? "" : translate("toolCard.completed"),
       statusKind: event.streaming === true ? "running" : "ok",
     };
   }
   if (event.type !== "tool_start" && event.type !== "tool_result") return undefined;
   const tool = typeof event.tool === "string" ? event.tool : "";
-  const translatedTool = translate(`tool.name.${tool}`);
-  const label = translatedTool === `tool.name.${tool}`
-    ? tool || translate("toolCard.tool")
-    : translatedTool;
+  const label = tool ? toolDisplayName(tool) : translate("toolCard.tool");
   const input = event.input && typeof event.input === "object" && !Array.isArray(event.input)
     ? event.input as Record<string, unknown>
     : {};
-  const detail = [input.command, input.path, input.pattern, input.query, input.url, input.description, input.task, input.name]
+  const rawDetail = [input.command, input.path, input.pattern, input.query, input.url, input.description, input.task, input.name]
     .find((value): value is string => typeof value === "string" && value.trim().length > 0)
     ?.trim();
+  const detail = rawDetail && /^https?:\/\//i.test(rawDetail) ? displayBrowserAddress(rawDetail) : rawDetail;
   const running = event.type === "tool_start";
   const failed = !running && event.isError === true;
   return {
     label,
     detail,
-    status: translate(running ? "toolCard.running" : failed ? "toolCard.failure" : "toolCard.completed"),
+    status: running ? "" : translate(failed ? "toolCard.failure" : "toolCard.completed"),
     statusKind: running ? "running" : failed ? "failed" : "ok",
   };
 }
@@ -164,19 +165,21 @@ export function ToolActivityGroup({
   const toolCount = new Set(toolCalls.map((event, index) =>
     typeof event.callId === "string" ? event.callId : `tool:${index}`)).size;
   const failureCount = visibleEvents.filter((event) => event.type === "tool_result" && event.isError === true).length;
-  const summary = currentEventIndex >= 0
-    ? activeSummary
+  // A tool result can arrive before the next model request starts. Keep the
+  // current action visible throughout that gap while the run is still active.
+  const liveSummary = running;
+  const summary = liveSummary && activeSummary
+    ? { ...activeSummary, status: "", statusKind: "running" }
     : {
-        label: "本轮摘要",
-        detail: `思考 ${thoughts} 次 · 工具 ${toolCount} 次`,
+        label: translate("chat.turnSummary"),
+        detail: translate("chat.summaryCounts", { thoughts, tools: toolCount }),
         status: failureCount > 0
-          ? `失败 ${failureCount} 项`
+          ? translate("chat.failedCount", { count: failureCount })
           : planSteps.length > 0
-            ? `${planCompleted}/${planSteps.length} 步骤`
+            ? translate("chat.stepFraction", { done: planCompleted, total: planSteps.length })
             : translate("toolCard.completed"),
         statusKind: failureCount > 0 ? "failed" : "ok",
       };
-
   return <section className="mc-toolactivity" aria-label={translate("chat.timeline")}>
     {planSteps.length > 0 ? <div className="mc-taskcard-wrap">
       <button
@@ -187,7 +190,7 @@ export function ToolActivityGroup({
         onClick={() => setTaskOpen((value) => !value)}
       >
         <span className="mc-taskcard__ring" aria-hidden="true" />
-        <span className="mc-taskcard__progress">{`${planCompleted}/${planSteps.length} 步骤`}</span>
+        <span className="mc-taskcard__progress">{translate("chat.stepFraction", { done: planCompleted, total: planSteps.length })}</span>
         {!taskOpen && activePlanStep ? <span className="mc-taskcard__active">{activePlanStep.title}</span> : null}
         <LuChevronRight className="mc-toolactivity__chevron" size={14} data-open={taskOpen} aria-hidden="true" />
       </button>
@@ -222,10 +225,10 @@ export function ToolActivityGroup({
           setOpen((value) => !value);
         }}
       >
-        {summary ? <span className="mc-toolactivity__summary" title={[summary.label, summary.detail, summary.status].filter(Boolean).join(" · ")}>
-          <span className="mc-toolactivity__summary-label">{summary.label}</span>
-          {summary.detail ? <span className="mc-toolactivity__summary-detail">{summary.detail}</span> : null}
-          <span className="mc-toolactivity__summary-status" data-status={summary.statusKind}>{summary.status}</span>
+        {summary ? <span className="mc-toolactivity__summary" data-running={summary.statusKind === "running" || undefined} title={[summary.label, summary.detail, summary.status].filter(Boolean).join(" · ")}>
+          <span className="mc-toolactivity__summary-label">{summary.statusKind === "running" ? <LiveText text={summary.label} /> : summary.label}</span>
+          {summary.detail ? <span className="mc-toolactivity__summary-detail">{summary.statusKind === "running" ? <LiveText text={summary.detail} /> : summary.detail}</span> : null}
+          {summary.status ? <span className="mc-toolactivity__summary-status" data-status={summary.statusKind}>{summary.status}</span> : null}
         </span> : <><LuSparkles className="mc-toolactivity__summary-icon" size={14} aria-hidden="true" /><span>{translate("chat.timeline")}</span></>}
         <LuChevronRight className="mc-toolactivity__chevron" size={14} data-open={open} aria-hidden="true" />
       </button>

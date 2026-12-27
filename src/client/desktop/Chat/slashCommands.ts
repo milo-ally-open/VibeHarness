@@ -3,10 +3,10 @@ export type SlashCommandSuggestion = {
   readonly description?: string;
   readonly source: string;
   readonly pluginName?: string;
-  readonly mode?: "plan" | "goal";
+  readonly mode?: "plan" | "goal" | "learn";
 };
 
-export type ComposerMode = "default" | "plan" | "goal";
+export type ComposerMode = "default" | "plan" | "goal" | "learn";
 
 export type GoalSlashCommand =
   | { readonly action: "open" }
@@ -45,16 +45,22 @@ export const MODE_SLASH_COMMANDS: readonly SlashCommandSuggestion[] = [
     source: "builtin:mode",
     mode: "goal",
   },
+  {
+    name: "learn",
+    description: "主动学习：从当前对话提炼并蒸馏可复用的技能",
+    source: "builtin:mode",
+    mode: "learn",
+  },
 ];
 
 export function parseModeSlashCommand(text: string): {
   readonly mode: Exclude<ComposerMode, "default">;
   readonly task: string;
 } | null {
-  const match = /^\/(plan|goal)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  const match = /^\/(plan|goal|learn)(?:\s+([\s\S]*))?$/i.exec(text.trim());
   if (!match) return null;
   return {
-    mode: match[1]!.toLowerCase() as "plan" | "goal",
+    mode: match[1]!.toLowerCase() as Exclude<ComposerMode, "default">,
     task: match[2]?.trim() ?? "",
   };
 }
@@ -93,6 +99,65 @@ export function resolveComposerModeAfterSessionLoad(input: {
     mode: preserveCurrentMode ? input.currentMode : input.loadedMode,
     persistToLoadedSession: preserveCurrentMode,
   };
+}
+
+/** Auto-fill or clear the default learn prompt when switching into or out of learn mode. */
+export function resolveLearnModeDraftTransition(input: {
+  readonly previousMode: ComposerMode;
+  readonly nextMode: ComposerMode;
+  readonly draft: string;
+  readonly defaultPrompt: string;
+}): { readonly text: string; readonly caret: number } | null {
+  const defaultTrimmed = input.defaultPrompt.trim();
+  const draftTrimmed = input.draft.trim();
+  if (input.nextMode === "learn" && input.previousMode !== "learn") {
+    if (!draftTrimmed && defaultTrimmed) {
+      return { text: input.defaultPrompt, caret: input.defaultPrompt.length };
+    }
+    return null;
+  }
+  if (input.previousMode === "learn" && input.nextMode !== "learn") {
+    if (draftTrimmed === defaultTrimmed) {
+      return { text: "", caret: 0 };
+    }
+    return null;
+  }
+  return null;
+}
+
+/** Compute the next composer draft when exiting an active mode chip. */
+export function resolveModeChipExitDraft(input: {
+  readonly mode: ComposerMode;
+  readonly draft: string;
+  readonly defaultLearnPrompt: string;
+}): { readonly text: string; readonly caret: number } | null {
+  const previousMode = visibleComposerMode(input.mode, input.draft);
+  const typedMode = parseModeSlashCommand(input.draft);
+  const baseDraft = typedMode ? typedMode.task : input.draft;
+  const transition = resolveLearnModeDraftTransition({
+    previousMode,
+    nextMode: "default",
+    draft: baseDraft,
+    defaultPrompt: input.defaultLearnPrompt,
+  });
+  if (transition) return transition;
+  if (typedMode) return { text: typedMode.task, caret: typedMode.task.length };
+  return null;
+}
+
+/** Resolve the prompt text submitted when learn mode is sent without extra user input. */
+export function resolveLearnModeSubmissionText(input: {
+  readonly mode: ComposerMode;
+  readonly content: string;
+  readonly defaultPrompt: string;
+  readonly hasImages?: boolean;
+  readonly hasStructuredSelection?: boolean;
+}): string {
+  if (input.content.trim()) return input.content;
+  if (input.mode !== "learn" || input.hasStructuredSelection || input.hasImages) {
+    return input.content;
+  }
+  return input.defaultPrompt.trim();
 }
 
 export type SlashSkillSuggestion = {
@@ -183,7 +248,7 @@ export function filterSlashCommands(
       const rightPrefix = right.name.toLowerCase().startsWith(needle) ? 0 : 1;
       return leftPrefix - rightPrefix || left.name.localeCompare(right.name);
     })
-    .slice(0, 8);
+    .slice(0, 24);
 }
 
 export function insertSlashCommand(name: string): string {
@@ -200,6 +265,52 @@ export function moveSlashCommandIndex(
   return direction === "next"
     ? (normalized + 1) % count
     : (normalized - 1 + count) % count;
+}
+
+export type SlashSkillCatalogEntry = {
+  readonly id: string;
+  readonly type: string;
+  readonly name: string;
+  readonly description: string;
+  readonly source: string;
+  readonly installed: boolean;
+  readonly installable: boolean;
+  readonly channel?: "community";
+};
+
+export function mergeSlashSkills(input: {
+  readonly installedSkills: readonly { readonly name: string; readonly description: string; readonly source: string }[];
+  readonly officialEntries?: readonly SlashSkillCatalogEntry[];
+  readonly communityEntries?: readonly SlashSkillCatalogEntry[];
+}): SlashSkillSuggestion[] {
+  const choices = new Map<string, SlashSkillSuggestion>();
+  for (const skill of input.installedSkills) {
+    choices.set(skill.name, {
+      id: skill.name,
+      name: skill.name,
+      description: skill.description,
+      source: skill.source,
+      installed: true,
+    });
+  }
+  const catalogs = [
+    ...(input.officialEntries ?? []),
+    ...(input.communityEntries ?? []),
+  ];
+  for (const entry of catalogs) {
+    if (entry.type !== "skill" || !entry.installable) continue;
+    const existing = choices.get(entry.id);
+    if (existing?.installed) continue;
+    choices.set(entry.id, {
+      id: entry.id,
+      name: entry.name,
+      description: entry.description,
+      source: entry.source,
+      installed: existing?.installed === true || entry.installed,
+      ...(entry.channel ? { channel: entry.channel } : {}),
+    });
+  }
+  return [...choices.values()];
 }
 
 export function filterSlashSkills(

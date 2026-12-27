@@ -1,8 +1,9 @@
 import { watch, type FSWatcher } from "node:fs";
 import { resolve } from "node:path";
 import { IGNORED_ENTRY_NAMES } from "../Files/files.js";
+import type { WorkspaceFolderEntry } from "../Folders/workspaceFolders.js";
 
-const DEFAULT_DEBOUNCE_MS = 400;
+const DEFAULT_DEBOUNCE_MS = 500;
 const MAX_PATHS = 200;
 
 export interface WorkspaceChange {
@@ -12,19 +13,38 @@ export interface WorkspaceChange {
   readonly degraded: boolean;
 }
 
+export interface MultiFolderWorkspaceChange extends WorkspaceChange {
+  readonly folderId: string;
+  readonly alias: string;
+  readonly prefixedPaths: readonly string[];
+}
+
 export interface WorkspaceWatcher {
   readonly root: string;
   close(): void;
 }
 
+export interface MultiFolderWorkspaceWatcher {
+  folders(): readonly WorkspaceFolderEntry[];
+  setFolders(folders: readonly WorkspaceFolderEntry[]): void;
+  close(): void;
+}
+
 function classifyPath(path: string): { ignored: boolean; git: boolean } {
-  const segments = path.split(/[\\/]/).filter(Boolean);
-  if (!segments.length) return { ignored: true, git: false };
-  if (segments[0] === ".git") return { ignored: true, git: true };
-  return {
-    ignored: segments.some((segment) => IGNORED_ENTRY_NAMES.has(segment)),
-    git: false,
-  };
+  let start = 0;
+  let hasSegment = false;
+  while (start < path.length) {
+    while (start < path.length && (path[start] === "/" || path[start] === "\\")) start += 1;
+    if (start >= path.length) break;
+    let end = start;
+    while (end < path.length && path[end] !== "/" && path[end] !== "\\") end += 1;
+    const segment = path.slice(start, end);
+    if (!hasSegment && segment === ".git") return { ignored: true, git: true };
+    hasSegment = true;
+    if (IGNORED_ENTRY_NAMES.has(segment)) return { ignored: true, git: false };
+    start = end + 1;
+  }
+  return hasSegment ? { ignored: false, git: false } : { ignored: true, git: false };
 }
 
 export function createWorkspaceWatcher(options: {
@@ -119,6 +139,72 @@ export function createWorkspaceWatcher(options: {
       watcher = undefined;
       pendingPaths.clear();
       pendingGit = false;
+    },
+  };
+}
+
+export function createMultiFolderWorkspaceWatcher(options: {
+  readonly folders: readonly WorkspaceFolderEntry[];
+  readonly onChange: (change: MultiFolderWorkspaceChange) => void;
+  readonly debounceMs?: number;
+}): MultiFolderWorkspaceWatcher {
+  let closed = false;
+  let currentFolders: WorkspaceFolderEntry[] = [...options.folders];
+  const watchers = new Map<string, { folder: WorkspaceFolderEntry; watcher: WorkspaceWatcher }>();
+
+  const syncWatchers = (folders: readonly WorkspaceFolderEntry[]): void => {
+    currentFolders = [...folders];
+    if (closed) return;
+    const nextByRoot = new Map<string, WorkspaceFolderEntry>();
+    for (const folder of folders) {
+      const rootKey = process.platform === "win32"
+        ? resolve(folder.path).toLowerCase()
+        : resolve(folder.path);
+      if (!nextByRoot.has(rootKey)) nextByRoot.set(rootKey, folder);
+    }
+
+    for (const [rootKey, entry] of watchers) {
+      if (!nextByRoot.has(rootKey)) {
+        entry.watcher.close();
+        watchers.delete(rootKey);
+      } else {
+        entry.folder = nextByRoot.get(rootKey)!;
+      }
+    }
+
+    for (const [rootKey, folder] of nextByRoot) {
+      if (watchers.has(rootKey)) continue;
+      const watcher = createWorkspaceWatcher({
+        root: folder.path,
+        ...(options.debounceMs === undefined ? {} : { debounceMs: options.debounceMs }),
+        onChange: (change) => {
+          const active = watchers.get(rootKey)?.folder ?? folder;
+          options.onChange({
+            ...change,
+            folderId: active.id,
+            alias: active.alias,
+            prefixedPaths: change.paths.map((item) => `${active.alias}/${item}`),
+          });
+        },
+      });
+      watchers.set(rootKey, { folder, watcher });
+    }
+  };
+
+  syncWatchers(options.folders);
+
+  return {
+    folders() {
+      return currentFolders;
+    },
+    setFolders(folders) {
+      syncWatchers(folders);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      for (const entry of watchers.values()) entry.watcher.close();
+      watchers.clear();
     },
   };
 }

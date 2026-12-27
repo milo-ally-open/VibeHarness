@@ -7,6 +7,7 @@ const execFileAsync = promisify(execFile);
 
 export type GitFileStatus = {
   readonly path: string;
+  readonly originalPath?: string;
   readonly index: string;
   readonly worktree: string;
   readonly untracked: boolean;
@@ -48,6 +49,71 @@ export type GitBranch = {
   readonly current: boolean;
 };
 
+export type GitStash = { readonly ref: string; readonly hash: string; readonly subject: string };
+
+export async function listGitStashes(workspace: string): Promise<GitStash[]> {
+  const root = await resolveGitRoot(workspace);
+  const result = await runGit(root, ["stash", "list", "--format=%gd%x00%H%x00%gs"]);
+  return result.stdout.split(/\r?\n/).filter(Boolean).map((line) => {
+    const [ref = "", hash = "", subject = ""] = line.split("\0");
+    return { ref, hash, subject };
+  });
+}
+
+export async function saveGitStash(workspace: string, message: string, includeUntracked = false): Promise<void> {
+  if (message.length > 500 || message.includes("\0")) throw new TypeError("Invalid stash message.");
+  const root = await resolveGitRoot(workspace);
+  const status = await getGitStatus(root);
+  if (!status.files.some((file) => includeUntracked || !file.untracked)) {
+    throw new GitUnavailableError("There are no eligible changes to stash.");
+  }
+  await runGit(root, ["stash", "push", ...(includeUntracked ? ["--include-untracked"] : []),
+    ...(message.trim() ? ["-m", message.trim()] : [])]);
+}
+
+export async function applyGitStash(workspace: string, hash: string): Promise<void> {
+  const stash = await findGitStash(workspace, hash);
+  await runGit(workspace, ["stash", "apply", stash.hash]);
+}
+
+export async function dropGitStash(workspace: string, hash: string): Promise<void> {
+  const stash = await findGitStash(workspace, hash);
+  await runGit(workspace, ["stash", "drop", stash.ref]);
+}
+
+async function findGitStash(workspace: string, hash: string): Promise<GitStash> {
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(hash)) throw new TypeError("Invalid stash ID.");
+  const stash = (await listGitStashes(workspace)).find((item) => item.hash === hash);
+  if (!stash) throw new GitUnavailableError("The selected stash no longer exists.");
+  return stash;
+}
+
+export async function fetchGitChanges(workspace: string): Promise<string> {
+  const root = await resolveGitRoot(workspace);
+  return summarizeCommand(await runGit(root, ["fetch"], { timeoutMs: 120_000, remote: true })) || "Fetched.";
+}
+
+export async function renameGitBranch(workspace: string, oldName: string, newName: string): Promise<void> {
+  const root = await resolveGitRoot(workspace);
+  await validateLocalBranch(root, oldName);
+  await validateLocalBranch(root, newName);
+  await runGit(root, ["branch", "-m", oldName, newName]);
+}
+
+export async function deleteGitBranch(workspace: string, name: string): Promise<void> {
+  const root = await resolveGitRoot(workspace);
+  await validateLocalBranch(root, name);
+  // Git refuses to delete the checked-out branch or an unmerged branch.
+  await runGit(root, ["branch", "-d", "--", name]);
+}
+
+async function validateLocalBranch(root: string, name: string): Promise<void> {
+  if (!name || name.length > 200 || name.startsWith("-") || name.includes("\0") || name.includes("@{")) {
+    throw new TypeError("Invalid local branch name.");
+  }
+  await runGit(root, ["check-ref-format", "--branch", name]);
+}
+
 export class GitUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -58,22 +124,28 @@ export class GitUnavailableError extends Error {
 export async function getGitStatus(workspace: string): Promise<GitStatus> {
   const rootResult = await runGit(workspace, ["rev-parse", "--show-toplevel"]);
   const root = resolve(rootResult.stdout.trim());
-  const statusResult = await runGit(root, ["status", "--porcelain=v1", "-z", "--branch"]);
+  // Status otherwise refreshes the index, which can trigger workspace watchers
+  // and cause a new status request for every refresh.
+  const statusResult = await runGit(root, ["status", "--porcelain=v1", "-z", "--branch"], { readOnly: true });
   const entries = statusResult.stdout.split("\0");
   const branchHeader = entries.find((entry) => entry.startsWith("## ")) ?? "## HEAD";
-  const [branchPart, upstreamPart] = branchHeader.slice(3).split("...");
+  const [branchPart, upstreamPart] = branchHeader.slice(3).replace(/^(?:No commits yet on |Initial commit on )/, "").split("...");
   const branch = branchPart?.split(" ")[0] || "HEAD";
   const upstream = upstreamPart?.split(" ")[0] ?? "";
   const ahead = Number(/ahead (\d+)/.exec(branchHeader)?.[1] ?? 0);
   const behind = Number(/behind (\d+)/.exec(branchHeader)?.[1] ?? 0);
   const files: GitFileStatus[] = [];
 
-  for (const entry of entries) {
+  for (let indexInOutput = 0; indexInOutput < entries.length; indexInOutput++) {
+    const entry = entries[indexInOutput] ?? "";
     if (entry.length < 4 || entry.startsWith("## ")) continue;
     const index = entry[0] ?? " ";
     const worktree = entry[1] ?? " ";
+    const renamed = index === "R" || index === "C" || worktree === "R" || worktree === "C";
+    const originalPath = renamed ? entries[++indexInOutput] : undefined;
     files.push({
       path: entry.slice(3),
+      ...(originalPath ? { originalPath } : {}),
       index,
       worktree,
       untracked: index === "?" && worktree === "?",
@@ -125,7 +197,7 @@ export async function getGitDiff(
 
   const args = ["diff", "--no-ext-diff", "--no-textconv"];
   if (staged) args.push("--cached");
-  args.push("--", filePath);
+  args.push("--", filePath, ...(entry?.originalPath ? [entry.originalPath] : []));
   const result = await runGit(status.root, args);
   return result.stdout;
 }
@@ -140,9 +212,14 @@ export async function unstageGitPaths(workspace: string, paths: unknown): Promis
   const safePaths = await validatePaths(workspace, paths);
   if (safePaths.length === 0) throw new TypeError("At least one workspace path is required.");
   const root = await resolveGitRoot(workspace);
+  const status = await getGitStatus(root);
+  const expanded = new Set(safePaths);
+  for (const file of status.files) {
+    if (expanded.has(file.path) && file.originalPath) expanded.add(file.originalPath);
+  }
   const hasHead = await runGit(root, ["rev-parse", "--verify", "HEAD"]).then(() => true, () => false);
-  if (hasHead) await runGit(root, ["restore", "--staged", "--", ...safePaths]);
-  else await runGit(root, ["rm", "--cached", "-r", "--", ...safePaths]);
+  if (hasHead) await runGit(root, ["restore", "--staged", "--", ...expanded]);
+  else await runGit(root, ["rm", "--cached", "-r", "--", ...expanded]);
 }
 
 export async function stageAllGitChanges(workspace: string): Promise<void> {
@@ -178,12 +255,24 @@ export async function commitGitChanges(workspace: string, message: string): Prom
   return { hash, shortHash, author, timestamp: Number(timestamp), subject };
 }
 
-export async function listGitCommits(workspace: string, limit = 30): Promise<GitCommit[]> {
+export async function amendGitCommit(workspace: string, message: string, expectedHead: string): Promise<void> {
+  const text = message.trim();
+  if (!text || text.length > 8_000) throw new TypeError("Commit message must contain 1–8000 characters.");
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(expectedHead)) throw new TypeError("Invalid commit ID.");
+  const root = await resolveGitRoot(workspace);
+  const head = (await runGit(root, ["rev-parse", "HEAD"])).stdout.trim();
+  if (head !== expectedHead) throw new GitUnavailableError("HEAD changed. Refresh and review the latest commit before amending.");
+  await runGit(root, ["commit", "--amend", "-m", text]);
+}
+
+export async function listGitCommits(workspace: string, limit = 30, skip = 0): Promise<GitCommit[]> {
   const safeLimit = Math.min(100, Math.max(1, Math.trunc(limit)));
+  if (!Number.isSafeInteger(skip) || skip < 0 || skip > 1_000_000) throw new TypeError("Invalid Git history offset.");
   const root = await resolveGitRoot(workspace);
   const result = await runGit(root, [
     "log",
     `-${safeLimit}`,
+    `--skip=${skip}`,
     "--format=%H%x00%h%x00%an%x00%at%x00%s",
   ]).catch((error: unknown) => {
     if (error instanceof GitUnavailableError && /does not have any commits yet|unknown revision or path/i.test(error.message)) {
@@ -273,8 +362,9 @@ export async function createGitBranch(workspace: string, name: string): Promise<
 
 export async function switchGitBranch(workspace: string, name: string): Promise<void> {
   const branch = name.trim();
-  if (!branch || branch.length > 200) throw new TypeError("A valid branch name is required.");
-  await runGit(await resolveGitRoot(workspace), ["switch", branch]);
+  const root = await resolveGitRoot(workspace);
+  await validateLocalBranch(root, branch);
+  await runGit(root, ["switch", branch]);
 }
 
 export async function pullGitChanges(workspace: string): Promise<string> {
@@ -341,19 +431,19 @@ function summarizeCommand(result: { readonly stdout: string; readonly stderr: st
 async function runGit(
   cwd: string,
   args: readonly string[],
-  options: { readonly timeoutMs?: number; readonly remote?: boolean } = {},
+  options: { readonly timeoutMs?: number; readonly remote?: boolean; readonly readOnly?: boolean } = {},
 ): Promise<{ readonly stdout: string; readonly stderr: string }> {
   try {
-    return await execFileAsync("git", ["-C", cwd, ...args], {
+    const readOnly = options.readOnly || ["diff", "show", "log", "status"].includes(args[0] ?? "");
+    return await execFileAsync("git", ["--literal-pathspecs", "-C", cwd, ...args], {
       encoding: "utf8",
       timeout: options.timeoutMs ?? 10_000,
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
-      ...(options.remote ? {
+      ...(options.remote || readOnly ? {
         env: {
           ...process.env,
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_EDITOR: "true",
+          ...(options.remote ? { GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
         },
       } : {}),

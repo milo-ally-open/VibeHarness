@@ -27,6 +27,8 @@ type InspectorHomeProps = {
   readonly onOpenSearch: () => void;
   readonly onOpenReview: () => void;
   readonly onOpenSubagents: () => void;
+  readonly onOpenGoal: () => void;
+  readonly onOpenPlan: () => void;
   readonly onOpenSideChat: () => void;
   readonly onOpenTerminal: () => void;
   readonly onOpenBrowser: (url?: string) => void;
@@ -72,6 +74,8 @@ export function InspectorHome(props: InspectorHomeProps) {
         onOpenSearch={props.onOpenSearch}
         onOpenReview={props.onOpenReview}
         onOpenSubagents={props.onOpenSubagents}
+        onOpenGoal={props.onOpenGoal}
+        onOpenPlan={props.onOpenPlan}
         onOpenSideChat={props.onOpenSideChat}
         onOpenTerminal={props.onOpenTerminal}
         onOpenBrowser={props.onOpenBrowser}

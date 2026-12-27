@@ -1,19 +1,30 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
+import { readWorkspaceFile } from "../../tools/ReadTool/readTool.js";
 import { estimateTextTokens } from "../Window/tokenBudget.js";
 import {
   boundToolOutput,
   MAX_INLINE_TOOL_OUTPUT_TOKENS,
   TOOL_OUTPUT_DIRECTORY,
   TOOL_OUTPUT_RETENTION_MS,
+  toolOutputReadRoots,
   truncateToTokens,
 } from "./toolOutput.js";
 
 const roots: string[] = [];
+const previousTempDir = process.env.VIBEHARNESS_RUNTIME_TEMP_DIR;
+
+beforeEach(async () => {
+  const globalTemp = await mkdtemp(join(tmpdir(), "vibeharness-tool-output-global-"));
+  roots.push(globalTemp);
+  process.env.VIBEHARNESS_RUNTIME_TEMP_DIR = globalTemp;
+});
 
 afterEach(async () => {
+  if (previousTempDir === undefined) delete process.env.VIBEHARNESS_RUNTIME_TEMP_DIR;
+  else process.env.VIBEHARNESS_RUNTIME_TEMP_DIR = previousTempDir;
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
@@ -97,4 +108,29 @@ test("removes expired artifacts when a new output is spilled", async () => {
 
   expect(result.truncated).toBe(true);
   await expect(stat(expiredFile)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("falls back to the global tool-output directory and stays readable when workspace is unavailable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-tool-output-fallback-"));
+  roots.push(root);
+  const missingWorkspace = join(root, "unwritable-or-missing");
+  const body = Array.from({ length: 400 }, (_, index) => `fallback line ${index + 1}`).join("\n");
+
+  const result = await boundToolOutput(missingWorkspace, "exec", body, 100);
+
+  expect(result.truncated).toBe(true);
+  expect(result.artifactPath).toBeDefined();
+  expect(isAbsolute(result.artifactPath!)).toBe(true);
+  expect(await readFile(result.artifactPath!, "utf8")).toBe(body);
+
+  const readRoots = await toolOutputReadRoots();
+  expect(readRoots.length).toBe(1);
+  const protectedDir = join(root, "protected");
+  await mkdir(protectedDir, { recursive: true });
+  const readBack = await readWorkspaceFile(root, protectedDir, result.artifactPath!, {
+    additionalReadRoots: readRoots,
+    offset: 1,
+    limit: 5,
+  });
+  expect(readBack.content).toContain("fallback line 1");
 });

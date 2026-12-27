@@ -7,13 +7,107 @@ import {
   type ToolCatalog,
   type WorkspaceProcessSandbox,
 } from "@vibeharness/sdk";
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { spawn } from "node:child_process";
+import { realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import type { ToolFileChange } from "@vibeharness/tool";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { captureWorkspaceProcess } from "../../context/Checkpoints/checkpoints.js";
 import { boundToolOutput } from "../../context/ToolOutput/toolOutput.js";
+import { childProcessEnvironment } from "../../platform/childEnvironment.js";
+import {
+  buildShellCommandArgs,
+  describeHostExecutionEnvironment,
+  detectHostShellProfile,
+  resolveHostShellProfile,
+  type HostShellProfile,
+  type RequestedShell,
+} from "../../platform/shellEnvironment.js";
+import {
+  findWorkspaceFolder,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
+
+const MAX_UNRESTRICTED_CAPTURE_BYTES = 2 * 1024 * 1024;
+
+function appendBounded(chunks: Buffer[], currentBytes: number, chunk: Buffer): number {
+  if (currentBytes >= MAX_UNRESTRICTED_CAPTURE_BYTES) return currentBytes;
+  const remaining = MAX_UNRESTRICTED_CAPTURE_BYTES - currentBytes;
+  chunks.push(chunk.length <= remaining ? chunk : chunk.subarray(0, remaining));
+  return currentBytes + Math.min(chunk.length, remaining);
+}
+
+function capturedText(chunks: readonly Buffer[], bytes: number): string {
+  const text = Buffer.concat(chunks).toString("utf8");
+  return bytes >= MAX_UNRESTRICTED_CAPTURE_BYTES ? `${text}\n[Output capture limit reached.]` : text;
+}
+
+function resolveRequestedShellChoice(
+  command: string,
+  requestedShell: RequestedShell | undefined,
+  defaultProfile: HostShellProfile,
+): RequestedShell {
+  if (requestedShell && requestedShell !== "auto") return requestedShell;
+  // On Windows, if the caller explicitly invokes `cmd /c ...`, honor cmd directly (~45ms) instead of nesting inside PowerShell.
+  if (
+    defaultProfile.platform === "win32"
+    && /^(?:cmd(?:\.exe)?)\s+(?:\/[ds]\s+)*\/c\s+/i.test(command.trim())
+    && defaultProfile.availableShells.includes("cmd")
+  ) {
+    return "cmd";
+  }
+  return "auto";
+}
+
+async function runHostCommandUnrestricted(input: {
+  readonly command: string;
+  readonly cwd: string;
+  readonly profile: HostShellProfile;
+  readonly signal?: AbortSignal;
+}): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
+  if (input.signal?.aborted) {
+    throw input.signal.reason ?? new DOMException("The command was cancelled.", "AbortError");
+  }
+  const executable = input.profile.executable;
+  const args = [...buildShellCommandArgs(input.profile, input.command)];
+
+  return await new Promise((resolveResult, reject) => {
+    const child = spawn(executable, args, {
+      cwd: input.cwd,
+      env: childProcessEnvironment(process.env),
+      stdio: ["ignore", "pipe", "pipe"],
+      signal: input.signal,
+      windowsHide: true,
+    });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    child.stdout.on("data", (chunk: Buffer | string) => {
+      stdoutBytes = appendBounded(stdout, stdoutBytes, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    child.stderr.on("data", (chunk: Buffer | string) => {
+      stderrBytes = appendBounded(stderr, stderrBytes, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      resolveResult({
+        exitCode: code ?? 1,
+        stdout: capturedText(stdout, stdoutBytes),
+        stderr: capturedText(stderr, stderrBytes),
+      });
+    });
+  });
+}
+
+function isWithinDirectory(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -25,7 +119,7 @@ export const exec = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
-  optionalInject: [WorkspaceProcessSandboxToken],
+  optionalInject: [WorkspaceProcessSandboxToken, WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -34,6 +128,8 @@ export const exec = definePlugin({
     : undefined;
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
   const sessionsDirectory = context.get(SessionDirectoryToken);
+  const defaultShellProfile = detectHostShellProfile();
+  const hostEnvironmentDescription = describeHostExecutionEnvironment(defaultShellProfile);
   const commandProgram = createNumericToolProgram({
     toolId: "exec",
     operation: "set_max_command_characters",
@@ -49,16 +145,122 @@ export const exec = definePlugin({
   const tool = defineTool({
     definition: {
       name: "exec",
-      description: "Run a command only through a host configured OS-enforced workspace sandbox.",
-      inputSchema: z.object({ command: z.string().min(1).max(4000) }),
+      description: [
+        "Run a shell command on the host machine.",
+        hostEnvironmentDescription,
+        "Optional `shell` overrides the auto-selected shell (`auto`, `pwsh`, `powershell`, `cmd`, `bash`, `zsh`, `sh`) in Full Access mode.",
+        "In restricted modes it runs through a host configured OS-enforced workspace sandbox; in full access mode it can run across the host machine and accept any working directory via cwd (pass outside paths via cwd when operating outside the workspace).",
+      ].join(" "),
+      inputSchema: z.object({
+        command: z.string().min(1).max(4000),
+        folder: z.string().trim().min(1).optional(),
+        cwd: z.string().trim().min(1).optional(),
+        shell: z.enum(["auto", "pwsh", "powershell", "cmd", "bash", "zsh", "sh"]).optional(),
+      }),
       timeoutMs: 120_000,
       permissions: ["workspace:exec"],
       taskWorkspace: true,
     },
-    execute: async ({ command }, execution) => {
+    execute: async ({ command, folder, cwd, shell }, execution) => {
       if (command.length > commandProgram.value()) {
         return {
           content: `Command exceeds the configured ${commandProgram.value()}-character limit.`,
+          isError: true,
+        };
+      }
+      const fullAccess = await sessionHasFullAccess(context, execution.sessionId);
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
+      const targetFolder = folder
+        ? findWorkspaceFolder(workspaceFolders, folder)
+        : workspaceFolders[0];
+      if (!targetFolder && !fullAccess) {
+        return {
+          content: `Unknown workspace folder "${folder}". Available folders: ${workspaceFolders.map((entry) => entry.alias).join(", ")}.`,
+          isError: true,
+        };
+      }
+
+      if (fullAccess) {
+        const effectiveShellChoice = resolveRequestedShellChoice(command, shell, defaultShellProfile);
+        const shellResolution = resolveHostShellProfile(effectiveShellChoice);
+        if (!shellResolution.ok) {
+          return {
+            content: shellResolution.error,
+            isError: true,
+          };
+        }
+        if (folder && !targetFolder && !isAbsolute(folder.trim())) {
+          return {
+            content: `Unknown workspace folder "${folder}". Available folders: ${workspaceFolders.map((entry) => entry.alias).join(", ")}.`,
+            isError: true,
+          };
+        }
+        const baseRoot = targetFolder
+          ? await realpath(targetFolder.path).catch(() => resolve(targetFolder.path))
+          : folder && isAbsolute(folder.trim())
+            ? await realpath(resolve(folder.trim())).catch(() => resolve(folder.trim()))
+            : root;
+        const resolvedCwd = cwd
+          ? await realpath(resolve(baseRoot, cwd)).catch(() => resolve(baseRoot, cwd))
+          : baseRoot;
+        const cwdStat = await stat(resolvedCwd).catch(() => undefined);
+        if (!cwdStat?.isDirectory()) {
+          return {
+            content: `Working directory does not exist or is not a directory: ${resolvedCwd}`,
+            isError: true,
+          };
+        }
+
+        const writableScopes = await Promise.all(
+          workspaceFolders
+            .map(async (entry) => ({
+              root: await realpath(entry.path),
+              alias: entry.alias,
+            })),
+        );
+        const insideWorkspace = writableScopes.some((scope) => isWithinDirectory(scope.root, resolvedCwd));
+        let fileChanges: readonly ToolFileChange[] = [];
+        const result = insideWorkspace
+          ? await captureWorkspaceProcess({
+              sessionsDirectory,
+              sessionId: execution.sessionId,
+              runId: execution.runId,
+              workspaceRoot: baseRoot,
+              ...(workspaceFolders.length > 1 ? { folderScopes: writableScopes } : {}),
+              onFilesChanged: (changes) => { fileChanges = [...changes]; },
+              mutate: () => runHostCommandUnrestricted({
+                command,
+                cwd: resolvedCwd,
+                profile: shellResolution.profile,
+                ...(execution.signal === undefined ? {} : { signal: execution.signal }),
+              }),
+            })
+          : await runHostCommandUnrestricted({
+              command,
+              cwd: resolvedCwd,
+              profile: shellResolution.profile,
+              ...(execution.signal === undefined ? {} : { signal: execution.signal }),
+            });
+
+        const fullOutput = `STDOUT:\n${result.stdout}\n\nSTDERR:\n${result.stderr}`;
+        const output = await boundToolOutput(root, "exec", fullOutput);
+        const content = output.truncated
+          ? JSON.stringify({
+              exitCode: result.exitCode,
+              output: output.content,
+              fullOutputSavedTo: output.artifactPath,
+            })
+          : JSON.stringify(result);
+        return {
+          content,
+          ...(result.exitCode === 0 ? {} : { isError: true }),
+          ...(fileChanges.length === 0 ? {} : { fileChanges }),
+        };
+      }
+
+      if (shell && shell !== "auto" && shell !== defaultShellProfile.shellKind) {
+        return {
+          content: `Selecting custom shell "${shell}" requires Full Access mode; restricted sandbox uses ${defaultShellProfile.displayName}.`,
           isError: true,
         };
       }
@@ -74,17 +276,41 @@ export const exec = definePlugin({
           isError: true,
         };
       }
+      if (!targetFolder) {
+        return {
+          content: `Unknown workspace folder "${folder}". Available folders: ${workspaceFolders.map((entry) => entry.alias).join(", ")}.`,
+          isError: true,
+        };
+      }
+      const targetRoot = await realpath(targetFolder.path);
+      if (cwd) {
+        const requestedCwd = await realpath(resolve(targetRoot, cwd)).catch(() => resolve(targetRoot, cwd));
+        if (requestedCwd.toLowerCase() !== targetRoot.toLowerCase()) {
+          return {
+            content: "Execution outside the workspace working directory requires Full Access mode.",
+            isError: true,
+          };
+        }
+      }
+      const writableScopes = await Promise.all(
+        workspaceFolders
+          .map(async (entry) => ({
+            root: await realpath(entry.path),
+            alias: entry.alias,
+          })),
+      );
       let fileChanges: readonly ToolFileChange[] = [];
       const result = await captureWorkspaceProcess({
         sessionsDirectory,
         sessionId: execution.sessionId,
         runId: execution.runId,
-        workspaceRoot: root,
+        workspaceRoot: targetRoot,
+        ...(workspaceFolders.length > 1 ? { folderScopes: writableScopes } : {}),
         onFilesChanged: (changes) => { fileChanges = [...changes]; },
         mutate: () => sandbox.run({
           command,
-          cwd: root,
-          workspaceRoot: root,
+          cwd: targetRoot,
+          workspaceRoot: targetRoot,
           protectedRoots: [protectedRoot],
           ...(execution.signal === undefined ? {} : { signal: execution.signal }),
         }),

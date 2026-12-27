@@ -204,7 +204,7 @@ test("MCP manager shares one authorization task per server", async () => {
   await runtime.dispose();
 });
 
-test("workspace MCP config overrides user config and writes validated JSON", async () => {
+test("global user MCP config takes precedence over workspace config and writes validated JSON", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-config-"));
   roots.push(root);
   const homeDirectory = join(root, "home");
@@ -215,12 +215,15 @@ test("workspace MCP config overrides user config and writes validated JSON", asy
   }));
   await writeWorkspaceMcpConfig(workspaceRoot, {
     docs: { url: "https://localhost/mcp", headers: { Authorization: "Bearer token" } },
+    projectOnly: { command: "project-command" },
   });
 
   const loaded = await readMcpConfig({ homeDirectory, workspaceRoot });
   expect(loaded.errors).toEqual([]);
-  expect(loaded.servers.docs?.url).toBe("https://localhost/mcp");
+  expect(loaded.servers.docs?.command).toBe("user-command");
+  expect(loaded.servers.docs?.url).toBeUndefined();
   expect(loaded.servers.local?.command).toBe("local-command");
+  expect(loaded.servers.projectOnly?.command).toBe("project-command");
 });
 
 test("MCP config edits preserve hidden secrets and support explicit removal", async () => {

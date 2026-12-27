@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { readFile, rename, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { z } from "zod";
+import {
+  isMissingFileError,
+  resolveGlobalAppConfigRoot,
+  resolveGlobalConfigBase,
+  resolveOwnedDirectorySegments,
+} from "../../platform/storagePaths.js";
 
 const RoleSchema = z.object({
   id: z.string().trim().min(1).max(40).regex(/^[a-z0-9-]+$/),
@@ -143,9 +148,17 @@ export async function readAgentArchitecture(
     const content = await readFile(architectureFilePath(workspaceRoot), "utf8");
     return parseAgentArchitecture(JSON.parse(content));
   } catch (error) {
-    if (isMissingFile(error)) return DEFAULT_AGENT_ARCHITECTURE;
-    throw error;
+    if (!isMissingFileError(error)) throw error;
   }
+  if (workspaceRoot.trim()) {
+    try {
+      const legacy = await readFile(legacyArchitectureFilePath(workspaceRoot), "utf8");
+      return parseAgentArchitecture(JSON.parse(legacy));
+    } catch (error) {
+      if (!isMissingFileError(error)) throw error;
+    }
+  }
+  return DEFAULT_AGENT_ARCHITECTURE;
 }
 
 export async function saveAgentArchitecture(
@@ -153,14 +166,21 @@ export async function saveAgentArchitecture(
   workspaceRoot = process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
 ): Promise<AgentArchitecture> {
   const architecture = parseAgentArchitecture(value);
-  const path = architectureFilePath(workspaceRoot);
-  await mkdir(dirname(path), { recursive: true });
+  const directory = await resolveOwnedDirectorySegments(
+    resolveGlobalConfigBase(),
+    ["VibeHarness"],
+    true,
+    "Agent architecture",
+  );
+  if (!directory) throw new Error("Agent architecture storage directory is unavailable.");
+  const path = join(directory, "architecture.json");
   const temporaryPath = `${path}.${process.pid}.tmp`;
   await writeFile(temporaryPath, `${JSON.stringify(architecture, null, 2)}\n`, {
     encoding: "utf8",
     mode: 0o600,
   });
   await rename(temporaryPath, path);
+  void workspaceRoot;
   return architecture;
 }
 
@@ -178,20 +198,13 @@ export function findCustomRoleBase(architecture: AgentArchitecture): AgentRole {
     ?? architecture.roles[0]!;
 }
 
-export function architectureFilePath(workspaceRoot: string): string {
-  const configRoot = process.env.VIBEHARNESS_CONFIG_DIR
-    ?? process.env.XDG_CONFIG_HOME
-    ?? process.env.LOCALAPPDATA
-    ?? join(homedir(), ".config");
+export function architectureFilePath(_workspaceRoot?: string): string {
+  return join(resolveGlobalAppConfigRoot(), "architecture.json");
+}
+
+function legacyArchitectureFilePath(workspaceRoot: string): string {
   const workspaceKey = createHash("sha256")
     .update(resolve(workspaceRoot))
     .digest("hex");
-  return join(configRoot, "VibeHarness", "agents", workspaceKey, "architecture.json");
-}
-
-function isMissingFile(error: unknown): boolean {
-  return typeof error === "object"
-    && error !== null
-    && "code" in error
-    && error.code === "ENOENT";
+  return join(resolveGlobalAppConfigRoot(), "agents", workspaceKey, "architecture.json");
 }

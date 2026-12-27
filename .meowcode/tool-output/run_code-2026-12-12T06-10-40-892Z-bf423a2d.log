@@ -1,2 +1,0 @@
-glob("**/dist/index.d.ts") -> 0 paths
-glob("node_modules/@vibeharness/*") -> 0 paths

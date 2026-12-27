@@ -1,4 +1,5 @@
 const { WebContentsView, session } = require("electron");
+const { clampBrowserPageZoom, computeEmbeddedBrowserViewBounds } = require("./browserBounds.cjs");
 
 const PERSISTENT_PARTITION = "persist:vibeharness-embedded-browser";
 const EPHEMERAL_PARTITION = "vibeharness-embedded-browser-ephemeral";
@@ -38,15 +39,29 @@ function normalizeBrowserAddress(raw, searchEngine = "google") {
   return searchUrlForEngine(trimmed, searchEngine);
 }
 
-function createEmbeddedBrowserController({ getWindow, openExternal, getSettings, getInitialUrl, onUrlChange }) {
+function createEmbeddedBrowserController({
+  getWindow,
+  openExternal,
+  getSettings,
+  getInitialUrl,
+  onUrlChange,
+  onZoomChange,
+}) {
   let view = null;
   let activePartition = PERSISTENT_PARTITION;
   let attachedWindow = null;
+  let detachWindowListeners = null;
   let defaultUserAgent = "";
   let visible = false;
   let bounds = { x: 0, y: 0, width: 0, height: 0 };
+  let lastAppliedVisible = null;
+  let lastAppliedBounds = null;
+  let lastEmittedState = null;
+  let resizeSyncTimer = null;
+  let restoreNavigateTimer = null;
   let restoredAttempted = false;
   let lastPersistedUrl = "";
+  let pageZoom = clampBrowserPageZoom(readSettings().pageZoom);
   let state = {
     url: "",
     title: "",
@@ -54,6 +69,7 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
     canGoBack: false,
     canGoForward: false,
     error: "",
+    zoomFactor: pageZoom,
   };
 
   function persistUrl(url) {
@@ -87,9 +103,23 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
 
   function emitState() {
     const win = getWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("vibeharness:browser-state", { ...state });
+    if (!win || win.isDestroyed()) return;
+    const prev = lastEmittedState;
+    if (
+      prev
+      && prev.url === state.url
+      && prev.title === state.title
+      && prev.loading === state.loading
+      && prev.canGoBack === state.canGoBack
+      && prev.canGoForward === state.canGoForward
+      && prev.error === state.error
+      && prev.zoomFactor === state.zoomFactor
+    ) {
+      return;
     }
+    const snapshot = { ...state };
+    lastEmittedState = snapshot;
+    win.webContents.send("vibeharness:browser-state", snapshot);
   }
 
   function updateFromWebContents() {
@@ -118,6 +148,20 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
   }
 
   function disposeViewOnly() {
+    if (resizeSyncTimer) {
+      clearTimeout(resizeSyncTimer);
+      resizeSyncTimer = null;
+    }
+    if (restoreNavigateTimer) {
+      clearImmediate(restoreNavigateTimer);
+      restoreNavigateTimer = null;
+    }
+    if (detachWindowListeners) {
+      try {
+        detachWindowListeners();
+      } catch {}
+      detachWindowListeners = null;
+    }
     if (!view) return;
     try {
       attachedWindow?.contentView?.removeChildView(view);
@@ -127,6 +171,17 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
     } catch {}
     view = null;
     attachedWindow = null;
+    lastAppliedVisible = null;
+    lastAppliedBounds = null;
+  }
+
+  function applyPageZoom(wc) {
+    if (!wc || wc.isDestroyed()) return;
+    if (typeof wc.setZoomFactor === "function") {
+      try {
+        wc.setZoomFactor(pageZoom);
+      } catch {}
+    }
   }
 
   function ensureView() {
@@ -140,20 +195,30 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
       activePartition = desiredPartition;
       view = new WebContentsView({
         webPreferences: {
-          backgroundThrottling: false,
+          backgroundThrottling: true,
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
           partition: desiredPartition,
         },
       });
+      if (typeof view.setBackgroundColor === "function") {
+        try {
+          // Keep the embedded Chromium view opaque so Windows DWM composites it on the fast overlay path.
+          view.setBackgroundColor("#111315");
+        } catch {}
+      }
       const wc = view.webContents;
       applyUserAgentToWebContents(wc);
+      applyPageZoom(wc);
       wc.setWindowOpenHandler(({ url }) => {
         if (!readSettings().blockPopups && /^https?:\/\//i.test(url)) {
           void navigate(url);
         }
         return { action: "deny" };
+      });
+      wc.on("dom-ready", () => {
+        applyPageZoom(wc);
       });
       wc.on("did-start-loading", () => {
         state = { ...state, loading: true, error: "" };
@@ -161,10 +226,12 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
         emitState();
       });
       wc.on("did-stop-loading", () => {
+        applyPageZoom(wc);
         updateFromWebContents();
         syncBounds();
       });
       wc.on("did-navigate", () => {
+        applyPageZoom(wc);
         updateFromWebContents();
         syncBounds();
       });
@@ -188,32 +255,90 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
       });
     }
     if (attachedWindow !== win) {
+      if (detachWindowListeners) {
+        try {
+          detachWindowListeners();
+        } catch {}
+        detachWindowListeners = null;
+      }
       try {
         attachedWindow?.contentView?.removeChildView(view);
       } catch {}
       win.contentView.addChildView(view);
       attachedWindow = win;
+      lastAppliedVisible = null;
+      lastAppliedBounds = null;
+      const handleHostViewportChange = () => {
+        if (resizeSyncTimer) clearTimeout(resizeSyncTimer);
+        resizeSyncTimer = setTimeout(() => {
+          resizeSyncTimer = null;
+          syncBounds();
+        }, 32);
+      };
+      win.on("resize", handleHostViewportChange);
+      win.webContents?.on?.("zoom-changed", handleHostViewportChange);
+      detachWindowListeners = () => {
+        if (resizeSyncTimer) {
+          clearTimeout(resizeSyncTimer);
+          resizeSyncTimer = null;
+        }
+        if (!win.isDestroyed()) {
+          win.removeListener?.("resize", handleHostViewportChange);
+          win.webContents?.removeListener?.("zoom-changed", handleHostViewportChange);
+        }
+      };
     }
     return view;
   }
 
   function syncBounds() {
     if (!view || view.webContents.isDestroyed()) return;
-    const active = visible && bounds.width > 10 && bounds.height > 10 && Boolean(state.url || state.loading);
-    view.setVisible(active);
-    if (active) {
-      view.setBounds({
-        x: Math.round(bounds.x),
-        y: Math.round(bounds.y),
-        width: Math.round(bounds.width),
-        height: Math.round(bounds.height),
-      });
+    const zoom = attachedWindow && !attachedWindow.isDestroyed()
+      && typeof attachedWindow.webContents?.getZoomFactor === "function"
+      ? attachedWindow.webContents.getZoomFactor()
+      : 1;
+    const contentSize = attachedWindow && !attachedWindow.isDestroyed()
+      && typeof attachedWindow.getContentSize === "function"
+      ? attachedWindow.getContentSize()
+      : null;
+    const nextRect = visible && Boolean(state.url || state.loading)
+      ? computeEmbeddedBrowserViewBounds(bounds, zoom, contentSize)
+      : null;
+    const active = Boolean(nextRect);
+
+    if (!active || !nextRect) {
+      if (lastAppliedVisible !== false) {
+        view.setVisible(false);
+        lastAppliedVisible = false;
+        view.webContents.setBackgroundThrottling?.(true);
+      }
+      lastAppliedBounds = null;
+      return;
+    }
+    const unchanged = lastAppliedBounds
+      && lastAppliedBounds.x === nextRect.x
+      && lastAppliedBounds.y === nextRect.y
+      && lastAppliedBounds.width === nextRect.width
+      && lastAppliedBounds.height === nextRect.height;
+    if (!unchanged) {
+      view.setBounds(nextRect);
+      lastAppliedBounds = nextRect;
+    }
+    // Restore geometry before revealing the native surface on Windows.
+    if (lastAppliedVisible !== true) {
+      view.webContents.setBackgroundThrottling?.(false);
+      view.setVisible(true);
+      lastAppliedVisible = true;
     }
   }
 
   async function navigate(raw) {
     const target = normalizeBrowserAddress(raw, readSettings().searchEngine || "google");
     if (!target) return { ...state };
+    if (restoreNavigateTimer) {
+      clearImmediate(restoreNavigateTimer);
+      restoreNavigateTimer = null;
+    }
     restoredAttempted = true;
     const instance = ensureView();
     if (!instance) return { ...state };
@@ -249,7 +374,11 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
       restoredAttempted = true;
       const restoreUrl = state.url || (typeof getInitialUrl === "function" ? getInitialUrl() : "");
       if (restoreUrl && /^https?:\/\//i.test(restoreUrl)) {
-        void navigate(restoreUrl);
+        if (restoreNavigateTimer) clearImmediate(restoreNavigateTimer);
+        restoreNavigateTimer = setImmediate(() => {
+          restoreNavigateTimer = null;
+          if (visible && !view) void navigate(restoreUrl);
+        });
         return { ...state };
       }
     }
@@ -290,9 +419,28 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
     return { ...state };
   }
 
+  function setZoom(nextZoom) {
+    pageZoom = clampBrowserPageZoom(nextZoom);
+    state = { ...state, zoomFactor: pageZoom };
+    if (typeof onZoomChange === "function") {
+      try {
+        onZoomChange(pageZoom);
+      } catch {}
+    }
+    if (view && !view.webContents.isDestroyed()) {
+      applyPageZoom(view.webContents);
+    }
+    emitState();
+    return { ...state };
+  }
+
   function getAgentWebContents() {
     const instance = ensureView();
-    return instance && !instance.webContents.isDestroyed() ? instance.webContents : null;
+    if (!instance || instance.webContents.isDestroyed()) return null;
+    if (typeof instance.webContents.setBackgroundThrottling === "function") {
+      instance.webContents.setBackgroundThrottling(false);
+    }
+    return instance.webContents;
   }
 
   function revealForAgent() {
@@ -363,6 +511,8 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
   }
 
   function applySettingsChange() {
+    pageZoom = clampBrowserPageZoom(readSettings().pageZoom);
+    state = { ...state, zoomFactor: pageZoom };
     if (view && !view.webContents.isDestroyed()) {
       if (activePartition !== targetPartition()) {
         const currentUrl = state.url;
@@ -370,8 +520,10 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
         if (currentUrl) void navigate(currentUrl);
       } else {
         applyUserAgentToWebContents(view.webContents);
+        applyPageZoom(view.webContents);
       }
     }
+    emitState();
   }
 
   function dispose() {
@@ -383,6 +535,7 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
     openInEmbedded,
     home,
     setBounds,
+    setZoom,
     back,
     forward,
     reload,
@@ -398,4 +551,9 @@ function createEmbeddedBrowserController({ getWindow, openExternal, getSettings,
   };
 }
 
-module.exports = { createEmbeddedBrowserController, normalizeBrowserAddress };
+module.exports = {
+  clampBrowserPageZoom,
+  computeEmbeddedBrowserViewBounds,
+  createEmbeddedBrowserController,
+  normalizeBrowserAddress,
+};

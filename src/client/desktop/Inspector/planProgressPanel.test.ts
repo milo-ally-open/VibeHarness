@@ -89,7 +89,7 @@ test("plan review exposes editing and hands the reviewed plan to execution", () 
     plan: "# Reviewed plan\n\n- Keep the original session intact.",
     progress: null,
     renderPlanContent: (plan) => createElement("article", null, plan),
-    onPlanChange: () => undefined,
+    onPlanChange: () => true,
     onImplement: () => undefined,
   }));
   expect(reviewMarkup).toContain("修改计划");

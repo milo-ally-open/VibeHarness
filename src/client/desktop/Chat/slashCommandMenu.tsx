@@ -76,10 +76,21 @@ export function SlashCommandMenu({
                     ? <LuListChecks className="mc-slashmenu__icon" size={15} />
                     : command.mode === "goal"
                       ? <LuTarget className="mc-slashmenu__icon" size={15} />
+                      : command.mode === "learn"
+                        ? <LuSparkles className="mc-slashmenu__icon" size={15} />
                   : <LuFileText className="mc-slashmenu__icon" size={15} />}
               <span className="mc-slashmenu__title">/{command.name}</span>
               <span className="mc-slashmenu__desc">
-                {[command.pluginName, command.description].filter(Boolean).join(" · ")
+                {[
+                  command.pluginName,
+                  command.mode === "plan"
+                    ? translate("chat.planSlashDesc")
+                    : command.mode === "goal"
+                      ? translate("chat.goalSlashDesc")
+                      : command.mode === "learn"
+                        ? translate("chat.learnSlashDesc")
+                        : command.description,
+                ].filter(Boolean).join(" · ")
                   || translate(pluginCommand ? "chat.pluginCommands" : "chat.workspaceCommands")}
               </span>
             </button>

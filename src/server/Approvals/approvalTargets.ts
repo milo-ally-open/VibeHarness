@@ -2,7 +2,11 @@ import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
-import { resolveWorkspacePath } from "../../kernel/workspace/Files/workspacePath.js";
+import {
+  buildWorkspaceFolderEntries,
+  resolveFolderPathTarget,
+  type WorkspaceFolderEntry,
+} from "../../kernel/workspace/Folders/workspaceFolders.js";
 
 export interface ApprovalTargetVersion {
   readonly path: string;
@@ -19,25 +23,35 @@ const VERSIONED_FILE_TOOLS = new Set([
 
 /** Capture the exact workspace files an approval preview depends on. */
 export async function captureApprovalTargetVersions(
-  workspaceRoot: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   tool: string,
   input: unknown,
 ): Promise<readonly ApprovalTargetVersion[] | undefined> {
   if (!VERSIONED_FILE_TOOLS.has(tool)) return undefined;
   const args = asRecord(input);
-  const requested = targetPaths(tool, args);
+  const requested = targetEntries(tool, args);
   if (requested.length === 0) return undefined;
 
-  const root = await realpath(resolve(workspaceRoot));
-  const protectedRoot = resolve(dirname(root), ".vibeharness-preview-protected");
+  const folders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
+  if (!folders.length) return undefined;
+
+  const anchorRoot = await realpath(resolve(folders[0]!.path));
+  const protectedRoot = resolve(dirname(anchorRoot), ".vibeharness-preview-protected");
   const targets = new Map<string, string>();
-  for (const rawPath of requested) {
-    const resolved = await resolveWorkspacePath(root, protectedRoot, rawPath, { allowMissing: true });
+  for (const item of requested) {
+    const resolved = await resolveFolderPathTarget(folders, protectedRoot, item.path, {
+      ...(item.folder ? { folder: item.folder } : {}),
+      allowMissing: true,
+    });
     const actual = await realpath(resolved.path).catch((error: unknown) => {
       if (isMissing(error)) return resolved.path;
       throw error;
     });
-    if (!isWithin(root, actual)) throw new Error("Approval target resolves outside the workspace.");
+    if (!isWithin(resolved.canonicalFolderRoot, actual)) {
+      throw new Error("Approval target resolves outside the workspace.");
+    }
     const key = process.platform === "win32" ? actual.toLowerCase() : actual;
     targets.set(key, actual);
   }
@@ -58,20 +72,48 @@ export function sameApprovalTargetVersions(
     target.path === right[index]?.path && target.version === right[index]?.version);
 }
 
-function targetPaths(tool: string, args: Record<string, unknown>): string[] {
+function targetEntries(
+  tool: string,
+  args: Record<string, unknown>,
+): Array<{ readonly path: string; readonly folder?: string }> {
+  const topFolder = typeof args.folder === "string" && args.folder.trim() ? args.folder : undefined;
   if (tool === "move_file") {
-    return [args.from, args.to].filter((path): path is string => typeof path === "string");
+    const entries: Array<{ readonly path: string; readonly folder?: string }> = [];
+    const fromFolder = typeof args.fromFolder === "string" && args.fromFolder.trim()
+      ? args.fromFolder
+      : topFolder;
+    const toFolder = typeof args.toFolder === "string" && args.toFolder.trim()
+      ? args.toFolder
+      : topFolder;
+    if (typeof args.from === "string") {
+      entries.push({ path: args.from, ...(fromFolder ? { folder: fromFolder } : {}) });
+    }
+    if (typeof args.to === "string") {
+      entries.push({ path: args.to, ...(toFolder ? { folder: toFolder } : {}) });
+    }
+    return entries;
   }
   if (tool === "multi_edit") {
     const edits = Array.isArray(args.edits) ? args.edits : [];
-    const paths = edits.flatMap((value) => {
+    const seen = new Set<string>();
+    const entries: Array<{ readonly path: string; readonly folder?: string }> = [];
+    for (const value of edits) {
       const edit = asRecord(value);
       const path = edit.path ?? args.path;
-      return typeof path === "string" ? [path] : [];
-    });
-    return [...new Set(paths)];
+      if (typeof path !== "string") continue;
+      const editFolder = typeof edit.folder === "string" && edit.folder.trim()
+        ? edit.folder
+        : topFolder;
+      const key = `${editFolder ?? ""}\0${path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ path, ...(editFolder ? { folder: editFolder } : {}) });
+    }
+    return entries;
   }
-  return typeof args.path === "string" ? [args.path] : [];
+  return typeof args.path === "string"
+    ? [{ path: args.path, ...(topFolder ? { folder: topFolder } : {}) }]
+    : [];
 }
 
 function digestFile(path: string): Promise<string> {

@@ -17,6 +17,13 @@ const updateGoalSchema = z.object({
   evidence: z.array(z.string().trim().min(1).max(2_000)).max(100).optional(),
   stopReason: z.string().trim().max(2_000).optional(),
 }).strict().superRefine((input, context) => {
+  if (input.status === "active" && !input.progress?.trim()) {
+    context.addIssue({
+      code: "custom",
+      path: ["progress"],
+      message: "Describe the concrete progress made and the remaining work.",
+    });
+  }
   if (input.status === "complete" && (!input.evidence || input.evidence.length === 0)) {
     context.addIssue({
       code: "custom",
@@ -44,9 +51,10 @@ export const updateGoalTool = definePlugin({
     definition: {
       name: "update_goal",
       description: [
-        "Update the durable goal for this session after checking concrete evidence.",
-        "Use active while meaningful work remains, blocked only when a real dependency prevents progress,",
-        "and complete only when the objective is satisfied and concrete verification evidence is provided.",
+        "Update the durable goal for this session. Call active after a meaningful milestone with concrete progress and remaining work.",
+        "Then continue executing the next step. Before your final response, check the entire objective against actual results.",
+        "Use complete only when every acceptance criterion is satisfied and provide concrete verification evidence.",
+        "Use blocked only when an external dependency prevents useful work and explain the dependency in stopReason.",
         "Do not use this tool to replace or weaken the user's objective.",
       ].join(" "),
       inputSchema: updateGoalSchema,
@@ -56,7 +64,10 @@ export const updateGoalTool = definePlugin({
     },
     execute: async ({ status, progress, evidence, stopReason }, execution) => {
       const current = await readPersistentSessionGoal(directory, execution.sessionId);
+      if (execution.signal?.aborted) return { content: "Goal update cancelled.", isError: true };
       if (!current) return { content: "No durable goal is set for this session.", isError: true };
+      if (current.status === "paused") return { content: "The user paused this goal. Resume it before updating it.", isError: true };
+      if (current.status !== "active") return { content: "This goal is no longer active. The user must resume it before it can be updated.", isError: true };
       const base = status === "active"
         ? (({ stopReason: _stopReason, ...rest }) => rest)(current)
         : current;

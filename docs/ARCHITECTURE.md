@@ -71,7 +71,13 @@ Desktop Composer
 
 ---
 
-## 4. 延伸阅读
+## 4. 工作区与会话
 
-- [src/kernel/README.md](src/kernel/README.md) — Agent Runtime 内部各领域模块与运行策略详解
-- [src/server/README.md](src/server/README.md) — BFF HTTP/SSE 接口与安全约束说明
+工作区是命名容器，可关联多个文件夹。会话归属工作区，执行时选择其中一个文件夹作为工作目录。Git 操作和分支显示以所选文件夹的仓库为准；非仓库目录仍可用于会话。权限由统一宿主策略管理。
+
+Plan 支持计划审阅和编辑，Goal 保存目标与进度，并通过运行时续接机制推进任务。续接受预算、用户暂停和阻塞状态约束。Learn 通过显式操作触发技能蒸馏。
+
+## 5. 延伸阅读
+
+- [src/kernel/README.md](../src/kernel/README.md) — Agent Runtime 内部各领域模块与运行策略详解
+- [src/server/README.md](../src/server/README.md) — BFF HTTP/SSE 接口与安全约束说明

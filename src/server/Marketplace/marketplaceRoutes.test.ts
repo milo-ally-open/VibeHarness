@@ -425,3 +425,104 @@ test("marketplace BFF auto-enables installed plugins with tools and bundled skil
     await server.close();
   }
 }, 20_000);
+
+test("installing a marketplace MCP preserves active plugin MCPs and global scope", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-preserve-plugins-"));
+  roots.push(root);
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  const bundles = join(root, "resources", "marketplace");
+  const pluginBundle = join(bundles, "plugins", "plugin-with-mcp");
+  const mcpDir = join(bundles, "mcp");
+  await mkdir(workspace, { recursive: true });
+  await mkdir(home, { recursive: true });
+  await mkdir(pluginBundle, { recursive: true });
+  await mkdir(mcpDir, { recursive: true });
+  await writeFile(join(pluginBundle, "plugin.json"), JSON.stringify({
+    id: "plugin-with-mcp",
+    name: "Plugin With MCP",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+  }));
+  await writeFile(join(pluginBundle, "mcp.json"), JSON.stringify({
+    mcpServers: {
+      plugin_companion: {
+        command: "${VIBEHARNESS_TEST_PLUGIN_MCP_CMD}",
+      },
+    },
+  }));
+  await writeFile(join(mcpDir, "extra-mcp.json"), JSON.stringify({
+    description: "Extra official MCP",
+    server: {
+      command: "${VIBEHARNESS_TEST_EXTRA_MCP_CMD}",
+    },
+  }));
+  await writeFile(join(bundles, "index.json"), JSON.stringify({
+    version: 1,
+    items: [
+      {
+        id: "plugin-with-mcp",
+        type: "plugin",
+        name: "Plugin With MCP",
+        description: "Plugin with companion MCP",
+        category: "开发工具",
+        source: "builtin",
+        tags: [],
+        version: "1.0.0",
+        entry: "plugins/plugin-with-mcp",
+        entryKind: "dir",
+      },
+      {
+        id: "extra-mcp",
+        type: "mcp",
+        name: "Extra MCP",
+        description: "Extra MCP",
+        category: "开发工具",
+        source: "builtin",
+        tags: [],
+        version: "1.0.0",
+        entry: "mcp/extra-mcp.json",
+        entryKind: "file",
+      },
+    ],
+  }));
+
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  const server = await startServer({
+    port: 0,
+    mcpHomeDirectory: home,
+    marketplaceDirectory: bundles,
+  });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const installPlugin = await fetch(baseUrl + "/api/marketplace/install", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "plugin", id: "plugin-with-mcp" }),
+    });
+    expect(installPlugin.status).toBe(200);
+
+    const installMcp = await fetch(baseUrl + "/api/marketplace/install", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ type: "mcp", id: "extra-mcp" }),
+    });
+    expect(installMcp.status).toBe(200);
+
+    // Installed MCP goes to global home/.vibeharness/mcp.json, never workspace/.vibeharness/mcp.json.
+    expect(await readFile(join(home, ".vibeharness", "mcp.json"), "utf8")).toContain("extra-mcp");
+    expect(await readFile(join(workspace, ".vibeharness", "mcp.json"), "utf8").then(() => true, () => false)).toBe(false);
+
+    // Active plugin companion MCP must remain loaded alongside the newly installed MCP.
+    const mcpSnap = await fetch(baseUrl + "/api/mcp").then((res) => res.json()) as {
+      servers: Record<string, { status: string }>;
+    };
+    expect(mcpSnap.servers.plugin_companion?.status).toBe("unconfigured");
+    expect(mcpSnap.servers["extra-mcp"]?.status).toBe("unconfigured");
+  } finally {
+    await server.close();
+  }
+}, 20_000);

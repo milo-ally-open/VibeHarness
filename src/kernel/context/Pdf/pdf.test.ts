@@ -1,5 +1,5 @@
-import { afterEach, expect, it } from "bun:test";
-import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, expect, it } from "bun:test";
+import { mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,8 +10,21 @@ import {
 } from "./pdf.js";
 
 const temporaryDirectories: string[] = [];
+const previousHome = process.env.VIBEHARNESS_HOME;
+const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+
+beforeEach(async () => {
+  const home = await mkdtemp(join(tmpdir(), "vibeharness-pdf-home-"));
+  temporaryDirectories.push(home);
+  process.env.VIBEHARNESS_HOME = home;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(home, "config");
+});
 
 afterEach(async () => {
+  if (previousHome === undefined) delete process.env.VIBEHARNESS_HOME;
+  else process.env.VIBEHARNESS_HOME = previousHome;
+  if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+  else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
   await Promise.all(temporaryDirectories.splice(0).map((path) =>
     rm(path, { recursive: true, force: true })));
 });
@@ -86,6 +99,8 @@ it("reads a PDF file with the injected parser", async () => {
   });
 
   expect(result.output).toContain("Quarterly report contains readable text.");
+  await expect(stat(join(root, ".vibeharness-cache"))).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(readdir(join(process.env.VIBEHARNESS_HOME!, "cache", "pdf"))).resolves.toHaveLength(1);
 });
 
 it("extracts a real PDF text layer with the default parser", async () => {

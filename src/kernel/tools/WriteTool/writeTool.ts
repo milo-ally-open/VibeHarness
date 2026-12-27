@@ -12,6 +12,13 @@ import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { readTextFile, shapeTextFile } from "../../workspace/Files/textFile.js";
 import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 import { z } from "zod";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1), protectedRoot: z.string().min(1) });
@@ -60,6 +67,7 @@ export const write = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -81,12 +89,23 @@ export const write = definePlugin({
     definition: {
       name: "write",
       description: "Create or replace a UTF-8 file in the task workspace. Agent implementation files are excluded.",
-      inputSchema: z.object({ path: z.string().min(1), content: z.string() }),
+      inputSchema: z.object({
+        path: z.string().min(1),
+        folder: z.string().trim().min(1).optional(),
+        content: z.string(),
+      }),
       permissions: ["workspace:write"],
       taskWorkspace: true,
     },
-    execute: async ({ path, content }, execution) => {
-      const target = await writePath(root, protectedRoot, path);
+    execute: async ({ path, folder, content }, execution) => {
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+      const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, path, {
+        ...(folder ? { folder } : {}),
+        allowMissing: true,
+        ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+      });
+      const target = resolved.path;
       const existing = await readTextFile(target);
       if (!existing.ok && existing.reason !== "missing") {
         throw new Error(`The target cannot be safely replaced (${existing.reason}).`);
@@ -102,8 +121,10 @@ export const write = definePlugin({
         sessionsDirectory,
         sessionId: execution.sessionId,
         runId: execution.runId,
-        workspaceRoot: root,
-        path: relative(root, target),
+        workspaceRoot: resolved.canonicalFolderRoot,
+        path: resolved.relativePath,
+        displayPath: resolved.displayPath,
+        ...(resolved.outsideWorkspace ? { outsideWorkspace: true } : {}),
         mutate: async () => {
           await mkdir(dirname(target), { recursive: true });
           await writeFile(target, updatedText, "utf8");
@@ -116,9 +137,9 @@ export const write = definePlugin({
       );
       const changed = change === undefined || change.added > 0 || change.removed > 0;
       return {
-        content: `Wrote workspace file ${path}.`,
+        content: `Wrote workspace file ${resolved.displayPath || path}.`,
         fileChanges: changed ? [{
-          path: relative(root, target).split(sep).join("/"),
+          path: resolved.displayPath,
           operation: "write_file",
           ...(change === undefined ? {} : change),
         }] : [],

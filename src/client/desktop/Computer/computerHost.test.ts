@@ -349,6 +349,13 @@ test("computerHost forwards suppressEsc and abortWorker hooks cleanly", async ()
     expect(releaseCalls).toBe(1);
     expect(exitCursorCalls).toBe(1);
     expect(interruptCount).toBe(1);
+
+    // Repeating session_exit after already exited should be an idempotent no-op.
+    const redundantExit = await controller.handleCommand({ op: "session_exit" });
+    expect(redundantExit).toEqual({ ok: true, active: false, takeoverExited: false, interrupted: false });
+    expect(abortCalls).toBe(1);
+    expect(releaseCalls).toBe(1);
+    expect(exitCursorCalls).toBe(1);
   } finally {
     controller.stop();
   }
@@ -398,3 +405,199 @@ test.if(process.platform === "win32")(
     }
   },
 );
+
+test("computerHost filters overlay window handles and forwards UIPI/cursor feedback on failure", async () => {
+  let nextHandle = 90001;
+  const nativeCalls: Array<Record<string, unknown>> = [];
+  class FakeBrowserWindow {
+    private destroyed = false;
+    private readonly nativeHandle: Buffer;
+    public readonly webContents = {
+      on: () => {},
+      executeJavaScript: async () => undefined,
+    };
+    constructor() {
+      const buf = Buffer.alloc(8);
+      buf.writeBigUInt64LE(BigInt(nextHandle++), 0);
+      this.nativeHandle = buf;
+    }
+    getNativeWindowHandle() {
+      return this.nativeHandle;
+    }
+    isDestroyed() {
+      return this.destroyed;
+    }
+    setIgnoreMouseEvents() {}
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    once() {}
+    loadURL() {
+      return Promise.resolve();
+    }
+    showInactive() {}
+    hide() {}
+    setBounds() {}
+    close() {
+      this.destroyed = true;
+    }
+  }
+
+  const controller = createComputerHostController({
+    platform: "win32",
+    BrowserWindow: FakeBrowserWindow,
+    screen: {
+      getPrimaryDisplay: () => ({
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+        size: { width: 1920, height: 1080 },
+        scaleFactor: 1,
+      }),
+    },
+    executeNative: async (payload: Record<string, unknown>) => {
+      nativeCalls.push(payload);
+      if (payload.op === "windows") {
+        return {
+          ok: true,
+          foregroundWindow: { handle: "555", title: "Target App", className: "Chrome_WidgetWin_1" },
+          windows: [
+            { zOrder: 0, handle: "90001", title: "VibeHarness", x: 0, y: 0, width: 1920, height: 12 },
+            { zOrder: 1, handle: "90005", title: "VibeHarness", x: 800, y: 8, width: 320, height: 40 },
+            { zOrder: 2, handle: "555", title: "Target App", x: 100, y: 100, width: 800, height: 600 },
+          ],
+        };
+      }
+      if (payload.op === "mouse") {
+        return {
+          ok: false,
+          error: "Win32 UIPI blocked input to target window",
+          feedback: {
+            uipiBlocked: true,
+            callerIntegrity: "Low (0x1000)",
+            cursorPos: { x: 107, y: 1540 },
+          },
+        };
+      }
+      return {
+        ok: false,
+        error: "Win32 UIPI blocked keyboard input",
+        feedback: { uipiBlocked: true, callerIntegrity: "Low (0x1000)" },
+      };
+    },
+  });
+
+  try {
+    await controller.handleCommand({ op: "session_enter" });
+    const listed = await controller.handleCommand({ op: "windows", action: "list" });
+    expect(listed.ok).toBe(true);
+    expect(listed.windows).toEqual([
+      { zOrder: 0, handle: "555", title: "Target App", x: 100, y: 100, width: 800, height: 600 },
+    ]);
+    const winCall = nativeCalls.find((c) => c.op === "windows");
+    expect(Array.isArray(winCall?.excludeHandles)).toBe(true);
+    expect((winCall?.excludeHandles as string[]).length).toBe(6);
+
+    const clickErr = await controller.handleCommand({ op: "mouse", action: "left_click", x: 300, y: 300 });
+    expect(clickErr.ok).toBe(false);
+    expect(clickErr.error).toContain("UIPI");
+    expect(clickErr.feedback).toMatchObject({ uipiBlocked: true, callerIntegrity: "Low (0x1000)" });
+
+    const keyErr = await controller.handleCommand({ op: "keyboard", action: "type", text: "abc" });
+    expect(keyErr.ok).toBe(false);
+    expect(keyErr.error).toContain("UIPI");
+    expect(keyErr.feedback).toMatchObject({ uipiBlocked: true });
+  } finally {
+    controller.stop();
+  }
+});
+
+test("computerHost renders virtual Agent cursor overlay, animates to target, pulses on actions, and hides on exit", async () => {
+  const createdWindows: Array<{
+    boundsHistory: Array<{ x: number; y: number; width: number; height: number }>;
+    scripts: string[];
+    visible: boolean;
+    ignoreMouse: boolean[];
+  }> = [];
+
+  class MockBrowserWindow {
+    public readonly boundsHistory: Array<{ x: number; y: number; width: number; height: number }> = [];
+    public readonly scripts: string[] = [];
+    public visible = false;
+    public readonly ignoreMouse: boolean[] = [];
+    private destroyed = false;
+    public readonly webContents = {
+      on: () => {},
+      executeJavaScript: async (script: string) => {
+        this.scripts.push(script);
+      },
+    };
+    constructor(opts: { x: number; y: number; width: number; height: number }) {
+      this.boundsHistory.push({ x: opts.x, y: opts.y, width: opts.width, height: opts.height });
+      createdWindows.push(this);
+    }
+    isDestroyed() {
+      return this.destroyed;
+    }
+    setIgnoreMouseEvents(ignore: boolean) {
+      this.ignoreMouse.push(ignore);
+    }
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    once() {}
+    loadURL() {
+      return Promise.resolve();
+    }
+    showInactive() {
+      this.visible = true;
+    }
+    hide() {
+      this.visible = false;
+    }
+    setBounds(b: { x: number; y: number; width: number; height: number }) {
+      this.boundsHistory.push(b);
+    }
+    close() {
+      this.destroyed = true;
+      this.visible = false;
+    }
+  }
+
+  const controller = createComputerHostController({
+    platform: "win32",
+    cursorAnimationMs: 0,
+    BrowserWindow: MockBrowserWindow,
+    screen: {
+      getPrimaryDisplay: () => ({
+        bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+        workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+        size: { width: 1920, height: 1080 },
+        scaleFactor: 1,
+      }),
+    },
+    executeNative: async () => ({ ok: true }),
+  });
+
+  try {
+    await controller.handleCommand({ op: "session_enter" });
+    // Border windows (4) + virtual Agent cursor window (1) + status pill (1) = 6 windows.
+    expect(createdWindows.length).toBe(6);
+    const cursorWin = createdWindows.find((w) => w.boundsHistory[0]?.width === 96 && w.boundsHistory[0]?.height === 96)!;
+    expect(cursorWin).toBeDefined();
+    expect(cursorWin.ignoreMouse.every((v) => v === true)).toBe(true);
+
+    const clickRes = await controller.handleCommand({ op: "mouse", action: "left_click", x: 400, y: 300 });
+    expect(clickRes.ok).toBe(true);
+    expect(cursorWin.boundsHistory.at(-1)).toEqual({ x: 400 - 28, y: 300 - 28, width: 96, height: 96 });
+    expect(cursorWin.scripts.some((s) => s.includes('"left_click"'))).toBe(true);
+
+    const dragRes = await controller.handleCommand({ op: "mouse", action: "drag", x: 400, y: 300, toX: 620, toY: 450 });
+    expect(dragRes.ok).toBe(true);
+    expect(cursorWin.boundsHistory.at(-1)).toEqual({ x: 620 - 28, y: 450 - 28, width: 96, height: 96 });
+    expect(cursorWin.scripts.some((s) => s.includes('"drag_start"'))).toBe(true);
+    expect(cursorWin.scripts.some((s) => s.includes('"release"'))).toBe(true);
+
+    await controller.handleCommand({ op: "session_exit" });
+    expect(cursorWin.visible).toBe(false);
+  } finally {
+    controller.stop();
+  }
+});

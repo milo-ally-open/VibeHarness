@@ -2,6 +2,10 @@ import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { listLearnedSkills, learningRoots } from "../Learning/store.js";
+import {
+  buildWorkspaceFolderEntries,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_SKILL_INDEX_CHARS = 3_000;
 const MAX_ALWAYS_BODY_CHARS = 4_000;
@@ -192,46 +196,71 @@ function buildSkillIndex(skills: readonly SkillEntry[]): SkillIndex {
 
 /** Discovers authored, learned, and packaged entries in precedence order. */
 export async function listSkills(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
   extensionDirectories: readonly string[] = [],
 ): Promise<SkillEntry[]> {
-  const workspaceRoot = await realpath(workspace).catch(() => undefined);
+  const rawFolders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
-  if (!workspaceRoot) return [];
+  const resolvedFolders: Array<{ folder: WorkspaceFolderEntry; root: string }> = [];
+  for (const folder of rawFolders) {
+    const root = await realpath(folder.path).catch(() => undefined);
+    if (root) resolvedFolders.push({ folder, root });
+  }
+  if (typeof workspaceOrFolders === "string" && resolvedFolders.length === 0) return [];
 
-  const learning = learningRoots(workspaceRoot, homeRoot ?? workspaceRoot);
-  const [projectAuthored, projectLearned, userAuthored, userLearned, pluginSkills] = await Promise.all([
-    discoverDirectory(workspaceRoot, ".vibeharness/skills", "project"),
-    listLearnedSkills(learning.project).catch(() => []),
+  const firstWorkspace = resolvedFolders[0]?.root ?? homeRoot ?? process.cwd();
+  const baseLearning = learningRoots(firstWorkspace, homeRoot ?? firstWorkspace);
+  const [userAuthored, userLearned, pluginSkills, folderProjectGroups] = await Promise.all([
     homeRoot ? discoverDirectory(homeRoot, ".vibeharness/skills", "user") : Promise.resolve([]),
-    homeRoot ? listLearnedSkills(learning.user).catch(() => []) : Promise.resolve([]),
+    homeRoot ? listLearnedSkills(baseLearning.user).catch(() => []) : Promise.resolve([]),
     extensionDirectories.length > 0 ? discoverPluginSkills(extensionDirectories) : Promise.resolve([]),
+    Promise.all(resolvedFolders.map(async ({ folder, root }) => {
+      const learning = learningRoots(root, homeRoot ?? root);
+      const [authored, learned] = await Promise.all([
+        discoverDirectory(root, ".vibeharness/skills", "project"),
+        listLearnedSkills(learning.project).catch(() => []),
+      ]);
+      return { folder, root, authored, learned };
+    })),
   ]);
   const builtin = builtinDirectory
     ? await discoverDirectory(builtinDirectory, ".", "builtin")
     : [];
 
-  const entries: SkillEntry[] = [
-    ...projectAuthored.map((skill) => ({
-      ...skill,
-      path: projectPath(workspaceRoot, skill.path),
-      baseDir: projectPath(workspaceRoot, skill.baseDir ?? dirname(skill.path)),
-      source: "project" as const,
-      origin: "authored" as const,
-    })),
-    ...projectLearned
-      .filter((skill) => skill.status !== "retired")
-      .map((skill) => ({
+  const multiFolder = resolvedFolders.length > 1;
+  const projectEntries: SkillEntry[] = [];
+  for (const { folder, root, authored, learned } of folderProjectGroups) {
+    for (const skill of authored) {
+      const relPath = projectPath(root, skill.path);
+      const relBase = projectPath(root, skill.baseDir ?? dirname(skill.path));
+      projectEntries.push({
+        ...skill,
+        path: multiFolder ? `${folder.alias}/${relPath}` : relPath,
+        baseDir: multiFolder ? `${folder.alias}/${relBase}` : relBase,
+        source: "project",
+        origin: "authored",
+      });
+    }
+    for (const skill of learned) {
+      if (skill.status === "retired") continue;
+      const relPath = projectPath(root, skill.path);
+      projectEntries.push({
         name: skill.name,
         description: skill.description,
-        path: projectPath(workspaceRoot, skill.path),
+        path: multiFolder ? `${folder.alias}/${relPath}` : relPath,
         always: false,
         body: skill.body,
-        source: "project" as const,
-        origin: "learned" as const,
-      })),
+        source: "project",
+        origin: "learned",
+      });
+    }
+  }
+
+  const entries: SkillEntry[] = [
     ...userAuthored,
     ...pluginSkills,
     ...userLearned
@@ -245,6 +274,7 @@ export async function listSkills(
         source: "user" as const,
         origin: "learned" as const,
       })),
+    ...projectEntries,
     ...builtin,
   ];
   const unique = new Map<string, SkillEntry>();
@@ -252,36 +282,41 @@ export async function listSkills(
     if (unique.has(skill.name)) continue;
     unique.set(skill.name, skill);
   }
-  // Preserve MeowCode's precedence: project-authored beats project-learned, then user scope.
+  // Global-first precedence: user & plugin skills beat workspace project skills, then built-ins.
   const sorted = [...unique.values()].sort((left, right) => left.name.localeCompare(right.name, "en"));
   return sorted;
 }
 
 /** Discovers skills and renders the bounded index used by workspace instructions. */
 export async function loadSkillIndex(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinDirectory?: string,
   extensionDirectories: readonly string[] = [],
 ): Promise<SkillIndex> {
-  return buildSkillIndex(await listSkills(workspace, homeDirectory, builtinDirectory, extensionDirectories));
+  return buildSkillIndex(await listSkills(workspaceOrFolders, homeDirectory, builtinDirectory, extensionDirectories));
 }
 
 /** Returns names from user-authored skills so generated skills cannot shadow them. */
 export async function listAuthoredSkillNames(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
 ): Promise<Set<string>> {
-  const workspaceRoot = await realpath(workspace).catch(() => undefined);
+  const rawFolders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
   const homeRoot = await realpath(homeDirectory).catch(() => undefined);
-  if (!workspaceRoot) return new Set();
-  const [project, user] = await Promise.all([
-    discoverDirectory(workspaceRoot, ".vibeharness/skills", "project"),
+  const resolvedRoots = (await Promise.all(
+    rawFolders.map((folder) => realpath(folder.path).catch(() => undefined)),
+  )).filter((item): item is string => Boolean(item));
+  if (!resolvedRoots.length) return new Set();
+  const [projectLists, user] = await Promise.all([
+    Promise.all(resolvedRoots.map((root) => discoverDirectory(root, ".vibeharness/skills", "project"))),
     homeRoot
       ? discoverDirectory(homeRoot, ".vibeharness/skills", "user")
       : Promise.resolve([]),
   ]);
-  return new Set([...project, ...user].map((skill) => skill.name));
+  return new Set([...projectLists.flat(), ...user].map((skill) => skill.name));
 }
 
 /** Canonical roots the read tool may access for user-owned skill files. */

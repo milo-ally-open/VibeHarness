@@ -11,6 +11,7 @@ type BrowserResult = {
   readonly url?: string;
   readonly snapshot?: string;
   readonly screenshotBase64?: string;
+  readonly transport?: string;
 };
 
 type BrowserHostController = {

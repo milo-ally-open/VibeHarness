@@ -15,7 +15,7 @@ export interface AgentInput {
   /** Optional per-run provider reasoning override selected in the desktop composer. */
   readonly reasoningEffort?: string;
   /** Durable session execution mode selected by the host. */
-  readonly sessionMode?: "default" | "plan" | "goal";
+  readonly sessionMode?: "default" | "plan" | "goal" | "learn";
   readonly instructions?: string;
   readonly maxIterations?: number;
   readonly budget?: TurnBudgetLimits;
@@ -126,9 +126,17 @@ export interface SubagentRunner {
       readonly signal?: AbortSignal;
       readonly model?: string;
       readonly reasoningEffort?: string;
-      readonly sessionMode?: "default" | "plan" | "goal";
+      readonly sessionMode?: "default" | "plan" | "goal" | "learn";
     },
   ): Promise<SubagentResult>;
+  /** Fork a child session inheriting a balanced prefix of the parent's conversation transcript. */
+  forkChildSession?(options: {
+    readonly parentSessionId: string;
+    readonly roleId?: string;
+    readonly roleName?: string;
+    readonly task?: string;
+    readonly instructions?: string;
+  }): Promise<{ readonly sessionId: string }>;
   /** Parent session for a known child, used to inherit the active host permission policy. */
   parentSessionId?(sessionId: string): string | undefined;
 }

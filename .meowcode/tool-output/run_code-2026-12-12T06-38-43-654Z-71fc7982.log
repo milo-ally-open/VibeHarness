@@ -1,1 +1,0 @@
-grep("toolCalls|role: \"assistant\"|role: \"tool\"") -> 7 matches

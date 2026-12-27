@@ -350,3 +350,35 @@ test("replays timestamped compactions and checkpoints between their surrounding 
     "模型输出",
   ]);
 });
+
+test("assigns turnIndex 0 to leading non-user messages so user turns keep 1-based alignment", () => {
+  const rows = buildPersistedTrajectoryRows([
+    { role: "assistant", content: "Tail fragment", createdAt: "2026-12-26T08:00:00.000Z" },
+    { role: "tool", name: "read", toolCallId: "old-1", content: "ok", createdAt: "2026-12-26T08:00:01.000Z" },
+    { role: "user", content: "Turn 1", createdAt: "2026-12-26T08:01:00.000Z" },
+    { role: "assistant", content: "Reply 1", createdAt: "2026-12-26T08:01:02.000Z" },
+    { role: "user", content: "Turn 2", createdAt: "2026-12-26T08:02:00.000Z" },
+  ], [
+    {
+      runId: "run-1",
+      startedAt: "2026-12-26T08:01:00.000Z",
+      endedAt: "2026-12-26T08:01:03.000Z",
+      status: "completed",
+    },
+    {
+      runId: "run-2",
+      startedAt: "2026-12-26T08:02:00.000Z",
+      endedAt: "2026-12-26T08:02:05.000Z",
+      status: "interrupted",
+    },
+  ]);
+
+  expect(rows.filter((row) => row.label === "模型输出" || row.label === "用户输入" || row.label === "回合中断")
+    .map((row) => [row.turnIndex, row.label])).toEqual([
+    [0, "模型输出"],
+    [1, "用户输入"],
+    [1, "模型输出"],
+    [2, "用户输入"],
+    [2, "回合中断"],
+  ]);
+});

@@ -22,18 +22,23 @@ export async function handleMcpRoutes(input: {
   readonly homeDirectory: string;
   readonly workspaceRoot: string;
   readonly markerDirectory: string;
+  readonly pluginRoots?: () => readonly string[];
 }): Promise<boolean> {
-  const { request, response, pathname, manager, homeDirectory, workspaceRoot, markerDirectory } = input;
+  const { request, response, pathname, manager, homeDirectory, workspaceRoot, markerDirectory, pluginRoots } = input;
   if (request.method === "GET" && pathname === "/api/mcp") {
-    const config = await readMcpConfig({ homeDirectory, workspaceRoot });
+    const config = await readMcpConfig({
+      homeDirectory,
+      workspaceRoot,
+      ...(pluginRoots ? { pluginRoots: pluginRoots() } : {}),
+    });
     const [userServers, workspaceServers] = await Promise.all([
       readMcpConfigFile(homeDirectory).catch(() => ({})),
       readMcpConfigFile(workspaceRoot).catch(() => ({})),
     ]);
     const statuses = manager.statuses();
     const activeScope = new Map<string, McpConfigScope>();
-    for (const name of Object.keys(userServers)) activeScope.set(name, "user");
     for (const name of Object.keys(workspaceServers)) activeScope.set(name, "workspace");
+    for (const name of Object.keys(userServers)) activeScope.set(name, "user");
     const servers = Object.fromEntries(Object.entries(config.servers).map(([name, server]) => [
       name,
       {
@@ -83,7 +88,7 @@ export async function handleMcpRoutes(input: {
       && !hasMarketplaceOwner;
     await saveMcpServerConfig(root, body.name, body.server as McpServerUpdate);
     if (shouldOwn) await writeManualMcpMarker({ markerDirectory, id: body.name, scope });
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
     sendJson(response, 200, { saved: true });
     return true;
   }
@@ -113,7 +118,7 @@ export async function handleMcpRoutes(input: {
       await removeMcpServerConfig(root, body.name).catch(() => undefined);
       throw error;
     }
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
     sendJson(response, 201, { saved: true });
     return true;
   }
@@ -137,7 +142,7 @@ export async function handleMcpRoutes(input: {
       transport: current.url ? "http" : "stdio",
       enabled: body.enabled,
     });
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
     sendJson(response, 200, { name, enabled: body.enabled });
     return true;
   }
@@ -154,13 +159,17 @@ export async function handleMcpRoutes(input: {
       sendJson(response, 404, { error: `MCP server '${name}' was not found in ${scope} configuration.` });
       return true;
     }
-    await restartConfiguredServers(manager, homeDirectory, workspaceRoot);
+    await restartConfiguredServers(manager, homeDirectory, workspaceRoot, pluginRoots);
     sendJson(response, 200, { removed: true });
     return true;
   }
 
   if (request.method === "POST" && pathname === "/api/mcp/reload") {
-    const config = await readMcpConfig({ homeDirectory, workspaceRoot });
+    const config = await readMcpConfig({
+      homeDirectory,
+      workspaceRoot,
+      ...(pluginRoots ? { pluginRoots: pluginRoots() } : {}),
+    });
     await manager.restart(config.servers);
     sendJson(response, 200, { servers: manager.statuses(), errors: config.errors });
     return true;
@@ -235,8 +244,13 @@ async function restartConfiguredServers(
   manager: McpManager,
   homeDirectory: string,
   workspaceRoot: string,
+  pluginRoots?: () => readonly string[],
 ): Promise<void> {
-  const config = await readMcpConfig({ homeDirectory, workspaceRoot });
+  const config = await readMcpConfig({
+    homeDirectory,
+    workspaceRoot,
+    ...(pluginRoots ? { pluginRoots: pluginRoots() } : {}),
+  });
   if (config.errors.length > 0) {
     throw new Error(`MCP configuration is invalid: ${config.errors.join("; ")}`);
   }

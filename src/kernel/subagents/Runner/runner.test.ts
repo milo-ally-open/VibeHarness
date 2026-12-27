@@ -842,4 +842,99 @@ describe("subagent delegation", () => {
       await rm(configDir, { recursive: true, force: true });
     }
   });
+
+  it("forks context-inheriting child sessions without restricting tools to read-only", async () => {
+    const sessionDirectory = await mkdtemp(join(tmpdir(), "vibeharness-fork-child-"));
+    const linkedSessions: Array<{ child: string; parent: string }> = [];
+    const seenMessages: string[][] = [];
+    const model: ModelProvider = {
+      id: "fork-test-model",
+      async listModels() {
+        return [{ id: "test", displayName: "Test", provider: this.id, supportsTools: true }];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: "Test", provider: this.id, supportsTools: true };
+      },
+      async *generate(request) {
+        seenMessages.push(request.messages.map((item) => `${item.role}:${item.content}`));
+        yield { type: "text_delta", text: "Side chat done." };
+        yield { type: "done", stopReason: "end_turn" };
+      },
+    };
+    const runtime = await createRuntime({
+      plugins: [
+        { plugin: createToolCatalog({ name: "fork-test.catalog", version: "1" }) },
+        { plugin: createSessionStore({ name: "fork-test.sessions", version: "1" }) },
+        {
+          plugin: definePlugin({
+            name: "fork-test.session-directory",
+            version: "1",
+            provides: [SessionDirectoryToken],
+          }, (context) => {
+            context.provide(SessionDirectoryToken, sessionDirectory);
+          }),
+        },
+        {
+          plugin: createContextWindow({ name: "fork-test.context", version: "1" }),
+          config: { maxMessages: 80 },
+        },
+        {
+          plugin: definePlugin({
+            name: "fork-test.model",
+            version: "1",
+            provides: [ModelProviderToken],
+          }, (context) => {
+            context.provide(ModelProviderToken, model);
+          }),
+        },
+        { plugin: reactLoop, config: {} },
+      ],
+    });
+    try {
+      await runtime.addPlugin(subagentRunnerPlugin(runtime, {
+        linkSession(child, parent) {
+          linkedSessions.push({ child, parent });
+          return () => undefined;
+        },
+      }));
+      const sessions = runtime.get(SessionStoreToken);
+      await sessions.append("parent-fork", { role: "user", content: "Parent context message" });
+      await sessions.append("parent-fork", { role: "assistant", content: "Parent reply" });
+      // Pending unbalanced tool call should be excluded when forking.
+      await sessions.append("parent-fork", {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "pending-call", name: "read", arguments: {} }],
+      });
+
+      const runner = runtime.get(SubagentRunnerToken);
+      const forked = await runner.forkChildSession!({
+        parentSessionId: "parent-fork",
+        roleId: "sidechat",
+        roleName: "Side chat",
+      });
+      expect(runner.isChildSession?.(forked.sessionId)).toBe(true);
+      expect(runner.parentSessionId?.(forked.sessionId)).toBe("parent-fork");
+
+      const continuation = await runner.continueSession!(forked.sessionId, "Edit something");
+      expect(continuation.summary).toContain("Side chat done.");
+      expect(linkedSessions).toEqual([{ child: forked.sessionId, parent: "parent-fork" }]);
+      expect(seenMessages[0]?.some((line) => line.includes("Parent context message"))).toBe(true);
+      expect(seenMessages[0]?.some((line) => line.includes("Parent reply"))).toBe(true);
+      expect(seenMessages[0]?.some((line) => line.trim() === "assistant:")).toBe(false);
+
+      // Verify sidechat role allows non-read-only tools when toolPolicy is active.
+      const toolPolicy = runtime.get(SubagentToolPolicyToken);
+      toolPolicy.begin(forked.sessionId, "sidechat");
+      try {
+        expect(toolPolicy.blockReason(forked.sessionId, "write", {})).toBeUndefined();
+        expect(toolPolicy.blockReason(forked.sessionId, "exec", {})).toBeUndefined();
+      } finally {
+        toolPolicy.finish(forked.sessionId);
+      }
+    } finally {
+      await runtime.dispose().catch(() => undefined);
+      await rm(sessionDirectory, { recursive: true, force: true });
+    }
+  });
 });

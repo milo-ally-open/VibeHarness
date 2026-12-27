@@ -11,7 +11,7 @@ export type TurnJournalStatus =
 
 export type CompactionJournalStatus = "completed" | "failed" | "interrupted";
 export type CompactionMode = "provider" | "summary";
-export type SessionTurnMode = "default" | "plan" | "goal";
+export type SessionTurnMode = "default" | "plan" | "goal" | "learn";
 
 export interface CompactionRecord {
   readonly id: string;

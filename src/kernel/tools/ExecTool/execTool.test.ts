@@ -18,6 +18,7 @@ import {
 import { exec } from "./execTool.js";
 import { enhance } from "../EnhanceTool/enhanceTool.js";
 import { spec } from "../SpecTool/specTool.js";
+import { SessionAccessPolicyToken } from "../../workspace/Folders/workspaceFolders.js";
 
 const roots: string[] = [];
 
@@ -122,6 +123,114 @@ test("exec tool captures its sandboxed file changes, including a failed command"
     expect(rejected.isError).toBe(true);
     expect(rejected.content).toContain("3-character limit");
     expect(sandboxCalls).toBe(1);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("exec tool allows unrestricted host execution with external cwd in Full Access mode", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-exec-full-"));
+  roots.push(root);
+  const workspaceRoot = join(root, "workspace");
+  const protectedRoot = join(root, "protected");
+  const sessionsDirectory = join(root, "sessions");
+  const externalDir = join(root, "external-dir");
+  await Promise.all([
+    mkdir(workspaceRoot),
+    mkdir(protectedRoot),
+    mkdir(sessionsDirectory),
+    mkdir(externalDir),
+  ]);
+
+  let sandboxCalls = 0;
+  const sandbox = definePlugin({
+    name: "exec-full-test.sandbox",
+    version: "1",
+    provides: [WorkspaceProcessSandboxToken],
+  }, (context) => {
+    const provider: WorkspaceProcessSandbox = {
+      isolation: "os-enforced",
+      async run() {
+        sandboxCalls += 1;
+        return { exitCode: 0, stdout: "sandbox", stderr: "" };
+      },
+    };
+    context.provide(WorkspaceProcessSandboxToken, provider);
+  });
+
+  const accessPolicy = definePlugin({
+    name: "exec-full-test.access",
+    version: "1",
+    provides: [SessionAccessPolicyToken],
+  }, (context) => {
+    context.provide(SessionAccessPolicyToken, {
+      isFullAccess: (sessionId) => sessionId === "full-session" || sessionId === "full-child",
+    });
+  });
+
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "exec-full-test.catalog", version: "1" }) },
+      { plugin: persistentSessions, config: { directory: sessionsDirectory } },
+      { plugin: sandbox },
+      { plugin: accessPolicy },
+      { plugin: exec, config: { workspaceRoot, protectedRoot } },
+    ],
+  });
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const blockedOutside = await catalog.execute("exec", {
+      command: "echo hi",
+      cwd: externalDir,
+    }, { sessionId: "ask-session", runId: "r-ask" });
+    expect(blockedOutside.isError).toBe(true);
+    expect(blockedOutside.content).toContain("Full Access mode");
+    expect(sandboxCalls).toBe(0);
+
+    const externalFile = join(externalDir, "host-created.txt");
+    const command = process.platform === "win32"
+      ? `Set-Content -LiteralPath '${externalFile}' -Value 'host-ok'`
+      : `printf 'host-ok' > '${externalFile}'`;
+    const fullResult = await catalog.execute("exec", {
+      command,
+      cwd: externalDir,
+    }, { sessionId: "full-child", runId: "r-full" });
+    expect(fullResult.isError).not.toBe(true);
+    expect(sandboxCalls).toBe(0);
+    expect(await readFile(externalFile, "utf8")).toContain("host-ok");
+
+    // Nested shell wrapper + UTF-8 non-ASCII path handling + explicit shell override
+    const utf8File = join(externalDir, "下载测试.txt");
+    const wrappedCommand = process.platform === "win32"
+      ? `powershell -NoProfile -Command "Set-Content -LiteralPath '${utf8File}' -Value '你好UTF8'; Write-Output '输出UTF8'"`
+      : `sh -c "printf '你好UTF8' > '${utf8File}'; printf '输出UTF8'"`;
+    const wrappedResult = await catalog.execute("exec", {
+      command: wrappedCommand,
+      cwd: externalDir,
+    }, { sessionId: "full-session", runId: "r-wrapped" });
+    expect(wrappedResult.isError).not.toBe(true);
+    expect((await readFile(utf8File, "utf8")).replace(/^\uFEFF/, "").trim()).toBe("你好UTF8");
+    expect(JSON.parse(wrappedResult.content).stdout).toContain("输出UTF8");
+
+    if (process.platform === "win32") {
+      const cmdResult = await catalog.execute("exec", {
+        command: "echo fast-cmd-ok",
+        cwd: externalDir,
+        shell: "cmd",
+      }, { sessionId: "full-session", runId: "r-cmd" });
+      expect(cmdResult.isError).not.toBe(true);
+      expect(JSON.parse(cmdResult.content).stdout).toContain("fast-cmd-ok");
+
+      const restrictedCmd = await catalog.execute("exec", {
+        command: "echo nope",
+        shell: "cmd",
+      }, { sessionId: "ask-session", runId: "r-restricted-cmd" });
+      expect(restrictedCmd.isError).toBe(true);
+      expect(restrictedCmd.content).toContain("Full Access mode");
+    }
+
+    const execDef = catalog.list().find((entry) => entry.definition.name === "exec");
+    expect(execDef?.definition.description).toContain("Host environment: OS=");
   } finally {
     await runtime.dispose();
   }

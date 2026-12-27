@@ -10,7 +10,13 @@ import {
   type ToolExecutionMiddlewareRegistry,
 } from "@vibeharness/sdk";
 import { z } from "zod";
-import { resolveWorkspacePath } from "../../workspace/Files/workspacePath.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 import { loadLspConfig, supportedExtensions } from "../../lsp/Config/config.js";
 import { formatLspFeedback, formatToolDiagnostics } from "../../lsp/Format/format.js";
 import { LspManager } from "../../lsp/Runtime/manager.js";
@@ -30,6 +36,7 @@ const configSchema = z.object({
 
 const inputSchema = z.object({
   path: z.string().trim().min(1).default("."),
+  folder: z.string().trim().min(1).optional(),
   maxResults: z.number().int().min(1).max(100).default(50),
 });
 
@@ -71,6 +78,7 @@ export const diagnostics = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, ToolExecutionMiddlewareRegistryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspace = resolve(context.config.workspaceRoot);
   const protectedRoot = resolve(context.config.protectedRoot);
@@ -103,14 +111,21 @@ export const diagnostics = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, maxResults }, execution) => {
+    execute: async ({ path, folder, maxResults }, execution) => {
       try {
-        const resolved = await resolveWorkspacePath(workspace, protectedRoot, path);
+        const workspaceFolders = resolvePluginWorkspaceFolders(context, workspace);
+        const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+        const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, path, {
+          ...(folder ? { folder } : {}),
+          allowDirectory: true,
+          ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+        });
         if (resolved.symbolicLink) {
           throw new Error("Diagnostics does not follow symbolic links.");
         }
+        const targetWorkspace = resolved.canonicalFolderRoot;
         const info = await fs.stat(resolved.path);
-        const config = await loadLspConfig(workspace);
+        const config = await loadLspConfig(targetWorkspace);
         if (config.disabled) {
           return { content: "[diagnostics] LSP diagnostics are disabled by .meowcode/lsp.json." };
         }
@@ -130,7 +145,7 @@ export const diagnostics = definePlugin({
         }
 
         const result = await manager.diagnose({
-          cwd: workspace,
+          cwd: targetWorkspace,
           files,
           ...(execution.signal ? { signal: execution.signal } : {}),
           timeoutMs: 6_000,
@@ -142,7 +157,7 @@ export const diagnostics = definePlugin({
         return {
           content: formatToolDiagnostics(
             result,
-            workspace,
+            targetWorkspace,
             Math.min(maxResults, resultLimitProgram.value()),
           ) + capped,
         };
@@ -176,33 +191,56 @@ export const diagnostics = definePlugin({
     const args = typeof call.arguments === "object" && call.arguments !== null
       ? call.arguments as Record<string, unknown>
       : {};
-    const requestedPaths = call.tool === "multi_edit" && Array.isArray(args.edits)
+    const workspaceFolders = resolvePluginWorkspaceFolders(context, workspace);
+    const topFolder = typeof args.folder === "string" && args.folder.trim() ? args.folder : undefined;
+    const requestedEntries = call.tool === "multi_edit" && Array.isArray(args.edits)
       ? args.edits.flatMap((edit) => {
           if (typeof edit !== "object" || edit === null) return [];
-          const target = (edit as Record<string, unknown>).path ?? args.path;
-          return typeof target === "string" && target.trim() ? [target] : [];
+          const record = edit as Record<string, unknown>;
+          const target = record.path ?? args.path;
+          const editFolder = typeof record.folder === "string" && record.folder.trim()
+            ? record.folder
+            : topFolder;
+          return typeof target === "string" && target.trim()
+            ? [{ target, ...(editFolder ? { folder: editFolder } : {}) }]
+            : [];
         })
       : typeof args.path === "string" && args.path.trim()
-        ? [args.path]
+        ? [{ target: args.path, ...(topFolder ? { folder: topFolder } : {}) }]
         : [];
-    if (!requestedPaths.length) return result;
+    if (!requestedEntries.length) return result;
 
     try {
-      const files = await Promise.all(requestedPaths.map(async (target) => {
-        const resolved = await resolveWorkspacePath(workspace, protectedRoot, target);
-        if (resolved.symbolicLink) return undefined;
-        return resolved.path;
-      }));
-      const diagnosticsResult = await manager.diagnose({
-        cwd: workspace,
-        files: [...new Set(files.filter((file): file is string => file !== undefined))],
-        ...(call.context.signal ? { signal: call.context.signal } : {}),
-        timeoutMs: 6_000,
-      });
-      if (call.context.signal?.aborted || !diagnosticsResult.diagnostics.length) return result;
+      const filesByWorkspace = new Map<string, Set<string>>();
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, call.context.sessionId);
+      for (const entry of requestedEntries) {
+        const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, entry.target, {
+          ...(entry.folder ? { folder: entry.folder } : {}),
+          ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+        });
+        if (resolved.symbolicLink) continue;
+        let bucket = filesByWorkspace.get(resolved.canonicalFolderRoot);
+        if (!bucket) {
+          bucket = new Set<string>();
+          filesByWorkspace.set(resolved.canonicalFolderRoot, bucket);
+        }
+        bucket.add(resolved.path);
+      }
 
-      const feedback = formatLspFeedback(diagnosticsResult, workspace);
-      if (!feedback) return result;
+      const feedbacks: string[] = [];
+      for (const [folderRoot, fileSet] of filesByWorkspace) {
+        const diagnosticsResult = await manager.diagnose({
+          cwd: folderRoot,
+          files: [...fileSet],
+          ...(call.context.signal ? { signal: call.context.signal } : {}),
+          timeoutMs: 6_000,
+        });
+        if (call.context.signal?.aborted || !diagnosticsResult.diagnostics.length) continue;
+        const feedback = formatLspFeedback(diagnosticsResult, folderRoot);
+        if (feedback) feedbacks.push(feedback);
+      }
+      if (!feedbacks.length) return result;
+      const feedback = feedbacks.join("\n\n");
 
       feedbackCounts.set(call.context.runId, feedbackCount + 1);
       if (feedbackCounts.size > 128) {

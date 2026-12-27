@@ -69,3 +69,21 @@ test("does not use a later run's answer when a plan turn ended without a reply",
     { mode: "default", startedAt: "2026-12-15T10:00:02.000Z" },
   ])).toBe(-1);
 });
+
+test("selects the final plan after intermediate tool calls and commentary", () => {
+  expect(latestPlanReplyMessageIndex([
+    { role: "user", content: "Plan the change" },
+    { role: "assistant", content: "Inspecting", toolCalls: [{}] },
+    { role: "tool", content: "Found files" },
+    { role: "assistant", content: "# Proposed plan" },
+    { role: "user", content: "Implement" },
+    { role: "assistant", content: "Done" },
+  ], [{ mode: "plan" }, { mode: "default" }])).toBe(3);
+});
+
+test("finds a plan when the user message was saved before the run started", () => {
+  expect(latestPlanReplyMessageIndex([
+    { role: "user", content: "Plan", createdAt: "2026-12-15T10:00:00.000Z" },
+    { role: "assistant", content: "Proposed plan", createdAt: "2026-12-15T10:00:02.000Z" },
+  ], [{ mode: "plan", startedAt: "2026-12-15T10:00:01.000Z" }])).toBe(1);
+});

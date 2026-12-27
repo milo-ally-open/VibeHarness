@@ -24,7 +24,7 @@ export function ManualMcpDialog(props: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState("");
-  const [scope, setScope] = useState<McpScope>("workspace");
+  const [scope, setScope] = useState<McpScope>("user");
   const [mode, setMode] = useState<McpMode>("stdio");
   const [command, setCommand] = useState("");
   const [args, setArgs] = useState("");
@@ -43,7 +43,7 @@ export function ManualMcpDialog(props: {
   useEffect(() => {
     if (!props.open) return;
     setName("");
-    setScope("workspace");
+    setScope("user");
     setMode("stdio");
     setCommand("");
     setArgs("");
@@ -116,8 +116,8 @@ export function ManualMcpDialog(props: {
         <div className="mc-manual-mcp-dialog__row">
           <label>{translate("manualMcp.scope")}
             <select value={scope} onChange={(event) => setScope(event.target.value as McpScope)}>
-              <option value="workspace">{translate("manualMcp.workspace")}</option>
               <option value="user">{translate("manualMcp.user")}</option>
+              <option value="workspace">{translate("manualMcp.workspace")}</option>
             </select>
           </label>
         </div>

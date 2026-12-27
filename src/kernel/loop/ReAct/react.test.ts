@@ -97,6 +97,7 @@ async function createLoopRuntime(
     readonly partialFailureText?: string;
     readonly requiredArgumentTools?: ReadonlySet<string>;
     readonly unavailableTools?: ReadonlySet<string>;
+    readonly extraTools?: readonly ModelToolCall[];
     readonly batches?: readonly (readonly ModelToolCall[])[];
     readonly deepSeekSearchAvailable?: boolean;
     readonly modelContextWindow?: number;
@@ -214,7 +215,7 @@ async function createLoopRuntime(
   }, (context) => {
     const catalog = context.get(ToolCatalogToken);
     const uniqueTools = [...new Map(
-      toolBatches.flatMap((batch) => batch).map((call) => [call.name, call]),
+      [...toolBatches.flatMap((batch) => batch), ...(options.extraTools ?? [])].map((call) => [call.name, call]),
     ).values()].filter((call) => !options.unavailableTools?.has(call.name));
     const registrations = uniqueTools.map((call) => {
       const tool = defineTool({
@@ -476,18 +477,15 @@ it("recalls project guidance after a matching tool command and error", async () 
   }
 });
 
-it("schedules learned turn processing in the background after completion", async () => {
-  let finishLearning = (): void => {};
-  const learningGate = new Promise<void>((resolve) => { finishLearning = resolve; });
-  let receivedMessages: readonly ConversationMessage[] = [];
+it("does not trigger automatic background learning after a completed turn", async () => {
   let learningStarted = false;
   let endedTurnStatus: "completed" | "error" | "aborted" | undefined;
   const learningService: LearningService = {
-    isEnabled() { return true; },
+    isEnabled() { return false; },
     setEnabled() {},
     async snapshot() {
       return {
-        enabled: true,
+        enabled: false,
         profile: [],
         guidelines: [],
         skills: [],
@@ -505,10 +503,8 @@ it("schedules learned turn processing in the background after completion", async
     async endTurn(input) {
       endedTurnStatus = input.status;
     },
-    async afterTurn(input) {
+    async afterTurn() {
       learningStarted = true;
-      receivedMessages = input.messages;
-      await learningGate;
       return undefined;
     },
   };
@@ -539,13 +535,9 @@ it("schedules learned turn processing in the background after completion", async
       events.push(event);
     }
     expect(events).toContainEqual(expect.objectContaining({ type: "done" }));
-    expect(learningStarted).toBe(true);
+    expect(learningStarted).toBe(false);
     expect(endedTurnStatus).toBe("completed");
-    expect(receivedMessages.some((message) =>
-      message.role === "user" && message.content === "Remember that this turn completed.",
-    )).toBe(true);
   } finally {
-    finishLearning();
     await runtime.dispose();
   }
 });
@@ -1335,7 +1327,7 @@ async function runTurn(
   runtime: AgentRuntime,
   model?: string,
   images?: readonly { readonly mimeType: string; readonly data: string }[],
-  sessionMode?: "default" | "plan" | "goal",
+  sessionMode?: "default" | "plan" | "goal" | "learn",
   sessionId = "react-loop-test-session",
 ) {
   const events = [];
@@ -1351,8 +1343,8 @@ async function runTurn(
   return events;
 }
 
-it("persists plan and goal mode instructions as hidden session context without rewriting the user message", async () => {
-  for (const mode of ["plan", "goal"] as const) {
+it("persists plan, goal, and learn mode instructions as hidden session context without rewriting the user message", async () => {
+  for (const mode of ["plan", "goal", "learn"] as const) {
     const runtime = await createLoopRuntime(
       [],
       async () => undefined,
@@ -1366,9 +1358,16 @@ it("persists plan and goal mode instructions as hidden session context without r
         message.metadata?.["vibeharness.context-note"] === "session-mode",
       );
       expect(modeNote?.role).toBe("developer");
-      expect(modeNote?.content).toContain(mode === "plan" ? "final assistant response" : "calling admit");
+      expect(modeNote?.content).toContain(
+        mode === "plan"
+          ? "final assistant response"
+          : mode === "goal"
+            ? "calling admit"
+            : "distill_skill",
+      );
       if (mode === "plan") expect(modeNote?.content).toContain("Do not create or edit workspace files");
       if (mode === "goal") expect(modeNote?.content).toContain("update_plan");
+      if (mode === "learn") expect(modeNote?.content).toContain("Active learning (skill distillation)");
       expect(session?.messages.find((message) => message.role === "user")?.content)
         .toBe("Run the requested tools.");
     } finally {
@@ -1426,6 +1425,28 @@ it("finishes the visible turn before background memory extraction without replay
     expect(updatedSession?.messages.some((message) => message.content === notice)).toBe(false);
   } finally {
     finishExtraction(undefined);
+    await runtime.dispose();
+  }
+});
+
+it("requires an ask_user interaction before a plan when the model tries to finish without one", async () => {
+  let questions = 0;
+  const runtime = await createLoopRuntime([], async (name, args) => {
+    if (name === "ask_user") {
+      questions += 1;
+      expect(args).toMatchObject({ callId: expect.any(String) });
+      return "Prioritize full scope.";
+    }
+  }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+  undefined, undefined, undefined, undefined, {
+    extraTools: [{ id: "ask", name: "ask_user", arguments: {} }],
+  });
+  try {
+    const events = await runTurn(runtime, undefined, undefined, "plan");
+    expect(questions).toBe(1);
+    expect(events.some((event) => event.type === "tool_result" && event.tool === "ask_user")).toBe(true);
+    expect(events.at(-1)?.type).toBe("done");
+  } finally {
     await runtime.dispose();
   }
 });
@@ -2425,6 +2446,108 @@ it("tokensPerSecond measures full generation including reasoning instead of divi
     expect(chatEntry?.tokensPerSecond).toBeDefined();
     // 12 tokens over >=120ms must be <= 120 tok/s, never inflated by the <5ms text tail.
     expect(chatEntry!.tokensPerSecond!).toBeLessThan(150);
+  } finally {
+    await runtime.dispose();
+    await rm(sessionDirectory, { recursive: true, force: true });
+  }
+});
+
+it("emits usage event after each model call persists tokensPerSecond before tool execution finishes", async () => {
+  const sessionDirectory = await mkdtemp(join(tmpdir(), "vibeharness-live-usage-"));
+  let modelCallCount = 0;
+  const modelPlugin = definePlugin({
+    name: "live-usage.model",
+    version: "1.0.0",
+    provides: [ModelProviderToken],
+  }, (context) => {
+    context.provide(ModelProviderToken, {
+      id: "live-usage-model",
+      async listModels() {
+        return [{ id: "live-1", displayName: "Live 1", provider: "live", supportsTools: true }];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: "Live 1", provider: "live", supportsTools: true };
+      },
+      async *generate() {
+        modelCallCount += 1;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        if (modelCallCount === 1) {
+          yield { type: "tool_call", id: "slow-tool-1", name: "slow_tool", arguments: { query: "check" } };
+          yield { type: "usage", inputTokens: 20, outputTokens: 10, cacheReadTokens: 12 };
+          yield { type: "done", stopReason: "tool_use" };
+          return;
+        }
+        yield { type: "text_delta", text: "Done." };
+        yield { type: "usage", inputTokens: 30, outputTokens: 15, cacheReadTokens: 24 };
+        yield { type: "done", stopReason: "end_turn" };
+      },
+    });
+  });
+  const toolsPlugin = definePlugin({
+    name: "live-usage.tools",
+    version: "1.0.0",
+    inject: [ToolCatalogToken],
+  }, (context) => {
+    const catalog = context.get(ToolCatalogToken);
+    const registration = catalog.register(defineTool({
+      definition: {
+        name: "slow_tool",
+        description: "Slow test tool",
+        inputSchema: z.object({}).passthrough(),
+        readOnly: true,
+        parallelSafe: true,
+      },
+      execute: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return { content: "Tool finished." };
+      },
+    }), {
+      pluginName: context.plugin.name,
+      instanceId: context.plugin.instanceId,
+      isActive: () => context.isActive,
+    });
+    return () => registration.dispose();
+  });
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "live-usage.catalog", version: "1.0.0" }) },
+      { plugin: createSessionStore({ name: "live-usage.sessions", version: "1.0.0" }) },
+      { plugin: createContextWindow({ name: "live-usage.context", version: "1.0.0" }), config: { maxMessages: 80 } },
+      {
+        plugin: definePlugin({
+          name: "live-usage.session-dir",
+          version: "1.0.0",
+          provides: [SessionDirectoryToken],
+        }, (context) => {
+          context.provide(SessionDirectoryToken, sessionDirectory);
+        }),
+      },
+      { plugin: modelPlugin },
+      { plugin: toolsPlugin },
+      { plugin: reactLoop, config: {} },
+    ],
+  });
+
+  try {
+    const seenOrder: string[] = [];
+    const speedsAtUsageEvents: number[] = [];
+    for await (const event of runtime.run({
+      sessionId: "live-usage-session",
+      message: "Run slow tool",
+    })) {
+      if (event.type === "usage") {
+        seenOrder.push("usage");
+        const persisted = await readPersistentSessionUsage(sessionDirectory, "live-usage-session");
+        speedsAtUsageEvents.push(persisted.filter((entry) => entry.source === "chat").length);
+      } else if (event.type === "tool_result") {
+        seenOrder.push("tool_result");
+      } else if (event.type === "done") {
+        seenOrder.push("done");
+      }
+    }
+
+    expect(seenOrder).toEqual(["usage", "tool_result", "usage", "done"]);
+    expect(speedsAtUsageEvents).toEqual([1, 2]);
   } finally {
     await runtime.dispose();
     await rm(sessionDirectory, { recursive: true, force: true });

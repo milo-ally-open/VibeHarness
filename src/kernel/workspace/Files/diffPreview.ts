@@ -3,6 +3,11 @@ import { dirname, relative, resolve } from "node:path";
 import { applyTextEdit } from "./textEdit.js";
 import { readTextFile, shapeTextFile } from "./textFile.js";
 import { resolveWorkspacePath } from "./workspacePath.js";
+import {
+  buildWorkspaceFolderEntries,
+  resolveFolderPathTarget,
+  type WorkspaceFolderEntry,
+} from "../Folders/workspaceFolders.js";
 import { planPatch } from "../Patch/patch.js";
 
 const MAX_DIFF_CHARS = 20_000;
@@ -11,30 +16,37 @@ const DIFF_CONTEXT_LINES = 3;
 type DiffLine = { readonly marker: " " | "+" | "-"; readonly text: string };
 
 export async function previewToolDiff(
-  workspaceRoot: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   tool: string,
   input: unknown,
 ): Promise<string | undefined> {
   const args = asRecord(input);
-  const protectedRoot = resolve(dirname(workspaceRoot), ".vibeharness-preview-protected");
+  const folders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
+  if (!folders.length) return undefined;
+  const anchorRoot = folders[0]!.path;
+  const protectedRoot = resolve(dirname(anchorRoot), ".vibeharness-preview-protected");
+  const topFolder = typeof args.folder === "string" && args.folder.trim() ? args.folder : undefined;
   try {
     if (tool === "write") {
-      const target = await safeTextTarget(workspaceRoot, protectedRoot, args.path, true);
-      const existing = await readTextFile(target);
+      const target = await safeTextTarget(folders, protectedRoot, args.path, topFolder, true);
+      const existing = await readTextFile(target.path);
       if (!existing.ok && existing.reason !== "missing") return undefined;
       const before = existing.ok ? existing.file.originalText : "";
       const after = shapeTextFile(
         typeof args.content === "string" ? args.content : "",
         existing.ok ? existing.file : undefined,
       );
-      return renderDiff(relative(workspaceRoot, target), before, after);
+      return renderDiff(target.label, before, after);
     }
 
     if (tool === "edit") {
       return await previewEdit(
-        workspaceRoot,
+        folders,
         protectedRoot,
         args.path,
+        topFolder,
         args.oldText,
         args.newText,
       );
@@ -42,13 +54,14 @@ export async function previewToolDiff(
 
     if (tool === "multi_edit") {
       const edits = Array.isArray(args.edits) ? args.edits : [];
-      const groups = new Map<string, { target: string; edits: Record<string, unknown>[] }>();
+      const groups = new Map<string, { target: string; label: string; edits: Record<string, unknown>[] }>();
       for (const item of edits) {
         const edit = asRecord(item);
         const path = edit.path ?? args.path;
-        const target = await safeTextTarget(workspaceRoot, protectedRoot, path, false);
-        const key = process.platform === "win32" ? target.toLowerCase() : target;
-        const group = groups.get(key) ?? { target, edits: [] };
+        const editFolder = typeof edit.folder === "string" && edit.folder.trim() ? edit.folder : topFolder;
+        const target = await safeTextTarget(folders, protectedRoot, path, editFolder, false);
+        const key = process.platform === "win32" ? target.path.toLowerCase() : target.path;
+        const group = groups.get(key) ?? { target: target.path, label: target.label, edits: [] };
         group.edits.push(edit);
         groups.set(key, group);
       }
@@ -68,7 +81,7 @@ export async function previewToolDiff(
           after = result.content;
         }
         sections.push(renderDiff(
-          relative(workspaceRoot, group.target),
+          group.label,
           source.file.originalText,
           shapeTextFile(after, source.file),
         ));
@@ -77,25 +90,31 @@ export async function previewToolDiff(
     }
 
     if (tool === "delete_file") {
-      const target = await safeTarget(workspaceRoot, protectedRoot, args.path, false);
-      const info = await lstat(target);
+      const target = await safeTarget(folders, protectedRoot, args.path, topFolder, false);
+      const info = await lstat(target.path);
       if (info.isSymbolicLink()) return `Delete symbolic link ${String(args.path)}.`;
-      const source = await readTextFile(target);
+      const source = await readTextFile(target.path);
       if (!source.ok) return `Delete ${String(args.path)} (binary or non-text file).`;
-      return renderDiff(relative(workspaceRoot, target), source.file.originalText, "");
+      return renderDiff(target.label, source.file.originalText, "");
     }
 
     if (tool === "move_file") {
-      const sourcePath = await safeTarget(workspaceRoot, protectedRoot, args.from, false);
-      const targetPath = await safeTarget(workspaceRoot, protectedRoot, args.to, true);
-      const sourceInfo = await lstat(sourcePath);
+      const fromFolder = typeof args.fromFolder === "string" && args.fromFolder.trim()
+        ? args.fromFolder
+        : topFolder;
+      const toFolder = typeof args.toFolder === "string" && args.toFolder.trim()
+        ? args.toFolder
+        : topFolder;
+      const sourceResolved = await safeTarget(folders, protectedRoot, args.from, fromFolder, false);
+      const targetResolved = await safeTarget(folders, protectedRoot, args.to, toFolder, true);
+      const sourceInfo = await lstat(sourceResolved.path);
       if (sourceInfo.isSymbolicLink()) return `Move symbolic link ${String(args.from)} → ${String(args.to)}.`;
-      const source = await readTextFile(sourcePath);
-      const targetInfo = await lstat(targetPath).catch(() => undefined);
+      const source = await readTextFile(sourceResolved.path);
+      const targetInfo = await lstat(targetResolved.path).catch(() => undefined);
       if (targetInfo?.isSymbolicLink()) return `Move ${String(args.from)} → ${String(args.to)}.`;
-      const target = await readTextFile(targetPath);
-      const from = relative(workspaceRoot, sourcePath);
-      const to = relative(workspaceRoot, targetPath);
+      const target = await readTextFile(targetResolved.path);
+      const from = sourceResolved.label;
+      const to = targetResolved.label;
       if (!source.ok) return `Move ${String(args.from)} → ${String(args.to)}.`;
       const targetText = target.ok ? target.file.originalText : "";
       return [
@@ -106,7 +125,7 @@ export async function previewToolDiff(
 
     if (tool === "patch") {
       const plans = await planPatch(
-        workspaceRoot,
+        folders,
         protectedRoot,
         stringValue(args.patch),
       );
@@ -115,9 +134,9 @@ export async function previewToolDiff(
         const before = plan.before ? await decodeText(plan.before) : "";
         const after = plan.after ? await decodeText(plan.after) : "";
         if (before === undefined || after === undefined) {
-          sections.push(`${plan.kind}: ${plan.path} (binary content)`);
+          sections.push(`${plan.kind}: ${plan.displayPath} (binary content)`);
         } else {
-          sections.push(renderDiff(plan.path, before, after));
+          sections.push(renderDiff(plan.displayPath, before, after));
         }
       }
       return sections.filter(Boolean).join("\n\n") || undefined;
@@ -129,14 +148,15 @@ export async function previewToolDiff(
 }
 
 async function previewEdit(
-  workspaceRoot: string,
+  folders: readonly WorkspaceFolderEntry[],
   protectedRoot: string,
   path: unknown,
+  folder: string | undefined,
   oldText: unknown,
   newText: unknown,
 ): Promise<string | undefined> {
-  const target = await safeTextTarget(workspaceRoot, protectedRoot, path, false);
-  const source = await readTextFile(target);
+  const target = await safeTextTarget(folders, protectedRoot, path, folder, false);
+  const source = await readTextFile(target.path);
   if (!source.ok) return undefined;
   const result = applyTextEdit(
     source.file.content,
@@ -145,44 +165,66 @@ async function previewEdit(
   );
   if (!result.ok) return undefined;
   return renderDiff(
-    relative(workspaceRoot, target),
+    target.label,
     source.file.originalText,
     shapeTextFile(result.content, source.file),
   );
 }
 
 async function safeTarget(
-  workspaceRoot: string,
+  folders: readonly WorkspaceFolderEntry[],
   protectedRoot: string,
   path: unknown,
+  folder: string | undefined,
   allowMissing: boolean,
-): Promise<string> {
+): Promise<{ readonly path: string; readonly label: string }> {
   if (typeof path !== "string") throw new Error("Missing workspace path.");
-  return (await resolveWorkspacePath(workspaceRoot, protectedRoot, path, { allowMissing })).path;
+  const resolved = await resolveFolderPathTarget(folders, protectedRoot, path, {
+    ...(folder ? { folder } : {}),
+    allowMissing,
+  });
+  return {
+    path: resolved.path,
+    label: resolved.displayPath || relative(resolved.canonicalFolderRoot, resolved.path),
+  };
 }
 
 async function safeTextTarget(
-  workspaceRoot: string,
+  folders: readonly WorkspaceFolderEntry[],
   protectedRoot: string,
   path: unknown,
+  folder: string | undefined,
   allowMissing: boolean,
-): Promise<string> {
-  const resolved = await resolveWorkspacePath(
-    workspaceRoot,
+): Promise<{ readonly path: string; readonly label: string }> {
+  const resolved = await resolveFolderPathTarget(
+    folders,
     protectedRoot,
     typeof path === "string" ? path : "",
-    { allowMissing },
+    {
+      ...(folder ? { folder } : {}),
+      allowMissing,
+    },
   );
-  if (!resolved.symbolicLink) return resolved.path;
+  if (!resolved.symbolicLink) {
+    return {
+      path: resolved.path,
+      label: resolved.displayPath || relative(resolved.canonicalFolderRoot, resolved.path),
+    };
+  }
   const target = await realpath(resolved.path);
-  const relativeTarget = relative(workspaceRoot, target);
+  const relativeTarget = relative(resolved.canonicalFolderRoot, target);
   if (relativeTarget === ".." || relativeTarget.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`)) {
     throw new Error("Symbolic link target escapes the workspace.");
   }
   if (target === protectedRoot || target.startsWith(`${protectedRoot}${process.platform === "win32" ? "\\" : "/"}`)) {
     throw new Error("Agent implementation files are protected.");
   }
-  return target;
+  return {
+    path: target,
+    label: folders.length > 1
+      ? `${resolved.folder.alias}/${relativeTarget}`
+      : relativeTarget,
+  };
 }
 
 async function decodeText(bytes: Buffer): Promise<string | undefined> {

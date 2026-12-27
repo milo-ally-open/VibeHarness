@@ -5,7 +5,12 @@ export interface StreamDeltaBatch<T> {
 }
 
 export function appendCoalescedStreamEvents<
-  T extends { readonly type?: string; readonly text?: unknown },
+  T extends {
+    readonly type?: string;
+    readonly text?: unknown;
+    readonly turnIndex?: unknown;
+    readonly runAttemptId?: unknown;
+  },
 >(
   existing: readonly T[],
   incoming: readonly T[],
@@ -16,6 +21,8 @@ export function appendCoalescedStreamEvents<
     const last = next[next.length - 1];
     if (last
       && last.type === event.type
+      && last.turnIndex === event.turnIndex
+      && last.runAttemptId === event.runAttemptId
       && (event.type === "text_delta" || event.type === "reasoning_delta")
       && typeof last.text === "string"
       && typeof event.text === "string") {

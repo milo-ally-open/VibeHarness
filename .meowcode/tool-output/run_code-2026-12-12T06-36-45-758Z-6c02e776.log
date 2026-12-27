@@ -1,2 +1,0 @@
-listDir(.) -> 14 entries
-glob("examples/meow-agent/**/*") -> 9 paths

@@ -235,6 +235,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
   readonly #fetch: OpenAIFetch;
   readonly #openExternal: ExternalOpener;
   #refreshInFlight: Promise<StoredProfile> | undefined;
+  #catalog: { readonly identity: string; readonly expiresAt: number; readonly models: Promise<readonly ModelInfo[]> } | undefined;
   #abortPendingSignIn: ((reason: Error) => void) | undefined;
 
   constructor(
@@ -394,6 +395,20 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
 
   async listModels(): Promise<readonly ModelInfo[]> {
     const auth = await this.#resolveAuth();
+    // Catalog requests are shared by context sizing, model resolution and the
+    // model picker. Never reuse a catalog across credential changes.
+    const identity = createHash("sha256").update(auth.kind).update("\0").update(auth.token).digest("hex");
+    const cached = this.#catalog;
+    if (cached?.identity === identity && cached.expiresAt > Date.now()) return cached.models;
+    const models = this.#loadModels(auth).catch((error: unknown) => {
+      if (this.#catalog?.models === models) this.#catalog = undefined;
+      throw error;
+    });
+    this.#catalog = { identity, expiresAt: Date.now() + 60_000, models };
+    return models;
+  }
+
+  async #loadModels(auth: { kind: "oauth" | "api_key"; token: string }): Promise<readonly ModelInfo[]> {
     if (auth.kind === "api_key") {
       const response = await this.#fetch(`${apiBaseUrl}/models`, {
         headers: { authorization: `Bearer ${auth.token}` },

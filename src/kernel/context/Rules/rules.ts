@@ -12,6 +12,10 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  buildWorkspaceFolderEntries,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 export const RULES_DIRECTORY = join(".vibeharness", "rules");
 export const MAX_RULE_NAME_LENGTH = 64;
@@ -285,20 +289,27 @@ function sliceHeadToTokens(text: string, budget: number): string {
 }
 
 export async function loadRulesForInstructions(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
 ): Promise<string | undefined> {
-  const summaries = await listRules(workspace).catch(() => []);
-  const records: Array<{ name: string; frontmatter: RuleFrontmatter; content: string }> = [];
-  for (const summary of summaries) {
-    const record = await readRule(workspace, summary.name).catch(() => null);
-    if (!record?.content.trim()) continue;
-    const frontmatter = parseRuleFrontmatter(record.content);
-    if (!frontmatter.enabled) continue;
-    records.push({
-      name: summary.name,
-      frontmatter,
-      content: stripRuleFrontmatter(record.content),
-    });
+  const folders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
+  if (!folders.length) return undefined;
+  const multiFolder = folders.length > 1;
+  const records: Array<{ label: string; frontmatter: RuleFrontmatter; content: string }> = [];
+  for (const folder of folders) {
+    const summaries = await listRules(folder.path).catch(() => []);
+    for (const summary of summaries) {
+      const record = await readRule(folder.path, summary.name).catch(() => null);
+      if (!record?.content.trim()) continue;
+      const frontmatter = parseRuleFrontmatter(record.content);
+      if (!frontmatter.enabled) continue;
+      records.push({
+        label: multiFolder ? `[${folder.alias}] ${summary.name}` : summary.name,
+        frontmatter,
+        content: stripRuleFrontmatter(record.content),
+      });
+    }
   }
   records.sort((left, right) => right.frontmatter.priority - left.frontmatter.priority);
 
@@ -309,7 +320,7 @@ export async function loadRulesForInstructions(
     const body = estimateTokens(record.content) > budget
       ? `${sliceHeadToTokens(record.content, budget)}\n... [rule truncated]`
       : record.content;
-    const block = `### ${record.name}\n${body}`;
+    const block = `### ${record.label}\n${body}`;
     if (used + estimateTokens(block) > MAX_RULES_PROMPT_TOKENS) {
       blocks.push("... [more project rules omitted to fit the context budget]");
       break;

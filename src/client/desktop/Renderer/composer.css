@@ -1,4 +1,5 @@
 .mc-composerwrap {
+  cursor: default;
   position: relative;
   flex-shrink: 0;
   padding: 10px 20px 18px;
@@ -396,6 +397,23 @@
 }
 
 /* 项目标签：贴在输入框顶部、左右内缩，下半截被输入框盖住（原来那种姿位） */
+.mc-composer__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 8px 16px 0;
+}
+.mc-composer__header > .mc-composer__context {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+}
+.mc-composer__header > .mc-modebadge {
+  height: 26px;
+  padding: 0 8px;
+}
 .mc-composer__context {
   position: relative;
   z-index: 0;
@@ -522,6 +540,52 @@
   text-overflow: ellipsis;
 }
 
+.mc-composer__context {
+  min-width: 0;
+}
+.mc-composer__projpill {
+  min-width: 0;
+}
+.mc-composer__projpill[aria-disabled="true"],
+.mc-composer__branch[aria-disabled="true"] {
+  cursor: not-allowed;
+  color: var(--fg-subtle);
+}
+.mc-composer__projpill[aria-disabled="true"]:hover,
+.mc-composer__branch[aria-disabled="true"]:hover {
+  background: var(--surface-hover);
+}
+.mc-composer__context:has([data-disabled-hint]:hover),
+.mc-composer__context:has([data-disabled-hint]:focus-visible) {
+  z-index: 5;
+}
+[data-disabled-hint].mc-composer__projpill,
+[data-disabled-hint].mc-composer__branch {
+  position: relative;
+}
+[data-disabled-hint].mc-composer__projpill:is(:hover, :focus-visible)::after,
+[data-disabled-hint].mc-composer__branch:is(:hover, :focus-visible)::after {
+  content: attr(data-disabled-hint);
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 10;
+  width: max-content;
+  max-width: min(260px, 70vw);
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  color: var(--fg);
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-xs);
+  font-weight: normal;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  pointer-events: none;
+}
+
 /* worktree 开关：跟在项目/分支胶囊后面，和项目胶囊同高同形（悬停底色也一样大） */
 .mc-composer__wt {
   display: inline-flex;
@@ -568,6 +632,14 @@
   corner-shape: superellipse(1.5);
   box-shadow: var(--shadow-lg);
   animation: mc-fade-in var(--dur) var(--ease);
+}
+
+/* Keep the branch list at its final size while opening. */
+.mc-composer__branchwrap > .mc-projmenu {
+  animation: none;
+}
+.mc-composer__branchwrap .mc-projmenu__list {
+  max-height: min(240px, 35vh);
 }
 
 .mc-projmenu__search {
@@ -760,6 +832,7 @@
 
 /* 文字区包装：给「AI 美化中」覆盖层提供定位锚点 */
 .mc-composer__textwrap {
+  cursor: default;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -794,6 +867,7 @@
 }
 
 .mc-composer__input {
+  cursor: text;
   width: 100%;
   border: 0;
   background: none;
@@ -1113,7 +1187,7 @@
   color: var(--warning);
 }
 
-/* 会话模式徽章：位于输入框底栏，点击即可退出当前模式 */
+/* 会话模式徽章：点击即可退出当前模式 */
 .mc-modebadge {
   display: inline-flex;
   align-items: center;
@@ -1141,6 +1215,10 @@
 }
 .mc-modebadge[data-mode="goal"] {
   border-color: color-mix(in oklab, var(--accent-violet) 45%, transparent);
+  color: var(--fg);
+}
+.mc-modebadge[data-mode="learn"] {
+  border-color: color-mix(in oklab, var(--success-strong, #73cd94) 50%, transparent);
   color: var(--fg);
 }
 .mc-modebadge:hover:not(:disabled) {
@@ -2130,23 +2208,42 @@
    The icon alone is ambiguous when a child inherits full access, where writes
    intentionally do not open an approval card. */
 @container (max-width: 640px) {
-  .subagent-composer .mc-composer__access {
+  .subagent-composer .mc-composer__access,
+  .side-tool-chat__composer .mc-composer__access {
     width: auto;
     min-width: 34px;
     padding: 0 9px;
     gap: 6px;
   }
-  .subagent-composer .mc-composer__access .mc-composer__pilllabel {
+  .subagent-composer .mc-composer__access .mc-composer__pilllabel,
+  .side-tool-chat__composer .mc-composer__access .mc-composer__pilllabel {
     display: inline;
   }
 }
 
 @container (max-width: 540px) {
-  .mc-composer__effort {
+  .mc-composer__effort,
+  .mc-model-trigger__effort {
     display: none;
   }
   .mc-composer__model {
     max-width: 210px;
+  }
+}
+
+@container (max-width: 540px) {
+  .mc-composer__bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .mc-composer__left,
+  .mc-composer__right {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .mc-composer__right {
+    margin-left: auto;
   }
 }
 
@@ -2169,6 +2266,33 @@
   .mc-composer__right {
     gap: 4px;
   }
+}
+
+/* Keep the toolbar groups at their intrinsic widths. When they no longer
+   fit together, move the right group to the next line instead of squeezing
+   the model name out of its button. */
+.mc-composer__bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.mc-composer__left,
+.mc-composer__right {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.mc-composer__right {
+  margin-left: auto;
+}
+.mc-composer__right > .mc-model-trigger {
+  flex: 0 0 auto;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.mc-composer__right .mc-model-trigger__name {
+  flex: 0 1 auto;
+  max-width: 180px;
 }
 
 /* 减弱动效：「返回底部」只做显隐，不折叠占位宽度 */

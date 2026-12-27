@@ -14,6 +14,13 @@ import { captureWorkspaceMutation } from "../../context/Checkpoints/checkpoints.
 import { changedSinceRead, recordWrite } from "../../context/ReadState/readState.js";
 import { applyTextEdit, lineOfOffset } from "../../workspace/Files/textEdit.js";
 import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_EDITS = 64;
@@ -27,8 +34,10 @@ const configSchema = z.object({
 
 const inputSchema = z.object({
   path: z.string().trim().min(1).optional(),
+  folder: z.string().trim().min(1).optional(),
   edits: z.array(z.object({
     path: z.string().trim().min(1).optional(),
+    folder: z.string().trim().min(1).optional(),
     oldText: z.string().min(1),
     newText: z.string(),
     replaceAll: z.boolean().default(false),
@@ -37,6 +46,10 @@ const inputSchema = z.object({
 
 interface PlannedEdit {
   readonly path: string;
+  readonly folderRoot: string;
+  readonly relativePath: string;
+  readonly displayPath: string;
+  readonly outsideWorkspace?: boolean;
   readonly target: string;
   readonly before: Buffer;
   readonly beforeText: string;
@@ -121,6 +134,7 @@ export const multiEdit = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspaceRoot = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -147,14 +161,24 @@ export const multiEdit = definePlugin({
       permissions: ["workspace:edit"],
       taskWorkspace: true,
     },
-    execute: async ({ path: defaultPath, edits }, execution) => {
+    execute: async ({ path: defaultPath, folder: defaultFolder, edits }, execution) => {
       if (edits.length > editCountProgram.value()) {
         return {
           content: `multi_edit accepts at most ${editCountProgram.value()} edits per call.`,
           isError: true,
         };
       }
-      const grouped = new Map<string, { target: string; path: string; edits: typeof edits }>();
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, workspaceRoot);
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+      const grouped = new Map<string, {
+        target: string;
+        path: string;
+        folderRoot: string;
+        relativePath: string;
+        displayPath: string;
+        outsideWorkspace?: boolean;
+        edits: typeof edits;
+      }>();
       try {
         for (let index = 0; index < edits.length; index += 1) {
           if (execution.signal?.aborted) {
@@ -163,13 +187,29 @@ export const multiEdit = definePlugin({
           const edit = edits[index]!;
           const path = edit.path ?? defaultPath;
           if (!path) throw new Error(`Edit #${index + 1} is missing a path.`);
-          const target = await editablePath(workspaceRoot, protectedRoot, path);
+          const folder = edit.folder ?? defaultFolder;
+          const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, path, {
+            ...(folder ? { folder } : {}),
+            ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+          });
+          if (!resolved.info?.isFile()) {
+            throw new Error("The requested workspace path is not a file.");
+          }
+          const target = resolved.path;
           const key = process.platform === "win32" ? target.toLowerCase() : target;
           const existing = grouped.get(key);
           if (existing) {
             existing.edits.push(edit);
           } else {
-            grouped.set(key, { target, path, edits: [edit] });
+            grouped.set(key, {
+              target,
+              path: resolved.displayPath,
+              folderRoot: resolved.canonicalFolderRoot,
+              relativePath: resolved.relativePath,
+              displayPath: resolved.displayPath,
+              ...(resolved.outsideWorkspace ? { outsideWorkspace: true } : {}),
+              edits: [edit],
+            });
           }
         }
       } catch (error) {
@@ -204,6 +244,10 @@ export const multiEdit = definePlugin({
           if (content === source.content) continue;
           plans.push({
             path: group.path,
+            folderRoot: group.folderRoot,
+            relativePath: group.relativePath,
+            displayPath: group.displayPath,
+            ...(group.outsideWorkspace ? { outsideWorkspace: true } : {}),
             target: group.target,
             before: source.bytes,
             beforeText: source.text,
@@ -227,7 +271,6 @@ export const multiEdit = definePlugin({
             sessionsDirectory,
             sessionId: execution.sessionId,
             runId: execution.runId,
-            workspaceRoot,
           });
           return { content: "multi_edit was cancelled; completed writes were rolled back.", isError: true };
         }
@@ -236,8 +279,10 @@ export const multiEdit = definePlugin({
             sessionsDirectory,
             sessionId: execution.sessionId,
             runId: execution.runId,
-            workspaceRoot,
-            path: relative(workspaceRoot, plan.target),
+            workspaceRoot: plan.folderRoot,
+            path: plan.relativePath,
+            displayPath: plan.displayPath,
+            ...(plan.outsideWorkspace ? { outsideWorkspace: true } : {}),
             mutate: async () => atomicWrite(plan.target, bytesFor(plan.content, plan.bom)),
           });
           written.push(plan);
@@ -247,7 +292,6 @@ export const multiEdit = definePlugin({
             sessionsDirectory,
             sessionId: execution.sessionId,
             runId: execution.runId,
-            workspaceRoot,
           });
           return {
             content: `multi_edit failed at ${plan.path}. ${rollbackResult} ${errorMessage(error)}`,
@@ -270,7 +314,7 @@ export const multiEdit = definePlugin({
       return {
         content: lines.join("\n"),
         fileChanges: plans.map((plan) => ({
-          path: relative(workspaceRoot, plan.target).split(sep).join("/"),
+          path: plan.displayPath,
           operation: "edit_file" as const,
           ...countTextChangeStats(
             plan.bom ? plan.beforeText.slice(1) : plan.beforeText,
@@ -297,7 +341,6 @@ async function rollback(
     readonly sessionsDirectory: string;
     readonly sessionId: string;
     readonly runId: string;
-    readonly workspaceRoot: string;
   },
 ): Promise<string> {
   const restored: string[] = [];
@@ -309,7 +352,9 @@ async function rollback(
         try {
           await captureWorkspaceMutation({
             ...checkpoint,
-            path: relative(checkpoint.workspaceRoot, plan.target),
+            workspaceRoot: plan.folderRoot,
+            path: plan.relativePath,
+            displayPath: plan.displayPath,
             mutate: async () => atomicWrite(plan.target, plan.before),
           });
         } catch {

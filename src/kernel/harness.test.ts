@@ -29,7 +29,7 @@ test("Agent Harness loads its package manifest and gates Git write actions", asy
     expect(tools.list("task").some((tool) => tool.definition.name === "patch")).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "delete_file")).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "move_file")).toBe(true);
-    expect(tools.list("task").some((tool) => tool.definition.name === "admit")).toBe(true);
+    expect(tools.list("task").some((tool) => tool.definition.name === "admit")).toBe(false);
     expect(tools.list("task").some((tool) => tool.definition.name === "ask_user")).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "web_fetch")).toBe(true);
     expect(tools.list("task").some((tool) => tool.definition.name === "web_search")).toBe(true);
@@ -52,7 +52,6 @@ test("Agent Harness loads its package manifest and gates Git write actions", asy
       "grep",
       "calculate",
       "spec",
-      "admit",
       "ask_user",
       "memory_read",
       "web_fetch",

@@ -2,11 +2,11 @@ export type MediaLink = { readonly url: string; readonly kind: "image" | "qr" | 
 
 /** Source links always navigate to the source, even when their URL is a media file. */
 export function isOriginalLinkLabel(label: string): boolean {
-  return /\b(?:open\s+)?original\s+(?:link|url|source)\b|原始链接|原始連結|打开原链接|開啟原連結/i.test(label);
+  return /\b(?:open\s+)?original\s+(?:link|url|source)\b|原始链接|原始連結|打开原链接|開啟原連結|元のリンク|元リンク|원래 링크/i.test(label);
 }
 
 export function isQrLabel(label: string): boolean {
-  return /二维码|二維碼|\bqr\s*code\b/i.test(label);
+  return /二维码|二維碼|\bqr\s*code\b|qr\s*コード|qr\s*코드/i.test(label);
 }
 
 /** Prefer the actual QR image when a reply also links to the same payment page. */
@@ -26,7 +26,7 @@ export function preferredQrUrls(content: string): ReadonlySet<string> {
 /** Ordinary links and product thumbnails are not requests to display media. */
 export function isMediaPreviewLabel(label: string): boolean {
   if (isOriginalLinkLabel(label)) return false;
-  return isQrLabel(label) || /(?:预览|預覽|播放|展示|显示|顯示)\s*(?:图片|圖像|图像|圖片|音频|音頻|视频|視頻)|\b(?:preview|play|show|display)\s+(?:image|audio|video)\b/i.test(label);
+  return isQrLabel(label) || /(?:预览|預覽|播放|展示|显示|顯示)\s*(?:图片|圖像|图像|圖片|音频|音頻|视频|視頻)|(?:プレビュー|再生|表示)\s*(?:画像|音声|動画)|(?:미리\s*보기|재생|표시)\s*(?:이미지|오디오|동영상)|\b(?:preview|play|show|display)\s+(?:image|audio|video)\b/i.test(label);
 }
 
 /** Only web URLs may be opened from a generated link. */
@@ -40,9 +40,9 @@ export function classifyMediaLink(href: string, label: string): MediaLink | unde
   if (/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(url.pathname)) return { url: url.href, kind: "audio" };
   if (/\.(mp4|webm|mov|m4v)$/i.test(url.pathname)) return { url: url.href, kind: "video" };
   if (isMediaPreviewLabel(label)) {
-    if (/音频|音頻|\baudio\b/i.test(label)) return { url: url.href, kind: "audio" };
-    if (/视频|視頻|\bvideo\b/i.test(label)) return { url: url.href, kind: "video" };
-    if (/图片|圖片|图像|圖像|\bimage\b/i.test(label)) return { url: url.href, kind: "image" };
+    if (/音频|音頻|音声|오디오|\baudio\b/i.test(label)) return { url: url.href, kind: "audio" };
+    if (/视频|視頻|動画|동영상|\bvideo\b/i.test(label)) return { url: url.href, kind: "video" };
+    if (/图片|圖片|图像|圖像|画像|이미지|\bimage\b/i.test(label)) return { url: url.href, kind: "image" };
   }
   return undefined;
 }

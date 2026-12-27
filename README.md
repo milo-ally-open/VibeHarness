@@ -36,7 +36,7 @@
 ## ✨ 核心特性
 
 ### 1. 桌面级 AI 工作区（Electron + React 19 + Vite）
-- **多工作区与会话管理**：为每个工作区独立维护本地 BFF 实例、会话持久化、分支对话（Branch）、全文搜索与历史数据安全迁移。
+- **多工作区与会话管理**：按工作区组织会话，支持关联多个文件夹、分支对话（Branch）、历史搜索与数据迁移。输入框选择关联文件夹，Git 分支随所选仓库联动。
 - **可控执行流与统一审批**：支持流式推理输出、运行中 `steer` 指令插队、实时中断（Abort 不阻塞回合释放）、`ask_user` 多题澄清交互，以及统一的危险工具与子 Agent 审批弹窗。
 - **专业文件与终端工作台**：
   - **代码与文档**：集成 Monaco Editor、Markdown（支持 GFM、KaTeX 公式与 Mermaid 图表）、PDF 分页提取与预览（`pdfjs-dist`），以及 Word / Excel / PowerPoint 原生渲染查看。
@@ -49,7 +49,7 @@
 
 ### 3. 上下文工程、记忆与可控演化
 - **多源上下文注入**：自动装载工作区 `AGENTS.md` / `CLAUDE.md` / `.vibeharness/AGENTS.md`、项目规则（`.vibeharness/rules/*.md`）以及 `@path` 实时文件引用。
-- **上下文压缩与持久记忆**：支持 Provider 原生压缩（如 Responses `/responses/compact`）与摘要回退投影；支持结构化记忆（`memory_read` / `memory_write` / `memory_delete`）与后台无侵入蒸馏。
+- **上下文压缩与持久记忆**：支持 Provider 原生压缩（如 Responses `/responses/compact`）与摘要回退投影；支持结构化记忆（`memory_read` / `memory_write` / `memory_delete`）。技能蒸馏由用户通过 Learn 模式或设置页主动触发。
 - **Spec &amp; Enhance 受控工具演化**：通过独立的 meta 工具面（`spec` / `enhance`）查看可演化工具的状态与约束，并在宿主审批下通过 `ToolProgram` 提交受约束候选，不触碰源码与核心循环。
 
 ### 4. 插件市场、Skills 与 MCP 生态
@@ -371,6 +371,8 @@ VibeHarness/
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 四层架构详解、单向依赖守卫、事件/用量/审批/压缩/工作流核心数据流 |
 | [src/kernel/README.md](src/kernel/README.md) | Agent Runtime 内部模块、工具体系、`Spec/Enhance`、记忆与学习机制说明 |
 | [src/server/README.md](src/server/README.md) | Agent BFF 接口边界、SSE 流式运行、Steer 与 Git/Workspace 安全约束 |
+| [docs/PLUGIN_DEVELOPMENT.md](docs/PLUGIN_DEVELOPMENT.md) | 插件目录、MCP 与 Skill 配置示例 |
+| [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) | 当前阶段范围、验证与已知限制 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 本地环境搭建、代码与目录规范、测试要求及提交流程 |
 
 ---

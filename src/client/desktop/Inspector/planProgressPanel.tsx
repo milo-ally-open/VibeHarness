@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LuCircle, LuCircleCheck, LuCircleX, LuListChecks, LuLoaderCircle } from "react-icons/lu";
 import { translate } from "../I18n/i18n.js";
 import type { ToolLifecycleEvent } from "../Chat/toolEvents.js";
 import "./planProgressPanel.css";
+
+const MarkdownEditor = lazy(async () => ({ default: (await import("../Workspace/workspaceMarkdownEditor.js")).WorkspaceMarkdownEditor }));
 
 export type PlanProgressStep = {
   readonly title: string;
@@ -67,7 +69,7 @@ export function PlanProgressPanel({
   onOpenPlanReply,
 }: {
   readonly progress: PlanProgress | null;
-  readonly mode?: "default" | "plan" | "goal";
+  readonly mode?: "default" | "plan" | "goal" | "learn";
   readonly onOpenPlanReply?: () => void;
 }) {
   if (!progress || mode === "plan") {
@@ -119,6 +121,8 @@ export function PlanReviewPanel({
   renderPlanContent,
   progress,
   busy = false,
+  streaming = false,
+  editSignal = 0,
   onPlanChange,
   onImplement,
 }: {
@@ -127,47 +131,73 @@ export function PlanReviewPanel({
   readonly renderPlanContent?: (plan: string) => ReactNode;
   readonly progress: PlanProgress | null;
   readonly busy?: boolean;
-  readonly onPlanChange?: (plan: string) => void;
+  readonly streaming?: boolean;
+  readonly editSignal?: number;
+  readonly onPlanChange?: (plan: string) => boolean;
   readonly onImplement?: (plan: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(plan ?? "");
+  const [saveFailed, setSaveFailed] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const followStream = useRef(true);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (streaming && panel && followStream.current) panel.scrollTop = panel.scrollHeight;
+    if (!streaming) followStream.current = true;
+  }, [plan, streaming]);
+  const saveDraft = () => {
+    if (busy || !draft.trim()) return;
+    const reviewed = draft.trim();
+    if (!onPlanChange?.(reviewed)) {
+      setSaveFailed(true);
+      return;
+    }
+    setSaveFailed(false);
+    setDraft(reviewed);
+  };
   useEffect(() => {
     setDraft(plan ?? "");
-    setEditing(false);
+    setSaveFailed(false);
   }, [plan]);
+  useEffect(() => {
+    if (editSignal > 0 && plan) setEditing(true);
+  }, [editSignal]);
+  useEffect(() => {
+    if (streaming) setEditing(false);
+  }, [streaming]);
 
-  return <section className="plan-review">
+  return <section className="plan-review" ref={panelRef} onScroll={(event) => {
+    const panel = event.currentTarget;
+    followStream.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 48;
+  }}>
     <header className="plan-review__header">
-      <div><LuListChecks size={17} aria-hidden="true" /><strong>{translate("plan.review")}</strong></div>
-      {plan && <div className="plan-review__actions">
+      <div><LuListChecks size={18} aria-hidden="true" /><strong>{translate("plan.review")}</strong></div>
+      <span>{translate(streaming ? "plan.generating" : plan ? "plan.ready" : "goal.unset")}</span>
+    </header>
+    {plan ? editing ? <div className="plan-review__editor">
+        <Suspense fallback={<span>{translate("workspace.loadingMarkdown")}</span>}>
+          <MarkdownEditor path="plan.md" workspacePath="" content={draft} resolveWorkspaceAssets={false}
+            onChange={setDraft} onSave={saveDraft} />
+        </Suspense>
+        {saveFailed && <p role="alert">{translate("plan.saveFailed")}</p>}
+      </div> : <div className="plan-review__content">{renderPlanContent ? renderPlanContent(plan) : planContent}</div>
+      : <div className="plan-review__empty">
+        <p>{translate(streaming ? "plan.generating" : "plan.emptyHint")}</p>
+      </div>}
+      {plan && !streaming && <div className="plan-review__actions">
         {editing ? <>
           <button type="button" className="plan-review__secondary" disabled={busy} onClick={() => {
             setDraft(plan);
+            setSaveFailed(false);
             setEditing(false);
           }}>{translate("plan.cancel")}</button>
-          <button type="button" disabled={busy || !draft.trim()} onClick={() => {
-            const reviewed = draft.trim();
-            setDraft(reviewed);
-            setEditing(false);
-            onPlanChange?.(reviewed);
-          }}>{translate("plan.save")}</button>
+          <button type="button" disabled={busy || !draft.trim()} onClick={saveDraft}>{translate("plan.save")}</button>
         </> : <>
           <button type="button" className="plan-review__secondary" disabled={busy || !onPlanChange} onClick={() => setEditing(true)}>{translate("plan.edit")}</button>
           <button type="button" disabled={busy || !onImplement || !plan.trim()} onClick={() => onImplement?.(plan)}>{translate("plan.accept")}</button>
         </>}
       </div>}
-    </header>
-    {plan ? editing ? <div className="plan-review__editor">
-        <label htmlFor="plan-review-draft">{translate("plan.editContent")}</label>
-        <textarea id="plan-review-draft" value={draft} disabled={busy} onChange={(event) => setDraft(event.currentTarget.value)} />
-        <span>{translate("plan.savedHint")}</span>
-      </div> : <div className="plan-review__content">{renderPlanContent ? renderPlanContent(plan) : planContent}</div>
-      : <div className="plan-review__empty">
-        <LuListChecks size={22} aria-hidden="true" />
-        <strong>{translate("plan.noReview")}</strong>
-        <span>{translate("plan.emptyHint")}</span>
-      </div>}
-    {progress && <div className="plan-review__progress"><PlanProgressPanel progress={progress} /></div>}
+    {progress && !editing && !streaming && <div className="plan-review__progress"><PlanProgressPanel progress={progress} /></div>}
   </section>;
 }

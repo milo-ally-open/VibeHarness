@@ -333,3 +333,31 @@ test("resumes a checkpoint restore after a process stopped between files", async
   expect(await readFile(firstFile, "utf8")).toBe("first before");
   expect(await readFile(secondFile, "utf8")).toBe("second before");
 });
+
+test("skips build and cache artifact directories during workspace process snapshots", async () => {
+  const { workspaceRoot, sessionsDirectory } = await createRoots();
+  await mkdir(join(workspaceRoot, "dist"), { recursive: true });
+  await mkdir(join(workspaceRoot, ".vibeharness-cache", "pdf"), { recursive: true });
+  const srcFile = join(workspaceRoot, "app.ts");
+  const distFile = join(workspaceRoot, "dist", "bundle.js");
+  const cacheFile = join(workspaceRoot, ".vibeharness-cache", "pdf", "doc.json");
+  await writeFile(srcFile, "const v = 1;", "utf8");
+  await writeFile(distFile, "old bundle", "utf8");
+  await writeFile(cacheFile, "old cache", "utf8");
+
+  let changedPaths: string[] = [];
+  await captureWorkspaceProcess({
+    sessionsDirectory,
+    sessionId: "session-1",
+    runId: "run-ignore",
+    workspaceRoot,
+    onFilesChanged: (changes) => { changedPaths = changes.map((c) => c.path); },
+    mutate: async () => {
+      await writeFile(srcFile, "const v = 2;", "utf8");
+      await writeFile(distFile, "new bundle", "utf8");
+      await writeFile(cacheFile, "new cache", "utf8");
+    },
+  });
+
+  expect(changedPaths).toEqual(["app.ts"]);
+});

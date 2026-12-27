@@ -24,7 +24,16 @@ import {
   type BrowserHostClient,
 } from "../../platform/browserHost.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
+import { toolOutputReadRoots } from "../../context/ToolOutput/toolOutput.js";
 import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -51,6 +60,7 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, ImageAttachment["mimeType"]>> =
 
 const readInputSchema = z.object({
   path: z.string().min(1),
+  folder: z.string().trim().min(1).optional(),
   offset: z.number().int().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
   pages: z.string().trim().min(1).max(200).optional(),
@@ -70,16 +80,14 @@ function within(root: string, target: string): boolean {
   return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
-async function readPath(
-  root: string,
+async function resolveTrustedExtraReadPath(
   protectedRoot: string,
-  path: string,
-  additionalReadRoots: readonly string[] = [],
-): Promise<string> {
-  const workspaceRoot = await realpath(root);
-  const requested = isAbsolute(path) ? resolve(path) : resolve(workspaceRoot, path);
-  const allowedRoots = isAbsolute(path) ? additionalReadRoots : [workspaceRoot];
-  const canonicalRoots = await Promise.all(allowedRoots.map(async (directory) => {
+  requestedPath: string,
+  additionalReadRoots: readonly string[],
+): Promise<string | undefined> {
+  if (!isAbsolute(requestedPath) || additionalReadRoots.length === 0) return undefined;
+  const requested = resolve(requestedPath);
+  const canonicalRoots = await Promise.all(additionalReadRoots.map(async (directory) => {
     const canonical = await realpath(directory).catch(() => undefined);
     if (!canonical) return undefined;
     const isStable = process.platform === "win32"
@@ -87,19 +95,54 @@ async function readPath(
       : canonical === resolve(directory);
     return isStable ? canonical : undefined;
   }));
-  const allowedRoot = canonicalRoots
+  const allowedExtra = canonicalRoots
     .filter((directory): directory is string => directory !== undefined)
     .find((directory) => within(directory, requested));
-  if (!allowedRoot) {
+  if (!allowedExtra) return undefined;
+  const actual = await realpath(requested);
+  if (!within(allowedExtra, actual)) {
+    throw new Error("Resolved path escapes its allowed read root.");
+  }
+  if (within(await realpath(protectedRoot), actual)) {
+    throw new Error("Agent implementation files are protected.");
+  }
+  return actual;
+}
+
+async function readPath(
+  root: string,
+  protectedRoot: string,
+  path: string,
+  additionalReadRoots: readonly string[] = [],
+  workspaceFolders?: readonly WorkspaceFolderEntry[],
+  folder?: string,
+  allowOutsideWorkspace = false,
+): Promise<string> {
+  const extraAllowed = await resolveTrustedExtraReadPath(
+    protectedRoot,
+    path,
+    additionalReadRoots,
+  );
+  if (extraAllowed) return extraAllowed;
+
+  if (workspaceFolders && workspaceFolders.length > 0) {
+    const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, path, {
+      ...(folder ? { folder } : {}),
+      followSymlinks: true,
+      ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+    });
+    return resolved.path;
+  }
+  const workspaceRoot = await realpath(root);
+  const requested = isAbsolute(path) ? resolve(path) : resolve(workspaceRoot, path);
+  if (!within(workspaceRoot, requested)) {
     throw new Error(isAbsolute(path)
-      ? "Absolute paths are limited to the task workspace and trusted skill roots."
+      ? "Absolute paths are limited to the task workspace, trusted skill roots, and tool output roots."
       : "Path must stay inside the task workspace.");
   }
   const actual = await realpath(requested);
-  if (!within(allowedRoot, actual)) {
-    throw new Error(allowedRoot === workspaceRoot
-      ? "Resolved path escapes the task workspace."
-      : "Resolved path escapes its allowed read root.");
+  if (!within(workspaceRoot, actual)) {
+    throw new Error("Resolved path escapes the task workspace.");
   }
   if (within(await realpath(protectedRoot), actual)) throw new Error("Agent implementation files are protected.");
   return actual;
@@ -202,6 +245,9 @@ export interface WorkspaceReadOptions {
   readonly shrinkImage?: NonNullable<BrowserHostClient["shrinkImage"]>;
   readonly signal?: AbortSignal | undefined;
   readonly additionalReadRoots?: readonly string[];
+  readonly workspaceFolders?: readonly WorkspaceFolderEntry[];
+  readonly folder?: string;
+  readonly allowOutsideWorkspace?: boolean;
 }
 
 export async function readWorkspaceFile(
@@ -216,7 +262,15 @@ export async function readWorkspaceFile(
 }> {
   const offset = options.offset ?? 1;
   const limit = options.limit ?? DEFAULT_READ_LINES;
-  const target = await readPath(root, protectedRoot, path, options.additionalReadRoots);
+  const target = await readPath(
+    root,
+    protectedRoot,
+    path,
+    options.additionalReadRoots,
+    options.workspaceFolders,
+    options.folder,
+    options.allowOutsideWorkspace === true,
+  );
   const metadata = await stat(target);
   if (!metadata.isFile()) throw new Error("The requested workspace path is not a file.");
 
@@ -279,7 +333,6 @@ export async function readWorkspaceFile(
     const pdf = await readPdfText(target, {
       ...(options.pages === undefined ? {} : { pages: options.pages }),
       maxChars: MAX_READ_OUTPUT_CHARS,
-      cacheRoot: root,
     });
     await recordRead(target);
     return { content: pdf.output };
@@ -297,7 +350,7 @@ export const read = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
-  optionalInject: [BrowserHostToken, ModelProviderToken, ExtensionSkillRootsToken],
+  optionalInject: [BrowserHostToken, ModelProviderToken, ExtensionSkillRootsToken, WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -336,12 +389,17 @@ export const read = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, offset, limit, pages }, execution) => {
-      const additionalReadRoots = await userSkillReadRoots(
-        context.config.homeDirectory,
-        context.config.builtinSkillsDirectory,
-        extensionSkillRoots?.(),
-      );
+    execute: async ({ path, folder, offset, limit, pages }, execution) => {
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
+      const [skillRoots, outputRoots] = await Promise.all([
+        userSkillReadRoots(
+          context.config.homeDirectory,
+          context.config.builtinSkillsDirectory,
+          extensionSkillRoots?.(),
+        ),
+        toolOutputReadRoots(),
+      ]);
+      const additionalReadRoots = [...skillRoots, ...outputRoots];
       const effectiveLimit = extname(path).toLowerCase() === ".pdf"
         ? limit ?? DEFAULT_READ_LINES
         : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());
@@ -349,6 +407,7 @@ export const read = definePlugin({
       const vision = couldBeImage && provider
         ? await selectedModelSupportsVision(provider, execution.model, visionCache)
         : false;
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
       const result = await readWorkspaceFile(root, protectedRoot, path, {
         ...(offset === undefined ? {} : { offset }),
         limit: effectiveLimit,
@@ -359,6 +418,9 @@ export const read = definePlugin({
           : { shrinkImage: browserHost.shrinkImage.bind(browserHost) }),
         signal: execution.signal,
         additionalReadRoots,
+        workspaceFolders,
+        ...(folder ? { folder } : {}),
+        ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
       });
       return {
         content: result.content,

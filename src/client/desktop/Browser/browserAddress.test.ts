@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { normalizeBrowserAddress } from "./browserAddress.js";
+import { displayBrowserAddress, normalizeBrowserAddress } from "./browserAddress.js";
 
 test("normalizes explicit URLs, domains, localhost, and search queries safely", () => {
   expect(normalizeBrowserAddress("")).toBe("");
@@ -14,4 +14,12 @@ test("normalizes explicit URLs, domains, localhost, and search queries safely", 
     "https://www.google.com/search?q=react%2019%20docs",
   );
   expect(normalizeBrowserAddress("javascript:alert(1)")).toBe("");
+});
+
+test("displays Chinese search terms without decoding URL delimiters or invalid bytes", () => {
+  const url = "https://www.bing.com/search?q=%E5%8E%9F%E7%A5%9E%207.3%26test";
+  expect(displayBrowserAddress(url)).toBe("https://www.bing.com/search?q=原神%207.3%26test");
+  expect(displayBrowserAddress("https://example.com/%E2%80%AE/%FF")).toBe("https://example.com/%E2%80%AE/%FF");
+  const search = normalizeBrowserAddress("原神 7.3 剧情", "bing");
+  expect(new URL(search).searchParams.get("q")).toBe("原神 7.3 剧情");
 });

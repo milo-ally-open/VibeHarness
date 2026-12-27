@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,8 +15,15 @@ import {
 } from "./workflowDocument.js";
 
 const temporaryDirectories: string[] = [];
+const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+
+beforeEach(async () => {
+  process.env.VIBEHARNESS_CONFIG_DIR = await makeDirectory("vibeharness-workflow-config-");
+});
 
 afterEach(async () => {
+  if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+  else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
   await Promise.all(temporaryDirectories.splice(0).map((directory) =>
     rm(directory, { recursive: true, force: true })));
 });
@@ -161,33 +168,39 @@ test("graph structure permits removing gates because the edited graph defines po
   expect(validateWorkflowDocument(pruned)).toEqual({ valid: true, errors: [] });
 });
 
-test("loads a default seed then saves separate documents per workspace profile", async () => {
+test("loads a default seed then saves globally without touching workspace .vibeharness", async () => {
   const workspace = await makeDirectory();
+  const secondWorkspace = await makeDirectory();
   const defaultDocument = await readWorkflowDocument(workspace, "standard");
   const minimal = createWorkflowSeed("minimal");
   const saved = await saveWorkflowDocument(minimal, workspace, "minimal");
 
   expect(saved.metadata?.createdAt).toBeTruthy();
   expect(await readWorkflowDocument(workspace, "minimal")).toEqual(saved);
+  expect(await readWorkflowDocument(secondWorkspace, "minimal")).toEqual(saved);
   const standardAfterSave = await readWorkflowDocument(workspace, "standard");
   expect(standardAfterSave.nodes).toEqual(defaultDocument.nodes);
   expect(standardAfterSave.edges).toEqual(defaultDocument.edges);
   expect(workflowDocumentPath(workspace, "minimal")).toContain(join("harness", "minimal.json"));
   expect(JSON.parse(await readFile(workflowDocumentPath(workspace, "minimal"), "utf8"))).toEqual(saved);
+  await expect(stat(join(workspace, ".vibeharness"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("custom workflow profiles clone, list, rename, and delete without changing built-ins", async () => {
+test("custom workflow profiles clone, list, rename, and delete globally across workspaces", async () => {
   const workspace = await makeDirectory();
-  const created = await createWorkflowProfile(workspace, "My Review Flow", "complex");
+  const secondWorkspace = await makeDirectory();
+  const nonWritableOrMissingWorkspace = join(workspace, "does-not-exist");
+  const created = await createWorkflowProfile(nonWritableOrMissingWorkspace, "My Review Flow", "complex");
   expect(created.profile).toMatch(/^custom-my-review-flow-[a-f0-9]{8}$/);
   expect(created.document.nodes.some((node) => node.id === "goal-check")).toBe(true);
+  await expect(stat(join(nonWritableOrMissingWorkspace, ".vibeharness"))).rejects.toMatchObject({ code: "ENOENT" });
 
-  expect(await listWorkflowProfiles(workspace)).toContainEqual({
+  expect(await listWorkflowProfiles(secondWorkspace)).toContainEqual({
     id: created.profile,
     name: "My Review Flow",
     builtin: false,
   });
-  await renameWorkflowProfile(workspace, created.profile, "Team Approval Flow");
+  await renameWorkflowProfile(secondWorkspace, created.profile, "Team Approval Flow");
   expect(await listWorkflowProfiles(workspace)).toContainEqual({
     id: created.profile,
     name: "Team Approval Flow",
@@ -201,7 +214,31 @@ test("custom workflow profiles clone, list, rename, and delete without changing 
     .toEqual(["standard", "minimal", "complex"]);
 });
 
-test("rejects symlinked workflow directories and symlinked documents", async () => {
+test("reads legacy workspace-local harness documents as read-only fallback while writing updates globally", async () => {
+  const workspace = await makeDirectory();
+  const legacyDir = join(workspace, ".vibeharness", "harness");
+  await mkdir(legacyDir, { recursive: true });
+  const legacyDoc = {
+    ...createWorkflowSeed("minimal"),
+    metadata: { name: "Legacy Flow" },
+  };
+  await writeFile(join(legacyDir, "custom-legacy-1.json"), JSON.stringify(legacyDoc), "utf8");
+
+  expect(await listWorkflowProfiles(workspace)).toContainEqual({
+    id: "custom-legacy-1",
+    name: "Legacy Flow",
+    builtin: false,
+  });
+  const loaded = await readWorkflowDocument(workspace, "custom-legacy-1");
+  expect(loaded.metadata?.name).toBe("Legacy Flow");
+
+  const renamed = await renameWorkflowProfile(workspace, "custom-legacy-1", "Migrated Global Flow");
+  expect(renamed.metadata?.name).toBe("Migrated Global Flow");
+  expect(JSON.parse(await readFile(workflowDocumentPath(workspace, "custom-legacy-1"), "utf8")).metadata.name)
+    .toBe("Migrated Global Flow");
+});
+
+test("rejects symlinked global and legacy workflow directories and documents", async () => {
   const workspace = await makeDirectory();
   const outside = await makeDirectory("vibeharness-workflow-outside-");
   await symlink(outside, join(workspace, ".vibeharness"), "junction");
@@ -212,4 +249,11 @@ test("rejects symlinked workflow directories and symlinked documents", async () 
   await mkdir(documentDirectory, { recursive: true });
   await symlink(join(outside, "external.json"), join(documentDirectory, "standard.json"));
   await expect(readWorkflowDocument(secondWorkspace)).rejects.toThrow();
+
+  const thirdWorkspace = await makeDirectory();
+  const configDir = await makeDirectory("vibeharness-workflow-bad-config-");
+  process.env.VIBEHARNESS_CONFIG_DIR = configDir;
+  await mkdir(join(configDir, "VibeHarness"), { recursive: true });
+  await symlink(outside, join(configDir, "VibeHarness", "harness"), "junction");
+  await expect(readWorkflowDocument(thirdWorkspace)).rejects.toThrow("cannot be symbolic links");
 });

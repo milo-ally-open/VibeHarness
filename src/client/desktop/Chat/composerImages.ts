@@ -1,3 +1,6 @@
+import { translate } from "../I18n/i18n.js";
+import { MAX_MESSAGE_IMAGES, MAX_IMAGE_BASE64_LENGTH } from "@vibeharness/model";
+
 export type ComposerImage = {
   readonly id: string;
   readonly mimeType: string;
@@ -6,8 +9,7 @@ export type ComposerImage = {
   readonly name: string;
 };
 
-export const MAX_COMPOSER_IMAGES = 3;
-export const MAX_IMAGE_BASE64_LENGTH = 2_600_000;
+export const MAX_COMPOSER_IMAGES = MAX_MESSAGE_IMAGES;
 export const MAX_IMAGE_EDGE = 2_048;
 
 const SUPPORTED_IMAGE_TYPES = new Set([
@@ -21,7 +23,7 @@ function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error ?? new Error("无法读取图片。"));
+    reader.onerror = () => reject(reader.error ?? new Error(translate("composerImages.readError")));
     reader.readAsDataURL(file);
   });
 }
@@ -49,7 +51,7 @@ function resizeImage(
 /** Prepare an image like MeowCode's composer: preserve GIF, resize/compress other types. */
 export async function prepareComposerImage(file: File): Promise<ComposerImage> {
   if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
-    throw new TypeError(`不支持的图片格式：${file.type || file.name}`);
+    throw new TypeError(translate("composerImages.unsupportedType", { type: file.type || file.name }));
   }
 
   const original = await readAsDataUrl(file);
@@ -94,7 +96,7 @@ export async function prepareComposerImage(file: File): Promise<ComposerImage> {
 
   const data = base64Of(dataUrl);
   if (!data || data.length > MAX_IMAGE_BASE64_LENGTH) {
-    throw new RangeError(`图片过大：${file.name || "图片"}`);
+    throw new RangeError(translate("composerImages.tooLarge", { name: file.name || translate("composerImages.defaultName") }));
   }
   return {
     id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

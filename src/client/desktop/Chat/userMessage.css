@@ -19,6 +19,9 @@
 
 .mc-userbubble__text {
   white-space: pre-wrap;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .mc-userbubble__edit {

@@ -1,3 +1,4 @@
+import type { ComposerMode } from "./slashCommands.js";
 import { normalizeWorkspacePathKey } from "../Renderer/uiStateStorage.js";
 
 export const DEFAULT_SESSION_MESSAGE_TAIL = 40;
@@ -9,7 +10,7 @@ export interface SessionSnapshotSummary {
   readonly title?: string;
   readonly preview?: string;
   readonly model?: string;
-  readonly mode?: "default" | "plan" | "goal";
+  readonly mode?: ComposerMode;
   readonly traceId?: string;
   readonly goal?: { readonly status?: string; readonly objective?: string };
   readonly totalMessageCount?: number;

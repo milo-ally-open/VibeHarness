@@ -50,6 +50,7 @@ export interface LearningTurnInput {
 
 export interface LearningTurnResult extends ApplyResult {
   readonly usage?: Usage;
+  readonly reason?: "empty" | "budget_exhausted" | "busy";
 }
 
 export interface LearningOptions {
@@ -246,25 +247,31 @@ function buildPrompt(input: {
   readonly existing: ExistingKnowledge;
   readonly today: string;
   readonly mode?: "turn" | "idle";
+  readonly defaultScope?: LearningScope;
+  readonly focus?: string;
 }): string {
+  const defaultScope = input.defaultScope ?? "project";
   return [
     input.mode === "idle"
-      ? "You consolidate durable knowledge from a completed coding Agent session."
+      ? "You actively distill one or more reusable procedural skills (SKILL.md) from a completed coding Agent session."
       : "You review a finished coding Agent turn and extract only durable, reusable knowledge.",
     `Date: ${input.today}`,
-    "Return only a JSON array. Allowed ops: profile, guideline, skill, proposal.",
+    input.mode === "idle"
+      ? "Return only a JSON array. Emit reusable skill entries (op: \"skill\") as the primary output; only emit a guideline if a short trigger rule is clearly warranted. Never emit proposal entries."
+      : "Return only a JSON array. Allowed ops: profile, guideline, skill, proposal.",
     "Never emit code, tools, hooks, runtime configuration, or instructions that bypass approvals",
     "or verification.",
     "Update existing items instead of making near duplicates. Return [] when nothing generalizes.",
     ...(input.mode === "idle" ? [
-      "Merge duplicates, improve outdated items only when the transcript provides evidence,",
-      "and turn repeated successful procedures into concise skills. Do not infer from one-off events.",
+      `Prefer scope "${defaultScope}" (${defaultScope === "user" ? "global user skills available across workspaces" : "workspace project skill"}) unless the procedure is strictly scoped otherwise.`,
+      "Turn verified, repeatable procedures into concise Markdown skills with clear ## When, ## Steps, ## Commands, and ## Verification sections. Do not infer from one-off trivia.",
     ] : []),
     "Profile is a stable user preference. Guideline is a short repository rule with a real trigger.",
     "Skill is a repeatable procedure grounded in successful commands. Proposal is an inert",
     "suggestion, never an executable change.",
     "Copy commands, flags, errors, paths, and constraints only when present in the transcript.",
     "Do not invent evidence.",
+    ...(input.focus ? [`Requested distillation focus:\n${redactSecrets(input.focus).text}`] : []),
     `Existing profile:\n${input.existing.profile}`,
     `Existing guidelines:\n${input.existing.guidelines}`,
     `Existing learned skills (${input.existing.skillCount}):\n${input.existing.skills}`,
@@ -273,9 +280,9 @@ function buildPrompt(input: {
     "Schema examples:",
     '[{"op":"profile","scope":"user","dimension":"coding_style","statement":"Prefer short functions."}]',
     '[{"op":"guideline","scope":"project","text":"Run bun test before commit.","trigger":{"keyword":"commit"}}]',
-    '[{"op":"skill","scope":"project","name":"verify-change",'
+    `[{"op":"skill","scope":"${defaultScope}","name":"verify-change",`
       + '"description":"When implementing changes",'
-      + '"content":"## When\\n...\\n## Commands\\n..."}]',
+      + '"content":"## When\\n...\\n## Steps\\n...\\n## Commands\\n..."}]',
   ].join("\n\n");
 }
 
@@ -289,6 +296,8 @@ async function generateOps(input: {
   readonly signal?: AbortSignal;
   readonly onUsage?: (usage: Usage) => void | Promise<void>;
   readonly mode?: "turn" | "idle";
+  readonly defaultScope?: LearningScope;
+  readonly focus?: string;
 }): Promise<{ readonly ops: LearningOp[]; readonly usage?: Usage }> {
   const prompt = buildPrompt({
     transcript: input.transcript,
@@ -296,6 +305,8 @@ async function generateOps(input: {
     existing: input.existing,
     today: new Date().toISOString().slice(0, 10),
     ...(input.mode ? { mode: input.mode } : {}),
+    ...(input.defaultScope ? { defaultScope: input.defaultScope } : {}),
+    ...(input.focus ? { focus: input.focus } : {}),
   });
   let total: Usage | undefined;
   for (const [attempt, maxOutputTokens] of [FIRST_OUTPUT_TOKENS, RETRY_OUTPUT_TOKENS].entries()) {
@@ -345,14 +356,17 @@ export async function consolidateLearning(input: {
   readonly messages: readonly ConversationMessage[];
   readonly provider: ModelProvider;
   readonly model?: string;
+  readonly scope?: LearningScope;
+  readonly focus?: string;
   readonly onUsage?: (usage: Usage) => void | Promise<void>;
 }, options: LearningOptions): Promise<LearningTurnResult | undefined> {
   const transcript = serializeTranscript(input.messages.slice(-400));
-  if (!transcript.trim()) return undefined;
+  if (!transcript.trim()) return { applied: [], rejected: [], reason: "empty" };
+  const targetScope: LearningScope = input.scope ?? "project";
   const roots = learningRoots(options.workspace, options.homeDirectory);
   const dailyBudget = options.dailyBudget ?? DEFAULT_DAILY_CALL_BUDGET;
-  if (!(await consumeDailyBudget(roots.project, dailyBudget).catch(() => true))) {
-    return undefined;
+  if (!(await consumeDailyBudget(roots[targetScope], dailyBudget).catch(() => true))) {
+    return { applied: [], rejected: [], reason: "budget_exhausted" };
   }
 
   const existing = await readExisting(options.workspace, options.homeDirectory);
@@ -364,6 +378,8 @@ export async function consolidateLearning(input: {
     existing,
     allowUserStated: false,
     mode: "idle",
+    defaultScope: targetScope,
+    ...(input.focus?.trim() ? { focus: input.focus.trim() } : {}),
     ...(input.onUsage ? { onUsage: input.onUsage } : {}),
   });
   if (result.ops.length === 0) {

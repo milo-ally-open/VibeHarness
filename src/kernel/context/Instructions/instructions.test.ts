@@ -247,3 +247,13 @@ test("cached workspace instructions reload after an included file changes", asyn
   expect(refreshed).toContain("Use spaces consistently.");
   expect(refreshed).not.toContain("Use tabs.");
 });
+
+test("includes host OS and default shell guidance in loaded instructions", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
+  expect(instructions).toContain("## Execution Environment");
+  expect(instructions).toContain("Host environment: OS=");
+  expect(instructions).toContain("DefaultShell=");
+});

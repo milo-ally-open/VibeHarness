@@ -3,6 +3,10 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import { createWorkspaceInstructionLoader } from "./instructions.js";
 import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
+import {
+  buildWorkspaceFolderEntries,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 export interface WorkspaceInstructionProvider {
   readonly workspaceRoot?: string;
@@ -23,7 +27,7 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
   name: "@vibeharness/agent.workspace-instructions",
   version: "0.1.0",
   configSchema,
-  optionalInject: [ExtensionSkillRootsToken],
+  optionalInject: [ExtensionSkillRootsToken, WorkspaceFolderRegistryToken],
   provides: [WorkspaceInstructionProviderToken],
 }, (context) => {
   const workspace = context.config.workspaceRoot
@@ -32,8 +36,14 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
   const extensionSkillRoots = context.has(ExtensionSkillRootsToken)
     ? context.get(ExtensionSkillRootsToken)
     : undefined;
+  const folderRegistry = context.has(WorkspaceFolderRegistryToken)
+    ? context.get(WorkspaceFolderRegistryToken)
+    : undefined;
   const load = createWorkspaceInstructionLoader(
-    workspace,
+    () => {
+      const listed = folderRegistry?.list();
+      return listed && listed.length > 0 ? listed : buildWorkspaceFolderEntries([workspace]);
+    },
     context.config.homeDirectory ?? (process.env.VIBEHARNESS_HOME?.trim() || homedir()),
     context.config.builtinSkillsDirectory,
     extensionSkillRoots,

@@ -1,5 +1,17 @@
 export type BrowserSearchEngine = "google" | "bing" | "duckduckgo" | "baidu";
 
+/** Decode readable Unicode for the address bar only. Keep URL delimiters and controls escaped. */
+export function displayBrowserAddress(url: string): string {
+  return url.replace(/%[c-f][0-9a-f](?:%[89ab][0-9a-f]){1,3}/gi, (encoded) => {
+    try {
+      const decoded = decodeURIComponent(encoded);
+      return /^[\p{L}\p{N}\p{M}]+$/u.test(decoded) ? decoded : encoded;
+    } catch {
+      return encoded;
+    }
+  });
+}
+
 function searchUrlForEngine(query: string, engine: BrowserSearchEngine): string {
   const encoded = encodeURIComponent(query);
   switch (engine) {

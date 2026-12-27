@@ -35,9 +35,16 @@ import {
   type ExtensionHostOptions,
   type ExtensionRoot,
 } from "./extensions/module.js";
+import {
+  SessionAccessPolicyToken,
+  WorkspaceFolderRegistryToken,
+  type WorkspaceFolderEntry,
+  type WorkspaceFolderInput,
+} from "./workspace/module.js";
 
 export interface AgentHarnessOptions {
   readonly manifestPath?: string;
+  readonly folders?: readonly WorkspaceFolderInput[];
   readonly learningEnabled?: boolean;
   readonly builtinSkillsDirectory?: string;
   readonly extensionRoots?: readonly ExtensionRoot[];
@@ -45,6 +52,7 @@ export interface AgentHarnessOptions {
   readonly extensionStatePath?: ExtensionHostOptions["statePath"];
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
+  readonly isFullAccessSession?: (sessionId: string) => boolean | Promise<boolean>;
   readonly requestUserInput?: AskUserInteraction["request"];
   readonly linkSubagentSession?: (
     childSessionId: string,
@@ -64,6 +72,7 @@ export interface AgentHarness {
   readonly google: GoogleModelProvider;
   readonly builtinSkillsDirectory: string;
   readonly extensions: ExtensionHost;
+  setWorkspaceFolders(folders: readonly WorkspaceFolderInput[]): readonly WorkspaceFolderEntry[];
   dispose(): Promise<void>;
 }
 
@@ -89,7 +98,7 @@ function approvalPlugin(approveTool: AgentHarnessOptions["approveTool"]) {
         if (request.tool === "admit") return "allow";
         if (request.tool === "git") {
           const action = (request.arguments as { action?: unknown } | undefined)?.action;
-          if (["status", "diff", "log", "branches"].includes(String(action))) return "allow";
+          if (["repos", "status", "diff", "log", "branches"].includes(String(action))) return "allow";
         }
         if (!approveTool) return "deny";
         return (await approveTool(request)) ? "allow" : "deny";
@@ -109,11 +118,15 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
       ? join(marketplaceDirectory, "builtin-skills")
       : resolve(dirname(manifestPath), "../../resources/marketplace/builtin-skills"));
   const runtimeManifest = await createRuntimeManifest(manifestPath, {
+    ...(options.folders?.length ? {
+      "@vibeharness/agent.workspace-folder-registry": { folders: options.folders },
+    } : {}),
     ...(options.learningEnabled === undefined ? {} : {
       "@vibeharness/agent.learning": { enabled: options.learningEnabled },
     }),
     "@vibeharness/agent.workspace-instructions": { builtinSkillsDirectory },
     "@vibeharness/agent.read": { builtinSkillsDirectory },
+    "@vibeharness/agent.read-many": { builtinSkillsDirectory },
   });
   let bundle: Awaited<ReturnType<typeof loadRuntimeBundle>> | undefined;
   try {
@@ -128,6 +141,16 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
       ...(options.onSubagentProgress === undefined ? {} : { onProgress: options.onSubagentProgress }),
     }));
     await bundle.runtime.addPlugin(approvalPlugin(options.approveTool));
+    if (options.isFullAccessSession) {
+      const isFullAccess = options.isFullAccessSession;
+      await bundle.runtime.addPlugin(definePlugin({
+        name: "@vibeharness/agent.session-access-policy",
+        version: "0.1.0",
+        provides: [SessionAccessPolicyToken],
+      }, (context) => {
+        context.provide(SessionAccessPolicyToken, { isFullAccess });
+      }));
+    }
     await bundle.runtime.addPlugin(askUserInteractionPlugin(
       options.requestUserInput ?? (async () => {
         throw new Error("The host does not provide an interactive user-input channel.");
@@ -159,6 +182,9 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
       google: bundle.runtime.get(GoogleModelToken),
       builtinSkillsDirectory,
       extensions,
+      setWorkspaceFolders(folders) {
+        return bundle!.runtime.get(WorkspaceFolderRegistryToken).setFolders(folders);
+      },
       async dispose() {
         try {
           await extensions.dispose();

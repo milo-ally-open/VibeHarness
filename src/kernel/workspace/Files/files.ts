@@ -42,39 +42,66 @@ async function resolveWorkspacePath(root: string, path: string): Promise<string>
   return actual;
 }
 
-export async function listWorkspaceFiles(
-  workspaceRoot: string,
+async function listWorkspaceFilesCanonical(
+  root: string,
   directory = "",
 ): Promise<readonly WorkspaceEntry[]> {
-  const root = await realpath(resolve(workspaceRoot));
-  const target = await resolveWorkspacePath(root, directory);
+  const target = directory ? await resolveWorkspacePath(root, directory) : root;
   const targetInfo = await stat(target);
   if (!targetInfo.isDirectory()) throw new TypeError("Workspace path is not a directory.");
 
   const entries = await readdir(target, { withFileTypes: true });
   const result: WorkspaceEntry[] = [];
+  const symlinksToVerify: Array<{ readonly name: string; readonly childPath: string }> = [];
 
   for (const entry of entries) {
     if (entry.isDirectory() && IGNORED_ENTRY_NAMES.has(entry.name)) continue;
-
     const childPath = directory ? `${directory}/${entry.name}` : entry.name;
-    let child: string;
-    try {
-      child = await resolveWorkspacePath(root, childPath);
-    } catch {
-      // Symlinks that leave the workspace stay invisible to the workspace browser.
-      continue;
+
+    // `target` is already canonical and contained inside `root`, so regular non-symlink
+    // children returned by readdir({ withFileTypes: true }) cannot escape the root.
+    if (!entry.isSymbolicLink()) {
+      if (entry.isDirectory()) {
+        result.push({ name: entry.name, path: childPath, type: "directory" });
+        continue;
+      }
+      if (entry.isFile()) {
+        result.push({ name: entry.name, path: childPath, type: "file" });
+        continue;
+      }
     }
 
-    const childInfo = await stat(child);
-    if (!childInfo.isDirectory() && !childInfo.isFile()) continue;
-    if (childInfo.isDirectory() && IGNORED_ENTRY_NAMES.has(entry.name)) continue;
+    symlinksToVerify.push({ name: entry.name, childPath });
+  }
 
-    result.push({
-      name: entry.name,
-      path: childPath,
-      type: childInfo.isDirectory() ? "directory" : "file",
-    });
+  const VERIFY_CONCURRENCY = 8;
+  for (let offset = 0; offset < symlinksToVerify.length; offset += VERIFY_CONCURRENCY) {
+    const batch = symlinksToVerify.slice(offset, offset + VERIFY_CONCURRENCY);
+    const verified = await Promise.all(batch.map(async ({ name, childPath }) => {
+      let child: string;
+      try {
+        child = await resolveWorkspacePath(root, childPath);
+      } catch {
+        // Symlinks that leave the workspace stay invisible to the workspace browser.
+        return undefined;
+      }
+      let childInfo;
+      try {
+        childInfo = await stat(child);
+      } catch {
+        return undefined;
+      }
+      if (!childInfo.isDirectory() && !childInfo.isFile()) return undefined;
+      if (childInfo.isDirectory() && IGNORED_ENTRY_NAMES.has(name)) return undefined;
+      return {
+        name,
+        path: childPath,
+        type: childInfo.isDirectory() ? "directory" : "file",
+      } satisfies WorkspaceEntry;
+    }));
+    for (const item of verified) {
+      if (item) result.push(item);
+    }
   }
 
   return result.sort((left, right) => {
@@ -83,23 +110,38 @@ export async function listWorkspaceFiles(
   });
 }
 
+export async function listWorkspaceFiles(
+  workspaceRoot: string,
+  directory = "",
+): Promise<readonly WorkspaceEntry[]> {
+  const root = await realpath(resolve(workspaceRoot));
+  return listWorkspaceFilesCanonical(root, directory);
+}
+
 export async function listWorkspaceFilePaths(
   workspaceRoot: string,
   limit = 20_000,
 ): Promise<readonly string[]> {
   const root = await realpath(resolve(workspaceRoot));
   const paths: string[] = [];
-  const pending = [""];
+  const queue = [""];
+  let cursor = 0;
+  const DIRECTORY_CONCURRENCY = 8;
 
-  while (pending.length > 0 && paths.length < limit) {
-    const directory = pending.pop()!;
-    const entries = await listWorkspaceFiles(root, directory);
-
-    for (const entry of entries) {
-      if (entry.type === "directory") {
-        pending.push(entry.path);
-      } else {
-        paths.push(entry.path);
+  while (cursor < queue.length && paths.length < limit) {
+    const batch = queue.slice(cursor, cursor + DIRECTORY_CONCURRENCY);
+    cursor += batch.length;
+    const listings = await Promise.all(
+      batch.map((directory) => listWorkspaceFilesCanonical(root, directory).catch(() => [])),
+    );
+    for (const entries of listings) {
+      for (const entry of entries) {
+        if (entry.type === "directory") {
+          queue.push(entry.path);
+        } else {
+          paths.push(entry.path);
+          if (paths.length >= limit) break;
+        }
       }
       if (paths.length >= limit) break;
     }

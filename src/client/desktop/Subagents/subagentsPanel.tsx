@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import type { FormEvent } from "react";
 import {
   LuArrowUp,
@@ -19,6 +19,7 @@ export interface SubagentActivity {
   readonly childSessionId: string;
   readonly runId: string;
   readonly role: string;
+  readonly roleId?: string;
   readonly task: string;
   readonly background?: boolean;
   readonly status: "running" | "completed" | "failed" | "aborted" | "interrupted";
@@ -55,7 +56,7 @@ function formatTokens(value: number | undefined): string | undefined {
   return `${Math.round(value / 1_000)}k`;
 }
 
-export function SubagentsPanel({
+export const SubagentsPanel = memo(function SubagentsPanel({
   runs,
   onOpen,
   onStop,
@@ -185,7 +186,7 @@ export function SubagentsPanel({
         {run.output && (
           <details className="subagents-panel__output" open={run.status === "running"}>
             <summary>{translate(run.status === "running" ? "subagent.live" : "subagent.report")}</summary>
-            <Markdown content={run.output} />
+            <Markdown content={run.output} streaming={run.status === "running"} />
           </details>
         )}
       </article>
@@ -233,7 +234,7 @@ export function SubagentsPanel({
       )}
     </div>
   );
-}
+});
 
 function SubagentSteerComposer({
   childSessionId,

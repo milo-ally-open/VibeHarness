@@ -20,10 +20,12 @@ const {
       activeWorkspace: string | null;
       windowBounds: { width: number; height: number; x?: number; y?: number; maximized: boolean };
       embeddedBrowserUrl: string;
+      rendererState: Record<string, string>;
     };
     setActiveWorkspace(workspacePath: string | null): unknown;
     setWindowBounds(bounds: Record<string, unknown>): unknown;
     setEmbeddedBrowserUrl(url: string): unknown;
+    setRendererState(next: Record<string, string>): unknown;
   };
   resolveStartupWorkspace(input: {
     explicitWorkspace?: string;
@@ -59,6 +61,7 @@ describe("desktopStateStore", () => {
       activeWorkspace: null,
       windowBounds: { width: 1440, height: 920, maximized: false },
       embeddedBrowserUrl: "",
+      rendererState: {},
     });
 
     const workspaceDir = path.join(dir, "repo");
@@ -67,6 +70,10 @@ describe("desktopStateStore", () => {
     store.setActiveWorkspace(workspaceDir);
     store.setWindowBounds({ width: 1280, height: 800, x: -300, y: 120, maximized: true });
     store.setEmbeddedBrowserUrl("https://example.com/docs?q=1");
+    store.setRendererState({
+      "vibeharness.model": "deepseek/deepseek-chat",
+      "vibeharness.uiState": "{\"inspectorTab\":\"browser\"}",
+    });
 
     const reloaded = createDesktopStateStore({ getFilePath: () => filePath }).getState();
     expect(reloaded.activeWorkspace).toBe(path.resolve(workspaceDir));
@@ -78,6 +85,10 @@ describe("desktopStateStore", () => {
       maximized: true,
     });
     expect(reloaded.embeddedBrowserUrl).toBe("https://example.com/docs?q=1");
+    expect(reloaded.rendererState).toEqual({
+      "vibeharness.model": "deepseek/deepseek-chat",
+      "vibeharness.uiState": "{\"inspectorTab\":\"browser\"}",
+    });
   });
 
   test("sanitizes unsafe embedded browser URLs", () => {
@@ -171,6 +182,7 @@ describe("desktopStateStore", () => {
       activeWorkspace: null,
       windowBounds: { width: 1440, height: 920, maximized: false },
       embeddedBrowserUrl: "",
+      rendererState: {},
     });
   });
 });

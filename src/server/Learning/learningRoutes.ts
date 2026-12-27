@@ -6,6 +6,7 @@ import {
   LearningServiceToken,
   SessionDirectoryToken,
   appendPersistentSessionUsage,
+  listPersistentSessionSummaries,
   readPersistentSessionModel,
 } from "@vibeharness/agent";
 import {
@@ -24,6 +25,7 @@ export async function handleLearningRoutes(input: {
   readonly pathname: string;
   readonly runtime: AgentRuntime;
   readonly settingsPath: string;
+  readonly onSkillsChanged?: () => void;
 }): Promise<boolean> {
   const { request, response, pathname, runtime, settingsPath } = input;
   const learning = runtime.get(LearningServiceToken);
@@ -63,23 +65,54 @@ export async function handleLearningRoutes(input: {
 
   if (request.method === "POST" && pathname === "/api/learning/consolidate") {
     const body = await readJson(request);
-    if (typeof body.sessionId !== "string" || !body.sessionId.trim()) {
-      sendJson(response, 400, { error: "sessionId is required." });
+    if (body.scope !== undefined && body.scope !== "user" && body.scope !== "project") {
+      sendJson(response, 400, { error: "scope must be user or project." });
       return true;
     }
-    const session = await runtime.get(SessionStoreToken).get(body.sessionId);
-    if (!session) {
+    const scope = (body.scope === "user" ? "user" : "project") as "user" | "project";
+    const focus = typeof body.focus === "string" && body.focus.trim()
+      ? body.focus.trim().slice(0, 2_000)
+      : undefined;
+    const store = runtime.get(SessionStoreToken);
+    const directory = runtime.get(SessionDirectoryToken);
+    const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+    let session = requestedSessionId ? await store.get(requestedSessionId) : undefined;
+    if (requestedSessionId && !session) {
       sendJson(response, 404, { error: "Session not found." });
       return true;
     }
+    if (!session) {
+      const summaries = await listPersistentSessionSummaries(directory, { limit: 20 });
+      const ordered = [
+        ...summaries.filter((summary) => !summary.id.startsWith("subagent-")),
+        ...summaries.filter((summary) => summary.id.startsWith("subagent-")),
+      ];
+      for (const summary of ordered) {
+        const candidate = await store.get(summary.id);
+        if (candidate?.messages.some((message) => message.role === "user" || message.role === "assistant")) {
+          session = candidate;
+          break;
+        }
+      }
+      if (!session) {
+        sendJson(response, 200, {
+          applied: [],
+          rejected: [],
+          scope,
+          reason: "no_session",
+        });
+        return true;
+      }
+    }
     const provider = runtime.get(ModelProviderToken);
-    const directory = runtime.get(SessionDirectoryToken);
     const model = await readPersistentSessionModel(directory, session.id);
     const usageRunId = randomUUID();
     const result = await learning.consolidate({
       sessionId: session.id,
       messages: session.messages,
       ...(model ? { model } : {}),
+      scope,
+      ...(focus ? { focus } : {}),
       onUsage: async (usage) => {
         await appendPersistentSessionUsage(directory, session.id, {
           ...usage,
@@ -91,9 +124,13 @@ export async function handleLearningRoutes(input: {
         });
       },
     });
+    if ((result?.applied?.length ?? 0) > 0) input.onSkillsChanged?.();
     sendJson(response, 200, {
       applied: result?.applied ?? [],
       rejected: result?.rejected ?? [],
+      scope,
+      sessionId: session.id,
+      ...(result?.reason ? { reason: result.reason } : {}),
     });
     return true;
   }
@@ -112,12 +149,15 @@ export async function handleLearningRoutes(input: {
       body.scope as "user" | "project",
       body.name,
     );
+    if (ok) input.onSkillsChanged?.();
     sendJson(response, 200, { ok });
     return true;
   }
 
   if (request.method === "DELETE" && pathname === "/api/learning/items") {
-    sendJson(response, 200, await learning.clear());
+    const cleared = await learning.clear();
+    input.onSkillsChanged?.();
+    sendJson(response, 200, cleared);
     return true;
   }
 

@@ -6,7 +6,7 @@ import {
   type ToolCatalog,
 } from "@vibeharness/sdk";
 import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import {
   commitGitChanges,
@@ -25,7 +25,16 @@ import {
 } from "../../git/module.js";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1) });
+import {
+  findWorkspaceFolder,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
+import { currentWorkspaceFolderId } from "../../workspace/Folders/workspaceFolderScope.js";
 const actionSchema = z.enum([
+  "repos",
   "status",
   "diff",
   "log",
@@ -42,6 +51,7 @@ const actionSchema = z.enum([
 ]);
 const inputSchema = z.object({
   action: actionSchema,
+  folder: z.string().trim().min(1).optional(),
   path: z.string().optional(),
   staged: z.boolean().optional(),
   paths: z.array(z.string()).max(200).optional(),
@@ -56,6 +66,7 @@ export const git = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspace = await realpath(resolve(context.config.workspaceRoot));
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
@@ -75,7 +86,7 @@ export const git = definePlugin({
     definition: {
       name: "git",
       description: [
-        "Inspect and manage Git in the current workspace. Read actions: status, diff, log, branches.",
+        "Inspect and manage Git in the current workspace. Read actions: repos, status, diff, log, branches.",
         "Write actions require host approval. Remote pull uses fast-forward only; force push uses a lease.",
       ].join(" "),
       inputSchema,
@@ -84,12 +95,33 @@ export const git = definePlugin({
       taskWorkspace: true,
       maxOutputBytes: 64_000,
     },
-    execute: async (input) => {
+    execute: async (input, execution) => {
       try {
+        const workspaceFolders = resolvePluginWorkspaceFolders(context, workspace);
+        const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+        if (input.action === "repos") {
+          const lines = await Promise.all(workspaceFolders.map(async (folder) => {
+            try {
+              const status = await getGitStatus(await realpath(folder.path));
+              return `${folder.alias} (${status.root}) · ${status.branch} · ${status.files.length} changed · ahead ${status.ahead} / behind ${status.behind}`;
+            } catch {
+              return `${folder.alias} (${folder.path}) · not a git repository`;
+            }
+          }));
+          return { content: lines.join("\n") };
+        }
+        const inferredFolder = input.folder
+          ?? inferFolderAliasFromGitPath(workspaceFolders, input.path ?? input.paths?.[0]);
+        const targetFolder = await resolveGitTargetFolder(
+          workspaceFolders,
+          inferredFolder,
+          allowOutsideWorkspace,
+        );
+        const normalizedInput = stripFolderPrefixFromGitInput(targetFolder.alias, input);
         return {
           content: await executeGitAction(
-            workspace,
-            input,
+            await realpath(targetFolder.path),
+            normalizedInput,
             logLimitProgram.value(),
           ),
         };
@@ -117,6 +149,8 @@ async function executeGitAction(
   defaultLogEntries: number,
 ): Promise<string> {
   switch (input.action) {
+    case "repos":
+      return "";
     case "status": {
       const status = await getGitStatus(workspace);
       return [
@@ -173,4 +207,79 @@ async function executeGitAction(
     case "push":
       return await pushGitChanges(workspace, { force: input.force === true });
   }
+}
+
+function inferFolderAliasFromGitPath(
+  workspaceFolders: readonly { readonly alias: string }[],
+  samplePath?: string,
+): string | undefined {
+  if (!samplePath) return undefined;
+  const normalized = samplePath.replace(/\\/g, "/");
+  for (const folder of workspaceFolders) {
+    if (normalized.startsWith(`${folder.alias}/`)) return folder.alias;
+  }
+  return undefined;
+}
+
+function stripFolderPrefixFromGitPath(alias: string, candidate: string): string {
+  const normalized = candidate.replace(/\\/g, "/");
+  const prefix = `${alias}/`;
+  return normalized.startsWith(prefix) ? (normalized.slice(prefix.length) || ".") : candidate;
+}
+
+function stripFolderPrefixFromGitInput(
+  alias: string,
+  input: z.infer<typeof inputSchema>,
+): z.infer<typeof inputSchema> {
+  if (!alias) return input;
+  return {
+    ...input,
+    ...(input.path === undefined ? {} : { path: stripFolderPrefixFromGitPath(alias, input.path) }),
+    ...(input.paths === undefined
+      ? {}
+      : { paths: input.paths.map((item) => stripFolderPrefixFromGitPath(alias, item)) }),
+  };
+}
+
+async function resolveGitTargetFolder(
+  workspaceFolders: readonly { readonly id: string; readonly alias: string; readonly path: string }[],
+  requestedFolder?: string,
+  allowOutsideWorkspace = false,
+) {
+  if (requestedFolder) {
+    const match = findWorkspaceFolder(workspaceFolders, requestedFolder);
+    if (match) return match;
+    if (allowOutsideWorkspace && isAbsolute(requestedFolder.trim())) {
+      const targetPath = resolve(requestedFolder.trim());
+      return {
+        id: "host",
+        alias: targetPath,
+        path: targetPath,
+      };
+    }
+    throw new TypeError(
+      `Unknown workspace folder "${requestedFolder}". Available folders: ${workspaceFolders.map((item) => item.alias).join(", ")}.`,
+    );
+  }
+  const selected = workspaceFolders.find((folder) => folder.id === currentWorkspaceFolderId());
+  if (selected) return selected;
+  if (workspaceFolders.length <= 1) return workspaceFolders[0]!;
+  const gitFolders = [];
+  for (const folder of workspaceFolders) {
+    try {
+      await getGitStatus(await realpath(folder.path));
+      gitFolders.push(folder);
+    } catch {
+      // Not a git repository.
+    }
+  }
+  if (gitFolders.length === 1) return gitFolders[0]!;
+  if (gitFolders.length > 1) {
+    throw new TypeError(
+      `Multiple Git repositories exist in this workspace (${gitFolders.map((item) => item.alias).join(", ")}). Specify the 'folder' parameter.`,
+    );
+  }
+  throw new TypeError(
+    `No Git repository found in workspace folders (${workspaceFolders.map((item) => item.alias).join(", ")}). Specify the 'folder' parameter.`,
+  );
 }

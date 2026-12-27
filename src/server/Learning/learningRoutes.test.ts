@@ -68,6 +68,26 @@ test("learning routes persist the enable switch and expose the snapshot", async 
       body: JSON.stringify({ sessionId: "missing-session" }),
     });
     expect(missingSession.status).toBe(404);
+
+    const noSessionAvailable = await fetch(`${baseUrl}/api/learning/consolidate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(noSessionAvailable.status).toBe(200);
+    expect(await noSessionAvailable.json()).toEqual({
+      applied: [],
+      rejected: [],
+      scope: "project",
+      reason: "no_session",
+    });
+
+    const invalidScope = await fetch(`${baseUrl}/api/learning/consolidate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scope: "global" }),
+    });
+    expect(invalidScope.status).toBe(400);
   } finally {
     await server.close();
   }
@@ -76,7 +96,7 @@ test("learning routes persist the enable switch and expose the snapshot", async 
   try {
     baseUrl = `http://127.0.0.1:${server.port}`;
     const restored = await fetch(`${baseUrl}/api/learning`);
-    expect(await restored.json()).toEqual({ enabled: true });
+    expect(await restored.json()).toEqual({ enabled: false });
 
     const deleted = await fetch(`${baseUrl}/api/learning/items`, { method: "DELETE" });
     expect(deleted.status).toBe(200);

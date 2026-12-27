@@ -67,11 +67,9 @@ export function ApprovalDialog({
         <strong id="mc-approval-dialog-title">{translate("main.approvalRequired", { tool: approval.tool })}</strong>
       </div>
       <p id="mc-approval-dialog-description" className="mc-approval-dialog__scope">
-        {isChildRequest
-          ? "子 Agent 正在等待此操作的权限决定。"
-          : "Agent 正在等待此操作的权限决定。"}
+        {translate(isChildRequest ? "approval.childWaiting" : "approval.agentWaiting")}
       </p>
-      <p className="mc-approval-dialog__workspace">工作区：{workspaceLabel}</p>
+      <p className="mc-approval-dialog__workspace">{translate("approval.workspace", { workspace: workspaceLabel })}</p>
       {approval.risk && <div className="approval-risk">
         <strong>{translate(approval.risk.level === "high" ? "main.highRisk" : "main.sensitive")}</strong>
         <span>{approval.risk.reasons.join("；")}</span>
@@ -80,7 +78,7 @@ export function ApprovalDialog({
         ? <ApprovalDiff content={approval.preview} />
         : <pre>{JSON.stringify(approval.arguments, null, 2)}</pre>}
       {error && <div className="approval-error" role="alert">{error}</div>}
-      {queueCount > 1 && <p className="mc-approval-dialog__queue">还有 {queueCount - 1} 项权限请求等待处理。</p>}
+      {queueCount > 1 && <p className="mc-approval-dialog__queue">{translate("approval.pendingQueue", { count: queueCount - 1 })}</p>}
       <div className="approval-actions">
         <button className="btn-quiet" disabled={disabled} onClick={() => onDecide(false)}>
           {translate("main.deny")}

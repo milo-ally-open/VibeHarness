@@ -3,6 +3,10 @@ import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readPdfText } from "../Pdf/pdf.js";
 import { estimateTextTokens, fitTextToTokenBudget } from "../Window/tokenBudget.js";
 import { sliceLinesForModel } from "../../workspace/Files/lineSlice.js";
+import {
+  buildWorkspaceFolderEntries,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_MENTION_FILES = 8;
 const MAX_FILE_BYTES = 2_000_000;
@@ -13,7 +17,7 @@ const MAX_LINES_PER_FILE = 400;
 const MAX_LINE_CHARS = 4_000;
 const MAX_DIRECTORY_ENTRIES = 300;
 const MAX_DIRECTORY_DEPTH = 4;
-const IGNORED_DIRECTORIES = new Set([".git", ".vibeharness-cache", "node_modules"]);
+const IGNORED_DIRECTORIES = new Set([".git", ".vibeharness", ".vibeharness-cache", "node_modules"]);
 
 const mentionPattern = /(?:^|[\s(（,，;；、。])@(?:"([^"]+)"|([^\s@，。；：、！？"'()（）[\]{}<>]+))/g;
 const binaryExtensions = new Set([
@@ -36,13 +40,17 @@ export function extractFileMentions(message: string): string[] {
 }
 
 export async function buildFileMentionContext(
-  workspaceRoot: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   message: string,
 ): Promise<string | undefined> {
   const mentions = extractFileMentions(message);
   if (!mentions.length) return undefined;
 
-  const root = await realpath(resolve(workspaceRoot));
+  const folders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
+  if (!folders.length) return undefined;
+  const multiFolder = folders.length > 1;
   const sections: string[] = [];
   let usedTokens = estimateTextTokens(
     "The user referenced these workspace files with @mentions. Their bounded contents are preloaded below.",
@@ -54,13 +62,20 @@ export async function buildFileMentionContext(
 
   for (const mention of mentions) {
     try {
-      const target = await resolveMention(root, mention);
+      const resolved = await resolveMentionAcrossFolders(folders, mention);
+      if (resolved.ambiguous) {
+        sections.push(
+          `@${mention}\nAmbiguous reference matching multiple folders (${resolved.ambiguous.join(", ")}). Prefix with @<alias>/${mention}.`,
+        );
+        continue;
+      }
+      const { folder, folderRoot, target } = resolved;
       const info = await stat(target);
       let section: string;
       if (info.isDirectory()) {
-        section = await renderDirectory(root, target, mention);
+        section = await renderDirectory(folderRoot, target, mention, multiFolder ? folder.alias : undefined);
       } else if (info.isFile()) {
-        section = await renderFile(target, mention, info.size, perMentionBudget, root);
+        section = await renderFile(target, mention, info.size, perMentionBudget);
       } else {
         continue;
       }
@@ -94,18 +109,56 @@ async function resolveMention(root: string, mention: string): Promise<string> {
   return target;
 }
 
+async function resolveMentionAcrossFolders(
+  folders: readonly WorkspaceFolderEntry[],
+  mention: string,
+): Promise<
+  | { readonly folder: WorkspaceFolderEntry; readonly folderRoot: string; readonly target: string; readonly ambiguous?: undefined }
+  | { readonly ambiguous: readonly string[] }
+> {
+  if (folders.length === 1) {
+    const folder = folders[0]!;
+    const folderRoot = await realpath(resolve(folder.path));
+    return { folder, folderRoot, target: await resolveMention(folderRoot, mention) };
+  }
+  const normalized = mention.replace(/\\/g, "/");
+  for (const folder of folders) {
+    if (normalized === folder.alias) {
+      const folderRoot = await realpath(resolve(folder.path));
+      return { folder, folderRoot, target: folderRoot };
+    }
+    const prefix = `${folder.alias}/`;
+    if (normalized.startsWith(prefix)) {
+      const folderRoot = await realpath(resolve(folder.path));
+      const rest = normalized.slice(prefix.length) || ".";
+      return { folder, folderRoot, target: await resolveMention(folderRoot, rest) };
+    }
+  }
+  const matches: Array<{ readonly folder: WorkspaceFolderEntry; readonly folderRoot: string; readonly target: string }> = [];
+  for (const folder of folders) {
+    try {
+      const folderRoot = await realpath(resolve(folder.path));
+      const target = await resolveMention(folderRoot, mention);
+      matches.push({ folder, folderRoot, target });
+    } catch {
+      // Not present in this folder.
+    }
+  }
+  if (matches.length === 1) return matches[0]!;
+  if (matches.length > 1) return { ambiguous: matches.map((m) => m.folder.alias) };
+  throw new TypeError("File mention was not found in any workspace folder.");
+}
+
 async function renderFile(
   target: string,
   mention: string,
   size: number,
   tokenBudget: number,
-  cacheRoot: string,
 ): Promise<string> {
   if (extname(target).toLowerCase() === ".pdf") {
     try {
       const pdf = await readPdfText(target, {
         maxChars: tokenBudget * 4,
-        cacheRoot,
       });
       return fitTextToTokenBudget(`@${mention}\n${pdf.output}`, tokenBudget);
     } catch {
@@ -141,7 +194,12 @@ async function renderFile(
   return `@${mention}\n${slice.text}`;
 }
 
-async function renderDirectory(root: string, directory: string, mention: string): Promise<string> {
+async function renderDirectory(
+  root: string,
+  directory: string,
+  mention: string,
+  folderAlias?: string,
+): Promise<string> {
   const lines: string[] = [];
   let entries = 0;
   let truncated = false;
@@ -172,7 +230,10 @@ async function renderDirectory(root: string, directory: string, mention: string)
   await walk(directory, 0, "");
   if (truncated) lines.push("... directory listing truncated");
   const relativePath = relative(root, directory).split(sep).join("/");
-  return `@${mention} (${relativePath || "."}/)\n${lines.join("\n")}`;
+  const displayPath = folderAlias
+    ? (relativePath ? `${folderAlias}/${relativePath}` : folderAlias)
+    : (relativePath || ".");
+  return `@${mention} (${displayPath}/)\n${lines.join("\n")}`;
 }
 
 function isWithin(root: string, target: string): boolean {

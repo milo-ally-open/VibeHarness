@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { lstat, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import {
+  isMissingFileError,
+  isReadOnlyOrPermissionError,
+  isWithinDirectory,
+  resolveGlobalAppConfigRoot,
+  resolveGlobalConfigBase,
+  resolveOwnedDirectorySegments,
+} from "../../platform/storagePaths.js";
 
 export const WORKFLOW_DOCUMENT_VERSION = 1 as const;
 export type WorkflowProfile = "standard" | "minimal" | "complex" | `custom-${string}`;
@@ -413,35 +421,35 @@ function profileFileName(profile: WorkflowProfile): string {
 }
 
 function within(root: string, target: string): boolean {
-  const path = relative(root, target);
-  return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
+  return isWithinDirectory(root, target);
 }
 
-async function resolveWorkflowDirectory(workspaceRoot: string, create: boolean): Promise<string | null> {
-  const root = await realpath(resolve(workspaceRoot));
-  let current = root;
-  for (const segment of [".vibeharness", "harness"]) {
-    const target = join(current, segment);
-    let info = await lstat(target).catch((error: unknown) => {
-      if (isMissingFile(error)) return undefined;
-      throw error;
-    });
-    if (!info && !create) return null;
-    if (info?.isSymbolicLink()) throw new TypeError("Workflow directories cannot be symbolic links.");
-    if (!info) {
-      await mkdir(target);
-      info = await lstat(target);
-    }
-    if (!info.isDirectory()) throw new TypeError("Workflow path is not a directory.");
-    const actual = await realpath(target);
-    if (!within(root, actual)) throw new TypeError("Workflow directory escapes the workspace.");
-    current = actual;
+async function resolveGlobalWorkflowDirectory(create: boolean): Promise<string | null> {
+  return resolveOwnedDirectorySegments(
+    resolveGlobalConfigBase(),
+    ["VibeHarness", "harness"],
+    create,
+    "Workflow",
+  );
+}
+
+async function resolveLegacyWorkflowDirectory(workspaceRoot: string): Promise<string | null> {
+  if (!workspaceRoot.trim()) return null;
+  try {
+    return await resolveOwnedDirectorySegments(
+      resolve(workspaceRoot),
+      [".vibeharness", "harness"],
+      false,
+      "Workflow",
+    );
+  } catch (error) {
+    if (isMissingFileError(error) || isReadOnlyOrPermissionError(error)) return null;
+    throw error;
   }
-  return current;
 }
 
-export function workflowDocumentPath(workspaceRoot: string, profile: WorkflowProfile): string {
-  return join(resolve(workspaceRoot), ".vibeharness", "harness", profileFileName(profile));
+export function workflowDocumentPath(_workspaceRoot: string, profile: WorkflowProfile): string {
+  return join(resolveGlobalAppConfigRoot(), "harness", profileFileName(profile));
 }
 
 export async function readWorkflowDocument(
@@ -449,27 +457,29 @@ export async function readWorkflowDocument(
   profile: WorkflowProfile = "standard",
 ): Promise<WorkflowDocument> {
   profileFileName(profile);
-  const directory = await resolveWorkflowDirectory(workspaceRoot, false);
-  if (!directory) {
-    if (profile.startsWith("custom-")) {
-      throw new TypeError(`Custom workflow profile '${profile}' does not exist.`);
-    }
-    return createWorkflowSeed(profile);
+  const globalDirectory = await resolveGlobalWorkflowDirectory(false);
+  if (globalDirectory) {
+    const existing = await readProfileDocument(globalDirectory, profile);
+    if (existing) return existing;
   }
-  const existing = await readProfileDocument(directory, profile);
-  if (!existing && profile.startsWith("custom-")) {
+  const legacyDirectory = await resolveLegacyWorkflowDirectory(workspaceRoot);
+  if (legacyDirectory) {
+    const legacy = await readProfileDocument(legacyDirectory, profile);
+    if (legacy) return legacy;
+  }
+  if (profile.startsWith("custom-")) {
     throw new TypeError(`Custom workflow profile '${profile}' does not exist.`);
   }
-  return existing ?? createWorkflowSeed(profile);
+  return createWorkflowSeed(profile);
 }
 
 export async function saveWorkflowDocument(
   value: unknown,
-  workspaceRoot: string,
+  _workspaceRoot: string,
   profile: WorkflowProfile = "standard",
 ): Promise<WorkflowDocument> {
   const document = parseWorkflowDocument(value);
-  const directory = await resolveWorkflowDirectory(workspaceRoot, true);
+  const directory = await resolveGlobalWorkflowDirectory(true);
   if (!directory) throw new Error("Workflow storage directory is unavailable.");
   const path = join(directory, profileFileName(profile));
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
@@ -490,28 +500,38 @@ export async function saveWorkflowDocument(
   return saved;
 }
 
-export async function listWorkflowProfiles(workspaceRoot: string): Promise<WorkflowProfileSummary[]> {
-  const profiles: WorkflowProfileSummary[] = [
-    { id: "standard", name: "标准", builtin: true },
-    { id: "minimal", name: "极简", builtin: true },
-    { id: "complex", name: "复杂", builtin: true },
-  ];
-  const directory = await resolveWorkflowDirectory(workspaceRoot, false);
-  if (!directory) return profiles;
-
+async function collectCustomProfiles(
+  directory: string | null,
+  seen: Set<string>,
+  profiles: WorkflowProfileSummary[],
+): Promise<void> {
+  if (!directory) return;
   const entries = await readdir(directory, { withFileTypes: true });
   for (const entry of entries) {
     const match = /^(custom-[a-z0-9][a-z0-9-]{0,39})\.json$/.exec(entry.name);
     if (!match || !entry.isFile()) continue;
     const id = match[1] as WorkflowProfile;
+    if (seen.has(id)) continue;
     const document = await readProfileDocument(directory, id);
     if (!document) continue;
+    seen.add(id);
     profiles.push({
       id,
       name: document.metadata?.name?.trim() || id,
       builtin: false,
     });
   }
+}
+
+export async function listWorkflowProfiles(workspaceRoot: string): Promise<WorkflowProfileSummary[]> {
+  const profiles: WorkflowProfileSummary[] = [
+    { id: "standard", name: "标准", builtin: true },
+    { id: "minimal", name: "极简", builtin: true },
+    { id: "complex", name: "复杂", builtin: true },
+  ];
+  const seen = new Set<string>(profiles.map((item) => item.id));
+  await collectCustomProfiles(await resolveGlobalWorkflowDirectory(false), seen, profiles);
+  await collectCustomProfiles(await resolveLegacyWorkflowDirectory(workspaceRoot), seen, profiles);
   return profiles;
 }
 
@@ -549,12 +569,26 @@ export async function deleteWorkflowProfile(
   profile: WorkflowProfile,
 ): Promise<boolean> {
   assertCustomWorkflowProfile(profile);
-  const directory = await resolveWorkflowDirectory(workspaceRoot, false);
-  if (!directory) return false;
-  const document = await readProfileDocument(directory, profile);
-  if (!document) return false;
-  await unlink(join(directory, profileFileName(profile)));
-  return true;
+  let deleted = false;
+  const globalDirectory = await resolveGlobalWorkflowDirectory(false);
+  if (globalDirectory) {
+    const document = await readProfileDocument(globalDirectory, profile);
+    if (document) {
+      await unlink(join(globalDirectory, profileFileName(profile)));
+      deleted = true;
+    }
+  }
+  const legacyDirectory = await resolveLegacyWorkflowDirectory(workspaceRoot);
+  if (legacyDirectory) {
+    const legacy = await readProfileDocument(legacyDirectory, profile);
+    if (legacy) {
+      await unlink(join(legacyDirectory, profileFileName(profile))).catch((error: unknown) => {
+        if (!deleted) throw error;
+      });
+      deleted = true;
+    }
+  }
+  return deleted;
 }
 
 function assertCustomWorkflowProfile(profile: WorkflowProfile): void {

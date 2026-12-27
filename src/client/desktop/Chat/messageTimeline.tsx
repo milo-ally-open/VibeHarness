@@ -1,5 +1,5 @@
 import { memo, useMemo, type ReactNode } from "react";
-import { Markdown } from "./markdown.js";
+import { AssistantMessage } from "./assistantMessage.js";
 import { ToolActivityGroup } from "./toolActivityGroup.js";
 import { groupChatTurns } from "./messageTurns.js";
 import { UserMessage } from "./userMessage.js";
@@ -8,7 +8,7 @@ import {
   type ToolLifecycleEvent,
 } from "./toolEvents.js";
 import type { TrajectoryMessage } from "./trajectoryRows.js";
-import { translate } from "../I18n/i18n.js";
+import { translate, useLocale } from "../I18n/i18n.js";
 
 export const ChatTimeline = memo(function ChatTimeline({
   messages,
@@ -17,6 +17,9 @@ export const ChatTimeline = memo(function ChatTimeline({
   defaultActivityOpen = false,
   renderEvent,
   onEditUserMessage,
+  planReview,
+  hiddenPlanMessageIndex,
+  hiddenPlanTurnIndex,
 }: {
   readonly messages: readonly TrajectoryMessage[];
   readonly events: readonly ToolLifecycleEvent[];
@@ -24,7 +27,11 @@ export const ChatTimeline = memo(function ChatTimeline({
   readonly defaultActivityOpen?: boolean;
   readonly renderEvent: (event: ToolLifecycleEvent) => ReactNode;
   readonly onEditUserMessage?: (messageIndex: number, content: string, images: readonly { readonly mimeType: string; readonly data: string }[]) => void | Promise<void>;
+  readonly planReview?: { readonly messageIndex: number; readonly actions: ReactNode };
+  readonly hiddenPlanMessageIndex?: number;
+  readonly hiddenPlanTurnIndex?: number;
 }) {
+  useLocale();
   const turns = useMemo(() => groupChatTurns(messages, events), [messages, events]);
   const latestPlanCallId = [...events].reverse().find((event) =>
     event.type === "tool_result"
@@ -84,6 +91,9 @@ export const ChatTimeline = memo(function ChatTimeline({
 
       for (const [turnItemIndex, item] of turn.items.entries()) {
         if (item.kind === "event") {
+          if ((item.event.type === "assistant_stream" || item.event.type === "text_delta")
+            && hiddenPlanTurnIndex !== undefined
+            && item.event.turnIndex === hiddenPlanTurnIndex) continue;
           if (item.event.type === "steer_message") {
             // A steer is part of this still-running Agent turn. Keep it inside
             // the activity group so thoughts after the steer do not become a
@@ -121,6 +131,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         if (message.role === "tool") continue;
 
         if (message.role === "assistant") {
+          if (index === hiddenPlanMessageIndex && !message.toolCalls?.length) continue;
           if (message.toolCalls?.length) {
             if (message.reasoning) {
               hasReasoningActivity = true;
@@ -158,9 +169,8 @@ export const ChatTimeline = memo(function ChatTimeline({
               data-message-index={index}
               key={`message:${index}`}
             >
-              <article className="message message--assistant">
-                <div className="message-content"><Markdown content={message.content} /></div>
-              </article>
+              <AssistantMessage content={message.content} />
+              {planReview?.messageIndex === index && planReview.actions}
             </div>);
             continue;
           }
@@ -171,11 +181,8 @@ export const ChatTimeline = memo(function ChatTimeline({
             data-message-index={index}
             key={`message:${index}`}
           >
-            <article className="message message--assistant">
-              <div className="message-content">
-                <Markdown content={message.content} />
-              </div>
-            </article>
+            <AssistantMessage content={message.content} />
+            {planReview?.messageIndex === index && planReview.actions}
           </div>);
           continue;
         }

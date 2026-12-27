@@ -18,8 +18,21 @@ export async function resolveWorkspacePath(
     throw new Error("Path must be workspace-relative.");
   }
   const lexicalTarget = resolve(workspaceRoot, requestedPath);
+  const canonicalWorkspaceRoot = await realpath(workspaceRoot);
+  const canonicalProtectedRoot = await realpath(protectedRoot).catch(() => resolve(protectedRoot));
   if (!within(workspaceRoot, lexicalTarget)) {
     throw new Error("Path must stay inside the task workspace.");
+  }
+  if (sameWorkspacePath(lexicalTarget, workspaceRoot) || sameWorkspacePath(lexicalTarget, canonicalWorkspaceRoot)) {
+    const rootInfo = await lstat(canonicalWorkspaceRoot).catch(() => undefined);
+    if (within(canonicalProtectedRoot, canonicalWorkspaceRoot)) {
+      throw new Error("Agent implementation files are protected.");
+    }
+    return {
+      path: canonicalWorkspaceRoot,
+      ...(rootInfo === undefined ? {} : { info: rootInfo }),
+      symbolicLink: rootInfo?.isSymbolicLink() ?? false,
+    };
   }
 
   let info: Stats | undefined;

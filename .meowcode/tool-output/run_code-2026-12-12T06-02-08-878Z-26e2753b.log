@@ -1,2 +1,0 @@
-listDir(kernel/system/test) -> 5 entries
-read(kernel/system/test/deps.test.ts) -> 3204 chars

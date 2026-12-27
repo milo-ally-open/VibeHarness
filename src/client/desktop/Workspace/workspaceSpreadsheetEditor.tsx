@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SpreadsheetEditor, type EditorHandle } from "@christophervr/xlsx-react-viewer";
 import { csvToTsv, tsvToCsv } from "./workspaceSpreadsheetFormat.js";
 import { convertXlsbToXlsx } from "./workspaceXlsbConversion.js";
-import { translate } from "../I18n/i18n.js";
+import { intlLocale, translate } from "../I18n/i18n.js";
 
 export function WorkspaceSpreadsheetEditor({ bytes, path, onSave, onPendingChange }: {
   readonly bytes: Uint8Array;
@@ -67,7 +67,7 @@ export function WorkspaceSpreadsheetEditor({ bytes, path, onSave, onPendingChang
       ref={viewerRef}
       bytes={editorBytes}
       fileName={isTsv ? path.replace(/\.tsv$/i, ".csv").split(/[\\/]/).at(-1) : isXlsb ? path.replace(/\.xlsb$/i, ".xlsx").split(/[\\/]/).at(-1) : path.split(/[\\/]/).at(-1)}
-      locale="zh-CN"
+      locale={intlLocale() === "zh-CN" ? "zh-CN" : "en"}
       theme="dark"
       storage={storage}
       onWorkbookChange={() => { if (dirtyRef.current) schedule(); }}

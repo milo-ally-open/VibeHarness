@@ -58,3 +58,7 @@ bun install
 提交前请自检：
 - 未包含任何个人 API Key、OAuth Token、测试日志或 `.meowcode/` / `.vibeharness/` 本地缓存文件。
 - `bun run build` 与相关 `bun test` 均已通过。
+
+## 4. 本地数据与忽略规则
+
+根目录的 .vibeharness/、.vibeharness-cache/、参考源码目录及构建产物不进入版本控制。环境变量文件、日志、临时文件和数据库运行文件也应留在本地。可提交不含凭据的 .env.example。忽略规则不会自动移除已经跟踪的文件。

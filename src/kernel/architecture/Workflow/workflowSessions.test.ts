@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,8 +10,17 @@ import { WorkflowSessionToken, workflowSessions } from "./workflowSessions.js";
 import { createWorkflowSeed, saveWorkflowDocument } from "./workflowDocument.js";
 
 const temporaryDirectories: string[] = [];
+const previousConfigDir = process.env.VIBEHARNESS_CONFIG_DIR;
+
+beforeEach(async () => {
+  const configDir = await mkdtemp(join(tmpdir(), "vibeharness-workflow-session-config-"));
+  temporaryDirectories.push(configDir);
+  process.env.VIBEHARNESS_CONFIG_DIR = configDir;
+});
 
 afterEach(async () => {
+  if (previousConfigDir === undefined) delete process.env.VIBEHARNESS_CONFIG_DIR;
+  else process.env.VIBEHARNESS_CONFIG_DIR = previousConfigDir;
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })),
   );
@@ -46,7 +55,7 @@ test("T2 lane controls have no hidden six-lane cap", async () => {
       })),
     });
     expect(sevenLanes.ok).toBe(true);
-    expect(sevenLanes.report).toContain("Workflow admitted (T2, 7 lanes)");
+    expect(sevenLanes.ok && sevenLanes.report).toContain("Workflow admitted (T2, 7 lanes)");
     expect((await service.get("lanes-session")).needsAdmission).toBe(false);
   } finally {
     await runtime.dispose();
@@ -102,7 +111,7 @@ test("T2 admission rejects overlapping lane ownership", async () => {
   });
 
   expect(result.ok).toBe(false);
-  expect(result.error).toContain("overlap");
+  expect(!result.ok && result.error).toContain("overlap");
   expect((await runtime.get(WorkflowSessionToken).get("session-2")).needsAdmission).toBe(true);
   await runtime.dispose();
 });

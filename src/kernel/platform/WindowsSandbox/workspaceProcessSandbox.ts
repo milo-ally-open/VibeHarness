@@ -5,10 +5,18 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { definePlugin, WorkspaceProcessSandboxToken, type WorkspaceProcessSandbox } from "@vibeharness/sdk";
+import {
+  definePlugin,
+  WorkspaceProcessSandboxToken,
+  type WorkspaceProcessSandbox,
+} from "@vibeharness/sdk";
+import {
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 import { childProcessEnvironment } from "../childEnvironment.js";
+import { buildShellCommandArgs, resolveHostShellProfile } from "../shellEnvironment.js";
 import { onAbort } from "./abortSignal.js";
-import { buildRunnerArgv, resolveExecutableOnPath } from "./runner-args.js";
+import { buildRunnerArgv } from "./runner-args.js";
 import { cleanupOldSandboxTempDirsOnce } from "./sandboxTemp.js";
 
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
@@ -44,8 +52,12 @@ export function windowsWorkspaceProcessSandboxPlugin() {
   return definePlugin({
     name: "@vibeharness/agent.windows-workspace-sandbox",
     version: "0.1.0",
+    optionalInject: [WorkspaceFolderRegistryToken],
     provides: [WorkspaceProcessSandboxToken],
   }, (context) => {
+    const folderRegistry = context.has(WorkspaceFolderRegistryToken)
+      ? context.get(WorkspaceFolderRegistryToken)
+      : undefined;
     const sandbox: WorkspaceProcessSandbox = {
       isolation: "os-enforced",
       async run(request) {
@@ -60,13 +72,36 @@ export function windowsWorkspaceProcessSandboxPlugin() {
         if (workspaceRoot.toLocaleLowerCase() !== cwd.toLocaleLowerCase()) {
           throw new Error("Sandboxed commands must run at the selected workspace root.");
         }
+        const registeredWritableRoots: string[] = [];
+        if (folderRegistry) {
+          const registeredFolders = folderRegistry.list();
+          if (registeredFolders.length > 0) {
+            const canonicalWritable = await Promise.all(
+              registeredFolders
+                .map((entry) => realpath(entry.path)),
+            );
+            const targetKey = workspaceRoot.toLocaleLowerCase();
+            if (!canonicalWritable.some((entry) => entry.toLocaleLowerCase() === targetKey)) {
+              throw new Error("Sandboxed command target folder is not registered.");
+            }
+            for (const entry of canonicalWritable) {
+              if (entry.toLocaleLowerCase() !== targetKey) {
+                registeredWritableRoots.push(entry);
+              }
+            }
+          }
+        }
         const runner = runnerPath();
         if (!existsSync(runner)) throw new Error(`Windows sandbox runner is missing: ${runner}`);
         const bun = process.env.VIBEHARNESS_BUN_EXECUTABLE || process.execPath;
         if (!existsSync(bun)) throw new Error(`Bun runtime for the Windows sandbox is missing: ${bun}`);
-        const shell = resolveExecutableOnPath("powershell.exe")
-          ?? resolveExecutableOnPath("pwsh.exe");
-        if (!shell) throw new Error("PowerShell could not be located for the sandboxed command.");
+        const pwshProfile = resolveHostShellProfile("pwsh", { platform: "win32" });
+        const psProfile = pwshProfile.ok
+          ? pwshProfile
+          : resolveHostShellProfile("powershell", { platform: "win32" });
+        if (!psProfile.ok) {
+          throw new Error("PowerShell could not be located for the sandboxed command.");
+        }
         const protectedRoots = await Promise.all(request.protectedRoots.map((root) => realpath(root)));
         const tempRoot = sandboxTempRoot();
         await mkdir(tempRoot, { recursive: true });
@@ -80,14 +115,14 @@ export function windowsWorkspaceProcessSandboxPlugin() {
           const argv = buildRunnerArgv({
             action: "run",
             workspace: workspaceRoot,
-            writableRoots: [],
+            writableRoots: registeredWritableRoots,
             protectedRoots,
             tempRoot,
             privateTemp,
             cancelFile,
             mode: "workspace-write",
-            executable: shell,
-            args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", request.command],
+            executable: psProfile.profile.executable,
+            args: [...buildShellCommandArgs(psProfile.profile, request.command)],
           });
           const environment = childProcessEnvironment(process.env);
           if (request.signal?.aborted) {

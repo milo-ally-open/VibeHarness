@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { LuCheck, LuChevronDown, LuChevronRight, LuSettings2 } from "react-icons/lu";
-import { translate } from "../I18n/i18n.js";
+import { translate, translateReasoningEffort } from "../I18n/i18n.js";
 import { formatProviderDisplayName, ProviderIcon } from "./providerIcon.js";
 import "./modelSelector.css";
 
@@ -47,7 +47,14 @@ export function ModelSelector({
   const recommendedIndex = Math.max(0, levels.findIndex((level) => level.value === selected?.recommendedReasoningEffort));
   const index = automatic ? recommendedIndex : matchedIndex;
   const selectedLevel = levels[index];
-  const effortLabel = levels.length === 0 ? translate("model.reasoning") : automatic ? (selectedLevel?.label ?? selectedLevel?.value ?? translate("model.recommended")) : (selectedLevel?.label ?? selectedLevel?.value ?? "");
+  const selectedEffortLabel = selectedLevel
+    ? translateReasoningEffort(selectedLevel.value, selectedLevel.label ?? selectedLevel.value)
+    : "";
+  const effortLabel = levels.length === 0
+    ? translate("model.reasoning")
+    : automatic
+      ? (selectedEffortLabel || translate("model.recommended"))
+      : selectedEffortLabel;
   const groupedModels = useMemo(() => {
     const groups = new Map<string, SelectableModel[]>();
     for (const model of models) groups.set(model.provider, [...(groups.get(model.provider) ?? []), model]);
@@ -127,7 +134,9 @@ export function ModelSelector({
           </div>
         </> : <>
           <button className="mc-model-popover__levelbtn" type="button" aria-label={translate("model.back")} onClick={() => setShowList(true)}>
-            <span className="mc-model-popover__level">{selectedLevel?.label ?? selectedLevel?.value}</span>
+            <span className="mc-model-popover__level">
+              {selectedLevel ? translateReasoningEffort(selectedLevel.value, selectedLevel.label ?? selectedLevel.value) : ""}
+            </span>
             <span className="mc-model-popover__model">{selected?.displayName ?? translate("model.select")}<LuChevronRight size={13} /></span>
           </button>
           <div className="mc-reasoning-control">
@@ -157,7 +166,7 @@ export function ModelSelector({
                 data-active={levelIndex === index}
                 onClick={() => onReasoningEffortChange(level.value)}
               >
-                {level.label ?? level.value}
+                {translateReasoningEffort(level.value, level.label ?? level.value)}
               </button>)}
             </div>
           </div>

@@ -14,6 +14,12 @@ import { captureWorkspaceMutation } from "../../context/Checkpoints/checkpoints.
 import { forgetRead, recordWrite } from "../../context/ReadState/readState.js";
 import { planPatch, type PlannedPatchFile } from "../../workspace/Patch/patch.js";
 import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
+import {
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const configSchema = z.object({
   workspaceRoot: z.string().min(1),
@@ -27,6 +33,7 @@ export const patchTool = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspaceRoot = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -54,12 +61,16 @@ export const patchTool = definePlugin({
       taskWorkspace: true,
     },
     execute: async ({ patch }, execution) => {
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, workspaceRoot);
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
       let plans: PlannedPatchFile[];
       try {
         if (execution.signal?.aborted) {
           throw execution.signal.reason ?? new DOMException("Patch cancelled.", "AbortError");
         }
-        plans = await planPatch(workspaceRoot, protectedRoot, patch);
+        plans = await planPatch(workspaceFolders, protectedRoot, patch, {
+          ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+        });
       } catch (error) {
         return { content: `Patch rejected; no files were changed. ${errorMessage(error)}`, isError: true };
       }
@@ -73,7 +84,7 @@ export const patchTool = definePlugin({
       const applied: PlannedPatchFile[] = [];
       for (const plan of plans) {
         if (execution.signal?.aborted) {
-          const rollback = await restorePlans(applied, execution, workspaceRoot, sessionsDirectory);
+          const rollback = await restorePlans(applied, execution, sessionsDirectory);
           return {
             content: `Patch cancelled. ${rollback}`,
             isError: true,
@@ -85,8 +96,10 @@ export const patchTool = definePlugin({
             sessionsDirectory,
             sessionId: execution.sessionId,
             runId: execution.runId,
-            workspaceRoot,
-            path: relative(workspaceRoot, plan.target),
+            workspaceRoot: plan.workspaceRoot,
+            path: plan.relativePath,
+            displayPath: plan.displayPath,
+            ...(plan.outsideWorkspace ? { outsideWorkspace: true } : {}),
             mutate: async () => applyPlan(plan, () => { mutationCompleted = true; }),
           });
           applied.push(plan);
@@ -96,7 +109,6 @@ export const patchTool = definePlugin({
           const rollback = await restorePlans(
             mutationCompleted ? [...applied, plan] : applied,
             execution,
-            workspaceRoot,
             sessionsDirectory,
           );
           return {
@@ -174,7 +186,6 @@ async function applyPlan(plan: PlannedPatchFile, onApplied: () => void): Promise
 async function restorePlans(
   plans: readonly PlannedPatchFile[],
   execution: { readonly sessionId: string; readonly runId: string },
-  workspaceRoot: string,
   sessionsDirectory: string,
 ): Promise<string> {
   const restored: string[] = [];
@@ -203,8 +214,9 @@ async function restorePlans(
             sessionsDirectory,
             sessionId: execution.sessionId,
             runId: execution.runId,
-            workspaceRoot,
-            path: relative(workspaceRoot, plan.target),
+            workspaceRoot: plan.workspaceRoot,
+            path: plan.relativePath,
+            displayPath: plan.displayPath,
             mutate: restore,
           });
         } catch {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MAX_IMAGE_BASE64_LENGTH, parseRunImages } from "./runImages.js";
+import { MAX_IMAGE_BASE64_LENGTH, MAX_RUN_IMAGES, parseRunImages } from "./runImages.js";
 
 describe("parseRunImages", () => {
   test("allows an omitted image list and parses provider-neutral image data", () => {
@@ -18,8 +18,9 @@ describe("parseRunImages", () => {
 
   test("enforces MeowCode's image-count and per-image payload bounds", () => {
     const smallImage = { mimeType: "image/webp", data: "YQ==" };
-    expect(() => parseRunImages([smallImage, smallImage, smallImage, smallImage]))
-      .toThrow("At most 3 images");
+    expect(parseRunImages(Array.from({ length: MAX_RUN_IMAGES }, () => smallImage))).toHaveLength(MAX_RUN_IMAGES);
+    expect(() => parseRunImages(Array.from({ length: MAX_RUN_IMAGES + 1 }, () => smallImage)))
+      .toThrow(`At most ${MAX_RUN_IMAGES} images`);
     expect(() => parseRunImages([{
       mimeType: "image/png",
       data: "A".repeat(MAX_IMAGE_BASE64_LENGTH + 4),

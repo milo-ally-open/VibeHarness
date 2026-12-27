@@ -23,13 +23,22 @@ import {
 import { dirname, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
-import { captureWorkspaceMutations } from "../../context/Checkpoints/checkpoints.js";
+import {
+  captureWorkspaceMutation,
+  captureWorkspaceMutations,
+} from "../../context/Checkpoints/checkpoints.js";
 import { forgetRead, recordWrite } from "../../context/ReadState/readState.js";
 import {
-  resolveWorkspacePath,
   sameWorkspacePath,
   type ResolvedWorkspacePath,
 } from "../../workspace/Files/workspacePath.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 import { readTextFile } from "../../workspace/Files/textFile.js";
 import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 
@@ -41,6 +50,9 @@ const configSchema = z.object({
 const inputSchema = z.object({
   from: z.string().trim().min(1),
   to: z.string().trim().min(1),
+  fromFolder: z.string().trim().min(1).optional(),
+  toFolder: z.string().trim().min(1).optional(),
+  folder: z.string().trim().min(1).optional(),
   overwrite: z.boolean().default(false),
 }).strict();
 
@@ -49,6 +61,7 @@ export const moveFile = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const workspaceRoot = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -75,17 +88,28 @@ export const moveFile = definePlugin({
       permissions: ["workspace:move"],
       taskWorkspace: true,
     },
-    execute: async ({ from, to, overwrite }, execution) => {
+    execute: async ({ from, to, fromFolder, toFolder, folder, overwrite }, execution) => {
       try {
         if (from.length > pathLengthProgram.value() || to.length > pathLengthProgram.value()) {
           throw new Error(`Paths exceed the configured ${pathLengthProgram.value()}-character limit.`);
         }
-        const source = await resolveWorkspacePath(workspaceRoot, protectedRoot, from);
-        const destination = await resolveWorkspacePath(
-          workspaceRoot,
+        const workspaceFolders = resolvePluginWorkspaceFolders(context, workspaceRoot);
+        const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+        const resolvedFromFolder = fromFolder ?? folder;
+        const resolvedToFolder = toFolder ?? folder;
+        const source = await resolveFolderPathTarget(workspaceFolders, protectedRoot, from, {
+          ...(resolvedFromFolder ? { folder: resolvedFromFolder } : {}),
+          ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+        });
+        const destination = await resolveFolderPathTarget(
+          workspaceFolders,
           protectedRoot,
           to,
-          { allowMissing: true },
+          {
+            ...(resolvedToFolder ? { folder: resolvedToFolder } : {}),
+            allowMissing: true,
+            ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+          },
         );
         if (sameWorkspacePath(source.path, destination.path)) {
           return { content: "move_file source and destination are the same path.", isError: true };
@@ -103,22 +127,50 @@ export const moveFile = definePlugin({
           return { content: `${to} already exists; pass overwrite=true to replace it.`, isError: true };
         }
 
-        const sourceRelative = relative(workspaceRoot, source.path).split(sep).join("/");
-        const destinationRelative = relative(workspaceRoot, destination.path).split(sep).join("/");
+        const sourceRelative = source.relativePath;
+        const destinationRelative = destination.relativePath;
         const sourceText = source.symbolicLink
           ? undefined
           : await readTextFile(source.path);
         const destinationText = !destination.info || destination.symbolicLink
           ? undefined
           : await readTextFile(destination.path);
-        await captureWorkspaceMutations({
-          sessionsDirectory,
-          sessionId: execution.sessionId,
-          runId: execution.runId,
-          workspaceRoot,
-          paths: [sourceRelative, destinationRelative],
-          mutate: () => moveEntry(source, destination, overwrite),
-        });
+        const outsideWorkspace = Boolean(source.outsideWorkspace || destination.outsideWorkspace);
+        if (sameWorkspacePath(source.canonicalFolderRoot, destination.canonicalFolderRoot)) {
+          await captureWorkspaceMutations({
+            sessionsDirectory,
+            sessionId: execution.sessionId,
+            runId: execution.runId,
+            workspaceRoot: source.canonicalFolderRoot,
+            paths: [sourceRelative, destinationRelative],
+            displayPaths: {
+              [sourceRelative]: source.displayPath,
+              [destinationRelative]: destination.displayPath,
+            },
+            ...(outsideWorkspace ? { outsideWorkspace: true } : {}),
+            mutate: () => moveEntry(source, destination, overwrite),
+          });
+        } else {
+          await captureWorkspaceMutation({
+            sessionsDirectory,
+            sessionId: execution.sessionId,
+            runId: execution.runId,
+            workspaceRoot: source.canonicalFolderRoot,
+            path: sourceRelative,
+            displayPath: source.displayPath,
+            ...(source.outsideWorkspace ? { outsideWorkspace: true } : {}),
+            mutate: () => captureWorkspaceMutation({
+              sessionsDirectory,
+              sessionId: execution.sessionId,
+              runId: execution.runId,
+              workspaceRoot: destination.canonicalFolderRoot,
+              path: destinationRelative,
+              displayPath: destination.displayPath,
+              ...(destination.outsideWorkspace ? { outsideWorkspace: true } : {}),
+              mutate: () => moveEntry(source, destination, overwrite),
+            }),
+          });
+        }
         forgetRead(source.path);
         await recordWrite(destination.path);
         const sourceChange = sourceText?.ok
@@ -134,12 +186,12 @@ export const moveFile = definePlugin({
           content: `Moved ${from} to ${to}.`,
           fileChanges: [
             {
-              path: sourceRelative,
+              path: source.displayPath,
               operation: "move_file" as const,
               ...(sourceChange === undefined ? {} : sourceChange),
             },
             {
-              path: destinationRelative,
+              path: destination.displayPath,
               operation: "move_file" as const,
               ...(destinationChange === undefined ? {} : destinationChange),
             },

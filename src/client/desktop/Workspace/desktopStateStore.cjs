@@ -110,6 +110,7 @@ function normalizeWorkspacePath(raw) {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
   if (!trimmed) return "";
+  if (/^[A-Za-z0-9_-]{8,128}$/.test(trimmed)) return trimmed;
   return path.resolve(trimmed);
 }
 
@@ -149,6 +150,20 @@ function resolveStartupWorkspace({
   return fallbackRoot;
 }
 
+function sanitizeRendererState(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result = {};
+  let count = 0;
+  for (const [key, value] of Object.entries(raw)) {
+    if (count >= 128) break;
+    if (typeof key !== "string" || !key || key.length > 256) continue;
+    if (typeof value !== "string" || value.length > 262_144) continue;
+    result[key] = value;
+    count += 1;
+  }
+  return result;
+}
+
 function normalizeDesktopState(raw) {
   const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const activeWorkspace = normalizeWorkspacePath(input.activeWorkspace) || null;
@@ -156,6 +171,7 @@ function normalizeDesktopState(raw) {
     activeWorkspace,
     windowBounds: sanitizeWindowBounds(input.windowBounds),
     embeddedBrowserUrl: sanitizeEmbeddedBrowserUrl(input.embeddedBrowserUrl),
+    rendererState: sanitizeRendererState(input.rendererState),
   };
 }
 
@@ -173,6 +189,7 @@ function createDesktopStateStore({ getFilePath }) {
     return {
       ...cached,
       windowBounds: { ...cached.windowBounds },
+      rendererState: { ...cached.rendererState },
     };
   }
 
@@ -181,6 +198,7 @@ function createDesktopStateStore({ getFilePath }) {
     return {
       ...cached,
       windowBounds: { ...cached.windowBounds },
+      rendererState: { ...cached.rendererState },
     };
   }
 
@@ -221,6 +239,9 @@ function createDesktopStateStore({ getFilePath }) {
     setEmbeddedBrowserUrl(url) {
       return updateState({ embeddedBrowserUrl: sanitizeEmbeddedBrowserUrl(url) });
     },
+    setRendererState(next) {
+      return updateState({ rendererState: sanitizeRendererState(next) });
+    },
   };
 }
 
@@ -231,5 +252,6 @@ module.exports = {
   normalizeDesktopState,
   resolveStartupWorkspace,
   sanitizeEmbeddedBrowserUrl,
+  sanitizeRendererState,
   sanitizeWindowBounds,
 };

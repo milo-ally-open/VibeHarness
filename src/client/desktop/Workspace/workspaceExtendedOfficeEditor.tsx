@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createViewerController, DocViewer } from "@p10node/office-engine";
+import { zhCn } from "@p10node/office-engine/locales/zh-cn";
 import PdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?worker";
-import { translate } from "../I18n/i18n.js";
+import { intlLocale, translate } from "../I18n/i18n.js";
 
 async function loadPdfJs() {
   const pdfjs = await import("pdfjs-dist");
@@ -73,7 +74,8 @@ export function WorkspaceExtendedOfficeEditor({ bytes, path, onSave, onPendingCh
       name={name}
       controller={controller}
       theme="dark"
-      locale="zh-CN"
+      locale={intlLocale()}
+      strings={intlLocale() === "zh-CN" ? zhCn : undefined}
       pdfjs={loadPdfJs}
       editable={!readOnly}
       fileMenu={false}

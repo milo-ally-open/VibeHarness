@@ -1,3 +1,5 @@
+import { translate } from "../I18n/i18n.js";
+
 export interface DirectoryItem {
   readonly kind: "dir" | "file";
   readonly name: string;
@@ -559,15 +561,15 @@ export function parseMultiEditInput(input: unknown): {
   const args = asRecord(input);
   const fallbackPath = typeof args.path === "string" ? args.path.trim() : "";
   const rawEdits = Array.isArray(args.edits) ? args.edits : [];
-  if (rawEdits.length === 0) return { groups: [], error: "没有可显示的编辑项。" };
+  if (rawEdits.length === 0) return { groups: [], error: translate("toolOutput.noEdits") };
 
   const groups = new Map<string, { path: string; edits: EditPreview["edits"][number][] }>();
   for (const value of rawEdits) {
     const edit = asRecord(value);
     const path = typeof edit.path === "string" ? edit.path.trim() : fallbackPath;
-    if (!path) return { groups: [], error: "编辑项缺少文件路径。" };
+    if (!path) return { groups: [], error: translate("toolOutput.missingPath") };
     if (typeof edit.oldText !== "string" || edit.oldText.length === 0) {
-      return { groups: [], error: `${path} 的编辑项缺少旧文本。` };
+      return { groups: [], error: translate("toolOutput.missingOldText", { path }) };
     }
     const current = groups.get(path) ?? { path, edits: [] };
     current.edits.push({
@@ -629,7 +631,7 @@ export function parsePatchPreview(patch: string): PatchPreview {
     if (!current || current.kind === "delete" || line === "") continue;
     if (current.kind === "add") {
       if (!rawLine.startsWith("+")) {
-        return { operations: [], error: `${current.path} 的新增内容格式无效。` };
+        return { operations: [], error: translate("toolOutput.invalidAdd", { path: current.path }) };
       }
       current.addedLines.push(rawLine.slice(1));
       continue;
@@ -639,7 +641,7 @@ export function parsePatchPreview(patch: string): PatchPreview {
       hunk = { oldText: [], newText: [] };
       continue;
     }
-    if (!hunk) return { operations: [], error: `${current.path} 的更新缺少 @@ 区块。` };
+    if (!hunk) return { operations: [], error: translate("toolOutput.missingHunk", { path: current.path }) };
     if (rawLine.startsWith("+")) hunk.newText.push(rawLine.slice(1));
     else if (rawLine.startsWith("-")) hunk.oldText.push(rawLine.slice(1));
     else if (rawLine.startsWith(" ")) {
@@ -653,7 +655,7 @@ export function parsePatchPreview(patch: string): PatchPreview {
   }
 
   if (!started || !ended || operations.length === 0) {
-    return { operations: [], error: "无法解析补丁预览。" };
+    return { operations: [], error: translate("toolOutput.invalidPatch") };
   }
   return {
     operations: operations.map((operation) => ({
@@ -717,7 +719,12 @@ export function parseAskAnswers(output: string): string[] {
     const answer = /^\s*→\s*(.*)$/.exec(line);
     if (!answer || current < 0) continue;
     const value = answer[1]!.trim();
-    answers[current] = value === "（未回答）" ? "" : value;
+    answers[current] = (
+      value === "（未回答）"
+      || value === "(Unanswered)"
+      || value === "(응답 없음)"
+      || value === "（응답 없음）"
+    ) ? "" : value;
   }
   return answers;
 }

@@ -9,6 +9,10 @@ import {
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeTextAtomic } from "../Persistence/persistence.js";
+import {
+  buildWorkspaceFolderEntries,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 export type MemoryScope = "user" | "project";
 export type MemoryType = "user" | "feedback" | "project" | "reference";
@@ -368,21 +372,33 @@ const MEMORY_GUIDE = [
 ].join(" ");
 
 export async function loadMemorySection(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
 ): Promise<string> {
-  const scopes = [
+  const folders = typeof workspaceOrFolders === "string"
+    ? buildWorkspaceFolderEntries([workspaceOrFolders])
+    : workspaceOrFolders;
+  const multiFolder = folders.length > 1;
+  const scopes: Array<{
+    readonly scope: MemoryScope;
+    readonly workspace: string;
+    readonly label: string;
+  }> = [
     {
-      scope: "user" as const,
+      scope: "user",
+      workspace: folders[0]?.path ?? homeDirectory,
       label: "User memory (cross-project)",
     },
-    {
+    ...folders.map((folder) => ({
       scope: "project" as const,
-      label: "Project memory (this workspace)",
-    },
+      workspace: folder.path,
+      label: multiFolder
+        ? `Project memory (${folder.alias})`
+        : "Project memory (this workspace)",
+    })),
   ];
   const parts: string[] = [];
-  for (const { scope, label } of scopes) {
+  for (const { scope, workspace, label } of scopes) {
     const safeDirectory = await resolveMemoryDirectory(
       scope,
       workspace,

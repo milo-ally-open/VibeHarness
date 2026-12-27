@@ -23,6 +23,26 @@ test("keeps live and finished activity collapsed unless the user changed its sta
   expect(automaticActivityOpenState(2, true)).toBeUndefined();
 });
 
+test("keeps the last action live between tool completion and the next response", () => {
+  const events = [{ type: "tool_result", callId: "read-1", tool: "read", input: { path: "README.md" } }];
+  const live = renderToStaticMarkup(<ToolActivityGroup events={events} running renderEvent={() => null} />);
+  const finished = renderToStaticMarkup(<ToolActivityGroup events={events} renderEvent={() => null} />);
+  expect(live).toContain('data-running="true"');
+  expect(live).toContain("README.md");
+  expect(live).not.toContain("本轮摘要");
+  expect(finished).toContain("本轮摘要");
+  expect(finished).not.toContain('data-running="true"');
+});
+
+test("renders readable Chinese in navigation activity URLs", () => {
+  const markup = renderToStaticMarkup(<ToolActivityGroup running events={[{
+    type: "tool_result", callId: "nav-1", tool: "mcp__browser_use__navigate_123456789a",
+    input: { url: "https://www.bing.com/search?q=%E5%8E%9F%E7%A5%9E%26test" },
+  }]} renderEvent={() => null} />);
+  expect(markup).toContain("原神%26test");
+  expect(markup).not.toContain("%E5%8E%9F");
+});
+
 test("renders plan steps as a standalone card outside the tool list", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
     events={[{
@@ -72,6 +92,7 @@ test("renders plan steps as a standalone card outside the tool list", () => {
 test("marks only the current action while keeping thought and tool details expandable", () => {
   const activity = renderToStaticMarkup(<ToolActivityGroup
     defaultOpen
+    running
     events={[
       { type: "assistant_reasoning_stream", text: "Checking files.", streaming: false },
       { type: "tool_start", callId: "read-1", tool: "read", input: { path: "src/app.ts" } },
@@ -98,12 +119,14 @@ test("shows live reasoning status without auto-expanding its details", () => {
   />);
 
   expect(markup).toContain('aria-expanded="false"');
-  expect(markup).toContain("mc-toolrow__spin");
+  expect(markup).toContain('data-status="running"');
+  expect(markup).not.toContain("生成中");
   expect(markup).toContain("Checking the current implementation.");
 });
 
 test("shows the current thought and its live state in the collapsed fold title", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
+    running
     events={[{
       type: "assistant_reasoning_stream",
       text: "Resuming sequential reads.",
@@ -114,6 +137,44 @@ test("shows the current thought and its live state in the collapsed fold title",
 
   expect(markup).toContain("思考中");
   expect(markup).toContain("Resuming sequential reads.");
-  expect(markup).toContain("生成中");
+  expect(markup).toContain('data-running="true"');
+  expect(markup).not.toContain("生成中");
   expect(markup).toContain('aria-expanded="false"');
+});
+
+test("shows a live tool with its full detail and animated text instead of a running badge", () => {
+  const detail = "src/client/desktop/Chat/toolActivityGroup.tsx";
+  const markup = renderToStaticMarkup(<ToolActivityGroup
+    running
+    events={[{ type: "tool_start", callId: "read-1", tool: "read", input: { path: detail } }]}
+    renderEvent={(event) => <ToolEventCard event={event} />}
+  />);
+
+  expect(markup).toContain(detail);
+  expect(markup).toContain('data-running="true"');
+  expect(markup).not.toContain("运行中");
+  expect(markup).toContain('aria-expanded="false"');
+});
+
+test("tracks the trailing edge of long streaming reasoning in the live summary row just like the reasoning card", () => {
+  const prefix = "INITIAL_FROZEN_PREFIX_SHOULD_SCROLL_OUT_";
+  const filler = "middle reasoning step ".repeat(10);
+  const suffix = "LATEST_STREAMING_TOKENS_AT_TAIL";
+  const longText = `${prefix}${filler}${suffix}`;
+
+  const summaryMarkup = renderToStaticMarkup(<ToolActivityGroup
+    running
+    events={[{
+      type: "assistant_reasoning_stream",
+      text: longText,
+      streaming: true,
+    }]}
+    renderEvent={(event) => <ReasoningEventCard text={String(event.text)} streaming={event.streaming === true} />}
+  />);
+  const cardMarkup = renderToStaticMarkup(<ReasoningEventCard text={longText} streaming />);
+
+  expect(summaryMarkup).toContain(suffix);
+  expect(summaryMarkup).not.toContain(prefix);
+  expect(cardMarkup).toContain(suffix);
+  expect(cardMarkup).not.toContain(prefix);
 });

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Notification, protocol, safeStorage, screen, shell } = require("electron");
+const { app, BrowserWindow, Notification, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { homedir, tmpdir } = require("node:os");
@@ -7,6 +7,18 @@ const { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = requ
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+
+for (const arg of process.argv.slice(1)) {
+  if (arg.startsWith("--vh-project-root=")) {
+    process.env.VIBEHARNESS_PROJECT_ROOT = arg.slice("--vh-project-root=".length);
+  } else if (arg.startsWith("--vh-bun-executable=")) {
+    process.env.VIBEHARNESS_BUN_EXECUTABLE = arg.slice("--vh-bun-executable=".length);
+  } else if (arg.startsWith("--vh-dev=")) {
+    process.env.VIBEHARNESS_DEV_MODE = arg.slice("--vh-dev=".length);
+  } else if (arg.startsWith("--vh-home=")) {
+    process.env.VIBEHARNESS_HOME = arg.slice("--vh-home=".length);
+  }
+}
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
 const { createComputerHostController } = require("./Computer/computerHost.cjs");
 const { createEmbeddedBrowserController } = require("./Browser/embeddedBrowser.cjs");
@@ -22,17 +34,37 @@ const {
   WALLPAPER_EXTENSIONS,
   importWallpapers,
   readWallpaperSettings,
-  registerWallpaperProtocol,
   removeWallpaper,
+  wallpaperResponse,
   writeWallpaperSettings,
 } = require("./Background/wallpaper.cjs");
+const {
+  NOTIFICATION_SOUND_EXTENSIONS,
+  importNotificationSound,
+  notificationSoundResponse,
+  readNotificationSoundSettings,
+  resetNotificationSound,
+  writeNotificationSoundSettings,
+} = require("./Notifications/notificationSoundStore.cjs");
+const { createNativeNotificationController } = require("./Notifications/nativeNotification.cjs");
 const { createTerminalSessions } = require("./Inspector/terminalSessions.cjs");
+const { normalizeHostLocale, translateHost } = require("./I18n/hostI18n.cjs");
 const { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce } = require("./Workspace/dataMigration.cjs");
 const {
   clampWindowBounds,
   createDesktopStateStore,
   resolveStartupWorkspace,
 } = require("./Workspace/desktopStateStore.cjs");
+const {
+  addFolderToWorkspace,
+  createWorkspaceEntry,
+  findWorkspace,
+  findWorkspaceByFolderPath,
+  normalizeWorkspaceRegistry,
+  removeFolderFromWorkspace,
+  renameWorkspaceEntry,
+  workspaceContainsPath,
+} = require("./Workspace/workspaceRegistry.cjs");
 const { resolveVibeHarnessHome } = require("./Workspace/vibeharnessHome.cjs");
 
 protocol.registerSchemesAsPrivileged([{
@@ -60,12 +92,72 @@ let applicationDataRoot;
 let vibeHarnessHomeLayout;
 let userDataFallbackActive = false;
 let registeredWorkspaces = [];
+let registeredWorkspaceDefs = [];
 let workspaceActivationSequence = 0;
 const agentHostToken = randomBytes(32).toString("base64url");
 // Keep one Agent server per workspace so switching does not cold-start the whole runtime
-// or terminate tool calls that are still running in the previous workspace.
+// or terminate tool calls that are still running in the previous workspace, while bounding
+// total idle background servers so adding workspaces stays lightweight.
 const workspaceServers = new Map();
 const startingWorkspaceServers = new Map();
+const activeGatewaySockets = new Map();
+const MAX_WARM_WORKSPACE_SERVERS = 3;
+const IDLE_WORKSPACE_SERVER_REAP_MS = 3 * 60_000;
+let pendingRendererState = null;
+let rendererStateSaveTimer = null;
+let pendingEmbeddedBrowserUrl = null;
+let embeddedBrowserUrlSaveTimer = null;
+
+function currentRendererState() {
+  return pendingRendererState ?? desktopStateStore.getState().rendererState;
+}
+
+function currentHostLocale() {
+  return normalizeHostLocale(currentRendererState()["vibeharness.locale"]);
+}
+
+function flushRendererState() {
+  if (rendererStateSaveTimer) {
+    clearTimeout(rendererStateSaveTimer);
+    rendererStateSaveTimer = null;
+  }
+  if (pendingRendererState !== null) {
+    const next = pendingRendererState;
+    pendingRendererState = null;
+    desktopStateStore.setRendererState(next);
+  }
+  if (embeddedBrowserUrlSaveTimer) {
+    clearTimeout(embeddedBrowserUrlSaveTimer);
+    embeddedBrowserUrlSaveTimer = null;
+  }
+  if (pendingEmbeddedBrowserUrl !== null) {
+    const nextUrl = pendingEmbeddedBrowserUrl;
+    pendingEmbeddedBrowserUrl = null;
+    desktopStateStore.setEmbeddedBrowserUrl(nextUrl);
+  }
+}
+
+function scheduleEmbeddedBrowserUrlSave(url) {
+  pendingEmbeddedBrowserUrl = url;
+  if (embeddedBrowserUrlSaveTimer) clearTimeout(embeddedBrowserUrlSaveTimer);
+  embeddedBrowserUrlSaveTimer = setTimeout(() => {
+    embeddedBrowserUrlSaveTimer = null;
+    if (pendingEmbeddedBrowserUrl !== null) {
+      const nextUrl = pendingEmbeddedBrowserUrl;
+      pendingEmbeddedBrowserUrl = null;
+      desktopStateStore.setEmbeddedBrowserUrl(nextUrl);
+    }
+  }, 250);
+}
+
+function scheduleRendererStateSave(next) {
+  pendingRendererState = next;
+  if (rendererStateSaveTimer) clearTimeout(rendererStateSaveTimer);
+  rendererStateSaveTimer = setTimeout(() => {
+    flushRendererState();
+  }, 100);
+}
+
 const desktopStateStore = createDesktopStateStore({
   getFilePath: () => path.join(app.getPath("userData"), "desktop-state.json"),
 });
@@ -76,8 +168,9 @@ const embeddedBrowser = createEmbeddedBrowserController({
   getWindow: () => mainWindow,
   openExternal: (targetUrl) => shell.openExternal(targetUrl),
   getSettings: () => browserSettingsStore.getSettings(),
-  getInitialUrl: () => desktopStateStore.getState().embeddedBrowserUrl,
-  onUrlChange: (url) => desktopStateStore.setEmbeddedBrowserUrl(url),
+  getInitialUrl: () => pendingEmbeddedBrowserUrl ?? desktopStateStore.getState().embeddedBrowserUrl,
+  onUrlChange: (url) => scheduleEmbeddedBrowserUrlSave(url),
+  onZoomChange: (pageZoom) => browserSettingsStore.updateSettings({ pageZoom }),
 });
 const computerHost = createComputerHostController({
   getTempDir: () => path.join(
@@ -85,6 +178,7 @@ const computerHost = createComputerHostController({
     "computer-use",
   ),
   getBunExecutable: resolveAgentBunExecutable,
+  getLocale: currentHostLocale,
 });
 const browserHost = createBrowserHostController({
   scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
@@ -142,22 +236,93 @@ async function prepareWritableDataDirectories() {
 
   app.setPath("userData", vibeHarnessHomeLayout.userDataDir);
   userDataFallbackActive = vibeHarnessHomeLayout.source !== "install-dir" && vibeHarnessHomeLayout.source !== "env";
-  await copyDirectoryWithoutOverwriting(
-    path.join(root, ".vibeharness-cache", "desktop-data"),
+  const userDataMigrationMarker = path.join(
     vibeHarnessHomeLayout.userDataDir,
+    ".legacy-userdata-migration-v1.json",
   );
-  await copyDirectoryWithoutOverwriting(previousUserData, vibeHarnessHomeLayout.userDataDir);
-  await copyDirectoryWithoutOverwriting(
-    path.join(app.getPath("appData"), "Electron"),
-    vibeHarnessHomeLayout.userDataDir,
-  );
+  let alreadyMigratedUserData = false;
+  try {
+    await readFile(userDataMigrationMarker, "utf8");
+    alreadyMigratedUserData = true;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  if (!alreadyMigratedUserData) {
+    await copyDirectoryWithoutOverwriting(
+      path.join(root, ".vibeharness-cache", "desktop-data"),
+      vibeHarnessHomeLayout.userDataDir,
+    );
+    await copyDirectoryWithoutOverwriting(previousUserData, vibeHarnessHomeLayout.userDataDir);
+    await copyDirectoryWithoutOverwriting(
+      path.join(app.getPath("appData"), "Electron"),
+      vibeHarnessHomeLayout.userDataDir,
+    );
+    await mkdir(vibeHarnessHomeLayout.userDataDir, { recursive: true });
+    await writeFile(userDataMigrationMarker, JSON.stringify({
+      completedAt: new Date().toISOString(),
+    }), { flag: "wx" }).catch((error) => {
+      if (error?.code !== "EEXIST") throw error;
+    });
+  }
   console.info(`Using VIBEHARNESS_HOME (${vibeHarnessHomeLayout.source}): '${vibeHarnessHomeLayout.home}'.`);
 }
 
 function workspaceKey(value) {
-  const normalized = path.normalize(path.resolve(value));
+  if (typeof value !== "string" || !value.trim()) return "";
+  const match = findWorkspace(registeredWorkspaceDefs, value);
+  if (match) return match.id;
+  const trimmed = value.trim();
+  if (/^[A-Za-z0-9_-]{8,128}$/.test(trimmed) && !/[\\/:.]/.test(trimmed)) {
+    return trimmed;
+  }
+  const normalized = path.normalize(path.resolve(trimmed));
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
+
+function resolveWorkspaceDefinition(idOrPath) {
+  return findWorkspace(registeredWorkspaceDefs, idOrPath);
+}
+
+function workspaceRuntimeCwd(workspaceId) {
+  const root = vibeHarnessHomeLayout?.dataRoot || app.getPath("userData");
+  return path.join(root, "workspace-runtime", workspaceId);
+}
+
+async function syncWorkspaceFoldersToRunningServer(workspaceDef) {
+  if (!workspaceDef) return;
+  const entry = workspaceServers.get(workspaceDef.id);
+  if (!entry || entry.child.exitCode !== null) return;
+  await fetch(`${entry.url}/api/workspace/folders`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${agentHostToken}`,
+    },
+    body: JSON.stringify({
+      name: workspaceDef.name,
+      folders: workspaceDef.folders,
+    }),
+  }).catch((error) => {
+    console.warn(`Could not sync workspace folders to server '${workspaceDef.id}':`, error);
+  });
+}
+
+const appLogoPath = path.join(__dirname, "Renderer", "logo-vibe.png");
+const desktopNotifications = createNativeNotificationController({
+  Notification,
+  getMainWindow: () => mainWindow,
+  appLogoPath,
+  onActivateSession: ({ sessionId, workspacePath }) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send("vibeharness:focus-session", {
+      sessionId,
+      workspacePath,
+    });
+  },
+});
 
 function wallpaperDirectory() {
   return path.join(app.getPath("userData"), "VibeHarness", "wallpapers");
@@ -167,33 +332,51 @@ function wallpaperSettingsPath() {
   return path.join(wallpaperDirectory(), "settings.json");
 }
 
+function notificationSoundDirectory() {
+  return path.join(app.getPath("userData"), "VibeHarness", "notification-sounds");
+}
+
+function notificationSoundSettingsPath() {
+  return path.join(notificationSoundDirectory(), "settings.json");
+}
+
 async function loadWorkspaceRegistry() {
   workspaceRegistryPath = path.join(app.getPath("userData"), "workspaces.json");
   workspaceNamesPath = path.join(app.getPath("userData"), "workspace-names.json");
+  const namesMap = await readWorkspaceNames().catch(() => ({}));
   try {
     const stored = JSON.parse(await readFile(workspaceRegistryPath, "utf8"));
     if (!Array.isArray(stored)) throw new TypeError("Workspace registry must contain an array.");
-    // Old or manually edited registries can contain empty entries. They render
-    // as phantom workspaces and later reach listWorkspaceSessions(""), which
-    // fails in an IPC handler when the sidebar eagerly loads each workspace.
-    registeredWorkspaces = [...new Set(stored
-      .filter((value) => typeof value === "string" && value.trim().length > 0)
-      .map((value) => path.resolve(value)))];
+    registeredWorkspaceDefs = normalizeWorkspaceRegistry(stored, namesMap);
+    registeredWorkspaces = registeredWorkspaceDefs.map((ws) => ws.id);
   } catch (error) {
     if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    registeredWorkspaceDefs = [];
     registeredWorkspaces = [];
   }
 }
 
-async function registerWorkspace(workspace) {
-  const resolvedWorkspace = path.resolve(workspace);
-  if (registeredWorkspaces.some((item) => workspaceKey(item) === workspaceKey(resolvedWorkspace))) return;
-  const next = [...registeredWorkspaces, resolvedWorkspace];
+async function saveWorkspaceRegistry(nextDefs) {
   await mkdir(path.dirname(workspaceRegistryPath), { recursive: true });
   const temporaryPath = `${workspaceRegistryPath}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(temporaryPath, JSON.stringify(next, null, 2), "utf8");
+  await writeFile(temporaryPath, JSON.stringify(nextDefs, null, 2), "utf8");
   await rename(temporaryPath, workspaceRegistryPath);
-  registeredWorkspaces = next;
+  registeredWorkspaceDefs = nextDefs;
+  registeredWorkspaces = nextDefs.map((ws) => ws.id);
+}
+
+async function registerWorkspace(workspaceOrFolders) {
+  if (typeof workspaceOrFolders === "string") {
+    const existing = findWorkspace(registeredWorkspaceDefs, workspaceOrFolders);
+    if (existing) return existing;
+    const resolvedWorkspace = path.resolve(workspaceOrFolders);
+    const entry = createWorkspaceEntry(registeredWorkspaceDefs, { folders: [{ path: resolvedWorkspace }] });
+    await saveWorkspaceRegistry([...registeredWorkspaceDefs, entry]);
+    return entry;
+  }
+  const entry = createWorkspaceEntry(registeredWorkspaceDefs, workspaceOrFolders);
+  await saveWorkspaceRegistry([...registeredWorkspaceDefs, entry]);
+  return entry;
 }
 
 async function readWorkspaceNames() {
@@ -236,7 +419,7 @@ async function waitForServer(url, child) {
     } catch (error) {
       lastError = error;
     }
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`Agent server did not become ready: ${String(lastError ?? "timeout")}`);
 }
@@ -254,7 +437,14 @@ function resolveAgentBunExecutable() {
   return "bun";
 }
 
-async function createAgentServer(workspace) {
+async function createAgentServer(workspaceIdOrPath) {
+  const workspaceDef = resolveWorkspaceDefinition(workspaceIdOrPath)
+    ?? createWorkspaceEntry(registeredWorkspaceDefs, {
+      folders: [{ path: path.resolve(workspaceIdOrPath) }],
+    });
+  const primaryFolderPath = workspaceDef.folders[0].path;
+  const runtimeCwd = workspaceRuntimeCwd(workspaceDef.id);
+  await mkdir(runtimeCwd, { recursive: true });
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
   const bun = resolveAgentBunExecutable();
   const entry = path.join(root, "src", "server", "server.ts");
@@ -283,7 +473,10 @@ async function createAgentServer(workspace) {
     HOST: "127.0.0.1",
     PORT: String(port),
     VIBEHARNESS_PROJECT_ROOT: root,
-    VIBEHARNESS_WORKSPACE_ROOT: workspace,
+    VIBEHARNESS_WORKSPACE_ROOT: primaryFolderPath,
+    VIBEHARNESS_WORKSPACE_ID: workspaceDef.id,
+    VIBEHARNESS_WORKSPACE_NAME: workspaceDef.name,
+    VIBEHARNESS_WORKSPACE_FOLDERS: JSON.stringify(workspaceDef.folders),
     VIBEHARNESS_RUNTIME_TEMP_DIR: vibeHarnessHomeLayout?.tempDir || path.join(app.getPath("userData"), "runtime-tmp"),
     ...(vibeHarnessHomeLayout?.tempDir ? { TEMP: vibeHarnessHomeLayout.tempDir, TMP: vibeHarnessHomeLayout.tempDir } : {}),
     VIBEHARNESS_BROWSER_HOST: browserHost.baseUrl,
@@ -293,7 +486,7 @@ async function createAgentServer(workspace) {
   // credentials. External MCP/LSP child processes filter it before spawning.
 
   const child = spawn(bun, [entry], {
-    cwd: workspace,
+    cwd: runtimeCwd,
     env: serverEnvironment,
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -316,16 +509,21 @@ async function createAgentServer(workspace) {
   const url = `http://127.0.0.1:${port}`;
   try {
     await waitForServer(url, child);
-    console.info(`\u001b[32m✓ Agent service ready\u001b[0m ${workspace}: ${url}`);
-    const server = { child, url, workspace };
+    const workspaceId = workspaceDef.id;
+    console.info(`\u001b[32m✓ Agent service ready\u001b[0m ${workspaceId} (${primaryFolderPath}): ${url}`);
+    const server = { child, url, workspace: workspaceId, lastUsedAt: Date.now(), retiring: false };
     child.once("exit", (code, signal) => {
-      if (workspaceServers.get(workspaceKey(workspace)) === server) {
-        workspaceServers.delete(workspaceKey(workspace));
+      if (workspaceServers.get(workspaceKey(workspaceIdOrPath)) === server
+        || workspaceServers.get(workspaceKey(workspaceId)) === server) {
+        workspaceServers.delete(workspaceKey(workspaceIdOrPath));
+        workspaceServers.delete(workspaceKey(workspaceId));
       }
-      console.error(
-        `Agent server for '${workspace}' exited (code ${code ?? "unknown"}${signal ? `, signal ${signal}` : ""}).`
-        + (recentOutput() ? `\nRecent server output:\n${recentOutput()}` : ""),
-      );
+      if (!server.retiring) {
+        console.error(
+          `Agent server for '${workspaceId}' exited (code ${code ?? "unknown"}${signal ? `, signal ${signal}` : ""}).`
+          + (recentOutput() ? `\nRecent server output:\n${recentOutput()}` : ""),
+        );
+      }
     });
     return server;
   } catch (error) {
@@ -415,6 +613,7 @@ async function createRendererServer() {
 }
 
 async function startWorkspaceGateway() {
+  const activeGatewayRuns = new Set();
   workspaceGateway = http.createServer(async (request, response) => {
     if (typeof request.url !== "string" || !request.url.startsWith("/") || request.url.startsWith("//")) {
       response.writeHead(400);
@@ -435,17 +634,18 @@ async function startWorkspaceGateway() {
     const requestedWorkspace = typeof headerWorkspace === "string"
       ? headerWorkspace
       : queryWorkspace ?? workspaceRoot;
+    let routedWorkspaceKey = workspaceRoot ? workspaceKey(workspaceRoot) : "";
     let targetServerUrl = serverUrl;
     if (requestedWorkspace) {
-      if (!registeredWorkspaces.some(
-        (registered) => workspaceKey(registered) === workspaceKey(requestedWorkspace),
-      )) {
+      const targetDef = resolveWorkspaceDefinition(requestedWorkspace);
+      if (!targetDef) {
         response.writeHead(404, { "content-type": "application/json; charset=utf-8" });
         response.end(JSON.stringify({ error: "The requested workspace is not registered." }));
         return;
       }
+      routedWorkspaceKey = workspaceKey(targetDef.id);
       try {
-        const routedServer = await getOrCreateWorkspaceServer(requestedWorkspace);
+        const routedServer = await getOrCreateWorkspaceServer(targetDef.id);
         targetServerUrl = routedServer.url;
       } catch (error) {
         response.writeHead(503, { "content-type": "application/json; charset=utf-8" });
@@ -461,9 +661,33 @@ async function startWorkspaceGateway() {
       return;
     }
 
+    if (routedWorkspaceKey) {
+      activeGatewaySockets.set(routedWorkspaceKey, (activeGatewaySockets.get(routedWorkspaceKey) ?? 0) + 1);
+    }
     if (queryWorkspace !== null) requestUrl.searchParams.delete("workspace");
-    if (request.method === "POST" && /^\/api\/sessions\/[^/]+\/run$/.test(requestUrl.pathname)) {
+    const isSessionRun = request.method === "POST" && /^\/api\/sessions\/[^/]+\/run$/.test(requestUrl.pathname);
+    let runToken = null;
+    let releasedSocket = false;
+    const finishGatewayRun = () => {
+      if (!releasedSocket && routedWorkspaceKey) {
+        releasedSocket = true;
+        const remaining = (activeGatewaySockets.get(routedWorkspaceKey) ?? 1) - 1;
+        if (remaining <= 0) activeGatewaySockets.delete(routedWorkspaceKey);
+        else activeGatewaySockets.set(routedWorkspaceKey, remaining);
+        const srv = workspaceServers.get(routedWorkspaceKey);
+        if (srv) srv.lastUsedAt = Date.now();
+      }
+      if (!runToken) return;
+      const token = runToken;
+      runToken = null;
+      if (activeGatewayRuns.delete(token) && activeGatewayRuns.size === 0) {
+        void computerHost.handleCommand({ op: "session_exit" });
+      }
+    };
+    if (isSessionRun) {
       computerHost.clearInterrupt();
+      runToken = Symbol("gateway-run");
+      activeGatewayRuns.add(runToken);
     }
     if (
       request.method === "POST"
@@ -480,7 +704,10 @@ async function startWorkspaceGateway() {
       headers,
     }, (upstreamResponse) => {
       response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+      upstreamResponse.once("end", finishGatewayRun);
+      upstreamResponse.once("close", finishGatewayRun);
       upstreamResponse.once("error", (error) => {
+        finishGatewayRun();
         // A renderer navigation/session switch closes its old stream on
         // purpose. Node reports that normal teardown as `aborted`/ECONNRESET;
         // don't log it as a server failure or destroy an already closed peer.
@@ -492,6 +719,7 @@ async function startWorkspaceGateway() {
       upstreamResponse.pipe(response);
     });
     upstream.once("error", (error) => {
+      finishGatewayRun();
       if (isExpectedGatewayAbort(error, request, response)) return;
       console.error(`Workspace gateway could not reach ${target.origin}: ${error.message}`);
       if (!response.headersSent) {
@@ -501,8 +729,12 @@ async function startWorkspaceGateway() {
         response.destroy();
       }
     });
-    request.once("aborted", () => upstream.destroy());
+    request.once("aborted", () => {
+      finishGatewayRun();
+      upstream.destroy();
+    });
     response.once("close", () => {
+      finishGatewayRun();
       if (!response.writableEnded) upstream.destroy();
     });
     request.pipe(upstream);
@@ -518,6 +750,9 @@ async function startWorkspaceGateway() {
         return;
       }
       workspaceGatewayUrl = `http://127.0.0.1:${address.port}`;
+      const reaper = setInterval(pruneIdleWorkspaceServers, 60_000);
+      reaper.unref?.();
+      workspaceGateway.once("close", () => clearInterval(reaper));
       resolveListen();
     });
   });
@@ -530,34 +765,74 @@ function isExpectedGatewayAbort(error, request, response) {
   return cancellation && (request.aborted || response.destroyed || response.writableEnded);
 }
 
-async function startAgentServer() {
+async function resolveStartupWorkspaceTarget() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
   await loadWorkspaceRegistry();
   const savedDesktopState = desktopStateStore.getState();
-  workspaceRoot = resolveStartupWorkspace({
+  const resolvedStartup = resolveStartupWorkspace({
     explicitWorkspace: process.env.VIBEHARNESS_WORKSPACE_ROOT,
     projectRoot: root,
     savedWorkspace: savedDesktopState.activeWorkspace,
-    registeredWorkspaces,
+    registeredWorkspaces: registeredWorkspaceDefs.map((ws) => ws.legacyRoot ?? ws.id),
   });
-  await registerWorkspace(workspaceRoot);
+  const matched = resolveWorkspaceDefinition(resolvedStartup)
+    ?? resolveWorkspaceDefinition(savedDesktopState.activeWorkspace ?? "")
+    ?? await registerWorkspace(resolvedStartup);
+  workspaceRoot = matched.id;
   if (!process.env.VIBEHARNESS_WORKSPACE_ROOT) {
     desktopStateStore.setActiveWorkspace(workspaceRoot);
   }
-  const server = await getOrCreateWorkspaceServer(workspaceRoot);
+  return workspaceRoot;
+}
+
+async function startAgentServer() {
+  const targetWorkspace = await resolveStartupWorkspaceTarget();
+  const server = await getOrCreateWorkspaceServer(targetWorkspace);
   serverUrl = server.url;
+  return server;
+}
+
+function pruneIdleWorkspaceServers() {
+  const uniqueServers = new Map();
+  for (const server of workspaceServers.values()) {
+    uniqueServers.set(workspaceKey(server.workspace), server);
+  }
+  if (uniqueServers.size <= MAX_WARM_WORKSPACE_SERVERS) return;
+  const activeKey = workspaceRoot ? workspaceKey(workspaceRoot) : "";
+  const now = Date.now();
+  const candidates = [...uniqueServers.entries()]
+    .filter(([key, server]) =>
+      key !== activeKey
+      && server.child.exitCode === null
+      && !server.retiring
+      && (activeGatewaySockets.get(key) ?? 0) === 0
+      && now - server.lastUsedAt >= IDLE_WORKSPACE_SERVER_REAP_MS)
+    .sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt);
+  let surplus = uniqueServers.size - MAX_WARM_WORKSPACE_SERVERS;
+  for (const [key, server] of candidates) {
+    if (surplus <= 0) break;
+    server.retiring = true;
+    workspaceServers.delete(key);
+    try { server.child.kill(); } catch {}
+    surplus -= 1;
+  }
 }
 
 async function getOrCreateWorkspaceServer(workspace) {
   const key = workspaceKey(workspace);
   const existing = workspaceServers.get(key);
-  if (existing && existing.child.exitCode === null) return existing;
+  if (existing && existing.child.exitCode === null) {
+    existing.lastUsedAt = Date.now();
+    return existing;
+  }
 
   const inFlight = startingWorkspaceServers.get(key);
   if (inFlight) return inFlight;
 
   const starting = startWithCachedBundleRecovery(createAgentServer, workspace).then((server) => {
+    server.lastUsedAt = Date.now();
     workspaceServers.set(key, server);
+    pruneIdleWorkspaceServers();
     return server;
   }).finally(() => {
     if (startingWorkspaceServers.get(key) === starting) startingWorkspaceServers.delete(key);
@@ -569,18 +844,23 @@ async function getOrCreateWorkspaceServer(workspace) {
 function prewarmWorkspaceServer(workspace) {
   const key = workspaceKey(workspace);
   const existing = workspaceServers.get(key);
-  if (existing && existing.child.exitCode === null) return false;
+  if (existing && existing.child.exitCode === null) {
+    existing.lastUsedAt = Date.now();
+    return false;
+  }
   if (existing) workspaceServers.delete(key);
   if (startingWorkspaceServers.has(key)) return false;
-  // Keep directory-picker interactions responsive; activation will await this same promise.
+  if (workspaceServers.size >= MAX_WARM_WORKSPACE_SERVERS) return false;
   void getOrCreateWorkspaceServer(workspace).catch((error) => {
     console.warn(`Could not prewarm Agent server for '${workspace}':`, error);
   });
   return true;
 }
 
-const STARTUP_PREWARM_LIMIT = 6;
-const STARTUP_PREWARM_CONCURRENCY = 2;
+// Start workspace servers on demand when activated instead of spawning background
+// Bun/MCP/watcher process trees for every registered workspace at boot.
+const STARTUP_PREWARM_LIMIT = 0;
+const STARTUP_PREWARM_CONCURRENCY = 1;
 
 function prewarmRegisteredWorkspacesInBackground() {
   const activeKey = workspaceKey(workspaceRoot);
@@ -622,60 +902,74 @@ async function prewarmWorkspace(event, workspacePath) {
   return { started: prewarmWorkspaceServer(resolvedWorkspace) };
 }
 
-async function changeWorkspace(nextWorkspace) {
+async function changeWorkspace(nextWorkspaceIdOrPath) {
   const activationSequence = ++workspaceActivationSequence;
-  const resolvedWorkspace = path.resolve(nextWorkspace);
-  const workspaceInfo = await stat(resolvedWorkspace);
-  if (!workspaceInfo.isDirectory()) {
-    throw new Error("所选工作区必须是一个目录。");
-  }
-  const sameWorkspace = process.platform === "win32"
-    ? resolvedWorkspace.toLowerCase() === workspaceRoot.toLowerCase()
-    : resolvedWorkspace === workspaceRoot;
-  if (sameWorkspace) {
-    await registerWorkspace(resolvedWorkspace);
-    desktopStateStore.setActiveWorkspace(resolvedWorkspace);
-    if (activationSequence !== workspaceActivationSequence) {
-      return { cancelled: true, workspace: workspaceRoot, workspaces: registeredWorkspaces };
+  let targetDef = resolveWorkspaceDefinition(nextWorkspaceIdOrPath);
+  if (!targetDef) {
+    const resolvedWorkspace = path.resolve(nextWorkspaceIdOrPath);
+    const workspaceInfo = await stat(resolvedWorkspace);
+    if (!workspaceInfo.isDirectory()) {
+      throw new Error(translateHost(currentHostLocale(), "workspace.notDirectory"));
     }
-    const startingServer = getOrCreateWorkspaceServer(resolvedWorkspace);
+    targetDef = await registerWorkspace(resolvedWorkspace);
+  }
+  const targetId = targetDef.id;
+  const sameWorkspace = targetId === workspaceKey(workspaceRoot);
+  if (sameWorkspace) {
+    workspaceRoot = targetId;
+    desktopStateStore.setActiveWorkspace(targetId);
+    if (activationSequence !== workspaceActivationSequence) {
+      return {
+        cancelled: true,
+        workspace: workspaceRoot,
+        workspaces: registeredWorkspaces,
+        workspaceDefinitions: registeredWorkspaceDefs,
+      };
+    }
+    const startingServer = getOrCreateWorkspaceServer(targetId);
     void startingServer.then((server) => {
       if (activationSequence === workspaceActivationSequence
-        && workspaceKey(workspaceRoot) === workspaceKey(resolvedWorkspace)) {
+        && workspaceKey(workspaceRoot) === targetId) {
         serverUrl = server.url;
       }
     }).catch((error) => {
-      console.error(`Could not restart Agent server for '${resolvedWorkspace}':`, error);
+      console.error(`Could not restart Agent server for '${targetId}':`, error);
     });
     return {
       cancelled: false,
       workspace: workspaceRoot,
       workspaces: registeredWorkspaces,
+      workspaceDefinitions: registeredWorkspaceDefs,
     };
   }
 
-  await registerWorkspace(resolvedWorkspace);
   if (activationSequence !== workspaceActivationSequence) {
-    return { cancelled: true, workspace: workspaceRoot, workspaces: registeredWorkspaces };
+    return {
+      cancelled: true,
+      workspace: workspaceRoot,
+      workspaces: registeredWorkspaces,
+      workspaceDefinitions: registeredWorkspaceDefs,
+    };
   }
 
   // Switch the visible workspace before the cold Agent server finishes booting.
   // The gateway starts or joins that server on the first workspace API request.
-  workspaceRoot = resolvedWorkspace;
-  desktopStateStore.setActiveWorkspace(resolvedWorkspace);
-  const startingServer = getOrCreateWorkspaceServer(resolvedWorkspace);
+  workspaceRoot = targetId;
+  desktopStateStore.setActiveWorkspace(targetId);
+  const startingServer = getOrCreateWorkspaceServer(targetId);
   void startingServer.then((nextServer) => {
     if (activationSequence === workspaceActivationSequence
-      && workspaceKey(workspaceRoot) === workspaceKey(resolvedWorkspace)) {
+      && workspaceKey(workspaceRoot) === targetId) {
       serverUrl = nextServer.url;
     }
   }).catch((error) => {
-    console.error(`Could not start Agent server for '${resolvedWorkspace}':`, error);
+    console.error(`Could not start Agent server for '${targetId}':`, error);
   });
   return {
     cancelled: false,
     workspace: workspaceRoot,
     workspaces: registeredWorkspaces,
+    workspaceDefinitions: registeredWorkspaceDefs,
     starting: true,
   };
 }
@@ -686,7 +980,7 @@ async function selectWorkspace(event) {
   }
   if (!mainWindow) return { cancelled: true, workspace: workspaceRoot };
   const selection = await dialog.showOpenDialog(mainWindow, {
-    title: "打开或新建工作区",
+    title: translateHost(currentHostLocale(), "workspace.selectTitle"),
     properties: ["openDirectory", "createDirectory"],
   });
   if (selection.canceled || !selection.filePaths[0]) {
@@ -699,49 +993,103 @@ async function addWorkspace(event) {
   if (event.sender !== mainWindow?.webContents) {
     throw new Error("Only the VibeHarness window can add a workspace.");
   }
-  if (!mainWindow) return { cancelled: true, workspaces: registeredWorkspaces };
+  if (!mainWindow) return { cancelled: true, workspaces: registeredWorkspaces, workspaceDefinitions: registeredWorkspaceDefs };
   const selection = await dialog.showOpenDialog(mainWindow, {
-    title: "添加工作区",
+    title: translateHost(currentHostLocale(), "workspace.addTitle"),
     properties: ["openDirectory", "createDirectory"],
   });
   if (selection.canceled || !selection.filePaths[0]) {
-    return { cancelled: true, workspaces: registeredWorkspaces };
+    return { cancelled: true, workspaces: registeredWorkspaces, workspaceDefinitions: registeredWorkspaceDefs };
   }
-  const selectedWorkspace = path.resolve(selection.filePaths[0]);
-  const workspaceInfo = await stat(selectedWorkspace);
+  const selectedFolder = path.resolve(selection.filePaths[0]);
+  const workspaceInfo = await stat(selectedFolder);
   if (!workspaceInfo.isDirectory()) {
-    throw new Error("所选工作区必须是一个目录。");
+    throw new Error(translateHost(currentHostLocale(), "workspace.notDirectory"));
   }
-  await registerWorkspace(selectedWorkspace);
-  prewarmWorkspaceServer(selectedWorkspace);
+  const entry = await registerWorkspace(selectedFolder);
   return {
     cancelled: false,
-    workspace: selectedWorkspace,
+    workspace: entry.id,
+    workspaceDefinition: entry,
     workspaces: registeredWorkspaces,
+    workspaceDefinitions: registeredWorkspaceDefs,
   };
 }
 
-async function removeWorkspace(event, workspacePath) {
+async function addWorkspaceFolder(event, workspaceIdOrPath) {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error("Only the VibeHarness window can add a folder to a workspace.");
+  }
+  const target = resolveWorkspaceDefinition(workspaceIdOrPath);
+  if (!target) throw new Error("Workspace not found.");
+  if (!mainWindow) {
+    return { cancelled: true, workspace: target, workspaces: registeredWorkspaceDefs };
+  }
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: translateHost(currentHostLocale(), "workspace.addTitle"),
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (selection.canceled || !selection.filePaths[0]) {
+    return { cancelled: true, workspace: target, workspaces: registeredWorkspaceDefs };
+  }
+  const selectedFolder = path.resolve(selection.filePaths[0]);
+  const folderInfo = await stat(selectedFolder);
+  if (!folderInfo.isDirectory()) {
+    throw new Error(translateHost(currentHostLocale(), "workspace.notDirectory"));
+  }
+  const { workspace: updated, registry } = addFolderToWorkspace(
+    registeredWorkspaceDefs,
+    target.id,
+    { path: selectedFolder },
+  );
+  await saveWorkspaceRegistry(registry);
+  await syncWorkspaceFoldersToRunningServer(updated);
+  return {
+    cancelled: false,
+    workspace: updated,
+    workspaces: registeredWorkspaceDefs,
+  };
+}
+
+async function removeWorkspaceFolder(event, workspaceIdOrPath, folderIdOrPath) {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error("Only the VibeHarness window can remove a folder from a workspace.");
+  }
+  const target = resolveWorkspaceDefinition(workspaceIdOrPath);
+  if (!target) throw new Error("Workspace not found.");
+  const { workspace: updated, registry } = removeFolderFromWorkspace(
+    registeredWorkspaceDefs,
+    target.id,
+    folderIdOrPath,
+  );
+  await saveWorkspaceRegistry(registry);
+  await syncWorkspaceFoldersToRunningServer(updated);
+  return {
+    workspace: updated,
+    workspaces: registeredWorkspaceDefs,
+  };
+}
+
+async function removeWorkspace(event, workspaceIdOrPath) {
   if (event.sender !== mainWindow?.webContents) {
     throw new Error("Only the VibeHarness window can remove a workspace.");
   }
-  if (typeof workspacePath !== "string" || !workspacePath.trim()) {
+  if (typeof workspaceIdOrPath !== "string" || !workspaceIdOrPath.trim()) {
     throw new TypeError("Workspace path must be a non-empty string.");
   }
-  const resolvedWorkspace = path.resolve(workspacePath);
-  const index = registeredWorkspaces.findIndex(
-    (registered) => workspaceKey(registered) === workspaceKey(resolvedWorkspace),
-  );
-  if (index < 0) throw new Error("Only a registered workspace can be removed.");
-  if (workspaceKey(resolvedWorkspace) === workspaceKey(workspaceRoot)) {
+  const target = resolveWorkspaceDefinition(workspaceIdOrPath);
+  if (!target) throw new Error("Only a registered workspace can be removed.");
+  if (target.id === workspaceKey(workspaceRoot)) {
     throw new Error("Switch to another workspace before removing this one from the list.");
   }
 
-  const previous = registeredWorkspaces;
-  const next = registeredWorkspaces.filter((_, itemIndex) => itemIndex !== index);
+  const previous = registeredWorkspaceDefs;
+  const next = registeredWorkspaceDefs.filter((item) => item.id !== target.id);
   const names = await readWorkspaceNames();
   for (const key of Object.keys(names)) {
-    if (workspaceKey(key) === workspaceKey(resolvedWorkspace)) delete names[key];
+    if (key === target.id || (target.legacyRoot && workspaceKey(key) === target.id)) {
+      delete names[key];
+    }
   }
   await mkdir(path.dirname(workspaceRegistryPath), { recursive: true });
   const registryTemporaryPath = `${workspaceRegistryPath}.${process.pid}.${randomUUID()}.tmp`;
@@ -754,7 +1102,8 @@ async function removeWorkspace(event, workspacePath) {
     ]);
     await rename(registryTemporaryPath, workspaceRegistryPath);
     registryCommitted = true;
-    registeredWorkspaces = next;
+    registeredWorkspaceDefs = next;
+    registeredWorkspaces = next.map((ws) => ws.id);
     await rename(namesTemporaryPath, workspaceNamesPath);
   } catch (error) {
     if (registryCommitted) {
@@ -762,7 +1111,8 @@ async function removeWorkspace(event, workspacePath) {
       try {
         await writeFile(rollbackPath, JSON.stringify(previous, null, 2), "utf8");
         await rename(rollbackPath, workspaceRegistryPath);
-        registeredWorkspaces = previous;
+        registeredWorkspaceDefs = previous;
+        registeredWorkspaces = previous.map((ws) => ws.id);
       } finally {
         await unlink(rollbackPath).catch(() => undefined);
       }
@@ -774,7 +1124,12 @@ async function removeWorkspace(event, workspacePath) {
       unlink(namesTemporaryPath).catch(() => undefined),
     ]);
   }
-  return { removed: true, workspaces: registeredWorkspaces, workspaceNames: names };
+  return {
+    removed: true,
+    workspaces: registeredWorkspaces,
+    workspaceDefinitions: registeredWorkspaceDefs,
+    workspaceNames: Object.fromEntries(registeredWorkspaceDefs.map((ws) => [ws.id, ws.name])),
+  };
 }
 
 const WORKSPACE_SESSION_HEADER_BYTES = 64 * 1024;
@@ -810,20 +1165,18 @@ function readWorkspaceSessionPreview(header) {
   }
 }
 
-async function listWorkspaceSessions(event, workspacePath) {
+async function listWorkspaceSessions(event, workspaceIdOrPath) {
   if (event.sender !== mainWindow?.webContents) {
     throw new Error("Only the VibeHarness window can list workspace sessions.");
   }
-  if (typeof workspacePath !== "string" || !workspacePath.trim()) {
+  if (typeof workspaceIdOrPath !== "string" || !workspaceIdOrPath.trim()) {
     // Renderer startup and stale workspaces can race the first registry read.
     // An empty path has no sessions; treating it as an empty result is safer
     // than surfacing an IPC exception from a background sidebar refresh.
     return [];
   }
-  const resolvedWorkspace = path.resolve(workspacePath);
-  if (!registeredWorkspaces.some(
-    (registered) => workspaceKey(registered) === workspaceKey(resolvedWorkspace),
-  )) {
+  const target = resolveWorkspaceDefinition(workspaceIdOrPath);
+  if (!target) {
     throw new Error("Only a registered workspace can be opened.");
   }
   const dataRoot = applicationDataRoot
@@ -831,14 +1184,13 @@ async function listWorkspaceSessions(event, workspacePath) {
     ?? process.env.LOCALAPPDATA
     ?? path.join(homedir(), ".local", "share");
   const applicationRoot = path.resolve(process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath());
-  let sessionsDirectory = path.join(dataRoot, "VibeHarness", "sessions");
-  if (workspaceKey(applicationRoot) !== workspaceKey(resolvedWorkspace)) {
-    const identity = process.platform === "win32"
-      ? resolvedWorkspace.toLocaleLowerCase()
-      : resolvedWorkspace;
-    const key = createHash("sha256").update(identity).digest("hex").slice(0, 24);
-    sessionsDirectory = path.join(dataRoot, "VibeHarness", "workspaces", key, "sessions");
-  }
+  const legacyAppId = createHash("sha256")
+    .update(process.platform === "win32" ? applicationRoot.toLowerCase() : applicationRoot)
+    .digest("hex")
+    .slice(0, 24);
+  const sessionsDirectory = target.id === legacyAppId && target.folders.length === 1 && target.folders[0].path === applicationRoot
+    ? path.join(dataRoot, "VibeHarness", "sessions")
+    : path.join(dataRoot, "VibeHarness", "workspaces", target.id, "sessions");
 
   let files;
   try {
@@ -925,12 +1277,11 @@ function exposeWindowControls() {
   const terminalSenderIsTrusted = (event) => event.sender === mainWindow?.webContents;
   ipcMain.handle("vibeharness:terminal-create", (event, options = {}) => {
     if (!terminalSenderIsTrusted(event)) throw new Error("Only the VibeHarness window can open a terminal.");
-    const cwd = typeof options.cwd === "string" ? path.resolve(options.cwd) : workspaceRoot;
-    const allowed = registeredWorkspaces.some((root) => {
-      const relative = path.relative(path.resolve(root), cwd);
-      return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-    });
-    if (!allowed) throw new Error("终端只能在已添加的工作区目录中启动。");
+    const activeDef = resolveWorkspaceDefinition(workspaceRoot);
+    const defaultCwd = activeDef?.folders[0]?.path || workspaceRoot;
+    const cwd = typeof options.cwd === "string" && options.cwd.trim() ? path.resolve(options.cwd) : defaultCwd;
+    const allowed = registeredWorkspaceDefs.some((ws) => workspaceContainsPath(ws, cwd));
+    if (!allowed) throw new Error(translateHost(currentHostLocale(), "terminal.workspaceOnly"));
     return terminalSessions.create({ cwd, cols: options.cols, rows: options.rows });
   });
   ipcMain.handle("vibeharness:terminal-write", (event, id, data) => {
@@ -964,6 +1315,10 @@ function exposeWindowControls() {
   ipcMain.handle("vibeharness:browser-set-bounds", (event, bounds) => {
     if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
     return embeddedBrowser.setBounds(bounds);
+  });
+  ipcMain.handle("vibeharness:browser-set-zoom", (event, zoomFactor) => {
+    if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
+    return embeddedBrowser.setZoom(zoomFactor);
   });
   ipcMain.handle("vibeharness:browser-get-state", (event) => {
     if (!terminalSenderIsTrusted(event)) throw new Error("Untrusted window.");
@@ -1013,36 +1368,30 @@ function exposeWindowControls() {
       || !["completed", "failed", "budget_exhausted", "aborted"].includes(payload.status)) {
       throw new TypeError("A session, workspace, and terminal Agent status are required.");
     }
-    const workspacePath = path.resolve(payload.workspacePath);
-    if (!registeredWorkspaces.some((registered) =>
-      workspaceKey(registered) === workspaceKey(workspacePath))) {
+    const resolvedDef = resolveWorkspaceDefinition(payload.workspacePath);
+    if (!resolvedDef) {
       return false;
     }
-    if (!Notification.isSupported()) return false;
 
+    const locale = currentHostLocale();
     const bodyByStatus = {
-      completed: "Agent 已完成本轮回复。",
-      failed: "Agent 运行失败。",
-      budget_exhausted: "Agent 运行失败。",
-      aborted: "本轮已停止。",
+      completed: translateHost(locale, "notify.completed"),
+      failed: translateHost(locale, "notify.failed"),
+      budget_exhausted: translateHost(locale, "notify.failed"),
+      aborted: translateHost(locale, "notify.aborted"),
     };
-    const notification = new Notification({
-      title: "VibeHarness",
-      body: bodyByStatus[payload.status],
-      silent: false,
+    const title = typeof payload.title === "string" && payload.title.trim()
+      ? payload.title.trim().slice(0, 80)
+      : "VibeHarness";
+    const body = typeof payload.body === "string" && payload.body.trim()
+      ? payload.body.trim().slice(0, 200)
+      : bodyByStatus[payload.status];
+    return desktopNotifications.show({
+      sessionId: payload.sessionId,
+      workspacePath: resolvedDef.id,
+      title,
+      body,
     });
-    notification.on("click", () => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.show();
-      mainWindow.focus();
-      mainWindow.webContents.send("vibeharness:focus-session", {
-        sessionId: payload.sessionId,
-        workspacePath,
-      });
-    });
-    notification.show();
-    return true;
   });
   ipcMain.handle("vibeharness:select-workspace", selectWorkspace);
   ipcMain.handle("vibeharness:add-workspace", addWorkspace);
@@ -1073,7 +1422,7 @@ function exposeWindowControls() {
     return {
       ok: true,
       reloaded,
-      ...(reloaded ? {} : { warning: "凭据已加密保存，但部分 Agent 服务未能即时重连；请重新加载 MCP 或重启应用。" }),
+      ...(reloaded ? {} : { warning: translateHost(currentHostLocale(), "mcp.reconnectWarning") }),
     };
   });
   ipcMain.handle("vibeharness:select-composer-attachments", async (event, kind) => {
@@ -1084,7 +1433,7 @@ function exposeWindowControls() {
       throw new TypeError("Composer attachment kind must be files or folder.");
     }
     const selection = await dialog.showOpenDialog(mainWindow, {
-      title: kind === "folder" ? "添加文件夹" : "上传附件",
+      title: translateHost(currentHostLocale(), kind === "folder" ? "dialog.addFolder" : "dialog.uploadAttachment"),
       properties: kind === "folder" ? ["openDirectory"] : ["openFile", "multiSelections"],
     });
     return { cancelled: selection.canceled, paths: selection.canceled ? [] : selection.filePaths };
@@ -1103,11 +1452,12 @@ function exposeWindowControls() {
     if (kind !== "image" && kind !== "video") {
       throw new TypeError("Wallpaper kind must be image or video.");
     }
+    const locale = currentHostLocale();
     const selection = await dialog.showOpenDialog(mainWindow, {
-      title: kind === "image" ? "选择背景图片" : "选择背景视频",
+      title: translateHost(locale, kind === "image" ? "dialog.selectWallpaperImage" : "dialog.selectWallpaperVideo"),
       properties: ["openFile", "multiSelections"],
       filters: [{
-        name: kind === "image" ? "图片" : "视频",
+        name: translateHost(locale, kind === "image" ? "dialog.imageFilter" : "dialog.videoFilter"),
         extensions: WALLPAPER_EXTENSIONS[kind],
       }],
     });
@@ -1154,6 +1504,70 @@ function exposeWindowControls() {
     });
     return writeWallpaperSettings(wallpaperSettingsPath(), wallpaper);
   });
+  ipcMain.on("vibeharness:startup-notification-sound", (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      event.returnValue = null;
+      return;
+    }
+    event.returnValue = readNotificationSoundSettings(notificationSoundSettingsPath());
+  });
+  ipcMain.handle("vibeharness:get-notification-sound", (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can read notification sound settings.");
+    }
+    return readNotificationSoundSettings(notificationSoundSettingsPath());
+  });
+  ipcMain.handle("vibeharness:import-notification-sound", async (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can import a notification sound.");
+    }
+    const locale = currentHostLocale();
+    const selection = await dialog.showOpenDialog(mainWindow, {
+      title: translateHost(locale, "dialog.selectNotificationSound"),
+      properties: ["openFile"],
+      filters: [{
+        name: translateHost(locale, "dialog.audioFilter"),
+        extensions: NOTIFICATION_SOUND_EXTENSIONS,
+      }],
+    });
+    if (selection.canceled || selection.filePaths.length === 0) {
+      return {
+        canceled: true,
+        settings: readNotificationSoundSettings(notificationSoundSettingsPath()),
+      };
+    }
+    const next = await importNotificationSound({
+      directory: notificationSoundDirectory(),
+      sourcePath: selection.filePaths[0],
+      current: readNotificationSoundSettings(notificationSoundSettingsPath()),
+    });
+    const settings = await writeNotificationSoundSettings(notificationSoundSettingsPath(), next);
+    return { canceled: false, settings };
+  });
+  ipcMain.handle("vibeharness:update-notification-sound", async (event, patch) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can update notification sound settings.");
+    }
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+      throw new TypeError("Notification sound settings patch must be an object.");
+    }
+    const current = readNotificationSoundSettings(notificationSoundSettingsPath());
+    return writeNotificationSoundSettings(notificationSoundSettingsPath(), {
+      ...current,
+      ...patch,
+    });
+  });
+  ipcMain.handle("vibeharness:reset-notification-sound", async (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can reset notification sound settings.");
+    }
+    const current = readNotificationSoundSettings(notificationSoundSettingsPath());
+    const next = await resetNotificationSound({
+      directory: notificationSoundDirectory(),
+      current,
+    });
+    return writeNotificationSoundSettings(notificationSoundSettingsPath(), next);
+  });
   ipcMain.handle("vibeharness:select-extension-source", async (event, kind) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can import an extension.");
@@ -1161,15 +1575,16 @@ function exposeWindowControls() {
     if (kind !== "file" && kind !== "directory") {
       throw new TypeError("Extension source selection must be a file or directory.");
     }
+    const locale = currentHostLocale();
     const selection = await dialog.showOpenDialog(mainWindow, kind === "directory"
       ? {
-        title: "选择插件目录",
+        title: translateHost(locale, "dialog.selectPluginDir"),
         properties: ["openDirectory"],
       }
       : {
-        title: "选择插件入口文件",
+        title: translateHost(locale, "dialog.selectPluginFile"),
         properties: ["openFile"],
-        filters: [{ name: "Plugin source", extensions: ["ts", "mts", "js", "mjs", "cjs"] }],
+        filters: [{ name: translateHost(locale, "dialog.pluginFilter"), extensions: ["ts", "mts", "js", "mjs", "cjs"] }],
       });
     return {
       cancelled: selection.canceled,
@@ -1183,15 +1598,16 @@ function exposeWindowControls() {
     if (kind !== "file" && kind !== "directory") {
       throw new TypeError("Skill source selection must be a file or directory.");
     }
+    const locale = currentHostLocale();
     const selection = await dialog.showOpenDialog(mainWindow, kind === "directory"
       ? {
-        title: "选择 Skill 目录",
+        title: translateHost(locale, "dialog.selectSkillDir"),
         properties: ["openDirectory"],
       }
       : {
-        title: "选择 SKILL.md",
+        title: translateHost(locale, "dialog.selectSkillFile"),
         properties: ["openFile"],
-        filters: [{ name: "Skill instructions", extensions: ["md"] }],
+        filters: [{ name: translateHost(locale, "dialog.skillFilter"), extensions: ["md"] }],
       });
     return {
       cancelled: selection.canceled,
@@ -1206,11 +1622,22 @@ function exposeWindowControls() {
     }
     return registeredWorkspaces;
   });
+  ipcMain.handle("vibeharness:list-workspace-definitions", (event) => {
+    if (event.sender !== mainWindow?.webContents) {
+      throw new Error("Only the VibeHarness window can list workspace definitions.");
+    }
+    return registeredWorkspaceDefs;
+  });
+  ipcMain.handle("vibeharness:add-workspace-folder", addWorkspaceFolder);
+  ipcMain.handle("vibeharness:remove-workspace-folder", removeWorkspaceFolder);
   ipcMain.handle("vibeharness:get-workspace-names", async (event) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can read workspace names.");
     }
-    return readWorkspaceNames();
+    const storedNames = await readWorkspaceNames();
+    return Object.fromEntries(
+      registeredWorkspaceDefs.map((ws) => [ws.id, storedNames[ws.id] || ws.name]),
+    );
   });
   ipcMain.handle("vibeharness:set-workspace-name", async (event, workspace, name) => {
     if (event.sender !== mainWindow?.webContents) {
@@ -1219,39 +1646,48 @@ function exposeWindowControls() {
     if (typeof workspace !== "string" || typeof name !== "string") {
       throw new TypeError("Workspace and display name must be strings.");
     }
-    const resolvedWorkspace = path.resolve(workspace);
-    if (!registeredWorkspaces.some(
-      (registered) => workspaceKey(registered) === workspaceKey(resolvedWorkspace),
-    )) {
+    const target = resolveWorkspaceDefinition(workspace);
+    if (!target) {
       throw new Error("Only a registered workspace can be renamed.");
     }
-    const displayName = name.trim();
-    if (!displayName || displayName.length > 100) {
-      throw new Error("Workspace display name must contain 1 to 100 characters.");
-    }
+    const { workspace: updated, registry } = renameWorkspaceEntry(
+      registeredWorkspaceDefs,
+      target.id,
+      name,
+    );
+    await saveWorkspaceRegistry(registry);
     const names = await readWorkspaceNames();
-    names[resolvedWorkspace] = displayName;
+    names[updated.id] = updated.name;
     await mkdir(path.dirname(workspaceNamesPath), { recursive: true });
     const temporaryPath = `${workspaceNamesPath}.${process.pid}.${randomUUID()}.tmp`;
     await writeFile(temporaryPath, JSON.stringify(names, null, 2), "utf8");
     await rename(temporaryPath, workspaceNamesPath);
-    return names;
+    await syncWorkspaceFoldersToRunningServer(updated);
+    return Object.fromEntries(
+      registeredWorkspaceDefs.map((ws) => [ws.id, ws.name]),
+    );
   });
-  ipcMain.handle("vibeharness:reveal-workspace", async (event, requestedWorkspace) => {
+  ipcMain.handle("vibeharness:reveal-workspace", async (event, requestedWorkspace, requestedFolderPath) => {
     if (event.sender !== mainWindow?.webContents) {
       throw new Error("Only the VibeHarness window can open the workspace directory.");
     }
-    const targetWorkspace = requestedWorkspace ?? workspaceRoot;
-    if (typeof targetWorkspace !== "string" || !targetWorkspace) {
-      throw new Error("No workspace is active.");
+    const target = resolveWorkspaceDefinition(requestedWorkspace ?? workspaceRoot);
+    if (target) {
+      const folderPath = typeof requestedFolderPath === "string" && requestedFolderPath.trim()
+        ? path.resolve(requestedFolderPath)
+        : target.folders[0]?.path;
+      if (!folderPath || !workspaceContainsPath(target, folderPath)) {
+        throw new Error("Only a registered workspace folder can be opened.");
+      }
+      return shell.openPath(folderPath);
     }
-    const resolvedWorkspace = path.resolve(targetWorkspace);
-    if (!registeredWorkspaces.some(
-      (registered) => workspaceKey(registered) === workspaceKey(resolvedWorkspace),
-    )) {
+    const fallbackPath = typeof requestedWorkspace === "string" && requestedWorkspace.trim()
+      ? path.resolve(requestedWorkspace)
+      : "";
+    if (!fallbackPath || !registeredWorkspaceDefs.some((ws) => workspaceContainsPath(ws, fallbackPath))) {
       throw new Error("Only a registered workspace can be opened.");
     }
-    return shell.openPath(resolvedWorkspace);
+    return shell.openPath(fallbackPath);
   });
   ipcMain.handle("vibeharness:save-session-export", async (event, input) => {
     if (event.sender !== mainWindow?.webContents) {
@@ -1270,7 +1706,7 @@ function exposeWindowControls() {
       ? safeName
       : `${safeName}.md`;
     const selection = await dialog.showSaveDialog(mainWindow, {
-      title: "导出对话",
+      title: translateHost(currentHostLocale(), "dialog.exportChat"),
       defaultPath: filename,
       filters: [{ name: "Markdown", extensions: ["md"] }],
     });
@@ -1278,6 +1714,30 @@ function exposeWindowControls() {
 
     await writeFile(selection.filePath, input.content, "utf8");
     return { cancelled: false, filePath: selection.filePath };
+  });
+  ipcMain.on("vibeharness:renderer-state-get", (event) => {
+    event.returnValue = { ...currentRendererState() };
+  });
+  ipcMain.on("vibeharness:renderer-state-set", (event, payload) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    const next = { ...currentRendererState() };
+    if (payload?.clear === true) {
+      scheduleRendererStateSave({});
+      return;
+    }
+    if (typeof payload?.removeKey === "string" && payload.removeKey) {
+      delete next[payload.removeKey];
+      scheduleRendererStateSave(next);
+      return;
+    }
+    if (typeof payload?.key === "string" && payload.key && typeof payload?.value === "string") {
+      next[payload.key] = payload.value;
+      scheduleRendererStateSave(next);
+    }
+  });
+  ipcMain.on("vibeharness:renderer-state-flush", (event) => {
+    if (event.sender === mainWindow?.webContents) flushRendererState();
+    event.returnValue = true;
   });
   ipcMain.handle("vibeharness:window-state", () => ({
     maximized: mainWindow?.isMaximized() ?? false,
@@ -1308,6 +1768,7 @@ async function createWindow() {
     minHeight: 640,
     show: false,
     frame: false,
+    icon: appLogoPath,
     backgroundColor: "#0a0a0a",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -1394,6 +1855,7 @@ async function createWindow() {
       clearTimeout(windowBoundsSaveTimer);
       windowBoundsSaveTimer = null;
     }
+    flushRendererState();
     persistCurrentWindowBounds();
   });
   mainWindow.on("closed", () => { mainWindow = undefined; });
@@ -1402,15 +1864,29 @@ async function createWindow() {
 
 app.whenReady().then(async () => {
   app.setName("VibeHarness");
+  if (typeof app.setAppUserModelId === "function") {
+    app.setAppUserModelId("com.vibeharness.desktop");
+  }
   await prepareWritableDataDirectories();
   terminalSessions = createTerminalSessions({
+    getLocale: currentHostLocale,
     emit: (event, payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(`vibeharness:terminal-${event}`, payload);
     },
   });
   exposeWindowControls();
   try {
-    registerWallpaperProtocol({ protocol, directory: wallpaperDirectory() });
+    protocol.handle("vibe-media", (request) => {
+      try {
+        const url = new URL(request.url);
+        if (url.hostname === "notification-sound") {
+          return notificationSoundResponse({ directory: notificationSoundDirectory(), request });
+        }
+      } catch {
+        // Fallback to wallpaperResponse for 404 handling.
+      }
+      return wallpaperResponse({ directory: wallpaperDirectory(), request });
+    });
     try {
       await ensureCredentialsKey({
         safeStorage,
@@ -1423,11 +1899,22 @@ app.whenReady().then(async () => {
     await Promise.all([
       browserHost.start(),
       startWorkspaceGateway(),
+      resolveStartupWorkspaceTarget(),
     ]);
-    await Promise.all([
-      startAgentServer(),
-      process.env.VIBEHARNESS_DEV_MODE === "1" ? createRendererServer() : Promise.resolve(),
-    ]);
+    const isDevMode = process.env.VIBEHARNESS_DEV_MODE === "1";
+    const agentServerBoot = getOrCreateWorkspaceServer(workspaceRoot)
+      .then((server) => {
+        serverUrl = server.url;
+        return server;
+      });
+    agentServerBoot.catch((error) => {
+      console.error("Initial Agent server failed to start:", error);
+    });
+    if (isDevMode) {
+      await createRendererServer();
+    } else {
+      await agentServerBoot;
+    }
     await createWindow();
     prewarmRegisteredWorkspacesInBackground();
   } catch (error) {
@@ -1442,6 +1929,8 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", () => {
+  flushRendererState();
+  desktopNotifications.dispose();
   embeddedBrowser.dispose();
   terminalSessions?.close();
   for (const server of workspaceServers.values()) {

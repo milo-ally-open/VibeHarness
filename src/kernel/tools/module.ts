@@ -16,6 +16,7 @@ export * from "./ListDirectoryTool/listDirectoryTool.js";
 export * from "./MemoryDeleteTool/memoryDeleteTool.js";
 export * from "./MemoryReadTool/memoryReadTool.js";
 export * from "./MemoryWriteTool/memoryWriteTool.js";
+export * from "./DistillSkillTool/distillSkillTool.js";
 export * from "./MultiEditTool/multiEditTool.js";
 export * from "./MoveFileTool/moveFileTool.js";
 export * from "./PatchTool/patchTool.js";

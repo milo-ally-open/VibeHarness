@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
-import { goalContinuationMessage, shouldContinueGoalSegment } from "./goalContinuation.js";
+import { decideGoalContinuation, goalContinuationMessage, MAX_STALLED_GOAL_SEGMENTS, shouldContinueGoalSegment } from "./goalContinuation.js";
 
 const activeGoal: PersistentSessionGoal = {
   objective: "Finish the feature",
@@ -10,6 +10,19 @@ const activeGoal: PersistentSessionGoal = {
 };
 
 describe("goal continuation", () => {
+  it("retries an unchanged active goal and pauses only after repeated stalls", () => {
+    for (let count = 0; count < MAX_STALLED_GOAL_SEGMENTS - 1; count++) {
+      expect(decideGoalContinuation(activeGoal, activeGoal, false, count))
+        .toEqual({ action: "continue", stalledSegments: count + 1 });
+    }
+    expect(decideGoalContinuation(activeGoal, activeGoal, false, MAX_STALLED_GOAL_SEGMENTS - 1).action).toBe("pause");
+    expect(decideGoalContinuation(activeGoal, { ...activeGoal, progress: "Verified" }, false, 2))
+      .toEqual({ action: "continue", stalledSegments: 0 });
+    expect(decideGoalContinuation(activeGoal, activeGoal, false, 2, true))
+      .toEqual({ action: "continue", stalledSegments: 0 });
+    expect(decideGoalContinuation(activeGoal, { ...activeGoal, status: "complete" }, false, 0).action).toBe("stop");
+    expect(decideGoalContinuation(activeGoal, activeGoal, true, 0).action).toBe("stop");
+  });
   it("continues when an active goal records new progress", () => {
     expect(shouldContinueGoalSegment(activeGoal, {
       ...activeGoal,
@@ -38,5 +51,6 @@ describe("goal continuation", () => {
     expect(prompt).toContain("internal workflow continuation, not a new user request");
     expect(prompt).toContain(activeGoal.objective);
     expect(prompt).toContain(activeGoal.progress!);
+    expect(goalContinuationMessage(activeGoal, 2)).toContain("Recovery attempt 2");
   });
 });

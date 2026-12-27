@@ -36,6 +36,13 @@ const SM_XVIRTUALSCREEN = 76;
 const SM_YVIRTUALSCREEN = 77;
 const SM_CXVIRTUALSCREEN = 78;
 const SM_CYVIRTUALSCREEN = 79;
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const TOKEN_QUERY = 0x0008;
+const TOKEN_INTEGRITY_LEVEL = 25;
+const ERROR_ACCESS_DENIED = 5;
+const SECURITY_MANDATORY_LOW_RID = 0x1000;
+const SECURITY_MANDATORY_MEDIUM_RID = 0x2000;
+const SECURITY_MANDATORY_HIGH_RID = 0x3000;
 const VK_ESCAPE = 0x1b;
 const VIBEHARNESS_EXTRA_INFO = 0x56484355n;
 
@@ -181,6 +188,7 @@ function createWin32Core() {
   let api = null;
   let takeoverCursorActive = false;
   let exitHookRegistered = false;
+  let cachedSelfIntegrityRid = null;
   const heldVirtualKeys = new Set();
   const heldMouseButtons = new Set();
 
@@ -193,10 +201,16 @@ function createWin32Core() {
 
     const user32 = koffi.load("user32.dll");
     const kernel32 = koffi.load("kernel32.dll");
+    const advapi32 = koffi.load("advapi32.dll");
     const dwmapi = koffi.load("dwmapi.dll");
 
     const fn = {
       GetLastError: kernel32.func("uint32 __stdcall GetLastError()"),
+      GetCurrentProcess: kernel32.func("uintptr_t __stdcall GetCurrentProcess()"),
+      OpenProcess: kernel32.func("uintptr_t __stdcall OpenProcess(uint32 dwDesiredAccess, bool bInheritHandle, uint32 dwProcessId)"),
+      CloseHandle: kernel32.func("bool __stdcall CloseHandle(uintptr_t hObject)"),
+      OpenProcessToken: advapi32.func("bool __stdcall OpenProcessToken(uintptr_t ProcessHandle, uint32 DesiredAccess, _Out_ uintptr_t *TokenHandle)"),
+      GetTokenInformation: advapi32.func("bool __stdcall GetTokenInformation(uintptr_t TokenHandle, int TokenInformationClass, _Out_ uint8 *TokenInformation, uint32 TokenInformationLength, _Out_ uint32 *ReturnLength)"),
       SetProcessDpiAwarenessContext: user32.func("bool __stdcall SetProcessDpiAwarenessContext(intptr_t value)"),
       SetProcessDPIAware: user32.func("bool __stdcall SetProcessDPIAware()"),
       GetSystemMetrics: user32.func("int __stdcall GetSystemMetrics(int nIndex)"),
@@ -207,6 +221,7 @@ function createWin32Core() {
       VkKeyScanW: user32.func("int16 __stdcall VkKeyScanW(uint16 ch)"),
       MapVirtualKeyW: user32.func("uint32 __stdcall MapVirtualKeyW(uint32 uCode, uint32 uMapType)"),
       GetForegroundWindow: user32.func("uintptr_t __stdcall GetForegroundWindow()"),
+      GetWindowThreadProcessId: user32.func("uint32 __stdcall GetWindowThreadProcessId(uintptr_t hWnd, _Out_ uint32 *lpdwProcessId)"),
       SetForegroundWindow: user32.func("bool __stdcall SetForegroundWindow(uintptr_t hWnd)"),
       ShowWindow: user32.func("bool __stdcall ShowWindow(uintptr_t hWnd, int nCmdShow)"),
       WindowFromPoint: user32.func("uintptr_t __stdcall WindowFromPoint(int64 Point)"),
@@ -285,6 +300,84 @@ function createWin32Core() {
     return sent;
   }
 
+  function formatIntegrityRid(rid) {
+    if (!rid) return "Unknown";
+    const hex = `0x${rid.toString(16)}`;
+    if (rid < SECURITY_MANDATORY_LOW_RID) return `Untrusted (${hex})`;
+    if (rid < SECURITY_MANDATORY_MEDIUM_RID) return `Low (${hex})`;
+    if (rid < SECURITY_MANDATORY_HIGH_RID) return `Medium (${hex})`;
+    if (rid < 0x4000) return `High / Administrator (${hex})`;
+    return `System (${hex})`;
+  }
+
+  function readProcessIntegrityRid(hProcess) {
+    if (!hProcess) return 0;
+    const { OpenProcessToken, GetTokenInformation, CloseHandle } = ensureApi();
+    const tok = [0];
+    if (!OpenProcessToken(hProcess, TOKEN_QUERY, tok) || !tok[0]) return 0;
+    try {
+      const buf = new Uint8Array(256);
+      const retLen = [0];
+      if (!GetTokenInformation(tok[0], TOKEN_INTEGRITY_LEVEL, buf, buf.length, retLen)) return 0;
+      const subCount = buf[17] || 0;
+      if (subCount < 1 || 16 + 8 + subCount * 4 > buf.byteLength) return 0;
+      const view = new DataView(buf.buffer);
+      return view.getUint32(16 + 8 + (subCount - 1) * 4, true);
+    } catch {
+      return 0;
+    } finally {
+      try { CloseHandle(tok[0]); } catch {}
+    }
+  }
+
+  function getSelfIntegrityRid() {
+    if (cachedSelfIntegrityRid !== null) return cachedSelfIntegrityRid;
+    const { GetCurrentProcess } = ensureApi();
+    cachedSelfIntegrityRid = readProcessIntegrityRid(GetCurrentProcess());
+    return cachedSelfIntegrityRid;
+  }
+
+  function inspectWindowIntegrity(hwnd) {
+    if (!hwnd) return null;
+    const { GetWindowThreadProcessId, OpenProcess, CloseHandle, GetLastError } = ensureApi();
+    const pidOut = [0];
+    GetWindowThreadProcessId(hwnd, pidOut);
+    const pid = pidOut[0] || 0;
+    if (!pid) return null;
+    const hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+    if (!hp) {
+      return { pid, rid: 0, accessDenied: GetLastError() === ERROR_ACCESS_DENIED };
+    }
+    try {
+      return { pid, rid: readProcessIntegrityRid(hp), accessDenied: false };
+    } finally {
+      try { CloseHandle(hp); } catch {}
+    }
+  }
+
+  function detectUipiBlock(hwnd, roleLabel) {
+    if (!hwnd) return null;
+    const selfRid = getSelfIntegrityRid();
+    if (!selfRid) return null;
+    const target = inspectWindowIntegrity(hwnd);
+    if (!target) return null;
+    const blocked = target.accessDenied || (target.rid > 0 && target.rid > selfRid);
+    if (!blocked) return null;
+    const win = describeWindow(hwnd);
+    const targetDesc = win?.title
+      ? `"${win.title}" (${win.className || "unknown"}, handle=${hwnd})`
+      : `handle=${hwnd} (${win?.className || "unknown"})`;
+    const targetLevel = target.accessDenied ? "protected / higher privilege" : formatIntegrityRid(target.rid);
+    const remediation = selfRid < SECURITY_MANDATORY_MEDIUM_RID
+      ? "VibeHarness is running in a Low-integrity sandbox; restart VibeHarness outside the sandbox so it runs at Medium (or Administrator) integrity."
+      : "Run VibeHarness as Administrator to control elevated windows, or focus a non-elevated target window.";
+    return {
+      selfRid,
+      targetRid: target.rid,
+      message: `Win32 UIPI blocked input to ${roleLabel} ${targetDesc} [integrity=${targetLevel}] from VibeHarness worker [integrity=${formatIntegrityRid(selfRid)}]. ${remediation}`,
+    };
+  }
+
   function toVirtualNormalized(x, y) {
     const { GetSystemMetrics } = ensureApi();
     const vWidth = GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -292,17 +385,36 @@ function createWin32Core() {
     if (vWidth > 1 && vHeight > 1) {
       const vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
       const vTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
+      const clampedX = Math.min(vLeft + vWidth - 1, Math.max(vLeft, Math.round(x)));
+      const clampedY = Math.min(vTop + vHeight - 1, Math.max(vTop, Math.round(y)));
       return {
-        normX: Math.round(((x - vLeft) * 65535) / (vWidth - 1)),
-        normY: Math.round(((y - vTop) * 65535) / (vHeight - 1)),
+        clampedX,
+        clampedY,
+        normX: Math.min(65535, Math.max(0, Math.round(((clampedX - vLeft + 0.5) * 65536) / vWidth))),
+        normY: Math.min(65535, Math.max(0, Math.round(((clampedY - vTop + 0.5) * 65536) / vHeight))),
       };
     }
     const sw = Math.max(2, GetSystemMetrics(SM_CXSCREEN));
     const sh = Math.max(2, GetSystemMetrics(SM_CYSCREEN));
+    const clampedX = Math.min(sw - 1, Math.max(0, Math.round(x)));
+    const clampedY = Math.min(sh - 1, Math.max(0, Math.round(y)));
     return {
-      normX: Math.round((x * 65535) / (sw - 1)),
-      normY: Math.round((y * 65535) / (sh - 1)),
+      clampedX,
+      clampedY,
+      normX: Math.min(65535, Math.max(0, Math.round(((clampedX + 0.5) * 65536) / sw))),
+      normY: Math.min(65535, Math.max(0, Math.round(((clampedY + 0.5) * 65536) / sh))),
     };
+  }
+
+  function readCursorPoint() {
+    const { GetCursorPos } = ensureApi();
+    const pt = {};
+    GetCursorPos(pt);
+    return { x: pt.x ?? 0, y: pt.y ?? 0 };
+  }
+
+  function isPointNear(actual, expectedX, expectedY, tolerance = 4) {
+    return Math.abs(actual.x - expectedX) <= tolerance && Math.abs(actual.y - expectedY) <= tolerance;
   }
 
   function resolveKeyDescriptor(name) {
@@ -458,15 +570,24 @@ function createWin32Core() {
     const fg = Number(GetForegroundWindow() || 0);
     const under = Number(WindowFromPoint(packedPoint) || 0);
     const rootUnder = under ? Number(GetAncestor(under, GA_ROOT) || 0) : 0;
+    const selfRid = getSelfIntegrityRid();
     return {
       foregroundWindow: describeWindow(fg),
       windowUnderCursor: describeWindow(rootUnder || under),
       cursorPos: { x: cx, y: cy },
       doubleClickTimeMs: GetDoubleClickTime(),
+      ...(selfRid ? { callerIntegrity: formatIntegrityRid(selfRid) } : {}),
+      _fgHwnd: fg,
+      _underHwnd: rootUnder || under,
     };
   }
 
-  function listVisibleWindows() {
+  function sanitizeFeedback(fb) {
+    const { _fgHwnd, _underHwnd, ...publicFb } = fb;
+    return publicFb;
+  }
+
+  function listVisibleWindows(excludeHandles) {
     const {
       koffi,
       EnumWindows,
@@ -476,12 +597,14 @@ function createWin32Core() {
       IsIconic,
       GetWindowRect,
     } = ensureApi();
+    const excluded = new Set(Array.isArray(excludeHandles) ? excludeHandles.map(String) : []);
     const fg = Number(GetForegroundWindow() || 0);
     const windows = [];
     let zOrder = 0;
     const rect = {};
     const cb = koffi.register((hwnd) => {
       const h = Number(hwnd);
+      if (excluded.has(String(h))) return true;
       if (!IsWindowVisible(h)) return true;
       if (IsIconic(h)) return true;
       if (isWindowCloaked(h)) return true;
@@ -580,22 +703,11 @@ function createWin32Core() {
   }
 
   function enterTakeoverCursor() {
-    try {
-      const { CreateIconFromResourceEx, CopyIcon, SetSystemCursor } = ensureApi();
-      const dib = buildAgentCursorDib(32);
-      const hCur = CreateIconFromResourceEx(dib, dib.byteLength, false, 0x00030000, 32, 32, 0);
-      if (!hCur) return;
-      for (const id of [OCR_NORMAL, OCR_IBEAM, OCR_HAND]) {
-        const copy = CopyIcon(hCur);
-        if (copy) SetSystemCursor(copy, id);
-      }
-      takeoverCursorActive = true;
-      if (!exitHookRegistered) {
-        exitHookRegistered = true;
-        process.once("exit", () => exitTakeoverCursor());
-      }
-    } catch {
-      // Best-effort OS cursor visual swap
+    // Keep the user's own physical OS cursor untouched; ComputerHost renders a
+    // dedicated click-through virtual Agent cursor overlay instead.
+    if (!exitHookRegistered) {
+      exitHookRegistered = true;
+      process.once("exit", () => exitTakeoverCursor());
     }
   }
 
@@ -639,110 +751,195 @@ function createWin32Core() {
         assertActive();
         const modDescs = (Array.isArray(command.modifiers) ? command.modifiers : [])
           .map((m) => resolveKeyDescriptor(String(m)));
-        for (const desc of modDescs) sendKeyDescriptorState(desc, false);
         let sentEvents = 0;
         let clickIntervalMs;
+        let moveError = null;
+        let moveFeedback = null;
         const absFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+
+        const preFb = readFeedback();
+        const userCursorBefore = preFb.cursorPos;
+        const shouldRestoreUserCursor = command.action !== "move" && command.action !== "mouse_down";
+        let expectedEndPos = null;
+        const restoreUserCursorIfUnmoved = () => {
+          if (!shouldRestoreUserCursor || !expectedEndPos) return;
+          if (isPointNear(userCursorBefore, expectedEndPos.x, expectedEndPos.y, 2)) return;
+          const currentPos = readCursorPoint();
+          if (!isPointNear(currentPos, expectedEndPos.x, expectedEndPos.y, 8)) return;
+          try {
+            const restoreNorm = toVirtualNormalized(userCursorBefore.x, userCursorBefore.y);
+            sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, restoreNorm.normX, restoreNorm.normY)]);
+          } catch {}
+        };
+        const fgUipi = detectUipiBlock(preFb._fgHwnd, "foreground window");
+        if (fgUipi) {
+          return {
+            ok: false,
+            error: fgUipi.message,
+            feedback: {
+              ...sanitizeFeedback(preFb),
+              sentEvents: 0,
+              uipiBlocked: true,
+            },
+          };
+        }
+
+        for (const desc of modDescs) sendKeyDescriptorState(desc, false);
         try {
           const x = Math.round(Number(command.x) || 0);
           const y = Math.round(Number(command.y) || 0);
-          const { normX, normY } = toVirtualNormalized(x, y);
+          const { clampedX, clampedY, normX, normY } = toVirtualNormalized(x, y);
           sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY)]);
           await delayAbortable(45, shouldAbort);
 
-          switch (command.action) {
-            case "move":
-              break;
-            case "left_click":
-            case "right_click":
-            case "middle_click": {
-              const btn = buttonFlags(
-                command.action === "right_click" ? "right" : command.action === "middle_click" ? "middle" : "left",
-              );
-              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
-              await delayAbortable(25, shouldAbort);
-              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
-              break;
-            }
-            case "double_click": {
-              const preFb = readFeedback();
-              const underCls = preFb.windowUnderCursor?.className;
-              if ((underCls === "Progman" || underCls === "WorkerW")
-                && preFb.foregroundWindow?.handle !== preFb.windowUnderCursor?.handle) {
-                focusDesktop();
-                await delayAbortable(35, shouldAbort);
-                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY)]);
-                await delayAbortable(20, shouldAbort);
+          let afterMoveFb = readFeedback();
+          if (!isPointNear(afterMoveFb.cursorPos, clampedX, clampedY)) {
+            await delayAbortable(25, shouldAbort);
+            afterMoveFb = readFeedback();
+          }
+          if (!isPointNear(afterMoveFb.cursorPos, clampedX, clampedY)) {
+            const postFgBlock = detectUipiBlock(afterMoveFb._fgHwnd, "foreground window");
+            const postUnderBlock = detectUipiBlock(afterMoveFb._underHwnd, "window under cursor");
+            const uipi = postFgBlock || postUnderBlock;
+            moveFeedback = {
+              ...sanitizeFeedback(afterMoveFb),
+              expectedPos: { x: clampedX, y: clampedY },
+              sentEvents,
+              ...(uipi ? { uipiBlocked: true } : {}),
+            };
+            moveError = uipi
+              ? uipi.message
+              : `Win32 SendInput mouse move did not reach target (${clampedX}, ${clampedY}); cursor stayed at (${afterMoveFb.cursorPos.x}, ${afterMoveFb.cursorPos.y}). Windows UIPI, a locked/secure desktop, or cursor clipping may be blocking input.`;
+          } else {
+            expectedEndPos = { x: clampedX, y: clampedY };
+            if (command.action !== "move") {
+              const underBlock = detectUipiBlock(afterMoveFb._underHwnd, "target window under cursor");
+              if (underBlock) {
+                moveFeedback = {
+                  ...sanitizeFeedback(afterMoveFb),
+                  sentEvents,
+                  uipiBlocked: true,
+                };
+                moveError = underBlock.message;
               }
-              const btn = buttonFlags("left");
-              clickIntervalMs = 75;
-              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
-              await delayAbortable(25, shouldAbort);
-              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
-              await delayAbortable(clickIntervalMs, shouldAbort);
-              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
-              await delayAbortable(25, shouldAbort);
-              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
-              break;
             }
-            case "triple_click": {
-              const btn = buttonFlags("left");
-              for (let i = 0; i < 3; i += 1) {
-                if (i > 0) await delayAbortable(60, shouldAbort);
+          }
+
+          if (!moveError) {
+            switch (command.action) {
+              case "move":
+                break;
+              case "left_click":
+              case "right_click":
+              case "middle_click": {
+                const btn = buttonFlags(
+                  command.action === "right_click" ? "right" : command.action === "middle_click" ? "middle" : "left",
+                );
                 sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
-                await delayAbortable(20, shouldAbort);
+                await delayAbortable(25, shouldAbort);
                 sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+                break;
               }
-              break;
-            }
-            case "mouse_down": {
-              const btn = buttonFlags(command.button);
-              heldMouseButtons.add(btn.name);
-              sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
-              break;
-            }
-            case "mouse_up": {
-              const btn = buttonFlags(command.button);
-              heldMouseButtons.delete(btn.name);
-              sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
-              break;
-            }
-            case "drag": {
-              const toX = Math.round(command.toX ?? x);
-              const toY = Math.round(command.toY ?? y);
-              const toNorm = toVirtualNormalized(toX, toY);
-              heldMouseButtons.add("left");
-              try {
-                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_LEFTDOWN)]);
-                await delayAbortable(55, shouldAbort);
-                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY)]);
-                await delayAbortable(55, shouldAbort);
-                sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_LEFTUP)]);
-              } finally {
-                heldMouseButtons.delete("left");
+              case "double_click": {
+                const underCls = afterMoveFb.windowUnderCursor?.className;
+                if ((underCls === "Progman" || underCls === "WorkerW")
+                  && afterMoveFb.foregroundWindow?.handle !== afterMoveFb.windowUnderCursor?.handle) {
+                  focusDesktop();
+                  await delayAbortable(35, shouldAbort);
+                  sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, normX, normY)]);
+                  await delayAbortable(20, shouldAbort);
+                }
+                const btn = buttonFlags("left");
+                clickIntervalMs = 75;
+                sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+                await delayAbortable(25, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+                await delayAbortable(clickIntervalMs, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+                await delayAbortable(25, shouldAbort);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+                break;
               }
-              break;
+              case "triple_click": {
+                const btn = buttonFlags("left");
+                for (let i = 0; i < 3; i += 1) {
+                  if (i > 0) await delayAbortable(60, shouldAbort);
+                  sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+                  await delayAbortable(20, shouldAbort);
+                  sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+                }
+                break;
+              }
+              case "mouse_down": {
+                const btn = buttonFlags(command.button);
+                heldMouseButtons.add(btn.name);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.down)]);
+                break;
+              }
+              case "mouse_up": {
+                const btn = buttonFlags(command.button);
+                heldMouseButtons.delete(btn.name);
+                sentEvents += sendInputBatch([encodeMouseInput(btn.up)]);
+                break;
+              }
+              case "drag": {
+                const toX = Math.round(command.toX ?? x);
+                const toY = Math.round(command.toY ?? y);
+                const toNorm = toVirtualNormalized(toX, toY);
+                heldMouseButtons.add("left");
+                try {
+                  sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_LEFTDOWN)]);
+                  await delayAbortable(55, shouldAbort);
+                  sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_MOVE | absFlags, toNorm.normX, toNorm.normY)]);
+                  await delayAbortable(55, shouldAbort);
+                } finally {
+                  try { sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_LEFTUP)]); } catch {}
+                  heldMouseButtons.delete("left");
+                }
+                const afterDragPos = readCursorPoint();
+                expectedEndPos = { x: toNorm.clampedX, y: toNorm.clampedY };
+                if (!isPointNear(afterDragPos, toNorm.clampedX, toNorm.clampedY)) {
+                  const postDragFb = readFeedback();
+                  moveFeedback = {
+                    ...sanitizeFeedback(postDragFb),
+                    expectedPos: { x: toNorm.clampedX, y: toNorm.clampedY },
+                    sentEvents,
+                  };
+                  moveError = `Win32 drag move did not reach target (${toNorm.clampedX}, ${toNorm.clampedY}); cursor ended at (${afterDragPos.x}, ${afterDragPos.y}).`;
+                }
+                break;
+              }
+              case "scroll": {
+                const dy = Math.round(Number(command.deltaY) || 0);
+                const dx = Math.round(Number(command.deltaX) || 0);
+                if (dy !== 0) sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy)]);
+                if (dx !== 0) sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx)]);
+                break;
+              }
+              default:
+                return { ok: false, error: `Unsupported mouse action: ${command.action}` };
             }
-            case "scroll": {
-              const dy = Math.round(Number(command.deltaY) || 0);
-              const dx = Math.round(Number(command.deltaX) || 0);
-              if (dy !== 0) sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_WHEEL, 0, 0, dy)]);
-              if (dx !== 0) sentEvents += sendInputBatch([encodeMouseInput(MOUSEEVENTF_HWHEEL, 0, 0, dx)]);
-              break;
-            }
-            default:
-              return { ok: false, error: `Unsupported mouse action: ${command.action}` };
           }
         } finally {
           for (let i = modDescs.length - 1; i >= 0; i -= 1) {
             try { sendKeyDescriptorState(modDescs[i], true); } catch {}
           }
         }
+        if (moveError) {
+          restoreUserCursorIfUnmoved();
+          return {
+            ok: false,
+            error: moveError,
+            feedback: moveFeedback,
+          };
+        }
         await delayAbortable(80, shouldAbort);
+        const targetFeedback = sanitizeFeedback(readFeedback());
+        restoreUserCursorIfUnmoved();
         return {
           ok: true,
           feedback: {
-            ...readFeedback(),
+            ...targetFeedback,
             sentEvents,
             ...(clickIntervalMs !== undefined ? { clickIntervalMs } : {}),
           },
@@ -751,6 +948,18 @@ function createWin32Core() {
 
       case "keyboard": {
         assertActive();
+        const preFb = readFeedback();
+        const fgUipi = detectUipiBlock(preFb._fgHwnd, "foreground window");
+        if (fgUipi) {
+          return {
+            ok: false,
+            error: fgUipi.message,
+            feedback: {
+              ...sanitizeFeedback(preFb),
+              uipiBlocked: true,
+            },
+          };
+        }
         const action = String(command.action || "type");
         switch (action) {
           case "type": {
@@ -820,18 +1029,18 @@ function createWin32Core() {
             return { ok: false, error: `Unsupported keyboard action: ${action}` };
         }
         await delayAbortable(25, shouldAbort);
-        return { ok: true, feedback: readFeedback() };
+        return { ok: true, feedback: sanitizeFeedback(readFeedback()) };
       }
 
       case "windows": {
-        const list = listVisibleWindows();
+        const list = listVisibleWindows(command.excludeHandles);
         if (command.action === "focus") {
           const needle = String(command.title || "").trim().toLowerCase();
           if (needle === "desktop" || needle === "桌面") {
             const ok = focusDesktop();
             if (!ok) return { ok: false, error: "Failed to focus desktop window." };
             await delayAbortable(35, shouldAbort);
-            const fb = readFeedback();
+            const fb = sanitizeFeedback(readFeedback());
             return { ok: true, focused: fb.foregroundWindow, feedback: fb };
           }
           const matched = list.windows.find(
@@ -845,12 +1054,12 @@ function createWin32Core() {
               windows: list.windows,
             };
           }
-          const { ShowWindow, SetForegroundWindow } = ensureApi();
+          const { ShowWindow, SetForegroundWindow, IsIconic } = ensureApi();
           const hwnd = Number(matched.handle);
-          ShowWindow(hwnd, SW_RESTORE);
+          if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
           SetForegroundWindow(hwnd);
           await delayAbortable(35, shouldAbort);
-          return { ok: true, focused: matched, feedback: readFeedback() };
+          return { ok: true, focused: matched, feedback: sanitizeFeedback(readFeedback()) };
         }
         return { ok: true, ...list };
       }

@@ -1,0 +1,36 @@
+/* Running text moves gently in place; the copy stays readable at every frame. */
+@keyframes mc-live-text-lilt {
+  0%, 58%, 100% { transform: translateY(0); }
+  22% { transform: translateY(-2.5px); }
+  38% { transform: translateY(1px); }
+}
+
+@keyframes mc-live-glyph-lilt {
+  0%, 52%, 100% { transform: translateY(0); }
+  18% { transform: translateY(-3px); }
+  30% { transform: translateY(1px); }
+}
+
+.mc-live-text__glyph {
+  display: inline-block;
+  white-space: pre;
+  animation: mc-live-glyph-lilt 2.8s cubic-bezier(.3,.7,.3,1) infinite;
+}
+.mc-live-text { position: relative; }
+.mc-live-text .mc-working-indicator__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-toolactivity__summary[data-running="true"] .mc-toolactivity__summary-label,
+  .mc-toolactivity__summary[data-running="true"] .mc-toolactivity__summary-detail,
+  .mc-toolrow[data-status="running"] .mc-toolrow__label,
+  .mc-toolrow[data-status="running"] .mc-toolrow__chiptext,
+  .mc-working-indicator__glyph,
+  .mc-live-text__glyph { animation: none !important; }
+}

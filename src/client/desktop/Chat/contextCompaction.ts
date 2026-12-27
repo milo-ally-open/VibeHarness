@@ -1,3 +1,5 @@
+import { translate } from "../I18n/i18n.js";
+
 export function isTransientCompactionTransportFailure(error: unknown): boolean {
   const pending: unknown[] = [error];
   const seen = new Set<unknown>();
@@ -56,7 +58,7 @@ export function formatManualCompactionError(error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error);
   if (isTransientCompactionTransportFailure(error)
     || isProviderCompactionTransportFailure(error)) {
-    return `Agent 服务连接中断，本地上下文压缩没有完成。请确认当前工作区服务已连接后重试。(${detail})`;
+    return translate("compaction.transportError", { detail });
   }
   return detail;
 }
@@ -115,5 +117,5 @@ export async function requestManualCompaction<T>(
     }
   }
 
-  throw lastError ?? new Error("上下文压缩请求未能完成。");
+  throw lastError ?? new Error(translate("compaction.incomplete"));
 }

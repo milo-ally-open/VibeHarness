@@ -35,8 +35,8 @@ export function BranchDialog({ branches, onClose, onChange }: {
   return createPortal(<dialog ref={dialog} className="git-branch-dialog" aria-labelledby="git-branch-dialog-title"
     onCancel={(event) => { event.preventDefault(); if (!pending) onClose(); }}>
     <h2 id="git-branch-dialog-title">{translate("main.currentBranch")}</h2>
-    <input autoFocus aria-label="搜索分支" placeholder="搜索分支" value={query} onChange={(event) => setQuery(event.target.value)} />
-    <div className="git-branch-dialog__list" role="listbox" aria-label="Git 分支">
+    <input autoFocus aria-label={translate("git.searchBranches")} placeholder={translate("git.searchBranches")} value={query} onChange={(event) => setQuery(event.target.value)} />
+    <div className="git-branch-dialog__list" role="listbox" aria-label={translate("git.branchesAria")}>
       {filtered.map((branch) => <button key={branch.name} type="button" role="option" aria-selected={branch.current}
         disabled={pending !== null} onClick={() => branch.current ? onClose() : void change("switch", branch.name)}>
         {pending === branch.name ? <LuLoaderCircle size={14} className="git-branch-dialog__spin" /> : <LuGitBranch size={14} />}
@@ -48,7 +48,7 @@ export function BranchDialog({ branches, onClose, onChange }: {
         onChange={(event) => setName(event.target.value)} />
       <button type="submit" className="btn-primary" disabled={!name.trim() || pending !== null}>{translate("main.newBranch")}</button>
     </form>
-    {failed && <p role="alert" className="git-error">Git 操作失败，请检查 Git 视图中的错误信息。</p>}
+    {failed && <p role="alert" className="git-error">{translate("git.operationFailed")}</p>}
     <button type="button" className="btn-quiet" disabled={pending !== null} onClick={onClose}>{translate("confirm.cancel")}</button>
   </dialog>, document.body);
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { LuArrowLeft, LuBlocks } from "react-icons/lu";
 import { pluginDetailRequestUrl } from "./pluginDetailRequest.js";
-import { translate } from "../../../I18n/i18n.js";
+import { translate, translateCategoryLabel } from "../../../I18n/i18n.js";
 import "./pluginDetail.css";
 
 export type PluginDetailExtension = {
@@ -99,7 +99,7 @@ export function PluginDetail({
         {iconUrl ? <img src={iconUrl} alt="" /> : <LuBlocks size={21} />}
       </div>
       <div>
-        <span className="inspector-eyebrow">VIBEHARNESS PLUGIN</span>
+        <span className="inspector-eyebrow">{translate("plugins.eyebrow")}</span>
         <h1>{name}</h1>
         <p>{id} · v{extension?.version ?? entry?.version}</p>
       </div>
@@ -115,7 +115,7 @@ export function PluginDetail({
         <p>{translate("pluginDetail.tools", { items: extension.tools.length ? extension.tools.join(", ") : translate("pluginDetail.none") })}</p>
         <p>{translate("pluginDetail.hooks", { items: extension.hooks?.length ? extension.hooks.join(", ") : translate("pluginDetail.none") })}</p>
         <p>{translate("pluginDetail.commands", { items: extension.commands?.length
-          ? extension.commands.map((command) => `/${command}`).join("、")
+          ? extension.commands.map((command) => `/${command}`).join(", ")
           : translate("pluginDetail.none") })}</p>
         {extension.error && <p className="mc-plugin-card__error">{extension.error}</p>}
       </section>
@@ -141,7 +141,10 @@ export function PluginDetail({
       <section className="mc-plugin-detail__section">
         <h2>{translate("pluginDetail.description")}</h2>
         <p>{entry.description || translate("pluginDetail.noDescription")}</p>
-        <p>{translate("pluginDetail.categorySource", { category: entry.category || "—", source: entry.source })}</p>
+        <p>{translate("pluginDetail.categorySource", {
+          category: entry.category ? translateCategoryLabel(entry.category) : "—",
+          source: entry.source,
+        })}</p>
         {loading && <p>{translate("pluginDetail.loading")}</p>}
         {description && <div className="mc-plugin-detail__usage">{description}</div>}
         {error && <p className="git-error">{error}</p>}

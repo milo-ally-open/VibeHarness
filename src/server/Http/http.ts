@@ -1,6 +1,29 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 const MAX_BODY_BYTES = 1_048_576;
+const INFLIGHT_BY_SCOPE = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+/** Share identical concurrent read work on a server instance without caching stale results. */
+export function coalesceServerWork<T>(
+  request: IncomingMessage,
+  key: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const scope: object | undefined = (request.socket as unknown as { server?: object } | null)?.server;
+  if (!scope) return work();
+  let inflight = INFLIGHT_BY_SCOPE.get(scope);
+  if (!inflight) {
+    inflight = new Map();
+    INFLIGHT_BY_SCOPE.set(scope, inflight);
+  }
+  const existing = inflight.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const promise = work().finally(() => {
+    inflight?.delete(key);
+  });
+  inflight.set(key, promise);
+  return promise;
+}
 
 export function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8" });

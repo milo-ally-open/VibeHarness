@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startServer } from "../server.js";
@@ -24,6 +24,7 @@ const temporaryDirectories: string[] = [];
 const environmentKeys = [
   "VIBEHARNESS_WORKSPACE_ROOT",
   "VIBEHARNESS_CONFIG_DIR",
+  "VIBEHARNESS_CREDENTIALS_KEY",
   "XDG_DATA_HOME",
 ] as const;
 const previousEnvironment = new Map(
@@ -70,6 +71,15 @@ test("session routes delete the active chat without creating a replacement", asy
     expect(visibleSession.session.messages.some((message) =>
       message.content.includes("Runtime context: [mode]"),
     )).toBe(false);
+    const switchedLearnMode = await fetch(`${baseUrl}/api/sessions/${session.id}/mode`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "learn" }),
+    });
+    expect(switchedLearnMode.status).toBe(200);
+    expect(await switchedLearnMode.json()).toEqual({ mode: "learn" });
+    expect(await fetch(`${baseUrl}/api/sessions/${session.id}`).then((response) => response.json()))
+      .toMatchObject({ session: { id: session.id, mode: "learn" } });
     const goalCreated = await fetch(`${baseUrl}/api/sessions/${session.id}/goal`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -612,3 +622,387 @@ test("subagent history route restores child run summaries for a parent session",
     await server.close();
   }
 }, 15_000);
+
+test("session run SSE streams live session_usage and run_metrics after each model call during tool execution", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-live-telemetry-api-"));
+  temporaryDirectories.push(root);
+  const workspace = join(root, "workspace");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "22".repeat(32);
+  process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(workspace, "note.txt"), "hello live telemetry", "utf8");
+
+  const mockProvider = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (!url.pathname.endsWith("/responses")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const body = await request.json() as {
+        input?: Array<Record<string, unknown>>;
+        tools?: Array<unknown>;
+      };
+      if (!body.tools?.length) {
+        return new Response(
+          [
+            { type: "response.output_text.delta", delta: "{\"title\":\"Live Telemetry\"}" },
+            { type: "response.completed", response: { usage: { input_tokens: 10, output_tokens: 5 } } },
+          ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      const last = body.input?.at(-1);
+      const isSecondCall = last?.type === "function_call_output";
+      const callId = "call_read_1";
+      const toolItem = {
+        type: "function_call",
+        id: callId,
+        call_id: callId,
+        name: "read",
+        arguments: JSON.stringify({ path: "note.txt" }),
+      };
+      const events = !isSecondCall
+        ? [
+            { type: "response.output_item.added", item: toolItem },
+            { type: "response.output_item.done", item: toolItem },
+            {
+              type: "response.completed",
+              response: {
+                usage: {
+                  input_tokens: 40,
+                  output_tokens: 16,
+                  input_tokens_details: { cached_tokens: 10 },
+                },
+              },
+            },
+          ]
+        : [
+            { type: "response.output_text.delta", delta: "Done reading." },
+            {
+              type: "response.completed",
+              response: {
+                usage: {
+                  input_tokens: 60,
+                  output_tokens: 24,
+                  input_tokens_details: { cached_tokens: 30 },
+                },
+              },
+            },
+          ];
+      await Bun.sleep(60);
+      return new Response(
+        `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`,
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const providerResponse = await fetch(`${baseUrl}/api/providers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Live Telemetry Mock",
+        baseUrl: `http://127.0.0.1:${mockProvider.port}/v1`,
+        apiKey: "mock-key",
+        models: [{ id: "mock-responses" }],
+      }),
+    });
+    expect(providerResponse.status).toBe(200);
+    const { provider } = await providerResponse.json() as { provider: { id: string } };
+    const modelId = `custom/${provider.id}/mock-responses`;
+
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    expect(created.status).toBe(201);
+    const { session } = await created.json() as { session: { id: string } };
+
+    const runResponse = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        message: "Read note.txt and answer.",
+        model: modelId,
+        permissionMode: "full",
+      }),
+    });
+    expect(runResponse.status).toBe(200);
+    const body = await runResponse.text();
+    const events = body
+      .split(/\r?\n\r?\n/)
+      .filter(Boolean)
+      .flatMap((frame) => {
+        const dataLine = frame.split(/\r?\n/).find((line) => line.startsWith("data: "));
+        return dataLine ? [JSON.parse(dataLine.slice(6)) as Record<string, unknown>] : [];
+      });
+
+    const sessionUsageEvents = events.filter((event) => event.type === "session_usage");
+    const firstSessionUsageIndex = events.findIndex((event) => event.type === "session_usage");
+    const firstToolResultIndex = events.findIndex((event) => event.type === "tool_result");
+    const doneIndex = events.findIndex((event) => event.type === "done");
+
+    expect(sessionUsageEvents.length).toBeGreaterThanOrEqual(2);
+    expect(firstSessionUsageIndex).toBeGreaterThan(-1);
+    expect(firstToolResultIndex).toBeGreaterThan(-1);
+    expect(doneIndex).toBeGreaterThan(-1);
+    expect(firstSessionUsageIndex).toBeLessThan(firstToolResultIndex);
+    expect(firstSessionUsageIndex).toBeLessThan(doneIndex);
+
+    expect(sessionUsageEvents[0]).toMatchObject({
+      type: "session_usage",
+      sessionId: session.id,
+      usage: {
+        calls: 1,
+        bySource: {
+          chat: {
+            calls: 1,
+            cacheReported: true,
+            cacheReadTokens: 10,
+          },
+        },
+      },
+    });
+    expect(
+      ((sessionUsageEvents[0] as { usage: { bySource: { chat: { recentSpeed: number[] } } } })
+        .usage.bySource.chat.recentSpeed),
+    ).toHaveLength(1);
+    expect(
+      ((sessionUsageEvents[1] as { usage: { bySource: { chat: { recentSpeed: number[] } } } })
+        .usage.bySource.chat.recentSpeed),
+    ).toHaveLength(2);
+
+    const runMetricsBeforeDone = events.filter(
+      (event, index) => event.type === "run_metrics" && index < doneIndex,
+    );
+    expect(runMetricsBeforeDone.length).toBeGreaterThanOrEqual(1);
+    expect(runMetricsBeforeDone[0]).toMatchObject({
+      type: "run_metrics",
+      usage: { inputTokens: 30, outputTokens: 16, cacheReadTokens: 10 },
+    });
+    expect(typeof runMetricsBeforeDone[0]!.durationMs).toBe("number");
+  } finally {
+    await server.close();
+    mockProvider.stop(true);
+  }
+}, 20_000);
+
+test("session tail query aligns backward to a user message boundary instead of starting mid-turn", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-session-tail-"));
+  temporaryDirectories.push(root);
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(process.env.VIBEHARNESS_WORKSPACE_ROOT, { recursive: true });
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    expect(created.status).toBe(201);
+    const { session } = await created.json() as { session: { id: string } };
+
+    const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT!);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspace.toLocaleLowerCase()
+      : workspace;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(
+      process.env.XDG_DATA_HOME!,
+      "VibeHarness",
+      "workspaces",
+      workspaceKey,
+      "sessions",
+    );
+    const sessionFile = `${createHash("sha256").update(session.id).digest("hex")}.json`;
+    await mkdir(sessionDirectory, { recursive: true });
+    await writeFile(join(sessionDirectory, sessionFile), JSON.stringify({
+      id: session.id,
+      createdAt: "2026-12-26T08:00:00.000Z",
+      updatedAt: "2026-12-26T08:05:00.000Z",
+      messages: [
+        { role: "user", content: "Turn 1 prompt", createdAt: "2026-12-26T08:00:00.000Z" },
+        { role: "assistant", content: "Turn 1 reply", createdAt: "2026-12-26T08:00:05.000Z" },
+        { role: "user", content: "Turn 2 prompt", createdAt: "2026-12-26T08:01:00.000Z" },
+        {
+          role: "assistant",
+          content: "",
+          createdAt: "2026-12-26T08:01:02.000Z",
+          toolCalls: [{ id: "c1", name: "calc", arguments: { expr: "1+1" } }],
+        },
+        { role: "tool", name: "calc", toolCallId: "c1", content: "2", createdAt: "2026-12-26T08:01:03.000Z" },
+        {
+          role: "assistant",
+          content: "",
+          createdAt: "2026-12-26T08:01:04.000Z",
+          toolCalls: [{ id: "c2", name: "calc", arguments: { expr: "2+2" } }],
+        },
+        { role: "tool", name: "calc", toolCallId: "c2", content: "4", createdAt: "2026-12-26T08:01:05.000Z" },
+        { role: "assistant", content: "Turn 2 final reply", createdAt: "2026-12-26T08:01:06.000Z" },
+      ],
+    }));
+
+    // With 8 total messages and tail=4, raw slice(-4) would start on the c2 tool-call assistant
+    // message (index 4). Boundary alignment walks back to "Turn 2 prompt" (index 2).
+    const response = await fetch(`${baseUrl}/api/sessions/${session.id}?tail=4`);
+    expect(response.status).toBe(200);
+    const body = await response.json() as {
+      session: {
+        hasMoreBefore?: boolean;
+        totalMessageCount?: number;
+        messages: Array<{ role: string; content: string }>;
+      };
+    };
+
+    expect(body.session.hasMoreBefore).toBe(true);
+    expect(body.session.totalMessageCount).toBe(8);
+    expect(body.session.messages[0]).toMatchObject({
+      role: "user",
+      content: "Turn 2 prompt",
+    });
+    expect(body.session.messages).toHaveLength(6);
+    expect(body.session.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      content: "Turn 2 final reply",
+    });
+
+    // If tail=7 lands at Turn 1 assistant (index 1), walking back to Turn 1 user (index 0)
+    // leaves no hidden earlier messages, so hasMoreBefore becomes false.
+    const fullAligned = await fetch(`${baseUrl}/api/sessions/${session.id}?tail=7`);
+    expect(fullAligned.status).toBe(200);
+    const fullBody = await fullAligned.json() as {
+      session: {
+        hasMoreBefore?: boolean;
+        messages: Array<{ role: string; content: string }>;
+      };
+    };
+    expect(fullBody.session.hasMoreBefore).toBe(false);
+    expect(fullBody.session.messages).toHaveLength(8);
+    expect(fullBody.session.messages[0]).toMatchObject({
+      role: "user",
+      content: "Turn 1 prompt",
+    });
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
+test("subagent-fork creates a context-inheriting child agent with parent permission and model", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-subagent-fork-api-"));
+  temporaryDirectories.push(root);
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = join(root, "workspace");
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(process.env.VIBEHARNESS_WORKSPACE_ROOT, { recursive: true });
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    const { session } = await created.json() as { session: { id: string } };
+    const workspace = resolve(process.env.VIBEHARNESS_WORKSPACE_ROOT!);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspace.toLocaleLowerCase()
+      : workspace;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(
+      process.env.XDG_DATA_HOME!,
+      "VibeHarness",
+      "workspaces",
+      workspaceKey,
+      "sessions",
+    );
+
+    const sessionFile = join(
+      sessionDirectory,
+      `${createHash("sha256").update(session.id).digest("hex")}.jsonl`,
+    );
+    await appendFile(sessionFile, [
+      JSON.stringify({ type: "message", message: { role: "user", content: "Remember code ALPHA-42" } }),
+      JSON.stringify({ type: "message", message: { role: "assistant", content: "Noted ALPHA-42." } }),
+    ].join("\n") + "\n");
+
+    const permRes = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/permission`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ permissionMode: "auto" }),
+      },
+    );
+    expect(permRes.status).toBe(200);
+
+    const modelRes = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/model`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "openai/gpt-5.4" }),
+      },
+    );
+    expect(modelRes.status).toBe(200);
+
+    const forkRes = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/subagent-fork`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ roleName: "Side chat" }),
+      },
+    );
+    expect(forkRes.status).toBe(201);
+    const forked = await forkRes.json() as {
+      inheritedPermissionMode: string;
+      session: {
+        id: string;
+        model?: string;
+        messages: Array<{ role: string; content: string }>;
+      };
+    };
+
+    expect(forked.inheritedPermissionMode).toBe("auto");
+    expect(forked.session.id.startsWith("subagent-")).toBe(true);
+    expect(forked.session.model).toBe("openai/gpt-5.4");
+    expect(forked.session.messages.map((m) => [m.role, m.content])).toEqual([
+      ["user", "Remember code ALPHA-42"],
+      ["assistant", "Noted ALPHA-42."],
+    ]);
+
+    // Updating parent permission propagates to the child while it stays on "inherit".
+    await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/permission`,
+      {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ permissionMode: "full" }),
+      },
+    );
+    const childPermRes = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(forked.session.id)}/child-permission`,
+    );
+    expect(childPermRes.status).toBe(200);
+    expect(await childPermRes.json()).toEqual({
+      permissionMode: "inherit",
+      inheritedPermissionMode: "full",
+    });
+
+    // Side-chat child sessions should not clutter the delegated subagent task list.
+    const subagentsRes = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/subagents`,
+    );
+    expect(subagentsRes.status).toBe(200);
+    expect(await subagentsRes.json()).toEqual({ runs: [] });
+  } finally {
+    await server.close();
+  }
+}, 20_000);

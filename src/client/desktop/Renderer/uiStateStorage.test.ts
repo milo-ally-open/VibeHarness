@@ -3,11 +3,13 @@ import {
   normalizeWorkspacePathKey,
   readComposerDraft,
   readUiViewState,
+  readWorkspaceFileViewPosition,
   readWorkspacePanelState,
   readWorkspaceSessionId,
   resolveLoadedModelSelection,
   writeComposerDraft,
   writeUiViewState,
+  writeWorkspaceFileViewPosition,
   writeWorkspacePanelState,
   writeWorkspaceSessionId,
   type StorageLike,
@@ -102,6 +104,17 @@ describe("uiStateStorage", () => {
       activePath: "src/index.ts",
       treeWidth: 360,
       treeFilter: "index",
+    });
+
+    writeWorkspaceFileViewPosition("E:\\Workspace\\Repo", "src/index.ts", {
+      scrollTop: 428.4,
+      lineNumber: 42,
+      column: 7,
+    }, storage);
+    expect(readWorkspaceFileViewPosition("e:/Workspace/Repo/", "src/index.ts", storage)).toEqual({
+      scrollTop: 428,
+      lineNumber: 42,
+      column: 7,
     });
   });
 

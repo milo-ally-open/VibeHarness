@@ -10,6 +10,8 @@ import {
 import { randomUUID } from "node:crypto";
 import {
   SessionDirectoryToken,
+  balancedSessionTranscriptLength,
+  branchPersistentSession,
   readPersistentSessionTraceId,
   writePersistentSessionTraceId,
 } from "../../context/Sessions/sessions.js";
@@ -76,6 +78,7 @@ export type SubagentProgressEvent =
       readonly childSessionId: string;
       readonly runId: string;
       readonly role: string;
+      readonly roleId?: string;
       readonly task: string;
       readonly background: boolean;
       readonly startedAt: string;
@@ -148,6 +151,80 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
     },
     parentSessionId(sessionId: string): string | undefined {
       return childContexts.get(sessionId)?.parentSessionId;
+    },
+    async forkChildSession(forkOptions: {
+      readonly parentSessionId: string;
+      readonly roleId?: string;
+      readonly roleName?: string;
+      readonly task?: string;
+      readonly instructions?: string;
+    }): Promise<{ readonly sessionId: string }> {
+      const architecture = await readAgentArchitecture();
+      const roleId = forkOptions.roleId?.trim() || "sidechat";
+      const resolvedRole = roleId === "sidechat"
+        ? findAgentRole(architecture, "general")
+        : findAgentRole(architecture, roleId);
+      const roleName = forkOptions.roleName?.trim() || resolvedRole.name;
+      const instructions = forkOptions.instructions?.trim() || [
+        "You are a side-chat child Agent inheriting the parent conversation context.",
+        "Answer questions, investigate, or execute tasks within your inherited host permissions without duplicating the parent's pending task loop.",
+      ].join(" ");
+      const sessionId = `subagent-${randomUUID()}`;
+      const sessions = typeof (runtime as unknown as { readonly has?: unknown }).has === "function"
+        && runtime.has(SessionStoreToken)
+        ? runtime.get(SessionStoreToken)
+        : undefined;
+      const parentSession = sessions
+        ? await sessions.get(forkOptions.parentSessionId)
+        : undefined;
+      if (sessionsDirectory && parentSession) {
+        const balancedCount = balancedSessionTranscriptLength(parentSession.messages);
+        const branched = await branchPersistentSession(sessionsDirectory, parentSession, balancedCount, {
+          sessionId,
+          title: roleName,
+          mode: "default",
+          stripModeNotes: true,
+        });
+        const loaded = await sessions?.get(sessionId);
+        if (!loaded && sessions) {
+          for (const message of branched.messages) {
+            await sessions.append(sessionId, message);
+          }
+        }
+      } else if (parentSession && sessions) {
+        const balancedCount = balancedSessionTranscriptLength(parentSession.messages);
+        for (const message of parentSession.messages.slice(0, balancedCount)) {
+          await sessions.append(sessionId, message);
+        }
+      } else {
+        await sessions?.getOrCreate(sessionId);
+        if (sessionsDirectory) {
+          const traceId = await readPersistentSessionTraceId(
+            sessionsDirectory,
+            forkOptions.parentSessionId,
+          );
+          await writePersistentSessionTraceId(sessionsDirectory, sessionId, traceId);
+        }
+      }
+      const childContext: ChildExecutionContext = {
+        parentSessionId: forkOptions.parentSessionId,
+        task: forkOptions.task?.trim() || "Side chat",
+        roleId,
+        roleName,
+        instructions,
+        depth: 1,
+      };
+      if (sessionsDirectory) {
+        await writeChildContext(sessionsDirectory, { sessionId, ...childContext });
+      }
+      childContexts.delete(sessionId);
+      childContexts.set(sessionId, childContext);
+      while (childContexts.size > MAX_TRACKED_CHILDREN) {
+        const oldest = childContexts.keys().next().value as string | undefined;
+        if (oldest === undefined) break;
+        childContexts.delete(oldest);
+      }
+      return { sessionId };
     },
     async run(
       request: SubagentRequest,
@@ -302,6 +379,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         childSessionId: sessionId,
         runId,
         role: workflowRole?.name ?? role.name,
+        roleId,
         task,
         background: request.background === true,
         startedAt: new Date(startedAt).toISOString(),
@@ -467,7 +545,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         readonly signal?: AbortSignal;
         readonly model?: string;
         readonly reasoningEffort?: string;
-        readonly sessionMode?: "default" | "plan" | "goal";
+        readonly sessionMode?: "default" | "plan" | "goal" | "learn";
       },
     ): Promise<SubagentResult> {
       const child = childContexts.get(sessionId);
@@ -519,6 +597,7 @@ export function subagentRunnerPlugin(runtime: AgentRuntime, options: SubagentHos
         childSessionId: sessionId,
         runId,
         role: child.roleName,
+        roleId: child.roleId,
         task,
         background: false,
         startedAt: new Date(startedAt).toISOString(),

@@ -22,11 +22,80 @@ import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
 const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_PROCESS_SNAPSHOT_BYTES = 512 * 1024 * 1024;
 const MAX_PROCESS_SNAPSHOT_FILES = 25_000;
-const IGNORED_PROCESS_DIRECTORIES = new Set([".git", "node_modules"]);
+const PROCESS_SNAPSHOT_CONCURRENCY = 32;
+const STAT_CACHE_MIN_FILES = 250;
+const MAX_CACHED_SNAPSHOT_BYTES = 192 * 1024 * 1024;
+const IGNORED_PROCESS_DIRECTORIES = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  "node_modules",
+  ".vibeharness",
+  ".vibeharness-cache",
+  ".meowcode",
+  ".references",
+  "dist",
+  "build",
+  "out",
+  ".next",
+  ".nuxt",
+  ".svelte-kit",
+  ".turbo",
+  ".cache",
+  "coverage",
+  "target",
+  "__pycache__",
+  ".venv",
+  "venv",
+]);
 const writes = new Map<string, Promise<void>>();
+
+interface CachedProcessFileSnapshot {
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
+  readonly entry: WorkspaceSnapshotEntry;
+  readonly byteWeight: number;
+}
+
+const processFileSnapshotCache = new Map<string, CachedProcessFileSnapshot>();
+let cachedProcessSnapshotBytes = 0;
+
+function cacheProcessFileSnapshot(
+  target: string,
+  size: number,
+  mtimeMs: number,
+  ctimeMs: number,
+  entry: WorkspaceSnapshotEntry,
+): void {
+  const existing = processFileSnapshotCache.get(target);
+  if (existing) {
+    cachedProcessSnapshotBytes -= existing.byteWeight;
+    processFileSnapshotCache.delete(target);
+  }
+  const byteWeight = entry.bytes?.byteLength ?? 0;
+  if (byteWeight > MAX_SNAPSHOT_BYTES) return;
+  while (cachedProcessSnapshotBytes + byteWeight > MAX_CACHED_SNAPSHOT_BYTES && processFileSnapshotCache.size > 0) {
+    const oldestKey = processFileSnapshotCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = processFileSnapshotCache.get(oldestKey)!;
+    cachedProcessSnapshotBytes -= oldest.byteWeight;
+    processFileSnapshotCache.delete(oldestKey);
+  }
+  cachedProcessSnapshotBytes += byteWeight;
+  processFileSnapshotCache.set(target, { size, mtimeMs, ctimeMs, entry, byteWeight });
+}
+
+class ProcessSnapshotLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProcessSnapshotLimitError";
+  }
+}
 
 export type CheckpointFile = {
   readonly path: string;
+  readonly workspaceRoot?: string;
   readonly before: SnapshotRef;
   readonly after: SnapshotRef;
   readonly restorable: boolean;
@@ -47,6 +116,12 @@ export type WorkspaceCheckpoint = {
 
 type SnapshotRef = string | null | "skipped";
 type SnapshotKind = "file" | "symlink-file" | "symlink-directory";
+type CheckpointFileEntry = {
+  before: SnapshotRef;
+  after: SnapshotRef;
+  workspaceRoot?: string;
+  relativePath?: string;
+};
 type CheckpointRecord = {
   id: string;
   runId: string;
@@ -54,7 +129,7 @@ type CheckpointRecord = {
   createdAt: string;
   updatedAt: string;
   status: "pending" | "complete" | "restoring" | "restored";
-  files: Record<string, { before: SnapshotRef; after: SnapshotRef }>;
+  files: Record<string, CheckpointFileEntry>;
 };
 type WorkspaceSnapshotEntry = {
   readonly hash: string;
@@ -69,6 +144,8 @@ export async function captureWorkspaceMutation<T>(input: {
   readonly runId: string;
   readonly workspaceRoot: string;
   readonly path: string;
+  readonly displayPath?: string;
+  readonly outsideWorkspace?: boolean;
   readonly mutate: () => Promise<T>;
 }): Promise<T> {
   return captureWorkspaceMutations({
@@ -77,6 +154,8 @@ export async function captureWorkspaceMutation<T>(input: {
     runId: input.runId,
     workspaceRoot: input.workspaceRoot,
     paths: [input.path],
+    ...(input.displayPath ? { displayPaths: { [input.path]: input.displayPath } } : {}),
+    ...(input.outsideWorkspace ? { outsideWorkspace: true } : {}),
     mutate: input.mutate,
   });
 }
@@ -87,15 +166,24 @@ export async function captureWorkspaceMutations<T>(input: {
   readonly runId: string;
   readonly workspaceRoot: string;
   readonly paths: readonly string[];
+  readonly displayPaths?: Readonly<Record<string, string>>;
+  readonly outsideWorkspace?: boolean;
   readonly mutate: () => Promise<T>;
 }): Promise<T> {
+  if (input.outsideWorkspace) {
+    return input.mutate();
+  }
   const root = await realpath(resolve(input.workspaceRoot));
   const targets = await Promise.all(input.paths.map(async (path) => ({
     path,
     target: await resolveWorkspaceTarget(root, path),
   })));
   const uniqueTargets = [...new Map(
-    targets.map(({ path, target }) => [relative(root, target).split(sep).join("/"), { path, target }]),
+    targets.map(({ path, target }) => {
+      const relPath = relative(root, target).split(sep).join("/");
+      const entryKey = input.displayPaths?.[path] ?? relPath;
+      return [entryKey, { path, relPath, entryKey, target }];
+    }),
   ).values()];
   const recordPath = checkpointPath(input.sessionsDirectory, input.sessionId, input.runId);
 
@@ -111,20 +199,21 @@ export async function captureWorkspaceMutations<T>(input: {
       status: "pending",
       files: {},
     };
-    if (record.workspaceRoot !== root) {
+    const isCrossFolderEntry = record.workspaceRoot !== root;
+    if (isCrossFolderEntry && !input.displayPaths) {
       throw new Error("A checkpoint cannot span multiple workspace roots.");
     }
 
     const pendingFiles = { ...record.files };
-    for (const { target } of uniqueTargets) {
-      const path = relative(root, target).split(sep).join("/");
-      const previous = record.files[path];
+    for (const { relPath, entryKey, target } of uniqueTargets) {
+      const previous = record.files[entryKey];
       const before = previous
         ? previous.before
         : await saveSnapshot(input.sessionsDirectory, input.sessionId, target);
-      pendingFiles[path] = {
+      pendingFiles[entryKey] = {
         before,
         after: previous ? previous.after : "skipped",
+        ...(isCrossFolderEntry || entryKey !== relPath ? { workspaceRoot: root, relativePath: relPath } : {}),
       };
     }
     const pending: CheckpointRecord = {
@@ -146,10 +235,9 @@ export async function captureWorkspaceMutations<T>(input: {
     }
 
     const completeFiles = { ...pending.files };
-    for (const { target } of uniqueTargets) {
-      const path = relative(root, target).split(sep).join("/");
-      completeFiles[path] = {
-        ...completeFiles[path]!,
+    for (const { entryKey, target } of uniqueTargets) {
+      completeFiles[entryKey] = {
+        ...completeFiles[entryKey]!,
         after: await saveSnapshot(input.sessionsDirectory, input.sessionId, target),
       };
     }
@@ -170,11 +258,34 @@ export async function captureWorkspaceProcess<T>(input: {
   readonly sessionId: string;
   readonly runId: string;
   readonly workspaceRoot: string;
+  readonly folderScopes?: ReadonlyArray<{ readonly root: string; readonly alias: string }>;
   readonly mutate: () => Promise<T>;
   readonly onFilesChanged?: (changes: readonly ToolFileChange[]) => void;
 }): Promise<T> {
-  const root = await realpath(resolve(input.workspaceRoot));
-  const before = await readWorkspaceSnapshot(root);
+  const scopes = input.folderScopes?.length
+    ? await Promise.all(input.folderScopes.map(async (scope) => ({
+        root: await realpath(resolve(scope.root)),
+        alias: scope.alias,
+      })))
+    : [{ root: await realpath(resolve(input.workspaceRoot)), alias: "" }];
+  const usePrefix = scopes.length > 1;
+  const before = new Map<string, { root: string; relativePath: string; displayPath: string; entry: WorkspaceSnapshotEntry }>();
+  let snapshotSkipped = false;
+  try {
+    for (const scope of scopes) {
+      const snap = await readWorkspaceSnapshot(scope.root);
+      for (const [relPath, entry] of snap) {
+        const displayPath = usePrefix ? `${scope.alias}/${relPath}` : relPath;
+        before.set(`${scope.root}\0${relPath}`, { root: scope.root, relativePath: relPath, displayPath, entry });
+      }
+    }
+  } catch (error) {
+    if (error instanceof ProcessSnapshotLimitError) {
+      snapshotSkipped = true;
+    } else {
+      throw error;
+    }
+  }
   let result: T;
   let mutationError: unknown;
   let mutationFailed = false;
@@ -185,49 +296,70 @@ export async function captureWorkspaceProcess<T>(input: {
     mutationError = error;
   }
 
-  const after = await readWorkspaceSnapshot(root);
-  const changedPaths = [...new Set([...before.keys(), ...after.keys()])]
-    .filter((path) => before.get(path)?.hash !== after.get(path)?.hash);
-  const fileChanges = changedPaths.map((path): ToolFileChange => {
-    const beforeEntry = before.get(path);
-    const afterEntry = after.get(path);
-    const beforeText = snapshotEntryText(beforeEntry);
-    const afterText = snapshotEntryText(afterEntry);
+  if (snapshotSkipped) {
+    if (mutationFailed) throw mutationError;
+    return result!;
+  }
+
+  const after = new Map<string, { root: string; relativePath: string; displayPath: string; entry: WorkspaceSnapshotEntry }>();
+  try {
+    for (const scope of scopes) {
+      const snap = await readWorkspaceSnapshot(scope.root);
+      for (const [relPath, entry] of snap) {
+        const displayPath = usePrefix ? `${scope.alias}/${relPath}` : relPath;
+        after.set(`${scope.root}\0${relPath}`, { root: scope.root, relativePath: relPath, displayPath, entry });
+      }
+    }
+  } catch (error) {
+    if (error instanceof ProcessSnapshotLimitError) {
+      if (mutationFailed) throw mutationError;
+      return result!;
+    }
+    throw error;
+  }
+  const changedKeys = [...new Set([...before.keys(), ...after.keys()])]
+    .filter((key) => before.get(key)?.entry.hash !== after.get(key)?.entry.hash)
+    .sort();
+  const fileChanges = changedKeys.map((key): ToolFileChange => {
+    const beforeItem = before.get(key);
+    const afterItem = after.get(key);
+    const item = (afterItem ?? beforeItem)!;
+    const beforeText = snapshotEntryText(beforeItem?.entry);
+    const afterText = snapshotEntryText(afterItem?.entry);
     const stats = beforeText === undefined || afterText === undefined
       ? undefined
       : countTextChangeStats(beforeText, afterText);
     return {
-      path,
-      operation: beforeEntry === undefined
+      path: item.displayPath,
+      operation: beforeItem === undefined
         ? "write_file"
-        : afterEntry === undefined
+        : afterItem === undefined
           ? "delete_file"
           : "edit_file",
       ...(stats === undefined ? {} : stats),
     };
   });
-  if (changedPaths.length) {
+  if (changedKeys.length) {
     const recordPath = checkpointPath(input.sessionsDirectory, input.sessionId, input.runId);
+    const defaultRoot = scopes[0]!.root;
     await withWriteLock(recordPath, async () => {
       const now = new Date().toISOString();
       const existing = await readRecord(recordPath);
       const record: CheckpointRecord = existing ?? {
         id: input.runId,
         runId: input.runId,
-        workspaceRoot: root,
+        workspaceRoot: defaultRoot,
         createdAt: now,
         updatedAt: now,
         status: "pending",
         files: {},
       };
-      if (record.workspaceRoot !== root) {
-        throw new Error("A checkpoint cannot span multiple workspace roots.");
-      }
       const files = { ...record.files };
-      for (const path of changedPaths) {
-        const previous = files[path];
-        const beforeEntry = before.get(path);
-        const afterEntry = after.get(path);
+      for (const key of changedKeys) {
+        const item = (after.get(key) ?? before.get(key))!;
+        const previous = files[item.displayPath];
+        const beforeEntry = before.get(key)?.entry;
+        const afterEntry = after.get(key)?.entry;
         const beforeRef = previous?.before ?? await saveSnapshotEntry(
           input.sessionsDirectory,
           input.sessionId,
@@ -238,7 +370,13 @@ export async function captureWorkspaceProcess<T>(input: {
           input.sessionId,
           afterEntry,
         );
-        files[path] = { before: beforeRef, after: afterRef };
+        files[item.displayPath] = {
+          before: beforeRef,
+          after: afterRef,
+          ...(item.root !== record.workspaceRoot || item.displayPath !== item.relativePath
+            ? { workspaceRoot: item.root, relativePath: item.relativePath }
+            : {}),
+        };
       }
       await writeRecord(recordPath, {
         ...record,
@@ -300,8 +438,16 @@ export async function restoreWorkspaceCheckpoint(input: {
   readonly sessionId: string;
   readonly checkpointId: string;
   readonly workspaceRoot: string;
+  readonly allowedWorkspaceRoots?: readonly string[];
 }): Promise<WorkspaceCheckpoint> {
   const root = await realpath(resolve(input.workspaceRoot));
+  const allowedRoots = new Set(
+    await Promise.all(
+      [input.workspaceRoot, ...(input.allowedWorkspaceRoots ?? [])].map((candidate) =>
+        realpath(resolve(candidate)).catch(() => resolve(candidate)),
+      ),
+    ),
+  );
   const recordPath = checkpointPath(
     input.sessionsDirectory,
     input.sessionId,
@@ -313,7 +459,7 @@ export async function restoreWorkspaceCheckpoint(input: {
     if (record.status !== "complete" && record.status !== "restoring") {
       throw new Error(`The checkpoint is ${record.status} and cannot be restored.`);
     }
-    if (record.workspaceRoot !== root) {
+    if (!allowedRoots.has(record.workspaceRoot)) {
       throw new Error("The checkpoint belongs to a different workspace.");
     }
 
@@ -322,7 +468,13 @@ export async function restoreWorkspaceCheckpoint(input: {
       if (change.before === "skipped" || change.after === "skipped") {
         throw new Error(`Checkpoint file '${path}' exceeds the snapshot limit.`);
       }
-      const target = await resolveWorkspaceTarget(root, path);
+      const entryRoot = change.workspaceRoot
+        ? await realpath(resolve(change.workspaceRoot)).catch(() => resolve(change.workspaceRoot!))
+        : record.workspaceRoot;
+      if (!allowedRoots.has(entryRoot)) {
+        throw new Error(`Checkpoint file '${path}' belongs to a different workspace.`);
+      }
+      const target = await resolveWorkspaceTarget(entryRoot, change.relativePath ?? path);
       const current = await snapshotRef(input.sessionsDirectory, input.sessionId, target);
       const alreadyRestored = snapshotsEqual(current, change.before);
       if (!snapshotsEqual(current, change.after) && !(resuming && alreadyRestored)) {
@@ -395,6 +547,7 @@ async function toPublicCheckpoint(
     status: record.status,
     files: await Promise.all(Object.entries(record.files).map(async ([path, change]) => ({
       path,
+      ...(change.workspaceRoot ? { workspaceRoot: change.workspaceRoot } : {}),
       before: change.before,
       after: change.after,
       restorable: change.before !== "skipped" && change.after !== "skipped",
@@ -523,33 +676,72 @@ async function saveSnapshotEntry(
 }
 
 async function readWorkspaceSnapshot(root: string): Promise<Map<string, WorkspaceSnapshotEntry>> {
-  const snapshots = new Map<string, WorkspaceSnapshotEntry>();
-  let totalBytes = 0;
+  const fileCandidates: Array<{ readonly target: string; readonly symbolicLink: boolean }> = [];
 
-  async function visit(directory: string): Promise<void> {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (entry.isDirectory() && IGNORED_PROCESS_DIRECTORIES.has(entry.name)) continue;
-      const target = resolve(directory, entry.name);
+  async function collectFiles(directory: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true });
+    const subdirectories: string[] = [];
+    for (const entry of entries) {
       if (entry.isDirectory()) {
-        await visit(target);
+        if (!IGNORED_PROCESS_DIRECTORIES.has(entry.name)) {
+          subdirectories.push(resolve(directory, entry.name));
+        }
         continue;
       }
       const symbolicLink = entry.isSymbolicLink();
       if (!entry.isFile() && !symbolicLink) continue;
-      if (snapshots.size >= MAX_PROCESS_SNAPSHOT_FILES) {
-        throw new Error("Workspace is too large to checkpoint safely before exec.");
+      if (fileCandidates.length >= MAX_PROCESS_SNAPSHOT_FILES) {
+        throw new ProcessSnapshotLimitError("Workspace is too large to checkpoint safely before exec.");
       }
+      fileCandidates.push({
+        target: resolve(directory, entry.name),
+        symbolicLink,
+      });
+    }
+    if (subdirectories.length > 0) {
+      await Promise.all(subdirectories.map((subdir) => collectFiles(subdir)));
+    }
+  }
 
+  await collectFiles(root);
+
+  const snapshots = new Map<string, WorkspaceSnapshotEntry>();
+  const allowMetadataCache = fileCandidates.length >= STAT_CACHE_MIN_FILES;
+  let totalBytes = 0;
+  let cursor = 0;
+
+  async function processWorker(): Promise<void> {
+    while (cursor < fileCandidates.length) {
+      const candidate = fileCandidates[cursor++]!;
+      const { target, symbolicLink } = candidate;
       const linkTarget = symbolicLink ? await readlink(target) : undefined;
       const metadata = symbolicLink ? undefined : await stat(target);
+      const entrySize = symbolicLink
+        ? Buffer.byteLength(linkTarget!, "utf8")
+        : metadata!.size;
+      totalBytes += entrySize;
+      if (totalBytes > MAX_PROCESS_SNAPSHOT_BYTES) {
+        throw new ProcessSnapshotLimitError("Workspace exceeds the 512 MiB exec checkpoint scan limit.");
+      }
+
+      const path = relative(root, target).split(sep).join("/");
+      if (!symbolicLink && allowMetadataCache && metadata) {
+        const cached = processFileSnapshotCache.get(target);
+        if (
+          cached
+          && cached.size === metadata.size
+          && cached.mtimeMs === metadata.mtimeMs
+          && cached.ctimeMs === metadata.ctimeMs
+        ) {
+          snapshots.set(path, cached.entry);
+          continue;
+        }
+      }
+
       const bytes = symbolicLink
         ? Buffer.from(linkTarget!, "utf8")
-        : metadata!.size <= MAX_SNAPSHOT_BYTES ? await readFile(target) : null;
-      totalBytes += symbolicLink ? bytes!.byteLength : metadata!.size;
-      if (totalBytes > MAX_PROCESS_SNAPSHOT_BYTES) {
-        throw new Error("Workspace exceeds the 512 MiB exec checkpoint scan limit.");
-      }
-      const restorable = symbolicLink || metadata!.size <= MAX_SNAPSHOT_BYTES;
+        : entrySize <= MAX_SNAPSHOT_BYTES ? await readFile(target) : null;
+      const restorable = symbolicLink || entrySize <= MAX_SNAPSHOT_BYTES;
       const kind: SnapshotKind = symbolicLink
         ? (await stat(target).catch(() => undefined))?.isDirectory()
           ? "symlink-directory"
@@ -558,17 +750,21 @@ async function readWorkspaceSnapshot(root: string): Promise<Map<string, Workspac
       const hash = bytes
         ? createHash("sha256").update(bytes).digest("hex")
         : await hashFile(target);
-      const path = relative(root, target).split(sep).join("/");
-      snapshots.set(path, {
+      const snapshotEntry: WorkspaceSnapshotEntry = {
         hash: `${snapshotPrefix(kind)}${hash}`,
         bytes,
         restorable,
         kind,
-      });
+      };
+      if (!symbolicLink && allowMetadataCache && metadata) {
+        cacheProcessFileSnapshot(target, metadata.size, metadata.mtimeMs, metadata.ctimeMs, snapshotEntry);
+      }
+      snapshots.set(path, snapshotEntry);
     }
   }
 
-  await visit(root);
+  const workerCount = Math.min(PROCESS_SNAPSHOT_CONCURRENCY, Math.max(1, fileCandidates.length));
+  await Promise.all(Array.from({ length: workerCount }, () => processWorker()));
   return snapshots;
 }
 

@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import Editor, { loader } from "@monaco-editor/react";
 // Monaco's public entry registers every language; the internal API keeps this workspace bundle lean.
 // @ts-expect-error The ESM API entry has runtime code but no public package type export.
@@ -72,46 +73,146 @@ function fileLanguage(path: string): string {
   return "plaintext";
 }
 
+function resolveThemeName(): "vibeharness-dark" | "vibeharness-light" {
+  return document.documentElement.dataset.theme === "light"
+    ? "vibeharness-light"
+    : "vibeharness-dark";
+}
+
 export function WorkspaceMonacoEditor({
   path,
   value,
   onChange,
   onSave,
+  initialViewPosition,
+  onViewPositionChange,
 }: {
   readonly path: string;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly onSave: () => void;
+  readonly initialViewPosition?: {
+    readonly scrollTop: number;
+    readonly lineNumber?: number;
+    readonly column?: number;
+  } | null;
+  readonly onViewPositionChange?: (path: string, position: {
+    readonly scrollTop: number;
+    readonly lineNumber?: number;
+    readonly column?: number;
+  }) => void;
 }) {
+  const [monacoTheme, setMonacoTheme] = useState<"vibeharness-dark" | "vibeharness-light">(resolveThemeName);
+  const editorRef = useRef<Parameters<NonNullable<React.ComponentProps<typeof Editor>["onMount"]>>[0] | null>(null);
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const onViewPositionChangeRef = useRef(onViewPositionChange);
+  onViewPositionChangeRef.current = onViewPositionChange;
+  const initialViewPositionRef = useRef(initialViewPosition);
+  initialViewPositionRef.current = initialViewPosition;
   const modelPath = monaco.Uri.from({ scheme: "file", path: `/${path}` }).toString();
+
+  useEffect(() => {
+    setMonacoTheme(resolveThemeName());
+    const observer = new MutationObserver(() => {
+      setMonacoTheme(resolveThemeName());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  const applyViewPosition = (
+    editorInstance: NonNullable<typeof editorRef.current>,
+    position: typeof initialViewPosition,
+  ) => {
+    if (!position) return;
+    if (position.lineNumber !== undefined) {
+      editorInstance.setPosition({
+        lineNumber: position.lineNumber,
+        column: position.column ?? 1,
+      });
+    }
+    if (position.scrollTop > 0) {
+      editorInstance.setScrollTop(position.scrollTop);
+    }
+  };
+
+  useEffect(() => {
+    const editorInstance = editorRef.current;
+    if (!editorInstance) return;
+    const timer = window.requestAnimationFrame(() => {
+      if (pathRef.current === path) applyViewPosition(editorInstance, initialViewPositionRef.current);
+    });
+    return () => window.cancelAnimationFrame(timer);
+  }, [path]);
+
   return <Editor
     height="100%"
     path={modelPath}
     language={fileLanguage(path)}
     value={value}
-    theme="vibeharness-dark"
+    theme={monacoTheme}
     beforeMount={(editorApi) => {
       editorApi.editor.defineTheme("vibeharness-dark", {
         base: "vs-dark",
         inherit: true,
         rules: [],
         colors: {
-          "editor.background": "#10121600",
-          "editor.foreground": "#d8dee9",
-          "editorLineNumber.foreground": "#737b89",
+          "editor.background": "#11141a",
+          "editorGutter.background": "#11141a",
+          "editorStickyScroll.background": "#171b23",
+          "editorStickyScrollHover.background": "#1f2530",
+          "editorStickyScroll.border": "#2a3140",
+          "editorOverviewRuler.border": "#00000000",
+          "editorLineNumber.foreground": "#6f7786",
           "editorLineNumber.activeForeground": "#d6dae2",
           "editor.selectionBackground": "#365b8a80",
-          "editor.lineHighlightBackground": "#ffffff08",
+          "editor.lineHighlightBackground": "#ffffff09",
+          "scrollbar.shadow": "#00000055",
+          "scrollbarSlider.background": "#ffffff18",
+          "scrollbarSlider.hoverBackground": "#ffffff2e",
+          "scrollbarSlider.activeBackground": "#ffffff44",
+        },
+      });
+      editorApi.editor.defineTheme("vibeharness-light", {
+        base: "vs",
+        inherit: true,
+        rules: [],
+        colors: {
+          "editor.background": "#ffffff",
+          "editorGutter.background": "#ffffff",
+          "editorStickyScroll.background": "#f6f8fa",
+          "editorStickyScrollHover.background": "#eef2f6",
+          "editorStickyScroll.border": "#d8dee4",
+          "editorOverviewRuler.border": "#00000000",
+          "scrollbarSlider.background": "#00000018",
+          "scrollbarSlider.hoverBackground": "#0000002d",
+          "scrollbarSlider.activeBackground": "#00000044",
         },
       });
     }}
     onChange={(nextValue) => onChange(nextValue ?? "")}
     onMount={(editorInstance, editorApi) => {
+      editorRef.current = editorInstance;
       editorInstance.addCommand(editorApi.KeyMod.CtrlCmd | editorApi.KeyCode.KeyS, onSave);
+      applyViewPosition(editorInstance, initialViewPositionRef.current);
+      const emit = () => {
+        const position = editorInstance.getPosition();
+        onViewPositionChangeRef.current?.(pathRef.current, {
+          scrollTop: editorInstance.getScrollTop(),
+          ...(position ? { lineNumber: position.lineNumber, column: position.column } : {}),
+        });
+      };
+      editorInstance.onDidScrollChange(emit);
+      editorInstance.onDidChangeCursorPosition(emit);
     }}
     options={{
       automaticLayout: true,
       minimap: { enabled: false },
+      overviewRulerBorder: false,
       fontFamily: "var(--font-mono), Consolas, monospace",
       fontSize: 12,
       lineHeight: 20,
@@ -120,10 +221,10 @@ export function WorkspaceMonacoEditor({
       scrollBeyondLastLine: false,
       renderLineHighlight: "line",
       wordWrap: "off",
-      padding: { top: 10, bottom: 14 },
+      padding: { top: 10, bottom: 16 },
       bracketPairColorization: { enabled: true },
       guides: { bracketPairs: true, indentation: true },
-      stickyScroll: { enabled: true },
+      stickyScroll: { enabled: true, maxLineCount: 4 },
       smoothScrolling: true,
     }}
   />;

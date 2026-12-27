@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   lstat,
-  mkdir,
   readFile,
   realpath,
   rename,
@@ -9,6 +8,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  isMissingFileError,
+  isReadOnlyOrPermissionError,
+  resolveGlobalConfigBase,
+  resolveOwnedDirectorySegments,
+  workspaceStorageKey,
+} from "../../platform/storagePaths.js";
 
 export type ApprovalRuleKind = "tool" | "path" | "command-exact" | "command-prefix";
 
@@ -45,22 +51,40 @@ function isMissingPath(error: unknown): boolean {
     && (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
-async function safeRulesPath(workspace: string, create: boolean): Promise<string | null> {
-  const root = await realpath(resolve(workspace));
-  const directory = join(root, APPROVAL_RULES_DIRECTORY);
-  const info = await lstat(directory).catch((error: unknown) => {
+async function safeGlobalRulesPath(workspace: string, create: boolean): Promise<string | null> {
+  const directory = await resolveOwnedDirectorySegments(
+    resolveGlobalConfigBase(),
+    ["VibeHarness", "approvals", workspaceStorageKey(workspace)],
+    create,
+    "Approval rules",
+  );
+  if (!directory) return null;
+  const file = join(directory, "approvals.json");
+  const fileInfo = await lstat(file).catch((error: unknown) => {
     if (isMissingPath(error)) return null;
     throw error;
   });
-  if (!info && !create) return null;
-  if (info?.isSymbolicLink()) throw new TypeError("Approval rules directory cannot be a symbolic link.");
-  if (info && !info.isDirectory()) throw new TypeError("Approval rules path must be a directory.");
-  if (!info) await mkdir(directory);
-  const actualDirectory = await realpath(directory);
-  if (actualDirectory !== root && !actualDirectory.startsWith(`${root}${sep}`)) {
-    throw new TypeError("Approval rules directory escapes the workspace.");
+  if (fileInfo?.isSymbolicLink()) throw new TypeError("Approval rules file cannot be a symbolic link.");
+  if (fileInfo && !fileInfo.isFile()) throw new TypeError("Approval rules path must be a file.");
+  return file;
+}
+
+async function safeLegacyRulesPath(workspace: string): Promise<string | null> {
+  if (!workspace.trim()) return null;
+  let directory: string | null;
+  try {
+    directory = await resolveOwnedDirectorySegments(
+      resolve(workspace),
+      [APPROVAL_RULES_DIRECTORY],
+      false,
+      "Approval rules",
+    );
+  } catch (error) {
+    if (isMissingFileError(error) || isReadOnlyOrPermissionError(error)) return null;
+    throw error;
   }
-  const file = join(actualDirectory, "approvals.json");
+  if (!directory) return null;
+  const file = join(directory, "approvals.json");
   const fileInfo = await lstat(file).catch((error: unknown) => {
     if (isMissingPath(error)) return null;
     throw error;
@@ -90,23 +114,35 @@ function parseRule(value: unknown): ApprovalRule | undefined {
   };
 }
 
-export async function readApprovalRules(workspace: string): Promise<ApprovalRule[]> {
-  const file = await safeRulesPath(workspace, false);
-  if (!file) return [];
+async function readRulesFromFile(file: string): Promise<ApprovalRule[] | undefined> {
   try {
     const raw = JSON.parse(await readFile(file, "utf8")) as { rules?: unknown };
     return Array.isArray(raw.rules)
       ? raw.rules.map(parseRule).filter((rule): rule is ApprovalRule => rule !== undefined)
       : [];
   } catch (error) {
-    if (isMissingPath(error)) return [];
+    if (isMissingPath(error)) return undefined;
     if (error instanceof SyntaxError) return [];
     throw error;
   }
 }
 
+export async function readApprovalRules(workspace: string): Promise<ApprovalRule[]> {
+  const globalFile = await safeGlobalRulesPath(workspace, false);
+  if (globalFile) {
+    const globalRules = await readRulesFromFile(globalFile);
+    if (globalRules !== undefined) return globalRules;
+  }
+  const legacyFile = await safeLegacyRulesPath(workspace);
+  if (legacyFile) {
+    const legacyRules = await readRulesFromFile(legacyFile);
+    if (legacyRules !== undefined) return legacyRules;
+  }
+  return [];
+}
+
 async function writeRules(workspace: string, rules: readonly ApprovalRule[]): Promise<void> {
-  const file = await safeRulesPath(workspace, true);
+  const file = await safeGlobalRulesPath(workspace, true);
   if (!file) throw new Error("Approval rules path could not be prepared.");
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {

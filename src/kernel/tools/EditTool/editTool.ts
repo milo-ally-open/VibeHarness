@@ -16,6 +16,13 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { applyTextEdit, lineOfOffset } from "../../workspace/Files/textEdit.js";
 import { readTextFile, shapeTextFile } from "../../workspace/Files/textFile.js";
 import { countTextChangeStats } from "../../workspace/Files/changeStats.js";
+import {
+  resolveFolderPathTarget,
+  resolvePluginWorkspaceFolders,
+  SessionAccessPolicyToken,
+  sessionHasFullAccess,
+  WorkspaceFolderRegistryToken,
+} from "../../workspace/Folders/workspaceFolders.js";
 import { z } from "zod";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1), protectedRoot: z.string().min(1) });
@@ -42,6 +49,7 @@ export const edit = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken, SessionDirectoryToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -68,20 +76,27 @@ export const edit = definePlugin({
       ].join(" "),
       inputSchema: z.object({
         path: z.string().min(1),
+        folder: z.string().trim().min(1).optional(),
         oldText: z.string().min(1),
         newText: z.string(),
       }),
       permissions: ["workspace:edit"],
       taskWorkspace: true,
     },
-    execute: async ({ path, oldText, newText }, execution) => {
+    execute: async ({ path, folder, oldText, newText }, execution) => {
       const replacementBytes = Buffer.byteLength(newText, "utf8");
       if (replacementBytes > replacementProgram.value()) {
         throw new Error(
           `Replacement exceeds the configured ${replacementProgram.value()}-byte limit.`,
         );
       }
-      const target = await editablePath(root, protectedRoot, path);
+      const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
+      const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
+      const resolved = await resolveFolderPathTarget(workspaceFolders, protectedRoot, path, {
+        ...(folder ? { folder } : {}),
+        ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
+      });
+      const target = resolved.path;
       const source = await readTextFile(target);
       if (!source.ok) {
         throw new Error(`The target cannot be safely edited (${source.reason}).`);
@@ -103,8 +118,10 @@ export const edit = definePlugin({
         sessionsDirectory,
         sessionId: execution.sessionId,
         runId: execution.runId,
-        workspaceRoot: root,
-        path: relative(root, target),
+        workspaceRoot: resolved.canonicalFolderRoot,
+        path: resolved.relativePath,
+        displayPath: resolved.displayPath,
+        ...(resolved.outsideWorkspace ? { outsideWorkspace: true } : {}),
         mutate: async () => {
           await writeFile(target, updatedText, "utf8");
         },
@@ -114,7 +131,7 @@ export const edit = definePlugin({
       const changed = change === undefined || change.added > 0 || change.removed > 0;
       return {
         content: [
-          `Edited workspace file ${path}.`,
+          `Edited workspace file ${resolved.displayPath || path}.`,
           ...(outcome.level === "exact"
             ? []
             : [`Matched with ${outcome.level} tolerance.`]),
@@ -123,7 +140,7 @@ export const edit = definePlugin({
             : []),
         ].join("\n"),
         fileChanges: changed ? [{
-          path: relative(root, target).split(sep).join("/"),
+          path: resolved.displayPath,
           operation: "edit_file",
           ...(change === undefined ? {} : change),
         }] : [],

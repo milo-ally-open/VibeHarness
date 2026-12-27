@@ -1,4 +1,0 @@
-run(git show HEAD:packages/tool/src/tool.ts) -> failed
-run(git show HEAD:packages/model/src/model.ts) -> failed
-run(git show HEAD:packages/context/src/context.ts) -> failed
-run(git show HEAD:packages/loop/src/agent-loop.ts) -> failed

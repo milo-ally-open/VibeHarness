@@ -16,6 +16,7 @@ import {
   VideoProcessRunnerToken,
   videoTool,
 } from "./videoTool.js";
+import { SessionAccessPolicyToken } from "../../workspace/Folders/workspaceFolders.js";
 import {
   inspectVideo,
   parseFfprobeJson,
@@ -312,6 +313,62 @@ test("read_video rejects symlinked video inputs that could escape the workspace"
     expect(result.isError).toBe(true);
     expect(result.content).toContain("regular file");
     expect(runner.calls).toHaveLength(0);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("read_video inspects videos outside the workspace only when Full Access policy allows it", async () => {
+  const base = await mkdtemp(join(tmpdir(), "vibeharness-video-full-access-"));
+  roots.push(base);
+  const workspaceRoot = join(base, "workspace");
+  const protectedRoot = join(base, "protected");
+  const externalVideos = join(base, "Videos");
+  await Promise.all([mkdir(workspaceRoot), mkdir(protectedRoot), mkdir(externalVideos)]);
+  const externalClip = join(externalVideos, "wallpaper.mp4");
+  await writeFile(externalClip, Buffer.alloc(2048));
+
+  const runner = fakeRunner();
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "video-full-test.runner",
+          version: "1",
+          provides: [VideoProcessRunnerToken],
+        }, (context) => {
+          context.provide(VideoProcessRunnerToken, runner);
+        }),
+      },
+      {
+        plugin: definePlugin({
+          name: "video-full-test.access",
+          version: "1",
+          provides: [SessionAccessPolicyToken],
+        }, (context) => {
+          context.provide(SessionAccessPolicyToken, {
+            isFullAccess: (sessionId) => sessionId === "full-session" || sessionId === "full-subagent",
+          });
+        }),
+      },
+      { plugin: createToolCatalog({ name: "video-full-test.catalog", version: "1" }) },
+      { plugin: videoTool, config: { workspaceRoot, protectedRoot } },
+    ],
+  });
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const blocked = await catalog.execute("read_video", {
+      path: externalClip,
+      mode: "meta",
+    }, { sessionId: "ask-session", runId: "r-ask" });
+    expect(blocked.isError).toBe(true);
+
+    const allowed = await catalog.execute("read_video", {
+      path: externalClip,
+      mode: "meta",
+    }, { sessionId: "full-subagent", runId: "r-full" });
+    expect(allowed.isError).not.toBe(true);
+    expect(allowed.content).toContain("1920x1080");
   } finally {
     await runtime.dispose();
   }

@@ -1,12 +1,16 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   commitGitChanges,
+  amendGitCommit,
+  applyGitStash,
   createGitBranch,
+  deleteGitBranch,
+  dropGitStash,
   discardGitPaths,
   getGitDiff,
   getGitCommitDetail,
@@ -15,8 +19,11 @@ import {
   GitUnavailableError,
   listGitBranches,
   listGitCommits,
+  listGitStashes,
   pullGitChanges,
   pushGitChanges,
+  renameGitBranch,
+  saveGitStash,
   stageGitPaths,
   unstageGitPaths,
 } from "./git.js";
@@ -67,6 +74,90 @@ test("Git status and diff stay scoped to changed workspace files", async () => {
   });
   expect(await getGitDiff(repository, "tracked.txt")).toContain("+after");
   await expect(getGitDiff(repository, "../outside.txt")).rejects.toBeInstanceOf(GitUnavailableError);
+});
+
+test("refreshing status does not rewrite the Git index", async () => {
+  const root = await createWriteRepository();
+  try {
+    const tracked = join(root, "tracked.txt");
+    await writeFile(tracked, "unchanged\n");
+    await execFileAsync("git", ["-C", root, "add", "tracked.txt"]);
+    await execFileAsync("git", ["-C", root, "commit", "-m", "initial"]);
+    const index = join(root, ".git", "index");
+    const before = await readFile(index);
+    await utimes(tracked, new Date("2001-01-01"), new Date("2001-01-01"));
+    expect((await getGitStatus(root)).files).toEqual([]);
+    expect(await readFile(index)).toEqual(before);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("status preserves rename sources and history supports paging", async () => {
+  const root = await createWriteRepository();
+  try {
+    await writeFile(join(root, "old name.txt"), "content\n");
+    await execFileAsync("git", ["-C", root, "add", "."]);
+    await execFileAsync("git", ["-C", root, "commit", "-m", "first"]);
+    await execFileAsync("git", ["-C", root, "mv", "old name.txt", "new name.txt"]);
+    const status = await getGitStatus(root);
+    expect(status.files).toHaveLength(1);
+    expect(status.files[0]).toMatchObject({ path: "new name.txt", originalPath: "old name.txt", index: "R" });
+    expect(await getGitDiff(root, "new name.txt", true)).toContain("rename from old name.txt");
+    await unstageGitPaths(root, ["new name.txt"]);
+    expect((await getGitStatus(root)).files.every((file) => file.untracked || !file.index.trim())).toBe(true);
+    await execFileAsync("git", ["-C", root, "add", "-A"]);
+    await execFileAsync("git", ["-C", root, "commit", "-m", "second"]);
+    const all = await listGitCommits(root);
+    expect((await listGitCommits(root, 1, 1))[0]?.hash).toBe(all[1]?.hash);
+    await expect(listGitCommits(root, 1, -1)).rejects.toThrow("Invalid Git history offset");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("stash and branch management preserve work and reject unsafe deletion", async () => {
+  const root = await createWriteRepository();
+  try {
+    await writeFile(join(root, "tracked.txt"), "before\n");
+    await execFileAsync("git", ["-C", root, "add", "."]);
+    await execFileAsync("git", ["-C", root, "commit", "-m", "initial"]);
+    await writeFile(join(root, "tracked.txt"), "after\n");
+    await writeFile(join(root, "untracked.txt"), "new\n");
+    await saveGitStash(root, "work in progress", true);
+    expect((await getGitStatus(root)).files).toHaveLength(0);
+    const [stash] = await listGitStashes(root);
+    expect(stash?.subject).toContain("work in progress");
+    await applyGitStash(root, stash!.hash);
+    expect((await getGitStatus(root)).files).toHaveLength(2);
+    expect(await listGitStashes(root)).toHaveLength(1);
+    await dropGitStash(root, stash!.hash);
+    expect(await listGitStashes(root)).toHaveLength(0);
+    await createGitBranch(root, "feature");
+    await renameGitBranch(root, "feature", "renamed");
+    await expect(deleteGitBranch(root, "renamed")).rejects.toBeInstanceOf(GitUnavailableError);
+    const current = (await getGitStatus(root)).branch;
+    expect(current).toBe("renamed");
+    await createGitBranch(root, "other");
+    await deleteGitBranch(root, "renamed");
+    expect((await listGitBranches(root)).some((branch) => branch.name === "renamed")).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("amend checks the reviewed HEAD before rewriting a commit", async () => {
+  const root = await createWriteRepository();
+  try {
+    await writeFile(join(root, "file.txt"), "content\n");
+    await execFileAsync("git", ["-C", root, "add", "."]);
+    const initial = await commitGitChanges(root, "initial");
+    await expect(amendGitCommit(root, "updated", "0".repeat(40))).rejects.toBeInstanceOf(GitUnavailableError);
+    await amendGitCommit(root, "updated", initial.hash);
+    expect((await listGitCommits(root, 1))[0]?.subject).toBe("updated");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("Git commit details return the selected commit patch and reject options", async () => {

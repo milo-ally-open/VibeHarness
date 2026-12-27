@@ -2,10 +2,11 @@ type PlanReplyMessage = {
   readonly role: string;
   readonly content: string;
   readonly createdAt?: string;
+  readonly toolCalls?: readonly unknown[];
 };
 
 type PlanReplyTurn = {
-  readonly mode?: "default" | "plan" | "goal";
+  readonly mode?: "default" | "plan" | "goal" | "learn";
   readonly startedAt?: string;
 };
 
@@ -38,21 +39,37 @@ export function latestPlanReplyMessageIndex(
   const nextRunStart = turns.slice(planTurnIndex + 1)
     .map((turn) => parseTimestamp(turn.startedAt))
     .find((timestamp) => timestamp !== undefined && (runStart === undefined || timestamp > runStart));
-  const targetUserMessageIndex = runStart === undefined
+  let targetUserMessageIndex = runStart === undefined
     ? userMessageIndexAtOrdinal(messages, planTurnIndex)
     : messages.findIndex((message) => message.role === "user"
       && isWithinRun(message.createdAt, runStart, nextRunStart));
+  // The user message can be persisted immediately before the run journal starts.
+  if (runStart !== undefined) {
+    let preceding = -1;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      const timestamp = parseTimestamp(message?.createdAt);
+      if (message?.role === "user" && timestamp !== undefined && timestamp <= runStart) {
+        preceding = index;
+        break;
+      }
+    }
+    if (preceding >= 0 && (targetUserMessageIndex < 0
+      || !messages.slice(preceding + 1, targetUserMessageIndex).some((message) => message.role === "assistant"))) {
+      targetUserMessageIndex = preceding;
+    }
+  }
   if (targetUserMessageIndex < 0) return -1;
 
+  let replyIndex = -1;
   for (let index = targetUserMessageIndex + 1; index < messages.length; index += 1) {
     const message = messages[index];
     const messageTime = parseTimestamp(message?.createdAt);
-    if (nextRunStart !== undefined && message?.role === "user"
-      && messageTime !== undefined
-      && messageTime >= nextRunStart) return -1;
-    if (message?.role === "assistant" && message.content.trim()) return index;
+    if (nextRunStart !== undefined && messageTime !== undefined && messageTime >= nextRunStart) break;
+    if (message?.role === "user" && nextRunStart === undefined && runStart === undefined) break;
+    if (message?.role === "assistant" && !message.toolCalls?.length && message.content.trim()) replyIndex = index;
   }
-  return -1;
+  return replyIndex;
 }
 
 function userMessageIndexAtOrdinal(

@@ -282,7 +282,7 @@ test("skips empty messages and omits unsupported image-only turns without sendin
     apiKey: "test-key",
     baseUrl: "https://api.deepseek.com/anthropic",
     model: "deepseek-chat",
-    supportsImages: false,
+    supportsVision: false,
   }, async (_input, init) => {
     capturedBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
     return new Response([

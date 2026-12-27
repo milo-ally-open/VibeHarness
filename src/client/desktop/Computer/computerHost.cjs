@@ -9,6 +9,7 @@
  * - Screen capture (`desktopCapturer`) and native input execution via `drivers/index.cjs`
  */
 const electron = require("electron");
+const { translateHost } = require("../I18n/hostI18n.cjs");
 const { createPlatformDriver } = require("./drivers/index.cjs");
 
 const SCREENSHOT_MAX_WIDTH = 1568;
@@ -18,6 +19,7 @@ const TAKEOVER_EXITED_ERROR =
   "User exited Computer Use takeover mode (Esc / Stop). Desktop control was returned to the user and this action was cancelled; the Agent itself was not aborted and may continue without desktop control or call session(action='enter') to re-enter if needed.";
 
 function createComputerHostController(options = {}) {
+  const resolveLocale = () => (typeof options.getLocale === "function" ? options.getLocale() : "zh-CN");
   const BrowserWindow = options.BrowserWindow || electron.BrowserWindow;
   const desktopCapturer = options.desktopCapturer || electron.desktopCapturer;
   const screen = options.screen || electron.screen;
@@ -49,6 +51,8 @@ function createComputerHostController(options = {}) {
   let overlayWindow = null;
   let overlayDesiredShowStop = true;
   let borderWindows = [];
+  let agentCursorWindow = null;
+  let agentCursorPos = null;
   let toastHideTimer = null;
   let escPollTimer = null;
   let lastFullScreenshot = null;
@@ -62,12 +66,13 @@ function createComputerHostController(options = {}) {
   function setStatusPillText(text, showStop = true) {
     if (!overlayWindow || overlayWindow.isDestroyed()) return;
     const escapedText = JSON.stringify(String(text));
+    const escapedStop = JSON.stringify(translateHost(resolveLocale(), "computer.overlayStop"));
     void overlayWindow.webContents
-      .executeJavaScript(`window.__vhSetStatus && window.__vhSetStatus(${escapedText}, ${Boolean(showStop)})`)
+      .executeJavaScript(`window.__vhSetStatus && window.__vhSetStatus(${escapedText}, ${Boolean(showStop)}, ${escapedStop})`)
       .catch(() => undefined);
   }
 
-  function showOverlay(statusText = "Agent 正在操作桌面 · 按 Esc 退出", showStop = true) {
+  function showOverlay(statusText = translateHost(resolveLocale(), "computer.overlayActive"), showStop = true) {
     if (!BrowserWindow || !screen || options.disableOverlay) return;
     try {
       overlayDesiredShowStop = Boolean(showStop);
@@ -121,15 +126,18 @@ function createComputerHostController(options = {}) {
           <div style="display:inline-flex;align-items:center;gap:8px;padding:5px 8px 5px 12px;border-radius:999px;background:rgba(15,23,42,0.92);border:1px solid rgba(99,102,241,0.65);color:#f8fafc;font-size:12px;font-weight:600;box-shadow:0 4px 18px rgba(0,0,0,0.4);">
             <span id="vh-dot" style="width:7px;height:7px;border-radius:999px;background:#38bdf8;box-shadow:0 0 8px #38bdf8;flex-shrink:0;"></span>
             <span id="vh-status">${statusText}</span>
-            <a id="vh-stop" href="vibe-cu://exit" style="margin-left:4px;padding:2px 8px;border-radius:999px;background:rgba(239,68,68,0.22);border:1px solid rgba(248,113,113,0.55);color:#fecaca;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer;">停止</a>
+            <a id="vh-stop" href="vibe-cu://exit" style="margin-left:4px;padding:2px 8px;border-radius:999px;background:rgba(239,68,68,0.22);border:1px solid rgba(248,113,113,0.55);color:#fecaca;font-size:11px;font-weight:600;text-decoration:none;cursor:pointer;">${translateHost(resolveLocale(), "computer.overlayStop")}</a>
           </div>
           <script>
-            window.__vhSetStatus = (text, showStop) => {
+            window.__vhSetStatus = (text, showStop, stopLabel) => {
               const s = document.getElementById("vh-status");
               const b = document.getElementById("vh-stop");
               const d = document.getElementById("vh-dot");
               if (s) s.textContent = text;
-              if (b) b.style.display = showStop ? "inline-block" : "none";
+              if (b) {
+                b.style.display = showStop ? "inline-block" : "none";
+                if (typeof stopLabel === "string") b.textContent = stopLabel;
+              }
               if (d) d.style.background = showStop ? "#38bdf8" : "#f87171";
             };
           </script>
@@ -225,8 +233,237 @@ function createComputerHostController(options = {}) {
     }
   }
 
+  const AGENT_CURSOR_WIN_SIZE = 96;
+  const AGENT_CURSOR_HOTSPOT_X = 28;
+  const AGENT_CURSOR_HOTSPOT_Y = 28;
+  const AGENT_CURSOR_ANIM_MS = typeof options.cursorAnimationMs === "number" ? Math.max(0, options.cursorAnimationMs) : 130;
+
+  function ensureAgentCursorWindow(initialX, initialY) {
+    if (!BrowserWindow || !screen || options.disableOverlay) return;
+    try {
+      const display = screen.getPrimaryDisplay();
+      const work = display?.workArea || { x: 0, y: 0, width: 1920, height: 1080 };
+      const targetX = typeof initialX === "number"
+        ? Math.round(initialX)
+        : agentCursorPos?.x ?? Math.round(work.x + work.width / 2);
+      const targetY = typeof initialY === "number"
+        ? Math.round(initialY)
+        : agentCursorPos?.y ?? Math.round(work.y + 72);
+      agentCursorPos = { x: targetX, y: targetY };
+      const winX = targetX - AGENT_CURSOR_HOTSPOT_X;
+      const winY = targetY - AGENT_CURSOR_HOTSPOT_Y;
+
+      if (!agentCursorWindow || agentCursorWindow.isDestroyed()) {
+        agentCursorWindow = new BrowserWindow({
+          x: winX,
+          y: winY,
+          width: AGENT_CURSOR_WIN_SIZE,
+          height: AGENT_CURSOR_WIN_SIZE,
+          show: false,
+          frame: false,
+          transparent: true,
+          alwaysOnTop: true,
+          skipTaskbar: true,
+          resizable: false,
+          focusable: false,
+          hasShadow: false,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        });
+        agentCursorWindow.setIgnoreMouseEvents(true);
+        agentCursorWindow.setAlwaysOnTop(true, "screen-saver");
+        agentCursorWindow.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true });
+        agentCursorWindow.once("ready-to-show", () => {
+          if (agentCursorWindow && !agentCursorWindow.isDestroyed() && sessionActive) {
+            agentCursorWindow.setIgnoreMouseEvents(true);
+            agentCursorWindow.showInactive();
+          }
+        });
+        const cursorHtml = `<!doctype html><html><body style="margin:0;width:100vw;height:100vh;overflow:hidden;background:transparent;user-select:none;">
+          <style>
+            @keyframes vhRing { 0% { transform: scale(0.28); opacity: 0.95; } 100% { transform: scale(1.7); opacity: 0; } }
+            @keyframes vhHold { 0%,100% { transform: scale(0.82); opacity: 0.85; } 50% { transform: scale(1.15); opacity: 0.45; } }
+            #wrap { position:relative; width:96px; height:96px; }
+            #ring, #ring2 {
+              position:absolute; left:14px; top:14px; width:28px; height:28px; border-radius:999px;
+              border:2.5px solid #38bdf8; box-shadow:0 0 12px rgba(56,189,248,0.85);
+              opacity:0; pointer-events:none; box-sizing:border-box;
+            }
+            #ring.active { animation: vhRing 0.42s cubic-bezier(0.22,1,0.36,1) forwards; }
+            #ring2.active { animation: vhRing 0.42s cubic-bezier(0.22,1,0.36,1) 0.11s forwards; }
+            #ring.right { border-color:#f59e0b; box-shadow:0 0 12px rgba(245,158,11,0.85); }
+            #ring.error { border-color:#ef4444; box-shadow:0 0 12px rgba(239,68,68,0.9); }
+            #ring.hold { opacity:0.9; border-color:#818cf8; animation: vhHold 1s ease-in-out infinite; }
+            #ptr {
+              position:absolute; left:24px; top:24px; width:26px; height:28px;
+              transform-origin: 4px 4px; transition: transform 90ms ease-out;
+              filter: drop-shadow(0 2px 6px rgba(15,23,42,0.65));
+            }
+            #ptr.press { transform: scale(0.84) translate(1px, 1px); }
+            #tag {
+              position:absolute; left:46px; top:46px; padding:1px 6px; border-radius:999px;
+              background:rgba(15,23,42,0.9); border:1px solid rgba(56,189,248,0.75);
+              color:#e0f2fe; font-family:-apple-system,Segoe UI,sans-serif; font-size:10px; font-weight:700;
+              letter-spacing:0.02em; box-shadow:0 2px 8px rgba(0,0,0,0.45); white-space:nowrap;
+            }
+          </style>
+          <div id="wrap">
+            <div id="ring"></div>
+            <div id="ring2"></div>
+            <svg id="ptr" viewBox="0 0 24 26" fill="none">
+              <defs>
+                <linearGradient id="g" x1="2" y1="2" x2="20" y2="24" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#38bdf8"/>
+                  <stop offset="60%" stop-color="#6366f1"/>
+                  <stop offset="100%" stop-color="#8b5cf6"/>
+                </linearGradient>
+              </defs>
+              <path d="M4 3L20 12.5L12.6 15.1L9.2 22.8L4 3Z" fill="url(#g)" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <div id="tag">Agent</div>
+          </div>
+          <script>
+            window.__vhCursorAction = (kind) => {
+              const ptr = document.getElementById("ptr");
+              const ring = document.getElementById("ring");
+              const ring2 = document.getElementById("ring2");
+              const tag = document.getElementById("tag");
+              if (!ptr || !ring || !ring2) return;
+              ring.className = "";
+              ring2.className = "";
+              void ring.offsetWidth;
+              if (kind === "hold" || kind === "drag_start") {
+                ptr.classList.add("press");
+                ring.className = "hold";
+                if (tag) tag.textContent = kind === "drag_start" ? ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeDrag"))} : ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeHold"))};
+                return;
+              }
+              if (kind === "release") {
+                ptr.classList.remove("press");
+                ring.className = "active";
+                if (tag) tag.textContent = "Agent";
+                return;
+              }
+              if (kind === "right_click") {
+                ptr.classList.add("press");
+                ring.className = "active right";
+                if (tag) tag.textContent = ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeRightClick"))};
+              } else if (kind === "double_click" || kind === "triple_click") {
+                ptr.classList.add("press");
+                ring.className = "active";
+                ring2.className = "active";
+                if (tag) tag.textContent = kind === "triple_click" ? ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeTripleClick"))} : ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeDoubleClick"))};
+              } else if (kind === "scroll") {
+                ring.className = "active";
+                if (tag) tag.textContent = ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeScroll"))};
+              } else if (kind === "error") {
+                ptr.classList.remove("press");
+                ring.className = "active error";
+                if (tag) tag.textContent = ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeBlocked"))};
+              } else if (kind === "move") {
+                ptr.classList.remove("press");
+                if (tag) tag.textContent = "Agent";
+                return;
+              } else {
+                ptr.classList.add("press");
+                ring.className = "active";
+                if (tag) tag.textContent = ${JSON.stringify(translateHost(resolveLocale(), "computer.badgeClick"))};
+              }
+              setTimeout(() => { ptr.classList.remove("press"); }, 110);
+              setTimeout(() => { if (tag && !ring.classList.contains("hold")) tag.textContent = "Agent"; }, 650);
+            };
+          </script>
+        </body></html>`;
+        void agentCursorWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(cursorHtml)}`);
+      } else {
+        agentCursorWindow.setBounds({
+          x: winX,
+          y: winY,
+          width: AGENT_CURSOR_WIN_SIZE,
+          height: AGENT_CURSOR_WIN_SIZE,
+        });
+        agentCursorWindow.showInactive();
+      }
+    } catch {
+      // Virtual Agent cursor is best-effort
+    }
+  }
+
+  function moveAgentCursorInstant(x, y) {
+    ensureAgentCursorWindow(x, y);
+  }
+
+  function pulseAgentCursor(kind) {
+    if (!agentCursorWindow || agentCursorWindow.isDestroyed() || options.disableOverlay) return;
+    const escaped = JSON.stringify(String(kind));
+    void agentCursorWindow.webContents
+      ?.executeJavaScript(`window.__vhCursorAction && window.__vhCursorAction(${escaped})`)
+      .catch(() => undefined);
+  }
+
+  async function animateAgentCursorTo(targetX, targetY, epochAtStart, durationMs = AGENT_CURSOR_ANIM_MS) {
+    if (!BrowserWindow || !screen || options.disableOverlay) {
+      agentCursorPos = { x: Math.round(targetX), y: Math.round(targetY) };
+      return;
+    }
+    const startX = agentCursorPos?.x ?? Math.round(targetX);
+    const startY = agentCursorPos?.y ?? Math.round(targetY);
+    ensureAgentCursorWindow(startX, startY);
+    const endX = Math.round(targetX);
+    const endY = Math.round(targetY);
+    const dist = Math.hypot(endX - startX, endY - startY);
+    if (dist < 4 || durationMs <= 0) {
+      moveAgentCursorInstant(endX, endY);
+      return;
+    }
+    const steps = Math.max(3, Math.min(12, Math.round(durationMs / 14)));
+    const stepMs = Math.max(8, Math.round(durationMs / steps));
+    for (let i = 1; i <= steps; i += 1) {
+      if (epochAtStart !== abortEpoch || !sessionActive) return;
+      const t = i / steps;
+      const eased = 1 - Math.pow(1 - t, 3);
+      moveAgentCursorInstant(startX + (endX - startX) * eased, startY + (endY - startY) * eased);
+      if (i < steps) {
+        await new Promise((resolve) => setTimeout(resolve, stepMs));
+      }
+    }
+  }
+
+  function hideAgentCursor() {
+    if (agentCursorWindow && !agentCursorWindow.isDestroyed()) {
+      try { agentCursorWindow.hide(); } catch {}
+    }
+  }
+
+  function getOverlayWindowHandles() {
+    const handles = [];
+    for (const win of [overlayWindow, agentCursorWindow, ...borderWindows]) {
+      if (!win || win.isDestroyed?.() || typeof win.getNativeWindowHandle !== "function") continue;
+      try {
+        const buf = win.getNativeWindowHandle();
+        if (!buf || typeof buf.length !== "number") continue;
+        if (buf.length >= 8) handles.push(buf.readBigUInt64LE(0).toString());
+        else if (buf.length >= 4) handles.push(String(buf.readUInt32LE(0)));
+      } catch {}
+    }
+    return handles;
+  }
+
+  function filterOverlayWindows(windows, excludeHandles) {
+    if (!Array.isArray(windows)) return windows;
+    if (!excludeHandles || excludeHandles.length === 0) return windows;
+    const excluded = new Set(excludeHandles.map(String));
+    return windows
+      .filter((w) => !w?.handle || !excluded.has(String(w.handle)))
+      .map((w, idx) => (typeof w.zOrder === "number" ? { ...w, zOrder: idx } : w));
+  }
+
   function hideOverlayWindows() {
     hideBorderGlow();
+    hideAgentCursor();
     if (overlayWindow && !overlayWindow.isDestroyed()) {
       try {
         overlayWindow.hide();
@@ -295,7 +532,7 @@ function createComputerHostController(options = {}) {
     cleanupTakeoverHardware(source === "worker-esc");
     hideBorderGlow();
     if (!options.disableOverlay && BrowserWindow && screen) {
-      showOverlay("已按 Esc 退出桌面控制", false);
+      showOverlay(translateHost(resolveLocale(), "computer.overlayExited"), false);
       toastHideTimer = setTimeout(() => {
         toastHideTimer = null;
         if (!sessionActive) hideOverlayWindows();
@@ -321,21 +558,27 @@ function createComputerHostController(options = {}) {
     sessionActive = true;
     driver.enterTakeoverCursor?.();
     ensureBorderGlow();
-    showOverlay("Agent 正在操控桌面 · 按 Esc 退出", true);
+    ensureAgentCursorWindow();
+    showOverlay(translateHost(resolveLocale(), "computer.overlayControlling"), true);
     startEscMonitors();
     return { ok: true, active: sessionActive, takeoverExited: false, interrupted: false };
   }
 
   function exitComputerUseSession() {
+    const wasActive = sessionActive;
     abortEpoch += 1;
     sessionActive = false;
     pendingTakeoverExitNotice = false;
-    stopEscMonitors();
-    cleanupTakeoverHardware();
     if (toastHideTimer) {
       clearTimeout(toastHideTimer);
       toastHideTimer = null;
     }
+    if (!wasActive) {
+      hideOverlayWindows();
+      return { ok: true, active: false, takeoverExited: false, interrupted: false };
+    }
+    stopEscMonitors();
+    cleanupTakeoverHardware();
     hideOverlayWindows();
     return { ok: true, active: sessionActive, takeoverExited: false, interrupted: false };
   }
@@ -434,7 +677,8 @@ function createComputerHostController(options = {}) {
     } finally {
       if (restoreAfterCapture && sessionActive) {
         ensureBorderGlow();
-        showOverlay("Agent 正在操控桌面 · 按 Esc 退出", true);
+        ensureAgentCursorWindow();
+        showOverlay(translateHost(resolveLocale(), "computer.overlayControlling"), true);
       }
     }
   }
@@ -509,7 +753,9 @@ function createComputerHostController(options = {}) {
         const exitNotice = consumeTakeoverExitNotice();
         if (exitNotice) return exitNotice;
         showOverlay(
-          typeof command.text === "string" && command.text.trim() ? command.text.trim() : "Agent 正在操控桌面 · 按 Esc 退出",
+          typeof command.text === "string" && command.text.trim()
+            ? command.text.trim()
+            : translateHost(resolveLocale(), "computer.overlayControlling"),
           sessionActive,
         );
         return { ok: true };
@@ -535,14 +781,16 @@ function createComputerHostController(options = {}) {
         const { x, y } = resolveLogicalPoint(command.x, command.y, coordinateSpace, logicalWidth, logicalHeight);
         const driverCoords = toDriverCoords(x, y, scaleFactor);
         const action = String(command.action || "left_click");
+        const toLogical = command.toX !== undefined && command.toY !== undefined
+          ? resolveLogicalPoint(command.toX, command.toY, coordinateSpace, logicalWidth, logicalHeight)
+          : null;
         const payload = {
           op: "mouse",
           action,
           x: driverCoords.x,
           y: driverCoords.y,
-          ...(command.toX !== undefined && command.toY !== undefined
+          ...(toLogical
             ? (() => {
-                const toLogical = resolveLogicalPoint(command.toX, command.toY, coordinateSpace, logicalWidth, logicalHeight);
                 const toDriver = toDriverCoords(toLogical.x, toLogical.y, scaleFactor);
                 return { toX: toDriver.x, toY: toDriver.y };
               })()
@@ -554,11 +802,33 @@ function createComputerHostController(options = {}) {
         };
         return await withInFlightAction(async () => {
           try {
-            const res = await driver.execute(payload, {
-              shouldAbort: () => epochAtStart !== abortEpoch,
-            });
+            await animateAgentCursorTo(x, y, epochAtStart);
             if (epochAtStart !== abortEpoch) {
               return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+            }
+            if (action === "mouse_down") {
+              pulseAgentCursor("hold");
+            } else if (action === "drag" && toLogical) {
+              pulseAgentCursor("drag_start");
+            } else {
+              pulseAgentCursor(action);
+            }
+            const dragAnim = action === "drag" && toLogical
+              ? animateAgentCursorTo(toLogical.x, toLogical.y, epochAtStart, Math.min(120, AGENT_CURSOR_ANIM_MS))
+              : Promise.resolve();
+            const [res] = await Promise.all([
+              driver.execute(payload, {
+                shouldAbort: () => epochAtStart !== abortEpoch,
+              }),
+              dragAnim,
+            ]);
+            if (epochAtStart !== abortEpoch) {
+              return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
+            }
+            if (action === "drag" || action === "mouse_up") {
+              pulseAgentCursor(res?.ok ? "release" : "error");
+            } else if (!res?.ok) {
+              pulseAgentCursor("error");
             }
             return res?.ok
               ? {
@@ -570,7 +840,11 @@ function createComputerHostController(options = {}) {
                   action,
                   ...(res.feedback ? { feedback: res.feedback } : {}),
                 }
-              : { ok: false, error: res?.error || "Mouse action failed." };
+              : {
+                  ok: false,
+                  error: res?.error || "Mouse action failed.",
+                  ...(res?.feedback ? { feedback: res.feedback } : {}),
+                };
           } catch (error) {
             if (epochAtStart !== abortEpoch) {
               return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
@@ -615,7 +889,11 @@ function createComputerHostController(options = {}) {
                   action: command.action,
                   ...(res.feedback ? { feedback: res.feedback } : {}),
                 }
-              : { ok: false, error: res?.error || "Keyboard action failed." };
+              : {
+                  ok: false,
+                  error: res?.error || "Keyboard action failed.",
+                  ...(res?.feedback ? { feedback: res.feedback } : {}),
+                };
           } catch (error) {
             if (epochAtStart !== abortEpoch) {
               return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
@@ -634,12 +912,14 @@ function createComputerHostController(options = {}) {
           const exitNotice = consumeTakeoverExitNotice();
           if (exitNotice) return exitNotice;
         }
+        const excludeHandles = getOverlayWindowHandles();
         const epochAtStart = abortEpoch;
         const res = await withInFlightAction(async () => await driver.execute(
           {
             op: "windows",
             action,
             ...(typeof command.title === "string" ? { title: command.title } : {}),
+            ...(excludeHandles.length > 0 ? { excludeHandles } : {}),
           },
           { shouldAbort: () => epochAtStart !== abortEpoch },
         ));
@@ -650,7 +930,7 @@ function createComputerHostController(options = {}) {
           return {
             ok: false,
             ...(res?.foregroundWindow ? { foregroundWindow: res.foregroundWindow } : {}),
-            ...(Array.isArray(res?.windows) ? { windows: res.windows } : {}),
+            ...(Array.isArray(res?.windows) ? { windows: filterOverlayWindows(res.windows, excludeHandles) } : {}),
             error: res?.error || "Window operation failed.",
           };
         }
@@ -667,10 +947,13 @@ function createComputerHostController(options = {}) {
           width: Math.round(win.width / factor),
           height: Math.round(win.height / factor),
         });
+        const visibleWindows = Array.isArray(res.windows)
+          ? filterOverlayWindows(res.windows, excludeHandles).map(mapWindow)
+          : undefined;
         return {
           ok: true,
           ...(res.foregroundWindow ? { foregroundWindow: res.foregroundWindow } : {}),
-          ...(Array.isArray(res.windows) ? { windows: res.windows.map(mapWindow) } : {}),
+          ...(visibleWindows ? { windows: visibleWindows } : {}),
           ...(res.focused ? { focused: res.focused.x !== undefined ? mapWindow(res.focused) : res.focused } : {}),
           ...(res.feedback ? { feedback: res.feedback } : {}),
         };
@@ -688,12 +971,18 @@ function createComputerHostController(options = {}) {
               if (epochAtStart !== abortEpoch) {
                 return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
               }
-              const listRes = await driver.execute({ op: "windows", action: "list" });
+              const excludeHandles = getOverlayWindowHandles();
+              const listRes = await driver.execute({
+                op: "windows",
+                action: "list",
+                ...(excludeHandles.length > 0 ? { excludeHandles } : {}),
+              });
               if (epochAtStart !== abortEpoch) {
                 return { ok: false, active: false, takeoverExited: true, interrupted: false, error: TAKEOVER_EXITED_ERROR };
               }
-              const matched = Array.isArray(listRes?.windows)
-                ? listRes.windows.find((w) => String(w.title || "").toLowerCase().includes(needle))
+              const candidateWindows = filterOverlayWindows(listRes?.windows, excludeHandles);
+              const matched = Array.isArray(candidateWindows)
+                ? candidateWindows.find((w) => String(w.title || "").toLowerCase().includes(needle))
                 : null;
               if (matched) {
                 return {
@@ -728,7 +1017,7 @@ function createComputerHostController(options = {}) {
 
   function stop() {
     exitComputerUseSession(false);
-    for (const win of [overlayWindow, ...borderWindows]) {
+    for (const win of [overlayWindow, agentCursorWindow, ...borderWindows]) {
       if (win && !win.isDestroyed()) {
         try {
           win.close();
@@ -736,6 +1025,8 @@ function createComputerHostController(options = {}) {
       }
     }
     overlayWindow = null;
+    agentCursorWindow = null;
+    agentCursorPos = null;
     borderWindows = [];
     driver.dispose();
   }

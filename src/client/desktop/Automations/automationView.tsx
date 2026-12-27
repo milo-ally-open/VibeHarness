@@ -156,7 +156,7 @@ export function AutomationView() {
 
   return <section className="mc-automation-view">
     <header className="mc-automation-view__header">
-      <div><span className="inspector-eyebrow">AGENT SCHEDULER</span><h1>{translate("automation.title")}</h1><p>{translate("automation.description")}</p></div>
+      <div><span className="inspector-eyebrow">{translate("automation.eyebrow")}</span><h1>{translate("automation.title")}</h1><p>{translate("automation.description")}</p></div>
       <div className="mc-automation-view__actions">
         <button className="btn-quiet" onClick={() => void refresh()}><LuRefreshCw size={14} />{translate("automation.refresh")}</button>
         <button className="mc-settings__button mc-settings__button--primary" onClick={() => beginEdit()}><LuPlus size={14} />{translate("automation.create")}</button>

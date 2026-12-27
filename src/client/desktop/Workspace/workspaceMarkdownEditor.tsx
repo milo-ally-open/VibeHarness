@@ -3,6 +3,8 @@ import { Crepe, CrepeFeature } from "@milkdown/crepe";
 import { resolveMarkdownAssetPath } from "./workspaceMarkdown.js";
 import { translate } from "../I18n/i18n.js";
 import "@milkdown/crepe/theme/classic-dark.css";
+import "@milkdown/crepe/theme/common/style.css";
+import "./workspacePanel.css";
 
 type RawFileResponse = { readonly contentBase64: string; readonly mime: string };
 
@@ -13,12 +15,13 @@ function bytesToBlobUrl(contentBase64: string, mime: string): string {
   return URL.createObjectURL(new Blob([bytes], { type: mime }));
 }
 
-export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange, onSave }: {
+export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange, onSave, resolveWorkspaceAssets = true }: {
   readonly content: string;
   readonly path: string;
   readonly workspacePath: string;
   readonly onChange: (value: string) => void;
   readonly onSave: () => void;
+  readonly resolveWorkspaceAssets?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Crepe | null>(null);
@@ -81,7 +84,7 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
 
   useEffect(() => {
     const root = rootRef.current;
-    if (!root) return;
+    if (!root || !resolveWorkspaceAssets) return;
     let disposed = false;
     const urls = new Set<string>();
     const inFlight = new Map<HTMLImageElement, string>();
@@ -157,7 +160,7 @@ export function WorkspaceMarkdownEditor({ content, path, workspacePath, onChange
       window.removeEventListener("vibe-workspace-changed", refreshChangedAssets);
       for (const url of urls) URL.revokeObjectURL(url);
     };
-  }, [path, workspacePath]);
+  }, [path, workspacePath, resolveWorkspaceAssets]);
 
   return <div className="workspace-markdown-editor">
     {error && <div className="workspace-markdown-editor__error" role="status">{error}</div>}

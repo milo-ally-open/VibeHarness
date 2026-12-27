@@ -41,14 +41,16 @@ test("persists one hidden mode note and replaces it when the session mode change
   await ensureSessionModeContext(sessions, "mode-session", "plan");
   await ensureSessionModeContext(sessions, "mode-session", "plan");
   await ensureSessionModeContext(sessions, "mode-session", "goal");
+  await ensureSessionModeContext(sessions, "mode-session", "learn");
   await ensureSessionModeContext(sessions, "mode-session", "default");
   const session = await sessions.get("mode-session");
 
-  expect(session?.messages).toHaveLength(3);
+  expect(session?.messages).toHaveLength(4);
   expect(session?.messages.every(isSessionModeContextNote)).toBe(true);
   expect(session?.messages[0]?.content).toContain("final assistant response");
   expect(session?.messages[1]?.content).toContain("update_plan");
-  expect(session?.messages[2]?.content).toContain("Earlier plan or goal mode instructions are superseded");
+  expect(session?.messages[2]?.content).toContain("distill_skill");
+  expect(session?.messages[3]?.content).toContain("Earlier plan, goal, or learn mode instructions are superseded");
 });
 
 test("keeps the child goal contract separate from the root admit workflow", async () => {

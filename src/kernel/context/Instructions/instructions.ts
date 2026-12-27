@@ -6,6 +6,14 @@ import { loadRulesForInstructions } from "../Rules/rules.js";
 import { learningRoots, readProfile } from "../Learning/store.js";
 import { buildLearnedPreferencesSection } from "../Learning/recall.js";
 import { loadSkillIndex } from "../Skills/skills.js";
+import {
+  describeHostExecutionEnvironment,
+  detectHostShellProfile,
+} from "../../platform/shellEnvironment.js";
+import {
+  buildWorkspaceFolderEntries,
+  type WorkspaceFolderEntry,
+} from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_INSTRUCTIONS_TOKENS = 4_000;
 const MAX_ANCESTOR_TOKENS = 1_000;
@@ -172,38 +180,68 @@ async function loadReferencedFiles(
 
 /** Loads workspace guidance safely and keeps the root guidance inside a fixed token budget. */
 export async function loadWorkspaceInstructions(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
   extensionSkillDirectories: readonly string[] = [],
 ): Promise<string | undefined> {
+  const folders = normalizeInstructionFolders(workspaceOrFolders);
+  if (!folders.length) return undefined;
+  const homeRoot = resolve(homeDirectory);
+  const multiFolder = folders.length > 1;
   const workspaceParts: InstructionPart[] = [];
-  const memorySection = await loadMemorySection(workspace, homeDirectory).catch(() => undefined);
-  const roots = learningRoots(workspace, homeDirectory);
-  for (const relativePath of [
-    "AGENTS.md",
-    join(APP_DIRECTORY, "AGENTS.md"),
-    "CLAUDE.md",
-    "CLAUDE.local.md",
-  ]) {
-    const part = await readWorkspacePart(workspace, relativePath);
-    if (part) workspaceParts.push(part);
+  if (multiFolder) {
+    workspaceParts.push({
+      label: "workspace-folders",
+      text: [
+        "Workspace folders (equal status):",
+        ...folders.map((folder) =>
+          `- ${folder.alias}: ${folder.path}`),
+        'Reference files across folders using "<alias>/<relative-path>" or the "folder" parameter.',
+      ].join("\n"),
+    });
+  }
+  const memorySection = await loadMemorySection(folders, homeRoot).catch(() => undefined);
+  const userLearningRoot = learningRoots(resolve(folders[0]!.path), homeRoot).user;
+  const learnedProfiles = [await readProfile(userLearningRoot)];
+
+  for (const folder of folders) {
+    const folderRoot = resolve(folder.path);
+    const labelPrefix = multiFolder ? `[${folder.alias}] ` : "";
+    const directParts: InstructionPart[] = [];
+    for (const relativePath of [
+      "AGENTS.md",
+      join(APP_DIRECTORY, "AGENTS.md"),
+      "CLAUDE.md",
+      "CLAUDE.local.md",
+    ]) {
+      const part = await readWorkspacePart(folderRoot, relativePath);
+      if (part) {
+        directParts.push({ label: `${labelPrefix}${part.label}`, text: part.text });
+      }
+    }
+    const includes = await loadReferencedFiles(folderRoot, directParts.map((item) => ({
+      label: item.label.slice(labelPrefix.length),
+      text: item.text,
+    })));
+    workspaceParts.push(
+      ...directParts,
+      ...includes.map((item) => ({ label: `${labelPrefix}${item.label}`, text: item.text })),
+    );
+    const folderLearning = learningRoots(folderRoot, homeRoot);
+    learnedProfiles.push(await readProfile(folderLearning.project));
   }
 
-  const rules = await loadRulesForInstructions(workspace).catch(() => undefined);
+  const rules = await loadRulesForInstructions(folders).catch(() => undefined);
   if (rules) workspaceParts.push({ label: `${APP_DIRECTORY}/rules`, text: rules });
-  workspaceParts.push(...await loadReferencedFiles(workspace, workspaceParts));
 
-  const learnedPreferences = buildLearnedPreferencesSection([
-    await readProfile(roots.user),
-    await readProfile(roots.project),
-  ]);
+  const learnedPreferences = buildLearnedPreferencesSection(learnedProfiles);
   if (learnedPreferences) {
     workspaceParts.push({ label: "learned preferences", text: learnedPreferences });
   }
   const skillIndex = await loadSkillIndex(
-    workspace,
-    homeDirectory,
+    folders,
+    homeRoot,
     builtinSkillsDirectory,
     extensionSkillDirectories,
   ).catch(() => undefined);
@@ -214,9 +252,26 @@ export async function loadWorkspaceInstructions(
     });
   }
 
-  const ancestors = await readAncestorParts(workspace, homeDirectory);
+  const ancestors: InstructionPart[] = [];
+  const seenAncestors = new Set<string>();
+  for (const folder of folders) {
+    for (const part of await readAncestorParts(resolve(folder.path), homeRoot)) {
+      const key = normalizePath(part.label);
+      if (seenAncestors.has(key)) continue;
+      seenAncestors.add(key);
+      ancestors.push(part);
+    }
+  }
+  let environmentSection = "";
+  try {
+    environmentSection = `## Execution Environment\n${describeHostExecutionEnvironment(detectHostShellProfile())}`;
+  } catch {
+    environmentSection = "";
+  }
+  const trailingSections = [memorySection, environmentSection].filter(Boolean).join("\n\n");
+
   if (!workspaceParts.length && !ancestors.length) {
-    return memorySection;
+    return trailingSections;
   }
 
   let text = workspaceParts
@@ -228,65 +283,76 @@ export async function loadWorkspaceInstructions(
     text = candidate;
   }
   if (!text.trim()) {
-    return memorySection;
+    return trailingSections;
   }
   const instructionHeader = `${INSTRUCTIONS_PREFIX}\n\n${INSTRUCTIONS_PRECEDENCE}\n\n`;
   let instructions = `${instructionHeader}${text}`;
   if (estimateTokens(instructions) > MAX_INSTRUCTIONS_TOKENS) {
     const marker = "\n... [workspace instructions truncated]";
+    const environmentCost = environmentSection ? estimateTokens(environmentSection) + 2 : 0;
     const remaining = Math.max(
       0,
       MAX_INSTRUCTIONS_TOKENS
         - estimateTokens(instructionHeader)
-        - estimateTokens(marker),
+        - estimateTokens(marker)
+        - environmentCost,
     );
     instructions = `${instructionHeader}${sliceHeadToTokens(text, remaining)}${marker}`;
   }
-  return [instructions, memorySection]
+  return [instructions, trailingSections]
     .filter(Boolean)
     .join("\n\n");
 }
 
 /** Builds a stable source fingerprint so instruction text is only rebuilt after an edit. */
 export async function instructionSourceSignature(
-  workspace: string,
+  workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
   extensionSkillDirectories: readonly string[] = [],
 ): Promise<string> {
-  const workspaceRoot = resolve(workspace);
+  const folders = normalizeInstructionFolders(workspaceOrFolders);
   const homeRoot = resolve(homeDirectory);
   const files = new Set<string>();
-  const rulesDirectory = join(workspaceRoot, ".vibeharness", "rules");
+  const rulesDirectories: Array<{ folderRoot: string; rulesDirectory: string }> = [];
   const directories = new Set<string>([
-    rulesDirectory,
-    join(workspaceRoot, ".vibeharness", "skills"),
-    join(workspaceRoot, ".vibeharness", "memory"),
-    join(workspaceRoot, ".vibeharness", "learning", "skills"),
     join(homeRoot, ".vibeharness", "skills"),
     join(homeRoot, ".vibeharness", "memory"),
     join(homeRoot, ".vibeharness", "learning", "skills"),
     ...(builtinSkillsDirectory ? [resolve(builtinSkillsDirectory)] : []),
     ...extensionSkillDirectories.map((directory) => resolve(directory)),
   ]);
-  const candidates = [
-    join(workspaceRoot, "AGENTS.md"),
-    join(workspaceRoot, "CLAUDE.md"),
-    join(workspaceRoot, "CLAUDE.local.md"),
-    join(workspaceRoot, ".vibeharness", "AGENTS.md"),
-    join(workspaceRoot, ".vibeharness", "learning", "profile.json"),
-    join(workspaceRoot, ".vibeharness", "learning", "guidelines.json"),
+  const candidates = new Set<string>([
     join(homeRoot, ".vibeharness", "learning", "profile.json"),
     join(homeRoot, ".vibeharness", "learning", "guidelines.json"),
-    join(workspaceRoot, ".vibeharness", "memory", "MEMORY.md"),
     join(homeRoot, ".vibeharness", "memory", "MEMORY.md"),
-  ];
-  for (const directory of await ancestorDirectories(workspaceRoot, homeRoot)) {
-    candidates.push(join(directory, "AGENTS.md"));
+  ]);
+  const folderRoots = folders.map((folder) => resolve(folder.path));
+  for (const folderRoot of folderRoots) {
+    const rulesDirectory = join(folderRoot, ".vibeharness", "rules");
+    rulesDirectories.push({ folderRoot, rulesDirectory });
+    directories.add(rulesDirectory);
+    directories.add(join(folderRoot, ".vibeharness", "skills"));
+    directories.add(join(folderRoot, ".vibeharness", "memory"));
+    directories.add(join(folderRoot, ".vibeharness", "learning", "skills"));
+    candidates.add(join(folderRoot, "AGENTS.md"));
+    candidates.add(join(folderRoot, "CLAUDE.md"));
+    candidates.add(join(folderRoot, "CLAUDE.local.md"));
+    candidates.add(join(folderRoot, ".vibeharness", "AGENTS.md"));
+    candidates.add(join(folderRoot, ".vibeharness", "learning", "profile.json"));
+    candidates.add(join(folderRoot, ".vibeharness", "learning", "guidelines.json"));
+    candidates.add(join(folderRoot, ".vibeharness", "memory", "MEMORY.md"));
+    for (const directory of await ancestorDirectories(folderRoot, homeRoot)) {
+      candidates.add(join(directory, "AGENTS.md"));
+    }
   }
 
-  const entries: string[] = [];
+  const entries: string[] = [
+    ...folders.map((folder) => `folder:${folder.id}:${folder.alias}:${normalizePath(folder.path)}`),
+  ];
   const visited = new Set<string>();
+  const owningFolderRoot = (target: string): string | undefined =>
+    folderRoots.find((folderRoot) => isWithin(folderRoot, target));
   const addPath = async (path: string): Promise<void> => {
     if (visited.has(path) || visited.size >= 2_000) return;
     visited.add(path);
@@ -295,7 +361,7 @@ export async function instructionSourceSignature(
       entries.push(`${path}:${info.mtimeMs}:${info.size}:${info.mode}`);
       if (info.isSymbolicLink()) {
         const target = await realpath(path).catch(() => undefined);
-        if (target && isWithin(workspaceRoot, target)) await addPath(target);
+        if (target && owningFolderRoot(target)) await addPath(target);
         return;
       }
       if (!info.isDirectory()) return;
@@ -314,17 +380,17 @@ export async function instructionSourceSignature(
   const includeSources = [
     ...files,
     ...[...visited].filter((path) =>
-      isWithin(rulesDirectory, path) && path.endsWith(".md"),
+      rulesDirectories.some((entry) => isWithin(entry.rulesDirectory, path)) && path.endsWith(".md"),
     ),
   ];
   for (const source of includeSources) {
-    const workspaceSource = isWithin(workspaceRoot, source);
-    if (!workspaceSource) continue;
+    const ownerRoot = owningFolderRoot(source);
+    if (!ownerRoot) continue;
     let text: string;
     try {
       const safeSource = await safeWorkspaceFile(
-        workspaceRoot,
-        relative(workspaceRoot, source),
+        ownerRoot,
+        relative(ownerRoot, source),
       );
       text = await readFile(safeSource, "utf8");
     } catch {
@@ -334,11 +400,11 @@ export async function instructionSourceSignature(
       const match = /^@([\S]+)\s*$/.exec(line.trim());
       if (!match) continue;
       const include = match[1]!.replace(/^"|"$/g, "");
-      const includePath = resolve(workspaceRoot, include);
-      if (!isWithin(workspaceRoot, includePath)) continue;
+      const includePath = resolve(ownerRoot, include);
+      if (!isWithin(ownerRoot, includePath)) continue;
       await addPath(includePath);
       try {
-        await addPath(await safeWorkspaceFile(workspaceRoot, include));
+        await addPath(await safeWorkspaceFile(ownerRoot, include));
       } catch {
         // Invalid includes are ignored by the loader and do not affect its cache key.
       }
@@ -347,9 +413,18 @@ export async function instructionSourceSignature(
   return entries.sort().join("|");
 }
 
+function normalizeInstructionFolders(
+  input: string | readonly WorkspaceFolderEntry[],
+): readonly WorkspaceFolderEntry[] {
+  return typeof input === "string" ? buildWorkspaceFolderEntries([input]) : input;
+}
+
 /** Creates the per-runtime instruction cache used by the ReAct loop. */
 export function createWorkspaceInstructionLoader(
-  workspace: string,
+  workspaceOrFolders:
+    | string
+    | readonly WorkspaceFolderEntry[]
+    | (() => string | readonly WorkspaceFolderEntry[]),
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
   extensionSkillRoots?: () => readonly string[],
@@ -357,16 +432,19 @@ export function createWorkspaceInstructionLoader(
   let signature: string | undefined;
   let instructions: string | undefined;
   return async () => {
+    const resolvedInput = typeof workspaceOrFolders === "function"
+      ? workspaceOrFolders()
+      : workspaceOrFolders;
     const extensionDirectories = extensionSkillRoots ? extensionSkillRoots() : [];
     const nextSignature = await instructionSourceSignature(
-      workspace,
+      resolvedInput,
       homeDirectory,
       builtinSkillsDirectory,
       extensionDirectories,
     );
     if (nextSignature === signature) return instructions;
     const nextInstructions = await loadWorkspaceInstructions(
-      workspace,
+      resolvedInput,
       homeDirectory,
       builtinSkillsDirectory,
       extensionDirectories,

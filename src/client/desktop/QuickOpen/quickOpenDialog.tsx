@@ -6,21 +6,30 @@ import "./quickOpenDialog.css";
 
 type QuickOpenDialogProps = {
   readonly open: boolean;
+  readonly workspace?: string;
   readonly onClose: () => void;
   readonly onPick: (path: string) => void;
 };
 
-async function loadFiles(): Promise<readonly string[]> {
-  const response = await fetch("/api/workspace/files?recursive=true");
+const quickOpenFilesCache = new Map<string, readonly string[]>();
+
+async function loadFiles(workspace?: string): Promise<readonly string[]> {
+  const cacheKey = workspace?.trim() || "__default__";
+  const cached = quickOpenFilesCache.get(cacheKey);
+  if (cached) return cached;
+  const response = await fetch("/api/workspace/files?recursive=true", {
+    headers: workspace ? { "x-vibeharness-workspace": workspace } : undefined,
+  });
   const body = await response.json() as { files?: unknown; error?: string };
   if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
   if (!Array.isArray(body.files) || !body.files.every((file) => typeof file === "string")) {
     throw new TypeError("Workspace file list is malformed.");
   }
+  quickOpenFilesCache.set(cacheKey, body.files);
   return body.files;
 }
 
-export function QuickOpenDialog({ open, onClose, onPick }: QuickOpenDialogProps) {
+export function QuickOpenDialog({ open, workspace, onClose, onPick }: QuickOpenDialogProps) {
   const [files, setFiles] = useState<readonly string[] | null>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -29,13 +38,30 @@ export function QuickOpenDialog({ open, onClose, onPick }: QuickOpenDialogProps)
   const results = useMemo(() => filterQuickOpenFiles(files ?? [], query), [files, query]);
 
   useEffect(() => {
+    const invalidate = () => {
+      if (workspace?.trim()) quickOpenFilesCache.delete(workspace.trim());
+      else quickOpenFilesCache.clear();
+    };
+    window.addEventListener("vibe-workspace-changed", invalidate);
+    return () => window.removeEventListener("vibe-workspace-changed", invalidate);
+  }, [workspace]);
+
+  useEffect(() => {
+    const cacheKey = workspace?.trim() || "__default__";
+    quickOpenFilesCache.delete(cacheKey);
+  }, [workspace]);
+
+  useEffect(() => {
     if (!open) return;
     let disposed = false;
+    const cacheKey = workspace?.trim() || "__default__";
+    const cached = quickOpenFilesCache.get(cacheKey) ?? null;
     setQuery("");
     setIndex(0);
-    setFiles(null);
+    setFiles(cached);
     setFailed(false);
-    void loadFiles().then((nextFiles) => {
+    if (cached) return;
+    void loadFiles(workspace).then((nextFiles) => {
       if (!disposed) setFiles(nextFiles);
     }).catch(() => {
       if (!disposed) setFailed(true);
@@ -43,7 +69,7 @@ export function QuickOpenDialog({ open, onClose, onPick }: QuickOpenDialogProps)
     return () => {
       disposed = true;
     };
-  }, [open]);
+  }, [open, workspace]);
 
   useEffect(() => setIndex(0), [files, query]);
 

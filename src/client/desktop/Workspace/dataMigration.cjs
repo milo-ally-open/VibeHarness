@@ -2,13 +2,15 @@ const { cp, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } = req
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 
+const SKIPPED_CACHE_PATTERN = /(?:^|[\\/])(?:Cache|Code Cache|GPUCache|DawnGraphiteCache|DawnWebGPUCache|Service Worker|Shared Dictionary|VideoDecodeStats|Crashpad|blob_storage|IndexedDB|Local Storage|Session Storage|Partitions)(?:[\\/]|$)/i;
+
 async function copyDirectoryWithoutOverwriting(source, destination, options = {}) {
   try {
     await cp(source, destination, {
       recursive: true,
       force: false,
       errorOnExist: false,
-      filter: (sourcePath) => !/(?:^|[\\/])(?:Cache|Code Cache|GPUCache|DawnGraphiteCache)(?:[\\/]|$)/i.test(sourcePath),
+      filter: (sourcePath) => !SKIPPED_CACHE_PATTERN.test(sourcePath),
       ...options,
     });
     return true;

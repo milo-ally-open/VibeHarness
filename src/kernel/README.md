@@ -16,7 +16,7 @@
   大型 `exec` 输出会保存在 `.vibeharness/tool-output/`，模型拿到受限预览和路径后可用 `read` 的 `offset` / `limit` 分页查看；七天前的输出文件会在新输出写入时清理。
   `read` 也可将工作区内的 PNG、JPEG、GIF、WebP 作为图片附件交给当前视觉模型；附件限制为 4 MiB，校验扩展名与文件签名，并沿用工作区和 Agent bundle 路径保护。DeepSeek Flash 与 Codex Responses 模型都通过各自 Provider 的原生图片格式处理附件。`read_many` 一次读取最多 12 个工作区文件，在文件间公平分配输出预算，并逐文件报告失败；`list_dir` 隐藏构建和依赖目录，并限制目录输出量。`glob` 和 `grep` 通过随包提供的跨平台 ripgrep 搜索文件名与文本，支持结果上限、上下文行、取消和受保护路径过滤。四者都沿用工作区真实路径检查，不能读取 Agent bundle。
   `write`、`edit`、`multi_edit`、`patch`、`delete_file`、`move_file` 和通过宿主 OS 强制沙箱运行的 `exec` 会按会话及运行轮次记录文件前像与结果；会话检查器提供冲突检测后的恢复入口。`multi_edit` 按序计划并验证多文件替换；`patch` 支持 Codex 风格的新增、更新和删除 hunk，全部预校验通过后才写入；`delete_file` 和 `move_file` 也支持 checkpoint 恢复，包含符号链接本身而不跟随操作链接目标。变更工具都需要宿主审批，且 workflow 模式下须先 `admit`。`exec` 快照扫描跳过 `.git` 和 `node_modules`，单文件超过 4 MiB 会标记为不可恢复，整个工作区扫描上限为 25,000 个文件和 512 MiB。
-- `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/` 与 `git/Git/`。
+- `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/`、`workspace/Folders/` 与 `git/Git/`。其中 `WorkspaceFolderRegistryToken` 管理工作区容器内平等的 `1..N` 个文件夹（支持 `<alias>/path` 与 `folder` 参数、唯一匹配解析、歧义拦截、只读标记及多根 checkpoint / Windows 沙箱 `--writable` 授权）。
 - `providers/module.ts` 暴露模型插件；`providers/DeepSeek/`、`providers/OpenAI/` 分别维护 provider 实现，跨 provider 选择逻辑直接放在 `providers/router.ts`。
 - `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。`multi_edit` 支持单次审批下按顺序修改多个文件，所有匹配先在内存校验，写入失败会回滚已写文件；成功时保留原文件 BOM 与 CRLF，并创建可恢复 checkpoint。`ask_user` 在问题含糊且会影响结果时向宿主发出多题澄清请求；Agent 回合挂起等待选择或自定义文本，收到答案后按原 tool call id 作为工具结果恢复。用户中止和转向新指令会结算未回答项；宿主可选配置等待超时，默认持续等待。`read` 采用流式 UTF-8 行读取，默认最多返回 400 行、24,000 字符，支持 `offset` / `limit` 续读，并拒绝二进制内容与 Agent 实现路径。
 - `platform/module.ts` 按当前操作系统选择 `platform/Win/`、`platform/Mac/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
@@ -39,7 +39,7 @@ ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系�
 - 宿主对 `read`、`read_many`、`list_dir`、`glob`、`grep`、`calculate`、`spec` 和 Git 只读操作应用 allowlist；其他工具先进入审批回路。桌面端通过 SSE 显示审批卡片，批准一次才执行；拒绝、取消或等待超时都会拒绝本次调用。
 - 澄清问题通过独立的 ask-user 请求/回答通道与工具审批分开处理：宿主 SSE 推送问题，answer API 按 call id 恢复等待中的工具；新 steer 和 abort 会结束等待，重连时可以查询该会话仍待回答的问题。与参考行为一致，默认不设置提问超时；宿主可通过 `startServer({ askUserTimeoutMs })` 显式设置。
 - 记忆工具由 Agent 自己的 host allowlist 管理；名称、scope 和内容长度受 schema/存储契约限制，不能指定任意文件路径。后台蒸馏当前复用所选模型，内核的 ModelRequest 尚无每请求输出 token 上限，也没有持久化蒸馏游标。
-- Learning 将用户/项目偏好放入工作区指令，并按用户文本、工具命令、错误和文件模式召回有触发条件的经验。若启用，完成回合后只在检测到纠正、显式记忆请求、重复命令失败、恢复、密集工具调用或读取已学技能等信号时，才以无工具模型请求生成结构化学习候选；输出需经过内容安全检查和 `applyLearningOps` 后写入本地学习目录。默认关闭以匹配参考的可控学习开关，可在 Agent manifest 配置 `enabled: true`，或启动时设置 `VIBEHARNESS_SELF_LEARNING=1`。普通回合不触发额外模型请求；后台学习有 90 秒超时，失败不会影响用户回合。应用次数会记录；回合 outcome、held-out 评估、helped/hurt 归因和空闲整理尚未接入。
+- Learning 负责主动技能蒸馏（Active Skill Distillation）：用户可通过设置页选择目标工作区并点击「蒸馏当前对话」，或在聊天中使用 `/learn` 模式（配合 `distill_skill` 工具）从对话中提炼可复用的 `SKILL.md`，默认写入当前/所选工作区学习目录（`<workspace>/.vibeharness/learning/skills`）。所有蒸馏输出需经过内容安全检查、`listAuthoredSkillNames` 命名冲突校验与 `applyLearningOps` 后写入，不会变成可执行代码；普通回合结束不再触发后台自动学习模型请求。
 - 对话运行中可以继续输入 steer 指令。BFF 将有界队列项写入 Agent-owned session journal，ReAct loop 在当前工具执行边界或并行工具批次收束后将它作为新的 user 消息继续执行。应用重启后，未投递的指令会作为待发送项展示；不会自动执行，用户可以放回输入框、重新排队或删除。
 
 目录表示职责边界；文件按实际用途命名。模块测试与实现相邻，领域接入文件只负责对外组装。

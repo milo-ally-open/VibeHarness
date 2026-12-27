@@ -16,6 +16,7 @@ import {
   configureDesktopBrowserHost,
   createAgentHarness,
   generateCommitMessage,
+  isSessionModeContextNote,
   appendTurnEnded,
   appendTurnStarted,
   appendApprovalRequested,
@@ -23,12 +24,15 @@ import {
   appendQueuedPrompt,
   readQueuedPrompts,
   settleQueuedPrompt,
+  readPersistentSessionMetadataBundle,
   readPersistentSessionModel,
   readPersistentSessionMode,
   readPersistentSessionGoal,
+  writePersistentSessionGoal,
   readPersistentSessionTitle,
   releaseWorkspaceIndexDb,
   retainWorkspaceIndexDb,
+  summarizePersistentSessionUsage,
   SessionDirectoryToken,
   CacheDiagnosticsToken,
   SteeringQueueToken,
@@ -39,7 +43,12 @@ import {
   clearApprovalRules,
   readApprovalRules,
   removeApprovalRule,
-  createWorkspaceWatcher,
+  createMultiFolderWorkspaceWatcher,
+  parseWorkspaceFoldersEnv,
+  WorkspaceFolderRegistryToken,
+  withWorkspaceFolder,
+  type WorkspaceFolderEntry,
+  type WorkspaceFolderInput,
   McpManager,
   type McpClientFactory,
   readMcpConfig,
@@ -51,8 +60,8 @@ import { ApprovalBroker, AskUserBroker, sessionToolPermissionMode } from "./Appr
 import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
 import { SessionPermissionStore } from "./Approvals/sessionPermissionStore.js";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
-import { ActiveRuns } from "./Runtime/module.js";
-import { goalContinuationMessage, shouldContinueGoalSegment } from "./Sessions/goalContinuation.js";
+import { ActiveRuns, createRuntimeConfigWatcher } from "./Runtime/module.js";
+import { decideGoalContinuation, goalContinuationMessage } from "./Sessions/goalContinuation.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
@@ -98,8 +107,8 @@ function isPermissionMode(value: unknown): value is PermissionMode {
   return value === "read-only" || value === "ask" || value === "auto" || value === "full";
 }
 
-function isSessionMode(value: unknown): value is "default" | "plan" | "goal" {
-  return value === "default" || value === "plan" || value === "goal";
+function isSessionMode(value: unknown): value is "default" | "plan" | "goal" | "learn" {
+  return value === "default" || value === "plan" || value === "goal" || value === "learn";
 }
 
 function sse(response: ServerResponse, event: string, value: unknown): void {
@@ -171,6 +180,12 @@ export async function startServer(options: {
   const workspaceRoot = resolve(
     process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
   );
+  const workspaceId = process.env.VIBEHARNESS_WORKSPACE_ID?.trim() || undefined;
+  let workspaceName = process.env.VIBEHARNESS_WORKSPACE_NAME?.trim() || undefined;
+  const initialFolders = parseWorkspaceFoldersEnv(
+    process.env.VIBEHARNESS_WORKSPACE_FOLDERS,
+    workspaceRoot,
+  );
   const configRoot = process.env.VIBEHARNESS_CONFIG_DIR
     ?? process.env.XDG_CONFIG_HOME
     ?? process.env.LOCALAPPDATA
@@ -184,14 +199,7 @@ export async function startServer(options: {
   const userExtensionRoot = join(configRoot, "VibeHarness", "extensions");
   const extensionMarkerRoot = join(configRoot, "VibeHarness", "marketplace");
   const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
-  let learningEnabled = process.env.VIBEHARNESS_SELF_LEARNING === "1";
-  try {
-    const saved: unknown = JSON.parse(await readFile(learningSettingsPath, "utf8"));
-    if (typeof saved === "object" && saved !== null && "enabled" in saved
-      && typeof saved.enabled === "boolean") learningEnabled = saved.enabled;
-  } catch {
-    // First launch and invalid preferences fall back to the environment default.
-  }
+  const learningEnabled = false;
   const approvals = options.approvalBroker ?? new ApprovalBroker();
   const permissionModes = new Map<string, PermissionMode>();
   const permissionBlockedRunEvents = new Map<string, (event: {
@@ -250,12 +258,16 @@ export async function startServer(options: {
     titleGenerations.set(sessionId, task);
   };
   const harness = await createAgentHarness({
+    folders: initialFolders,
     learningEnabled,
     extensionStorageRoot: join(configRoot, "VibeHarness", "plugin-data"),
     extensionStatePath: join(configRoot, "VibeHarness", "extensions-state.json"),
     extensionRoots: [
-      { path: join(workspaceRoot, ".vibeharness", "extensions"), source: "workspace" },
       { path: userExtensionRoot, source: "user" },
+      ...initialFolders.map((folder) => ({
+        path: join(folder.path, ".vibeharness", "extensions"),
+        source: "workspace" as const,
+      })),
     ],
     builtinSkillsDirectory: options.builtinSkillsDirectory
       ?? join(marketplaceDirectory, "builtin-skills"),
@@ -263,6 +275,7 @@ export async function startServer(options: {
     approveTool: createHostApprovalHandler({
       broker: approvals,
       workspaceRoot,
+      workspaceFolders: () => harness.runtime.get(WorkspaceFolderRegistryToken).list(),
       permissionModeForSession: async (sessionId) => {
         await loadPermissionChain(sessionId);
         return sessionToolPermissionMode(
@@ -280,6 +293,24 @@ export async function startServer(options: {
         return await readPersistentSessionMode(runtime.get(SessionDirectoryToken), parentSessionId);
       },
     }),
+    isFullAccessSession: async (sessionId) => {
+      await loadPermissionChain(sessionId);
+      const effectiveMode = sessionToolPermissionMode(
+        sessionId,
+        permissionModes,
+        (id) => runtime.get(SubagentRunnerToken).parentSessionId?.(id),
+      );
+      if (effectiveMode !== "full") return false;
+      const parentSessionId = runtime.get(SubagentRunnerToken).parentSessionId?.(sessionId);
+      const stored = await readPersistentSessionMode(
+        runtime.get(SessionDirectoryToken),
+        sessionId,
+      );
+      const sessionMode = stored !== "default" || !parentSessionId
+        ? stored
+        : await readPersistentSessionMode(runtime.get(SessionDirectoryToken), parentSessionId);
+      return sessionMode !== "plan";
+    },
     requestUserInput: (request) => askUsers.request(request),
     linkSubagentSession: (child, parent, controller) => {
       if (!activeRuns.register(child, controller)) {
@@ -299,14 +330,14 @@ export async function startServer(options: {
   const commandCatalog = createCommandCatalog({
     roots: [
       {
-        directory: join(workspaceRoot, ".vibeharness", "commands"),
-        boundary: workspaceRoot,
-        source: "workspace",
-      },
-      {
         directory: join(configRoot, "VibeHarness", "commands"),
         boundary: configRoot,
         source: "user",
+      },
+      {
+        directory: join(workspaceRoot, ".vibeharness", "commands"),
+        boundary: workspaceRoot,
+        source: "workspace",
       },
     ],
     extensions: harness.extensions,
@@ -341,17 +372,26 @@ export async function startServer(options: {
   if (syncedPlugins.length > 0) {
     await harness.extensions.discover();
   }
-  const initialMcpConfig = await readMcpConfig({
-    homeDirectory: mcpHomeDirectory,
-    workspaceRoot,
-    pluginRoots: harness.extensions.activePluginPaths(),
-  });
-  await mcpManager.start(initialMcpConfig.servers);
+  const initialMcpReady = (async () => {
+    try {
+      const initialMcpConfig = await readMcpConfig({
+        homeDirectory: mcpHomeDirectory,
+        workspaceRoot,
+        pluginRoots: harness.extensions.activePluginPaths(),
+      });
+      await mcpManager.start(initialMcpConfig.servers);
+    } catch (error) {
+      console.warn("Initial MCP startup failed:", error);
+    }
+  })();
   const fallbackPolicy = runtime.get(ModelFallbackPolicyToken);
   fallbackPolicy.setEnabled?.(false);
   const steeringQueue = runtime.get(SteeringQueueToken);
   const guiDirectory = resolve(fileURLToPath(new URL(".", import.meta.url)), "../../../build/gui");
-  const workspaceKey = createHash("sha256").update(workspaceRoot).digest("hex");
+  const getWorkspaceFolders = (): readonly WorkspaceFolderEntry[] =>
+    runtime.get(WorkspaceFolderRegistryToken).list();
+  const workspaceKey = workspaceId
+    ?? createHash("sha256").update(workspaceRoot).digest("hex");
   const sessionPermissions = new SessionPermissionStore(
     join(configRoot, "VibeHarness", "session-permissions", workspaceKey), permissionModes,
   );
@@ -368,6 +408,7 @@ export async function startServer(options: {
   let automationScheduler: AutomationScheduler;
 
   const runAutomation = async (sessionId: string, message: string): Promise<void> => {
+    await initialMcpReady;
     let status = "completed";
     const controller = new AbortController();
     if (mutatingSessions.has(sessionId) || !activeRuns.register(sessionId, controller)) {
@@ -387,6 +428,7 @@ export async function startServer(options: {
       status = "error";
     } finally {
       activeRuns.finish(sessionId, controller);
+      if (activeRuns.size === 0) notifyDesktopSessionExit();
       automationScheduler.handleTurnComplete(sessionId, status);
       broadcast("automation-session-complete", { sessionId, status });
     }
@@ -395,7 +437,9 @@ export async function startServer(options: {
   automationScheduler = createScheduler({
     filePath: () => join(configRoot, "VibeHarness", "automations", `${workspaceKey}.json`),
     openSession: async ({ cwd }: { cwd: string }) => {
-      if (resolve(cwd) !== workspaceRoot) {
+      const normalizedCwd = resolve(cwd);
+      const matchesFolder = getWorkspaceFolders().some((folder) => resolve(folder.path) === normalizedCwd);
+      if (normalizedCwd !== workspaceRoot && !matchesFolder) {
         throw new Error("Automation workspace must match this Agent server workspace.");
       }
       const sessionId = randomUUID();
@@ -481,13 +525,64 @@ export async function startServer(options: {
         sendJson(response, 200, { ok: true });
         return;
       }
-      if (request.method === "POST" && url.pathname === "/api/mcp/credentials") {
+      const isHostAuthorized = (): boolean => {
         const suppliedToken = request.headers.authorization?.replace(/^Bearer\s+/i, "");
         const expected = hostControlToken ?? "";
         const supplied = suppliedToken ?? "";
-        const tokenMatches = expected.length > 0 && supplied.length === expected.length
+        return expected.length > 0 && supplied.length === expected.length
           && timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
-        if (!tokenMatches) {
+      };
+      if (request.method === "POST" && url.pathname === "/api/workspace/folders") {
+        if (!isHostAuthorized()) {
+          sendJson(response, 404, { error: "Not found." });
+          return;
+        }
+        const body = await readJson(request);
+        const rawFolders = Array.isArray(body.folders) ? body.folders : undefined;
+        if (!rawFolders || rawFolders.length === 0) {
+          sendJson(response, 400, { error: "At least one workspace folder is required." });
+          return;
+        }
+        const parsedFolders: WorkspaceFolderInput[] = [];
+        for (const item of rawFolders) {
+          if (typeof item !== "object" || item === null || typeof (item as { path?: unknown }).path !== "string") {
+            sendJson(response, 400, { error: "Each folder requires a string path." });
+            return;
+          }
+          const entry = item as { id?: unknown; alias?: unknown; path: string };
+          if (!entry.path.trim()) continue;
+          parsedFolders.push({
+            path: entry.path.trim(),
+            ...(typeof entry.id === "string" && entry.id.trim() ? { id: entry.id.trim() } : {}),
+            ...(typeof entry.alias === "string" && entry.alias.trim() ? { alias: entry.alias.trim() } : {}),
+          });
+        }
+        if (parsedFolders.length === 0) {
+          sendJson(response, 400, { error: "At least one valid workspace folder is required." });
+          return;
+        }
+        if (typeof body.name === "string" && body.name.trim()) {
+          workspaceName = body.name.trim();
+        }
+        const updated = harness.setWorkspaceFolders(parsedFolders);
+        workspaceWatcher.setFolders(updated);
+        runtimeConfigWatcher.setFolders?.(updated.map((item) => item.path));
+        broadcast("workspace-folders-changed", {
+          ...(workspaceId ? { id: workspaceId } : {}),
+          ...(workspaceName ? { name: workspaceName } : {}),
+          folders: updated,
+        });
+        broadcast("skills-changed", { reason: "folders" });
+        sendJson(response, 200, {
+          ...(workspaceId ? { id: workspaceId } : {}),
+          ...(workspaceName ? { name: workspaceName } : {}),
+          folders: updated,
+        });
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/api/mcp/credentials") {
+        await initialMcpReady;
+        if (!isHostAuthorized()) {
           sendJson(response, 404, { error: "Not found." });
           return;
         }
@@ -503,7 +598,11 @@ export async function startServer(options: {
           sendJson(response, 400, { error: "Unsupported or invalid MCP credentials." });
           return;
         }
-        const config = await readMcpConfig({ homeDirectory: mcpHomeDirectory, workspaceRoot });
+        const config = await readMcpConfig({
+          homeDirectory: mcpHomeDirectory,
+          workspaceRoot,
+          pluginRoots: harness.extensions.activePluginPaths(),
+        });
         const referencedNames = new Set(Object.values(config.servers).flatMap(mcpEnvironmentNames));
         for (const [name, value] of credentials) {
           // The Electron host updates every live workspace server. Ignore names
@@ -523,6 +622,9 @@ export async function startServer(options: {
         searchParams: url.searchParams,
         response,
         workspaceRoot,
+        ...(workspaceId !== undefined ? { workspaceId } : {}),
+        ...(workspaceName !== undefined ? { workspaceName } : {}),
+        workspaceFolders: getWorkspaceFolders,
         displayedWorkspacePath: process.env.VIBEHARNESS_WORKSPACE_ROOT ?? process.cwd(),
       });
       if (handledByWorkspace) return;
@@ -532,6 +634,7 @@ export async function startServer(options: {
         pathname: url.pathname,
         searchParams: url.searchParams,
         workspaceRoot,
+        workspaceFolders: getWorkspaceFolders,
         getModelProvider: () => runtime.get(ModelProviderToken),
         readSessionModel: (sessionId) => readPersistentSessionModel(
           runtime.get(SessionDirectoryToken),
@@ -572,6 +675,7 @@ export async function startServer(options: {
         pathname: url.pathname,
         runtime,
         settingsPath: learningSettingsPath,
+        onSkillsChanged: () => broadcast("skills-changed", { reason: "learning" }),
       })) return;
       if (request.method === "GET" && url.pathname === "/api/plugins") {
         const plugins = runtime.get(ReloadManagerToken).list().map((plugin) => ({
@@ -592,7 +696,11 @@ export async function startServer(options: {
         host: harness.extensions,
         extensionRoot: userExtensionRoot,
         markerRoot: extensionMarkerRoot,
-        onPluginsChanged: reloadAllMcp,
+        onPluginsChanged: async () => {
+          await reloadAllMcp();
+          broadcast("skills-changed", { reason: "plugins" });
+          broadcast("commands-changed", { reason: "plugins" });
+        },
       })) return;
       if (await handleCommandRoutes({
         method: request.method,
@@ -653,6 +761,9 @@ export async function startServer(options: {
       if (await handleProviderRoutes({ request, response, pathname: url.pathname })) {
         return;
       }
+      if (url.pathname.startsWith("/api/mcp") && request.method !== "GET") {
+        await initialMcpReady;
+      }
       if (await handleMcpRoutes({
         request,
         response,
@@ -661,6 +772,7 @@ export async function startServer(options: {
         homeDirectory: mcpHomeDirectory,
         workspaceRoot,
         markerDirectory: extensionMarkerRoot,
+        pluginRoots: () => harness.extensions.activePluginPaths(),
       })) return;
       if (await handleMarketplaceRoutes({
         request,
@@ -672,7 +784,12 @@ export async function startServer(options: {
         thirdParty: thirdPartyCatalog,
         mcpManager,
         extensions: harness.extensions,
-        onPluginsChanged: reloadAllMcp,
+        onPluginsChanged: async () => {
+          await reloadAllMcp();
+          broadcast("skills-changed", { reason: "plugins" });
+          broadcast("commands-changed", { reason: "plugins" });
+        },
+        onSkillsChanged: () => broadcast("skills-changed", { reason: "marketplace" }),
         homeDirectory: mcpHomeDirectory,
         skillsDirectory: marketplaceSkillsDirectory,
         markerDirectory: extensionMarkerRoot,
@@ -684,6 +801,7 @@ export async function startServer(options: {
         pathname: url.pathname,
         searchParams: url.searchParams,
         workspaceRoot,
+        workspaceFolders: getWorkspaceFolders,
         homeDirectory: mcpHomeDirectory,
         builtinSkillsDirectory: harness.builtinSkillsDirectory,
         discover: (workspace, home, builtin) =>
@@ -696,6 +814,7 @@ export async function startServer(options: {
         response,
         runtime,
         workspaceRoot,
+        workspaceFolders: getWorkspaceFolders,
         activeRuns,
         mutatingSessions,
         broadcast,
@@ -872,9 +991,68 @@ export async function startServer(options: {
         sendJson(response, 200, { applied: true });
         return;
       }
+      const subagentForkMatch =
+        /^\/api\/sessions\/([^/]+)\/subagent-fork$/.exec(url.pathname);
+      if (request.method === "POST" && subagentForkMatch) {
+        const parentSessionId = decodeURIComponent(subagentForkMatch[1]!);
+        let body: Record<string, unknown> = {};
+        try {
+          body = await readJson(request);
+        } catch {
+          body = {};
+        }
+        const parentSession = await runtime.get(SessionStoreToken).get(parentSessionId);
+        if (!parentSession) {
+          sendJson(response, 404, { error: "Parent session not found." });
+          return;
+        }
+        const runner = runtime.get(SubagentRunnerToken);
+        if (!runner.forkChildSession) {
+          sendJson(response, 501, { error: "This Agent runtime does not support child forking." });
+          return;
+        }
+        const roleName = typeof body.roleName === "string" && body.roleName.trim()
+          ? body.roleName.trim().slice(0, 80)
+          : undefined;
+        const sessionsDirectory = runtime.get(SessionDirectoryToken);
+        const forked = await runner.forkChildSession({
+          parentSessionId,
+          roleId: "sidechat",
+          ...(roleName === undefined ? {} : { roleName }),
+        });
+        await loadPermissionChain(forked.sessionId);
+        await sessionPermissions.set(forked.sessionId, "inherit");
+        const inheritedPermissionMode = sessionToolPermissionMode(
+          parentSessionId,
+          permissionModes,
+          (id) => runner.parentSessionId?.(id),
+        );
+        const childSession = await runtime.get(SessionStoreToken).getOrCreate(forked.sessionId);
+        const metadata = await readPersistentSessionMetadataBundle(sessionsDirectory, forked.sessionId);
+        const visibleMessages = childSession.messages.filter((message) => !isSessionModeContextNote(message));
+        sendJson(response, 201, {
+          session: {
+            ...childSession,
+            messages: visibleMessages,
+            totalMessageCount: visibleMessages.length,
+            hasMoreBefore: false,
+            title: metadata.title,
+            model: metadata.model,
+            mode: metadata.mode,
+            goal: metadata.goal,
+            traceId: metadata.traceId,
+            turns: [],
+            compactions: [],
+            queuedPrompts: [],
+          },
+          inheritedPermissionMode,
+        });
+        return;
+      }
       const subagentContinueMatch =
         /^\/api\/sessions\/([^/]+)\/subagent-continue$/.exec(url.pathname);
       if (request.method === "POST" && subagentContinueMatch) {
+        await initialMcpReady;
         const sessionId = decodeURIComponent(subagentContinueMatch[1]!);
         const body = await readJson(request);
         if (typeof body.message !== "string" || !body.message.trim()) {
@@ -931,7 +1109,7 @@ export async function startServer(options: {
         const controller = new AbortController();
         const sessionsDirectory = runtime.get(SessionDirectoryToken);
         mutatingSessions.add(sessionId);
-        let sessionMode: "default" | "plan" | "goal";
+        let sessionMode: "default" | "plan" | "goal" | "learn";
         try {
           if (body.sessionMode !== undefined) {
             await writePersistentSessionMode(sessionsDirectory, sessionId, body.sessionMode);
@@ -956,13 +1134,19 @@ export async function startServer(options: {
         let turnStatus: "completed" | "aborted" | "error" = "completed";
         let turnError: string | undefined;
         try {
+          const ownModel = requestedModel === undefined
+            ? await readPersistentSessionModel(sessionsDirectory, sessionId)
+            : requestedModel;
+          const parentId = runner.parentSessionId?.(sessionId);
+          const effectiveModel = ownModel
+            ?? (parentId ? await readPersistentSessionModel(sessionsDirectory, parentId) : undefined);
           const result = await runner.continueSession(
             sessionId,
             continuationMessage,
             {
               runId,
               signal: controller.signal,
-              ...(requestedModel === undefined ? {} : { model: requestedModel }),
+              ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
               ...(typeof body.reasoningEffort === "string" ? { reasoningEffort: body.reasoningEffort } : {}),
               sessionMode,
             },
@@ -997,6 +1181,7 @@ export async function startServer(options: {
       }
       const runMatch = /^\/api\/sessions\/([^/]+)\/run$/.exec(url.pathname);
       if (request.method === "POST" && runMatch) {
+        await initialMcpReady;
         const sessionId = decodeURIComponent(runMatch[1]!);
         const childRunner = runtime.get(SubagentRunnerToken);
         if (
@@ -1050,6 +1235,18 @@ export async function startServer(options: {
           sendJson(response, 400, { error: "Invalid session mode." });
           return;
         }
+        if (body.planHandoff !== undefined && (body.planHandoff !== true || body.sessionMode !== "default")) {
+          sendJson(response, 400, { error: "Plan handoff requires default mode." });
+          return;
+        }
+        const folderRegistry = runtime.get(WorkspaceFolderRegistryToken);
+        const selectedFolder = typeof body.folderId === "string"
+          ? folderRegistry.list().find((folder) => folder.id === body.folderId)
+          : undefined;
+        if (body.folderId !== undefined && !selectedFolder) {
+          sendJson(response, 400, { error: "Unknown workspace folder." });
+          return;
+        }
         const permissionMode = body.permissionMode ?? "ask";
         if (activeRuns.has(sessionId)) {
           sendJson(response, 409, { error: "This session already has an active run." });
@@ -1060,7 +1257,7 @@ export async function startServer(options: {
           return;
         }
         const sessionsDirectory = runtime.get(SessionDirectoryToken);
-        const requestedSessionMode = body.sessionMode as "default" | "plan" | "goal" | undefined;
+        const requestedSessionMode = body.sessionMode as "default" | "plan" | "goal" | "learn" | undefined;
         const queuedPromptId = typeof body.queuedPromptId === "string"
           ? body.queuedPromptId.trim()
           : undefined;
@@ -1075,7 +1272,7 @@ export async function startServer(options: {
         mutatingSessions.add(sessionId);
         let message = body.message.trim();
         let selectedModel: string | undefined;
-        let sessionMode: "default" | "plan" | "goal";
+        let sessionMode: "default" | "plan" | "goal" | "learn";
         try {
           try {
             message = await commandCatalog.resolve(message) ?? message;
@@ -1108,6 +1305,7 @@ export async function startServer(options: {
           await sessionPermissions.set(sessionId, permissionMode);
         } catch (error) {
           activeRuns.finish(sessionId, controller);
+          if (activeRuns.size === 0) notifyDesktopSessionExit();
           steeringQueue.finish(sessionId);
           throw error;
         }
@@ -1142,8 +1340,10 @@ export async function startServer(options: {
         }
         let segmentRunId = runId;
         let segmentMessage = message;
-        let segmentMessageRole: "user" | "developer" = "user";
+        let segmentMessageRole: "user" | "developer" = body.planHandoff === true ? "developer" : "user";
         let segmentIndex = 0;
+        let stalledGoalSegments = 0;
+        const goalWorkFingerprints = new Set<string>();
         let lastGoal: PersistentSessionGoal | undefined;
         let finalCache: unknown = null;
         let finalUsage = {
@@ -1153,6 +1353,58 @@ export async function startServer(options: {
           cacheWriteTokens: 0,
         };
         let terminalSent = false;
+        let lastBroadcastUsageCalls = -1;
+        const emitSessionUsageSnapshot = async (): Promise<void> => {
+          if (response.writableEnded) return;
+          try {
+            const currentSession = await runtime.get(SessionStoreToken).get(sessionId);
+            const sessionUsage = await summarizePersistentSessionUsage(
+              sessionsDirectory,
+              sessionId,
+              {
+                ...(currentSession === undefined ? {} : { messages: currentSession.messages }),
+                ...(selectedModel === undefined ? {} : { selectedModel }),
+              },
+            );
+            if (!response.writableEnded && sessionUsage.calls !== lastBroadcastUsageCalls) {
+              lastBroadcastUsageCalls = sessionUsage.calls;
+              sse(response, "agent", {
+                type: "session_usage",
+                sessionId,
+                runId: segmentRunId,
+                usage: sessionUsage,
+              });
+            }
+          } catch {
+            // Live usage snapshots are best-effort and must not interrupt the turn stream.
+          }
+        };
+        const emitLiveUsageSnapshot = async (): Promise<void> => {
+          if (response.writableEnded) return;
+          const durationMs = Date.now() - startedAt;
+          const timeToFirstTokenMs = firstTokenAt === undefined
+            ? null
+            : firstTokenAt - startedAt;
+          await emitSessionUsageSnapshot();
+          if (!response.writableEnded) {
+            const segmentUsage = runtime.usage(segmentRunId);
+            const liveUsage = {
+              inputTokens: finalUsage.inputTokens + segmentUsage.inputTokens,
+              outputTokens: finalUsage.outputTokens + segmentUsage.outputTokens,
+              cacheReadTokens: finalUsage.cacheReadTokens + (segmentUsage.cacheReadTokens ?? 0),
+              cacheWriteTokens: finalUsage.cacheWriteTokens + (segmentUsage.cacheWriteTokens ?? 0),
+            };
+            const liveCache = runtime.get(CacheDiagnosticsToken).getRun(segmentRunId) ?? finalCache;
+            sse(response, "agent", {
+              type: "run_metrics",
+              runId: segmentRunId,
+              usage: liveUsage,
+              cache: liveCache,
+              durationMs,
+              timeToFirstTokenMs,
+            });
+          }
+        };
         try {
           if (sessionMode === "goal") {
             lastGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
@@ -1164,6 +1416,7 @@ export async function startServer(options: {
               ...(selectedModel === undefined ? {} : { model: selectedModel }),
             });
             let userSteerDelivered = false;
+            let hasNewGoalWork = false;
             let segmentStatus: "completed" | "aborted" | "error" = "completed";
             let segmentError: string | undefined;
             permissionBlockedRunEvents.set(segmentRunId, (event) => {
@@ -1172,7 +1425,7 @@ export async function startServer(options: {
               }
             });
             try {
-              for await (const event of runtime.run({
+              for await (const event of withWorkspaceFolder(selectedFolder?.id, runtime.run({
                 sessionId,
                 runId: segmentRunId,
                 message: segmentMessage,
@@ -1184,7 +1437,7 @@ export async function startServer(options: {
                   : {}),
                 sessionMode,
                 signal: controller.signal,
-              })) {
+              }))) {
                 if (queuedPromptId && !recoveredPromptDelivered) {
                   await settleQueuedPrompt(sessionsDirectory, sessionId, {
                     id: queuedPromptId,
@@ -1198,6 +1451,20 @@ export async function startServer(options: {
                   segmentError = event.error.message;
                 }
                 if (event.type === "steer_delivered") userSteerDelivered = true;
+                if (sessionMode === "goal" && event.type === "tool_result" && !event.isError
+                  && !["update_goal", "update_plan", "admit"].includes(event.tool)) {
+                  const fingerprint = createHash("sha256")
+                    .update(JSON.stringify([event.tool, event.input, event.result]))
+                    .digest("hex");
+                  if (!goalWorkFingerprints.has(fingerprint)) {
+                    hasNewGoalWork = true;
+                    goalWorkFingerprints.add(fingerprint);
+                    if (goalWorkFingerprints.size > 512) {
+                      const oldest = goalWorkFingerprints.values().next().value;
+                      if (oldest !== undefined) goalWorkFingerprints.delete(oldest);
+                    }
+                  }
+                }
                 if ((event.type === "text_delta"
                   || event.type === "reasoning_delta"
                   || event.type === "tool_call_progress")
@@ -1205,7 +1472,20 @@ export async function startServer(options: {
                   firstTokenAt = Date.now();
                 }
                 if (event.type === "done" && sessionMode === "goal") continue;
+                if (event.type === "usage_estimate") {
+                  sse(response, "agent", {
+                    ...event,
+                    durationMs: Date.now() - startedAt,
+                    timeToFirstTokenMs: firstTokenAt === undefined
+                      ? null
+                      : firstTokenAt - startedAt,
+                  });
+                  continue;
+                }
                 sse(response, "agent", event);
+                if (event.type === "usage") {
+                  await emitLiveUsageSnapshot();
+                }
                 if (event.type === "done" || event.type === "error") {
                   terminalSent = true;
                 }
@@ -1248,7 +1528,25 @@ export async function startServer(options: {
             const nextGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
             const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
             const userPromptQueued = queuedPrompts.length > 0 || userSteerDelivered;
-            if (!shouldContinueGoalSegment(lastGoal, nextGoal, userPromptQueued)) {
+            const continuation = decideGoalContinuation(lastGoal, nextGoal, userPromptQueued, stalledGoalSegments, hasNewGoalWork);
+            stalledGoalSegments = continuation.stalledSegments;
+            if (continuation.action !== "continue") {
+              if (continuation.action === "pause" && !mutatingSessions.has(sessionId)) {
+                mutatingSessions.add(sessionId);
+                try {
+                  const current = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+                  if (current?.status === "active" && !controller.signal.aborted) {
+                    await writePersistentSessionGoal(sessionsDirectory, sessionId, {
+                      ...current,
+                      status: "paused",
+                      updatedAt: new Date().toISOString(),
+                      stopReason: "Automatic continuation paused after repeated turns without recorded progress. Resume to retry.",
+                    });
+                  }
+                } finally {
+                  mutatingSessions.delete(sessionId);
+                }
+              }
               const stopReason = userPromptQueued
                 ? "queued_prompt"
                 : nextGoal?.status === "complete"
@@ -1276,7 +1574,7 @@ export async function startServer(options: {
             segmentIndex += 1;
             segmentRunId = randomUUID();
             segmentMessageRole = "developer";
-            segmentMessage = goalContinuationMessage(nextGoal);
+            segmentMessage = goalContinuationMessage(nextGoal, stalledGoalSegments);
             terminalSent = false;
             sse(response, "agent", {
               type: "goal_continuation",
@@ -1289,6 +1587,7 @@ export async function startServer(options: {
             if (!terminalSent && !controller.signal.aborted) {
               sse(response, "agent", { type: "done", runId: segmentRunId });
             }
+            await emitSessionUsageSnapshot();
             sse(response, "agent", {
               type: "run_metrics",
               runId: segmentRunId,
@@ -1305,6 +1604,7 @@ export async function startServer(options: {
         } finally {
           steeringQueue.finish(sessionId);
           activeRuns.finish(sessionId, controller);
+          if (activeRuns.size === 0) notifyDesktopSessionExit();
           if (!response.writableEnded) response.end();
         }
         return;
@@ -1464,22 +1764,28 @@ export async function startServer(options: {
   let workspaceChangeTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingWorkspaceChange: {
     root: string;
+    folderIds: Set<string>;
     paths: Set<string>;
+    prefixedPaths: Set<string>;
     git: boolean;
     degraded: boolean;
   } | undefined;
-  const workspaceWatcher = createWorkspaceWatcher({
-    root: workspaceRoot,
+  const workspaceWatcher = createMultiFolderWorkspaceWatcher({
+    folders: getWorkspaceFolders(),
     onChange: (change) => {
       if (!pendingWorkspaceChange) {
         pendingWorkspaceChange = {
           root: change.root,
+          folderIds: new Set([change.folderId]),
           paths: new Set(change.paths),
+          prefixedPaths: new Set(change.prefixedPaths),
           git: change.git,
           degraded: change.degraded,
         };
       } else {
+        pendingWorkspaceChange.folderIds.add(change.folderId);
         for (const changedPath of change.paths) pendingWorkspaceChange.paths.add(changedPath);
+        for (const prefixed of change.prefixedPaths) pendingWorkspaceChange.prefixedPaths.add(prefixed);
         pendingWorkspaceChange.git = pendingWorkspaceChange.git || change.git;
         pendingWorkspaceChange.degraded = pendingWorkspaceChange.degraded || change.degraded;
       }
@@ -1491,11 +1797,33 @@ export async function startServer(options: {
         if (!flushed) return;
         broadcast("workspace-changed", {
           root: flushed.root,
+          folderIds: [...flushed.folderIds],
           paths: [...flushed.paths],
+          prefixedPaths: [...flushed.prefixedPaths],
           git: flushed.git,
           degraded: flushed.degraded,
         });
-      }, 120);
+      }, 300);
+    },
+  });
+  const runtimeConfigWatcher = createRuntimeConfigWatcher({
+    workspaceRoot,
+    folders: getWorkspaceFolders().map((item) => item.path),
+    homeDirectory: mcpHomeDirectory,
+    configDirectory: configRoot,
+    userExtensionRoot,
+    onMcpChange: reloadAllMcp,
+    onExtensionsChange: async () => {
+      await harness.extensions.discover();
+      await reloadAllMcp();
+      broadcast("skills-changed", { reason: "extensions" });
+      broadcast("commands-changed", { reason: "extensions" });
+    },
+    onSkillsChange: () => {
+      broadcast("skills-changed", { reason: "watcher" });
+    },
+    onCommandsChange: () => {
+      broadcast("commands-changed", { reason: "watcher" });
     },
   });
   automationScheduler.start();
@@ -1515,11 +1843,13 @@ export async function startServer(options: {
       }
       pendingWorkspaceChange = undefined;
       workspaceWatcher.close();
+      runtimeConfigWatcher.close();
       unsubscribeApprovals();
       unsubscribeApprovalSettled();
       unsubscribeAskUsers();
       unsubscribeAskUserResolutions();
       activeRuns.abortAll("Agent server is shutting down.");
+      notifyDesktopSessionExit();
       for (const client of eventClients) client.end();
       eventClients.clear();
       approvals.close();

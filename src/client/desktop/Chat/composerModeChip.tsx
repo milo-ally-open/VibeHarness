@@ -1,6 +1,18 @@
-import { LuListChecks, LuTarget, LuX } from "react-icons/lu";
+import { LuListChecks, LuSparkles, LuTarget, LuX } from "react-icons/lu";
 import type { ComposerMode } from "./slashCommands.js";
 import { translate } from "../I18n/i18n.js";
+
+const MODE_LABELS: Record<Exclude<ComposerMode, "default">, "chat.planMode" | "chat.goalMode" | "chat.learnMode"> = {
+  plan: "chat.planMode",
+  goal: "chat.goalMode",
+  learn: "chat.learnMode",
+};
+
+const MODE_ICONS = {
+  plan: LuListChecks,
+  goal: LuTarget,
+  learn: LuSparkles,
+} as const;
 
 export function ComposerModeChip({
   mode,
@@ -10,9 +22,9 @@ export function ComposerModeChip({
   readonly onExit: () => void;
 }) {
   if (mode === "default") return null;
-  const name = translate(mode === "plan" ? "chat.planMode" : "chat.goalMode");
+  const name = translate(MODE_LABELS[mode]);
   const activeHint = translate("chat.modeEnabledExit", { mode: name });
-  const Icon = mode === "plan" ? LuListChecks : LuTarget;
+  const Icon = MODE_ICONS[mode];
   return <button
     className="mc-modebadge"
     type="button"

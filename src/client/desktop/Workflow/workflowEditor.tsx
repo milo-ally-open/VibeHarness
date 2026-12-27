@@ -20,8 +20,19 @@ import type {
   WorkflowNode,
   WorkflowNodeType,
 } from "@vibeharness/agent";
-import { translate } from "../I18n/i18n.js";
+import {
+  translate,
+  translateWorkflowNodeDescription,
+  translateWorkflowNodeName,
+  translateWorkflowRoleName,
+} from "../I18n/i18n.js";
 import { workflowHistory, type EditHistory } from "./workflowHistory.js";
+import {
+  canBeginCanvasPan,
+  hasExceededDragThreshold,
+  nextNodeSelection,
+  resolveDraggedNodePosition,
+} from "./workflowInteraction.js";
 
 export type WorkflowProfileId = "standard" | "minimal" | "complex" | `custom-${string}`;
 type Point = { x: number; y: number };
@@ -143,6 +154,7 @@ export function WorkflowEditor({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<Point>({ x: 0, y: 0 });
   const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  const [interactionCursor, setInteractionCursor] = useState<"pan" | "drag" | null>(null);
   const operationVersion = useRef(0);
   const canvasRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
@@ -506,8 +518,9 @@ export function WorkflowEditor({
   };
 
   const beginPan = (event: React.PointerEvent<HTMLDivElement>) => {
-    const target = event.target as HTMLElement;
-    if (target.closest(".mc-workflow-node")) return;
+    if (event.button !== 0 && event.button !== 1) return;
+    if (!canBeginCanvasPan(event.target as HTMLElement | null)) return;
+    if (event.button === 1) event.preventDefault();
     if (connectFrom) setConnectFrom(null);
     const canvas = event.currentTarget;
     canvas.focus({ preventScroll: true });
@@ -526,10 +539,21 @@ export function WorkflowEditor({
   };
 
   const startDrag = (event: React.PointerEvent<HTMLDivElement>, node: WorkflowNode) => {
+    if (event.button !== 0) return;
     event.stopPropagation();
     const canvas = canvasRef.current;
     if (!canvas || !document) return;
     canvas.focus({ preventScroll: true });
+    if (connectFrom !== null) {
+      suppressNodeClickRef.current = true;
+      toggleSelected(node.id, event.shiftKey);
+      window.setTimeout(() => {
+        suppressNodeClickRef.current = false;
+      }, 0);
+      return;
+    }
+    suppressNodeClickRef.current = true;
+    toggleSelected(node.id, event.shiftKey);
     const origin = node.position ?? { x: 0, y: 0 };
     canvas.setPointerCapture(event.pointerId);
     interactionRef.current = {
@@ -590,8 +614,13 @@ export function WorkflowEditor({
     if (!interaction || interaction.pointerId !== event.pointerId) return;
     const dx = event.clientX - interaction.startClient.x;
     const dy = event.clientY - interaction.startClient.y;
-    if (!interaction.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
-    interaction.moved = true;
+    if (!interaction.moved) {
+      if (!hasExceededDragThreshold(interaction.startClient, { x: event.clientX, y: event.clientY })) {
+        return;
+      }
+      interaction.moved = true;
+      setInteractionCursor(interaction.kind === "pan" ? "pan" : "drag");
+    }
 
     if (interaction.kind === "pan") {
       interaction.x = interaction.origin.x + dx;
@@ -602,10 +631,12 @@ export function WorkflowEditor({
       return;
     }
 
-    const position = {
-      x: Math.round(interaction.origin.x + dx / interaction.zoom),
-      y: Math.round(interaction.origin.y + dy / interaction.zoom),
-    };
+    const position = resolveDraggedNodePosition(
+      interaction.origin,
+      interaction.startClient,
+      { x: event.clientX, y: event.clientY },
+      interaction.zoom,
+    );
     interaction.x = position.x;
     interaction.y = position.y;
     beginGhostDrag(interaction);
@@ -625,6 +656,7 @@ export function WorkflowEditor({
     const interaction = interactionRef.current;
     if (!interaction || interaction.pointerId !== event.pointerId) return;
     interactionRef.current = null;
+    setInteractionCursor(null);
     const canvas = canvasRef.current;
     if (canvas?.hasPointerCapture(event.pointerId)) {
       canvas.releasePointerCapture(event.pointerId);
@@ -644,11 +676,10 @@ export function WorkflowEditor({
       if (item.element) item.element.style.visibility = "";
     }
     ghostEdgesRef.current?.replaceChildren();
-    if (!interaction.moved || !interaction.nodeId) return;
-    suppressNodeClickRef.current = true;
     window.setTimeout(() => {
       suppressNodeClickRef.current = false;
     }, 0);
+    if (!interaction.moved || !interaction.nodeId) return;
     setDocument((current) => current && ({
       ...current,
       nodes: current.nodes.map((node) => node.id === interaction.nodeId
@@ -687,9 +718,7 @@ export function WorkflowEditor({
       onSelectNode?.(id);
       return;
     }
-    const next = multi
-      ? selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]
-      : [id];
+    const next = nextNodeSelection(selected, id, multi);
     setSelected(next);
     onSelectNode?.(next.at(-1) ?? null);
   };
@@ -789,6 +818,7 @@ export function WorkflowEditor({
         tabIndex={0}
         aria-label={translate("workflow.canvasConnections")}
         data-connecting={connectFrom !== null}
+        data-interaction={interactionCursor ?? undefined}
         style={{
           backgroundPosition: `${pan.x}px ${pan.y}px`,
           backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
@@ -829,11 +859,18 @@ export function WorkflowEditor({
                   else edgeElementsRef.current.delete(edge.id);
                 }}
                 data-selected={selected[0] === `edge:${edge.id}`}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.stopPropagation();
+                  setSelected([`edge:${edge.id}`]);
+                  onSelectNode?.(null);
+                }}
                 onClick={(event) => {
-                event.stopPropagation();
-                setSelected([`edge:${edge.id}`]);
-                onSelectNode?.(null);
-              }}>
+                  event.stopPropagation();
+                  setSelected([`edge:${edge.id}`]);
+                  onSelectNode?.(null);
+                }}>
+                <path className="mc-workflow-edge__hit" d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`} />
                 <path d={`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`} markerEnd="url(#workflow-arrow)" />
                 {edge.order !== undefined || edgeLabel
                   ? <text x={mid} y={(y1 + y2) / 2 - 4}>{edge.order ?? edgeLabel}</text>
@@ -852,10 +889,13 @@ export function WorkflowEditor({
               ? roleOrdinals.get(node.id)
               : undefined;
             const roleName = node.data.role ?? node.id;
+            const localizedRoleName = translateWorkflowRoleName(roleName, roleName);
             const typeLabel = node.type === "agent" ? "Agent" : translate(node.type === "tier" ? "workflow.tier" : node.type === "gate" ? "workflow.gate" : "workflow.role");
             const description = node.data.description
-              || node.data.invariant
-              || (node.type === "role" ? roleName : "");
+              ? translateWorkflowNodeDescription(node.data.description)
+              : node.data.invariant
+                ? translateWorkflowNodeDescription(node.data.invariant)
+                : (node.type === "role" ? localizedRoleName : "");
             const terminalTier = node.type === "tier"
               && !document.edges.some((edge) =>
                 edge.type === "tier-gate" && edge.source === node.id,
@@ -866,12 +906,13 @@ export function WorkflowEditor({
               className="mc-workflow-node"
               role="button"
               tabIndex={0}
-              aria-label={node.data.name}
+              aria-label={translateWorkflowNodeName(node.data.name)}
               aria-pressed={selected.includes(node.id)}
               data-node-id={node.id}
               data-type={node.type}
               data-selected={selected.includes(node.id)}
               data-connecting={connectFrom === node.id}
+              data-dragging={interactionCursor === "drag" && selected.includes(node.id) ? "true" : undefined}
               style={{ left: node.position?.x ?? 0, top: node.position?.y ?? 0 }}
               onPointerDown={(event) => startDrag(event, node)}
               onKeyDown={(event) => {
@@ -891,11 +932,11 @@ export function WorkflowEditor({
               <span className="mc-workflow-node__icon"><Icon size={15} /></span>
               <span className="mc-workflow-node__body">
                 <span className="mc-workflow-node__line">
-                  <strong>{node.data.name}{ordinal && ordinal.count > 1
+                  <strong>{translateWorkflowNodeName(node.data.name)}{ordinal && ordinal.count > 1
                     ? ` ${ordinal.index}`
                     : ""}</strong>
                   <small>{node.type === "role"
-                    ? `${roleName}${ordinal && ordinal.count > 1
+                    ? `${localizedRoleName}${ordinal && ordinal.count > 1
                       ? ` · ${ordinal.index}`
                       : ""}`
                     : node.id}</small>
@@ -922,7 +963,7 @@ export function WorkflowEditor({
       >
         <header className="mc-workflow-inspector__header">
           <div>
-            <strong>{selectedNode?.data.name ?? translate("workflow.connection")}</strong>
+            <strong>{selectedNode ? translateWorkflowNodeName(selectedNode.data.name) : translate("workflow.connection")}</strong>
             <small>{selectedNode
               ? `${selectedNode.type} · ${selectedNode.id}`
               : translate("workflow.edge", { type: selectedEdge?.type ?? "flow" })}</small>
@@ -961,7 +1002,7 @@ export function WorkflowEditor({
                 <option value="">{translate("workflow.unbound")}</option>
                 {document?.nodes.filter((node) => node.type === "role").map((node) => (
                   <option key={node.id} value={node.id}>
-                    {node.data.role ?? node.id} · {node.data.name}
+                    {node.data.role ?? node.id} · {translateWorkflowNodeName(node.data.name)}
                   </option>
                 ))}
               </select>
@@ -981,7 +1022,7 @@ export function WorkflowEditor({
                   .filter((node) => node.type === "gate" && node.id !== selectedNode.id)
                   .map((node) => (
                     <option key={node.id} value={`loop-to:${node.id}`}>
-                      {translate("workflow.loopTo", { name: node.data.name })}
+                      {translate("workflow.loopTo", { name: translateWorkflowNodeName(node.data.name) })}
                     </option>
                   ))}
               </select>
@@ -1187,7 +1228,7 @@ export function WorkflowEditor({
                   {translate("workflow.unregistered", { id: selectedRoleId })}
                 </option>}
                 {roleDefinitions.map((role) => <option key={role.id} value={role.id}>
-                  {role.name} · {role.id}
+                  {translateWorkflowRoleName(role.id, role.name)} · {role.id}
                 </option>)}
               </select>
             </label>

@@ -1,3 +1,0 @@
-grep("interface AgentCapabilities") -> 1 matches
-grep("usage\\(|budget_exhausted|seq:|runId:") -> 4 matches
-grep("SurfaceScopedToolCatalog") -> 3 matches

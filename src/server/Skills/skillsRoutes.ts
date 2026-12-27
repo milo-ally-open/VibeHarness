@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { listSkills } from "@vibeharness/agent";
+import type { listSkills, WorkspaceFolderEntry } from "@vibeharness/agent";
 import { sendJson } from "../Http/module.js";
 
 type SkillEntry = Awaited<ReturnType<typeof listSkills>>[number];
@@ -10,17 +10,21 @@ export async function handleSkillsRoutes(input: {
   readonly pathname: string;
   readonly searchParams: URLSearchParams;
   readonly workspaceRoot: string;
+  readonly workspaceFolders?: () => readonly WorkspaceFolderEntry[];
   readonly homeDirectory: string;
   readonly builtinSkillsDirectory: string;
+  readonly extensionDirectories?: () => readonly string[];
   readonly discover: typeof listSkills;
 }): Promise<boolean> {
   const { request, response, pathname, searchParams } = input;
   if (request.method !== "GET" || pathname !== "/api/skills") return false;
 
+  const folders = input.workspaceFolders?.();
   const entries = await input.discover(
-    input.workspaceRoot,
+    folders && folders.length > 0 ? folders : input.workspaceRoot,
     input.homeDirectory,
     input.builtinSkillsDirectory,
+    input.extensionDirectories?.() ?? [],
   );
   const name = searchParams.get("name");
   if (name) {

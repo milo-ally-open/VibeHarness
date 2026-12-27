@@ -19,6 +19,10 @@ export class ActiveRuns {
     return this.#controllers.has(sessionId);
   }
 
+  get size(): number {
+    return this.#controllers.size;
+  }
+
   finish(sessionId: string, controller: AbortController): void {
     if (this.#controllers.get(sessionId) === controller) {
       this.#controllers.delete(sessionId);

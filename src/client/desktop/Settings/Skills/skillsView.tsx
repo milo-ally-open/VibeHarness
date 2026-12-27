@@ -22,17 +22,26 @@ export function SkillsView() {
 
   useEffect(() => {
     let active = true;
-    void fetch("/api/skills")
-      .then(async (response) => {
-        const body = await response.json() as { skills?: SkillSummary[]; error?: string };
-        if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
-        if (active) setSkills(body.skills ?? []);
-      })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : String(cause));
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    const loadSkills = () => {
+      void fetch("/api/skills")
+        .then(async (response) => {
+          const body = await response.json() as { skills?: SkillSummary[]; error?: string };
+          if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
+          if (active) setSkills(body.skills ?? []);
+        })
+        .catch((cause: unknown) => {
+          if (active) setError(cause instanceof Error ? cause.message : String(cause));
+        })
+        .finally(() => { if (active) setLoading(false); });
+    };
+    loadSkills();
+    window.addEventListener("vibe-harness:skills-changed", loadSkills);
+    window.addEventListener("vibe-harness:extensions-changed", loadSkills);
+    return () => {
+      active = false;
+      window.removeEventListener("vibe-harness:skills-changed", loadSkills);
+      window.removeEventListener("vibe-harness:extensions-changed", loadSkills);
+    };
   }, []);
 
   async function openSkill(skill: SkillSummary) {
@@ -40,7 +49,7 @@ export function SkillsView() {
     try {
       const response = await fetch(`/api/skills?name=${encodeURIComponent(skill.name)}`);
       const body = await response.json() as { skill?: SkillDetail; error?: string };
-      if (!response.ok || !body.skill) throw new Error(body.error ?? "Could not load this skill.");
+      if (!response.ok || !body.skill) throw new Error(body.error ?? `HTTP ${response.status}`);
       setSelected(body.skill);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

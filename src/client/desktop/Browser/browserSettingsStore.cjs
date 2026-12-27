@@ -4,6 +4,17 @@ const { randomUUID } = require("node:crypto");
 
 const SEARCH_ENGINES = new Set(["google", "bing", "duckduckgo", "baidu"]);
 const USER_AGENT_MODES = new Set(["default", "desktop_chrome"]);
+const ENGINE_HOME_URLS = Object.freeze({
+  google: "https://www.google.com",
+  bing: "https://www.bing.com",
+  duckduckgo: "https://duckduckgo.com",
+  baidu: "https://www.baidu.com",
+});
+
+function isEngineHomeUrl(value) {
+  return Object.values(ENGINE_HOME_URLS).some((url) =>
+    value.replace(/\/$/, "").toLowerCase() === url.toLowerCase());
+}
 
 const DEFAULT_BROWSER_SETTINGS = Object.freeze({
   openLinksInEmbeddedBrowser: true,
@@ -13,6 +24,7 @@ const DEFAULT_BROWSER_SETTINGS = Object.freeze({
   homeUrl: "https://www.google.com",
   userAgentMode: "default",
   blockPopups: false,
+  pageZoom: 1,
 });
 
 function sanitizeHomeUrl(raw) {
@@ -22,6 +34,12 @@ function sanitizeHomeUrl(raw) {
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^[^\s/]+\.[^\s/]+(?:\/.*)?$/i.test(trimmed)) return `https://${trimmed}`;
   return DEFAULT_BROWSER_SETTINGS.homeUrl;
+}
+
+function sanitizePageZoom(raw) {
+  const numeric = Number(raw);
+  if (!Number.isFinite(numeric) || numeric <= 0) return DEFAULT_BROWSER_SETTINGS.pageZoom;
+  return Number(Math.min(1.5, Math.max(0.5, numeric)).toFixed(2));
 }
 
 function normalizeBrowserSettings(raw, base = DEFAULT_BROWSER_SETTINGS) {
@@ -39,6 +57,7 @@ function normalizeBrowserSettings(raw, base = DEFAULT_BROWSER_SETTINGS) {
       ? merged.userAgentMode
       : DEFAULT_BROWSER_SETTINGS.userAgentMode,
     blockPopups: Boolean(merged.blockPopups),
+    pageZoom: sanitizePageZoom(merged.pageZoom),
   };
 }
 
@@ -63,7 +82,12 @@ function createBrowserSettingsStore({ getFilePath }) {
 
   function updateSettings(patch) {
     const current = getSettings();
-    const next = normalizeBrowserSettings(patch, current);
+    const changes = patch && typeof patch === "object" ? { ...patch } : {};
+    if (SEARCH_ENGINES.has(changes.searchEngine) && changes.searchEngine !== current.searchEngine
+      && !Object.hasOwn(changes, "homeUrl") && isEngineHomeUrl(current.homeUrl)) {
+      changes.homeUrl = ENGINE_HOME_URLS[changes.searchEngine];
+    }
+    const next = normalizeBrowserSettings(changes, current);
     cached = next;
     const filePath = getFilePath();
     const dir = path.dirname(filePath);

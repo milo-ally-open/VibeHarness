@@ -7,13 +7,16 @@ import {
   LuGlobe,
   LuInfo,
   LuPalette,
+  LuRotateCcw,
   LuShieldCheck,
   LuSettings,
   LuSparkles,
+  LuVolume2,
   LuX,
 } from "react-icons/lu";
 import type { ApprovalRule } from "@vibeharness/agent";
 import type { WallpaperKind, WallpaperSettings } from "../Background/wallpaper.js";
+import type { NotificationSoundSettings } from "../Notifications/module.js";
 import "../Background/wallpaperSettings.css";
 import { LearningView } from "../Learning/module.js";
 import { localeLabels, locales, setLocale, translate, useLocale } from "../I18n/i18n.js";
@@ -32,7 +35,7 @@ const sections = [
   ["general", LuSettings, "settings.general"],
   ["appearance", LuPalette, "settings.appearance"],
   ["models", LuBoxes, "settings.models"],
-  ["browser", LuGlobe, "浏览器"],
+  ["browser", LuGlobe, "settings.browser"],
   ["approvals", LuShieldCheck, "settings.approvals"],
   ["learning", LuSparkles, "settings.learning"],
   ["about", LuInfo, "settings.about"],
@@ -42,6 +45,8 @@ type SettingsViewProps = {
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   workspace: string;
+  workspaces?: readonly string[];
+  workspaceNames?: Readonly<Record<string, string>>;
   model: string;
   models: Model[];
   modelError: string;
@@ -55,6 +60,11 @@ type SettingsViewProps = {
   onWallpaperChange: (patch: Partial<WallpaperSettings>) => void;
   onImportWallpaper: (kind: WallpaperKind) => void;
   onRemoveWallpaper: (fileName: string) => void;
+  notificationSound: NotificationSoundSettings;
+  onNotificationSoundChange: (patch: Partial<NotificationSoundSettings>) => void;
+  onImportNotificationSound: () => void;
+  onResetNotificationSound: () => void;
+  onPreviewNotificationSound: () => void;
   onModel: (model: string) => void;
   onRefreshModels: () => void;
   onWorkspace: () => void;
@@ -100,7 +110,12 @@ export function SettingsContent(props: SettingsViewProps) {
     </>}
     {section === "browser" && <BrowserSettingsView onOpenBrowser={props.onOpenBrowser} />}
     {section === "approvals" && <ApprovalSettings {...props} />}
-    {section === "learning" && <LearningView sessionId={props.sessionId} />}
+    {section === "learning" && <LearningView
+      sessionId={props.sessionId}
+      workspace={props.workspace}
+      workspaces={props.workspaces}
+      workspaceNames={props.workspaceNames}
+    />}
     {section === "about" && <AboutSettings />}
   </div>;
 }
@@ -190,6 +205,78 @@ function GeneralSettings(props: SettingsViewProps) {
           options={locales.map((value) => ({ value, label: localeLabels[value] }))}
           onChange={(value) => setLocale(value as typeof locale)}
         />
+      </div>
+    </SettingSection>
+    <SettingSection
+      title={translate("settings.notificationSound")}
+      description={translate("settings.notificationSoundDescription")}
+    >
+      <div className="mc-settings__row">
+        <div>
+          <strong>{translate("settings.notificationSoundEnabled")}</strong>
+          <span>{translate("settings.notificationSoundEnabledDescription")}</span>
+        </div>
+        <label className="mc-wallpaper__toggle">
+          <input
+            type="checkbox"
+            aria-label={translate("settings.notificationSoundEnabled")}
+            checked={props.notificationSound.enabled}
+            onChange={(event) => props.onNotificationSoundChange({ enabled: event.target.checked })}
+          />
+        </label>
+      </div>
+      <div className="mc-settings__row">
+        <div>
+          <strong>{translate("settings.notificationSoundSource")}</strong>
+          <span>
+            {props.notificationSound.mode === "custom" && props.notificationSound.customDisplayName
+              ? props.notificationSound.customDisplayName
+              : translate("settings.notificationSoundDefault")}
+          </span>
+        </div>
+        <div className="mc-settings__actions">
+          <button
+            type="button"
+            className="mc-settings__button"
+            onClick={props.onPreviewNotificationSound}
+            disabled={!props.notificationSound.enabled}
+          >
+            <LuVolume2 size={14} />{translate("settings.notificationSoundPreview")}
+          </button>
+          <button
+            type="button"
+            className="mc-settings__button"
+            onClick={props.onImportNotificationSound}
+          >
+            <LuFolder size={14} />{translate("settings.notificationSoundChoose")}
+          </button>
+          {props.notificationSound.mode === "custom" && (
+            <button
+              type="button"
+              className="mc-settings__button"
+              onClick={props.onResetNotificationSound}
+            >
+              <LuRotateCcw size={14} />{translate("settings.notificationSoundReset")}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="mc-wallpaper__controls">
+        <label>
+          <span>
+            {translate("settings.notificationSoundVolume")} · {Math.round(props.notificationSound.volume * 100)}%
+          </span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            value={props.notificationSound.volume}
+            style={rangeStyle(props.notificationSound.volume, 0, 1)}
+            disabled={!props.notificationSound.enabled}
+            onChange={(event) => props.onNotificationSoundChange({ volume: Number(event.target.value) })}
+          />
+        </label>
       </div>
     </SettingSection>
   </div>;

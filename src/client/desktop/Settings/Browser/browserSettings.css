@@ -1,0 +1,35 @@
+.mc-settings__row > .mc-browser-settings__home-actions {
+  flex: 0 1 360px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.mc-browser-settings__home-actions input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-size: var(--fs-xs);
+}
+
+.mc-browser-settings__home-actions button {
+  flex: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .mc-settings__row:has(> .mc-browser-settings__home-actions) {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mc-settings__row > .mc-browser-settings__home-actions {
+    flex: auto;
+  }
+}
