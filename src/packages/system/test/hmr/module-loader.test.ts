@@ -45,6 +45,7 @@ test("separate Bun processes cannot overwrite each other's in-flight plugin bund
   const cacheRoot = join(directory, "cache");
   const modulePath = join(sourceRoot, "plugin.ts");
   const loaderModule = new URL("../../src/hmr/module-loader.ts", import.meta.url).href;
+  const children: ReturnType<typeof Bun.spawn>[] = [];
   try {
     await Bun.write(modulePath, `export default { name: "test.cross-process-plugin", version: "1" };`);
     const script = `
@@ -55,24 +56,39 @@ test("separate Bun processes cannot overwrite each other's in-flight plugin bund
         watchRoot: ${JSON.stringify(sourceRoot)},
       });
       if (loaded.plugin.name !== "test.cross-process-plugin") process.exit(2);
+      process.stdout.write("READY");
+      await Bun.stdin.text();
     `;
-    const children = [0, 1].map(() => Bun.spawn([process.execPath, "-e", script], {
-      cwd: process.cwd(),
-      stdout: "pipe",
-      stderr: "pipe",
+    const workers = [0, 1].map(() => Bun.spawn([process.execPath, "-e", script], {
+      cwd: process.cwd(), stdin: "pipe", stdout: "pipe", stderr: "pipe",
     }));
-    const results = await Promise.all(children.map(async (child) => ({
-      exitCode: await child.exited,
-      stdout: await new Response(child.stdout).text(),
-      stderr: await new Response(child.stderr).text(),
-    })));
-    expect(results.map((result) => result.exitCode)).toEqual([0, 0]);
+    children.push(...workers);
+    // Keep both owners alive while inspecting their bundles. Dead owners may
+    // legitimately be pruned when the other process starts.
+    await Promise.all(workers.map(async (child) => {
+      const reader = child.stdout.getReader();
+      const decoder = new TextDecoder();
+      let output = "";
+      try {
+        while (!output.includes("READY")) {
+          const chunk = await reader.read();
+          if (chunk.done) throw new Error("Plugin loader exited before signaling readiness.");
+          output += decoder.decode(chunk.value, { stream: true });
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    }));
     const [cacheDirectory] = await readdir(cacheRoot);
     expect(cacheDirectory).toBeDefined();
     const outputs = await readdir(join(cacheRoot, cacheDirectory!));
     expect(outputs).toHaveLength(2);
     expect(new Set(outputs).size).toBe(2);
+    for (const child of workers) child.stdin.end();
+    expect(await Promise.all(workers.map((child) => child.exited))).toEqual([0, 0]);
   } finally {
+    for (const child of children) child.kill();
+    await Promise.all(children.map((child) => child.exited));
     await rm(directory, { recursive: true, force: true });
   }
 });
