@@ -494,6 +494,27 @@
 }
 
 /* 分支胶囊：夹在项目胶囊和 worktree 开关中间，三者同高同形，点开是本仓库的分支列表 */
+.mc-composer__branch-error {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 61;
+  width: max-content;
+  max-width: min(360px, 78vw);
+  padding: 8px 11px;
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--danger);
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mc-composer__branch-error.git-branch-error {
+  display: grid;
+  gap: 8px;
+}
 .mc-composer__branchwrap {
   position: relative;
   display: inline-flex;

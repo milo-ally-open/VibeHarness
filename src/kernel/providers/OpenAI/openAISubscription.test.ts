@@ -23,10 +23,26 @@ test("shares model catalog requests and refreshes after credentials change", asy
     provider.resolveModel("gpt-test"),
   ]);
   expect(first.id).toBe(second.id);
+  expect(first.contextWindow).toBeUndefined();
   expect(requests).toBe(1);
   await provider.setApiKey("second-test-key");
   await provider.resolveModel("gpt-test");
   expect(requests).toBe(2);
+});
+
+test("preserves a published provider context window and leaves unknown windows for display fallback", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "a".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-model-context-window-"));
+  directories.push(directory);
+  const provider = new ChatGPTPlanProvider("VibeHarness", join(directory, "profile.enc"), async () =>
+    Response.json({ data: [
+      { id: "gpt-small-context", context_window: 64_000 },
+      { id: "gpt-default-context" },
+    ] }));
+  await provider.setApiKey("context-window-test-key");
+
+  expect(await provider.resolveModel("gpt-small-context")).toMatchObject({ contextWindow: 64_000 });
+  expect(await provider.resolveModel("gpt-default-context")).not.toHaveProperty("contextWindow");
 });
 
 afterEach(async () => {

@@ -8,14 +8,46 @@ import {
   createToolCatalog,
 } from "@vibeharness/sdk";
 import { memoryDirectoryFor, saveMemory } from "../../context/Memory/memory.js";
+import { MemorySettingsServiceToken, memorySettings } from "../../context/Memory/memorySettings.js";
 import { enhance } from "../EnhanceTool/enhanceTool.js";
 import { spec } from "../SpecTool/specTool.js";
+import { memoryDelete } from "../MemoryDeleteTool/memoryDeleteTool.js";
 import { memoryRead } from "./memoryReadTool.js";
+import { memoryWrite } from "../MemoryWriteTool/memoryWriteTool.js";
 
 const temporaryDirectories: string[] = [];
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+});
+
+test("the global memory setting removes all memory operations from the active tool catalog", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-memory-disabled-"));
+  temporaryDirectories.push(workspace);
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "memory-settings-test.catalog", version: "1" }) },
+      { plugin: memorySettings, config: { enabled: false, autoExtract: true } },
+      { plugin: memoryRead, config: { workspaceRoot: workspace } },
+      { plugin: memoryWrite, config: { workspaceRoot: workspace } },
+      { plugin: memoryDelete, config: { workspaceRoot: workspace } },
+    ],
+  });
+
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    expect(catalog.list("task").map((tool) => tool.definition.name)).not.toContain("memory_read");
+    expect(catalog.list("task").map((tool) => tool.definition.name)).not.toContain("memory_write");
+    expect(catalog.list("task").map((tool) => tool.definition.name)).not.toContain("memory_delete");
+
+    runtime.get(MemorySettingsServiceToken).setSettings({ enabled: true, autoExtract: false });
+    const names = catalog.list("task").map((tool) => tool.definition.name);
+    expect(names).toContain("memory_read");
+    expect(names).toContain("memory_write");
+    expect(names).toContain("memory_delete");
+  } finally {
+    await runtime.dispose();
+  }
 });
 
 test("memory_read returns the selected fact without crossing scopes", async () => {

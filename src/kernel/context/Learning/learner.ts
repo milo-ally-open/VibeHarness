@@ -64,7 +64,7 @@ export interface LearningSnapshot {
   readonly enabled: boolean;
   readonly profile: UserTrait[];
   readonly guidelines: Guideline[];
-  readonly skills: Array<LearnedSkill & { scope: LearningScope }>;
+  readonly skills: Array<LearnedSkill & { scope: "project"; editorPath: string }>;
   readonly ledger: Record<string, LedgerEntry>;
   readonly journal: JournalEntry[];
   readonly dailyCalls: { date: string; count: number };
@@ -176,7 +176,10 @@ function normalizeLearningOp(value: unknown, allowUserStated: boolean): Learning
     const replaces = readText(value.replaces, 64);
     return {
       op: "skill",
-      scope,
+      // Learned procedural skills are always stored with the active project.
+      // User-scoped preferences remain supported, but learned Skills must not
+      // leak from one workspace into another.
+      scope: "project",
       name,
       description,
       content,
@@ -212,14 +215,13 @@ function serializeTranscript(messages: readonly ConversationMessage[]): string {
 
 async function readExisting(workspace: string, homeDirectory?: string): Promise<ExistingKnowledge> {
   const roots = learningRoots(workspace, homeDirectory);
-  const [projectProfile, userProfile, projectGuidelines, userGuidelines, projectSkills, userSkills] =
+  const [projectProfile, userProfile, projectGuidelines, userGuidelines, projectSkills] =
     await Promise.all([
       readProfile(roots.project),
       readProfile(roots.user),
       readGuidelines(roots.project),
       readGuidelines(roots.user),
       listLearnedSkills(roots.project),
-      listLearnedSkills(roots.user),
     ]);
   return {
     profile: [...userProfile.traits, ...projectProfile.traits]
@@ -230,10 +232,10 @@ async function readExisting(workspace: string, homeDirectory?: string): Promise<
       .filter((item) => item.status !== "retired")
       .map((item) => `- ${item.id}: ${item.text}`)
       .join("\n") || "none yet",
-    skills: [...projectSkills, ...userSkills]
+    skills: projectSkills
       .map((skill) => `- ${skill.name}: ${skill.description}`)
       .join("\n") || "none yet",
-    skillCount: projectSkills.length + userSkills.length,
+    skillCount: projectSkills.length,
   };
 }
 
@@ -356,13 +358,13 @@ export async function consolidateLearning(input: {
   readonly messages: readonly ConversationMessage[];
   readonly provider: ModelProvider;
   readonly model?: string;
-  readonly scope?: LearningScope;
+  readonly scope?: "project";
   readonly focus?: string;
   readonly onUsage?: (usage: Usage) => void | Promise<void>;
 }, options: LearningOptions): Promise<LearningTurnResult | undefined> {
   const transcript = serializeTranscript(input.messages.slice(-400));
   if (!transcript.trim()) return { applied: [], rejected: [], reason: "empty" };
-  const targetScope: LearningScope = input.scope ?? "project";
+  const targetScope = "project" as const;
   const roots = learningRoots(options.workspace, options.homeDirectory);
   const dailyBudget = options.dailyBudget ?? DEFAULT_DAILY_CALL_BUDGET;
   if (!(await consumeDailyBudget(roots[targetScope], dailyBudget).catch(() => true))) {

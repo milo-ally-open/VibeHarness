@@ -241,14 +241,11 @@ export async function listSkills(
   }
   if (typeof workspaceOrFolders === "string" && resolvedFolders.length === 0) return [];
 
-  const firstWorkspace = resolvedFolders[0]?.root ?? homeRoot ?? process.cwd();
-  const baseLearning = learningRoots(firstWorkspace, homeRoot ?? firstWorkspace);
-  const [userAuthored, userLearned, pluginSkills, folderProjectGroups] = await Promise.all([
+  const [userAuthored, pluginSkills, folderProjectGroups] = await Promise.all([
     homeRoot ? Promise.all([
       discoverDirectory(homeRoot, ".vibeharness/skills", "user"),
       discoverAgentSkills(homeRoot, "user"),
     ]).then((groups) => groups.flat()) : Promise.resolve([]),
-    homeRoot ? listLearnedSkills(baseLearning.user).catch(() => []) : Promise.resolve([]),
     extensionDirectories.length > 0 ? discoverPluginSkills(extensionDirectories) : Promise.resolve([]),
     Promise.all(resolvedFolders.map(async ({ folder, root }) => {
       const learning = learningRoots(root, homeRoot ?? root);
@@ -299,17 +296,6 @@ export async function listSkills(
   const entries: SkillEntry[] = [
     ...userAuthored,
     ...pluginSkills,
-    ...userLearned
-      .filter((skill) => skill.status !== "retired")
-      .map((skill) => ({
-        name: skill.name,
-        description: skill.description,
-        path: resolve(skill.path),
-        always: false,
-        body: skill.body,
-        source: "user" as const,
-        origin: "learned" as const,
-      })),
     ...projectEntries,
     ...builtin,
   ];

@@ -3,29 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
+import { createScheduler } from "./module.js";
 
 const require = createRequire(import.meta.url);
-const { createScheduler, computeNextRun } = require("./automationScheduler.cjs") as {
-  createScheduler(options: Record<string, unknown>): TestScheduler;
+const { computeNextRun } = require("./automationScheduler.cjs") as {
   computeNextRun(automation: Record<string, unknown>, from: number): number | null;
 };
-
-interface Automation {
-  id: string;
-  model?: string;
-  reasoningEffort?: string;
-  permissionMode?: string;
-  history: Array<{ at?: string; status: string; sessionId?: string; scheduledAt?: string; trigger?: string; error?: string }>;
-  decisions: Array<{ outcome: string; result?: string; sessionId?: string; error?: string }>;
-}
-
-interface TestScheduler {
-  save(input: Record<string, unknown>): Automation;
-  list(): Automation[];
-  runNow(id: string): Promise<boolean>;
-  handleTurnComplete(sessionId: string, status: string): void;
-  stop(): void;
-}
 
 const directories: string[] = [];
 

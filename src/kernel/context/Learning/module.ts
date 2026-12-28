@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import {
   ModelProviderToken,
   createServiceToken,
@@ -48,12 +49,12 @@ export interface LearningService {
   snapshot(): Promise<LearningSnapshot>;
   consolidate(input: Omit<LearningTurnInput, "trace" | "signal" | "provider"> & {
     readonly provider?: ModelProvider;
-    readonly scope?: "user" | "project";
+    readonly scope?: "project";
     readonly focus?: string;
   }): Promise<LearningTurnResult | undefined>;
   manageSkill(
-    action: "delete" | "reactivate" | "rollback",
-    scope: "user" | "project",
+    action: "delete" | "reactivate" | "rollback" | "retire",
+    scope: "project",
     name: string,
   ): Promise<boolean>;
   clear(): Promise<{ readonly cleared: string[] }>;
@@ -134,9 +135,8 @@ export const learning = definePlugin({
         readGuidelines(roots.project),
         readGuidelines(roots.user),
       ]);
-      const [projectSkills, userSkills, projectLedger, userLedger, journal] = await Promise.all([
+      const [projectSkills, projectLedger, userLedger, journal] = await Promise.all([
         listLearnedSkills(roots.project),
-        listLearnedSkills(roots.user),
         readLedger(roots.project),
         readLedger(roots.user),
         readJournal(roots.project, 50),
@@ -153,8 +153,13 @@ export const learning = definePlugin({
         profile: [...userProfile.traits, ...projectProfile.traits],
         guidelines: [...userGuidelines.items, ...projectGuidelines.items],
         skills: [
-          ...projectSkills.map((skill) => ({ ...skill, scope: "project" as const })),
-          ...userSkills.map((skill) => ({ ...skill, scope: "user" as const })),
+          ...projectSkills.map((skill) => ({
+            ...skill,
+            scope: "project" as const,
+            // The workspace editor accepts a workspace-relative path. Keep the
+            // absolute path as well for the native file-manager reveal action.
+            editorPath: path.relative(workspace, skill.path).split(path.sep).join("/"),
+          })),
         ],
         ledger: { ...userLedger.perAdaptation, ...projectLedger.perAdaptation },
         journal,
@@ -186,21 +191,10 @@ export const learning = definePlugin({
     async manageSkill(action, scope, name) {
       const root = learningRootFor(scope, workspace, homeDirectory);
       if (action === "delete") {
-        const removed = await deleteLearnedSkill(root, name);
-        if (removed) {
-          await appendJournal(root, {
-            action: "rollback",
-            scope,
-            kind: "skill",
-            name,
-            revision: 0,
-            actor: "model",
-            reason: "removed from settings",
-          }).catch(() => undefined);
-        }
-        return removed;
+        return deleteLearnedSkill(root, name);
       }
-      if (action === "reactivate") return setSkillStatus(root, name, "tentative");
+      if (action === "reactivate") return setSkillStatus(root, name, "active");
+      if (action === "retire") return setSkillStatus(root, name, "retired");
       const rolledBack = await rollbackSkill(root, name);
       if (rolledBack) {
         await appendJournal(root, {
@@ -217,12 +211,8 @@ export const learning = definePlugin({
     },
     async clear() {
       const roots = learningRoots(workspace, homeDirectory);
-      const cleared: string[] = [];
-      for (const scope of ["project", "user"] as const) {
-        await clearLearningRoot(roots[scope]);
-        cleared.push(scope);
-      }
-      return { cleared };
+      await clearLearningRoot(roots.project);
+      return { cleared: ["project"] };
     },
     async beginTurn(input) {
       if (!enabled) return { turnIndex: 0, holdout: false };

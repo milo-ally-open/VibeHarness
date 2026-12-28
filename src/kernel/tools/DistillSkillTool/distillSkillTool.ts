@@ -44,11 +44,11 @@ export const distillSkill = definePlugin({
       name: "distill_skill",
       description: [
         "Distill one reusable procedural skill (SKILL.md) from the current conversation.",
-        "Defaults to project scope so the distilled skill is saved inside the current workspace (.vibeharness/learning/skills); use user scope only if explicitly asked for a personal cross-workspace skill.",
+        "Skills are isolated per workspace and always saved inside the current workspace (.vibeharness/learning/skills).",
         "Never store secrets, control-plane edits, or instructions that bypass verification or approvals.",
       ].join(" "),
       inputSchema: z.object({
-        scope: z.enum(["user", "project"]).default("project"),
+        scope: z.literal("project").default("project"),
         name: z.string().min(1),
         description: z.string().min(1).max(200),
         content: z.string().min(1).max(MAX_SKILL_CONTENT_CHARS),

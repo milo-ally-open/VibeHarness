@@ -540,8 +540,11 @@ export async function rollbackSkill(root: string, name: string): Promise<boolean
 /** Delete a learned skill after an explicit user action. */
 export async function deleteLearnedSkill(root: string, name: string): Promise<boolean> {
   if (!isValidLearningName(name)) return false;
+  if (!await readLearnedSkill(root, name)) return false;
   const dir = await storagePath(root, path.join(SKILLS_DIR, name));
-  await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  const history = await storagePath(root, path.join(HISTORY_DIR, "skill", name));
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(history, { recursive: true, force: true });
   return true;
 }
 

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ export type CustomSelectOption = {
   readonly value: string;
   readonly label: string;
   readonly disabled?: boolean;
+  readonly icon?: ReactNode;
 };
 
 type CustomSelectProps = {
@@ -25,6 +27,8 @@ type CustomSelectProps = {
   readonly placeholder?: string;
   readonly ariaLabel?: string;
   readonly className?: string;
+  readonly valueClassName?: string;
+  readonly dataMode?: string;
 };
 
 export function CustomSelect({
@@ -35,6 +39,8 @@ export function CustomSelect({
   placeholder = translate("settings.select"),
   ariaLabel,
   className,
+  valueClassName,
+  dataMode,
 }: CustomSelectProps) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -146,6 +152,7 @@ export function CustomSelect({
         ref={anchorRef}
         type="button"
         className={className ? `mc-select__trigger ${className}` : "mc-select__trigger"}
+        data-mode={dataMode}
         disabled={disabled}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
@@ -155,7 +162,8 @@ export function CustomSelect({
         }}
         onKeyDown={handleTriggerKeyDown}
       >
-        <span className="mc-select__value">{displayLabel}</span>
+        {selectedOption?.icon}
+        <span className={valueClassName ? `mc-select__value ${valueClassName}` : "mc-select__value"}>{displayLabel}</span>
         <LuChevronDown className="mc-select__chevron" size={14} aria-hidden="true" />
       </button>
       {open
@@ -189,6 +197,7 @@ export function CustomSelect({
                         anchorRef.current?.focus();
                       }}
                     >
+                      {option.icon}
                       <span className="mc-select__option-label">{option.label}</span>
                       {selected && <LuCheck className="mc-select__check" size={14} aria-hidden="true" />}
                     </button>

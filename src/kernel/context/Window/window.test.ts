@@ -1137,14 +1137,14 @@ test("persists a completed background compaction warmup for a later runtime", as
           name: "window-warmup-persist.model",
           version: "1",
           provides: [ModelProviderToken],
-        }, (context) => context.provide(ModelProviderToken, provider)),
+        }, (context) => { context.provide(ModelProviderToken, provider); }),
       },
       {
         plugin: definePlugin({
           name: "window-warmup-persist.directory",
           version: "1",
           provides: [SessionDirectoryToken],
-        }, (context) => context.provide(SessionDirectoryToken, directory)),
+        }, (context) => { context.provide(SessionDirectoryToken, directory); }),
       },
       { plugin: compactionPolicy, config: { keepRecentMessages: 1 } },
     ],

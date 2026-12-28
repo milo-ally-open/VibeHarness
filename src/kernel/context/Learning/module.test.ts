@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -16,7 +16,9 @@ import { cleanLearningOps } from "./learner.js";
 import {
   learningRootFor,
   readGuidelines,
+  readLearnedSkill,
   listLearnedSkills,
+  writeLearnedSkill,
   readLedger,
   readOutcomes,
   readProfile,
@@ -273,9 +275,30 @@ test("manually consolidates a session and exposes skill lifecycle controls", asy
     expect(await listLearnedSkills(learningRootFor("project", workspace, homeDirectory)))
       .toHaveLength(1);
 
+    await writeLearnedSkill(learningRootFor("project", workspace, homeDirectory), {
+      name: "verify-build-output",
+      description: "Check build and source output boundaries after updates",
+      content: "## Steps\nRun the build and inspect all output locations.",
+      scope: "project",
+      actor: "learner",
+    });
+    const learned = (await service.snapshot()).skills[0];
+    expect(learned).toMatchObject({
+      scope: "project",
+      editorPath: ".vibeharness/learning/skills/verify-build-output/SKILL.md",
+      revision: 2,
+    });
+    expect(await service.manageSkill("retire", "project", "verify-build-output")).toBe(true);
+    expect((await service.snapshot()).skills[0]?.status).toBe("retired");
     expect(await service.manageSkill("reactivate", "project", "verify-build-output")).toBe(true);
+    expect((await service.snapshot()).skills[0]?.status).toBe("active");
     expect(await service.manageSkill("delete", "project", "verify-build-output")).toBe(true);
+    expect(await service.manageSkill("delete", "project", "verify-build-output")).toBe(false);
     expect((await service.snapshot()).skills).toEqual([]);
+    expect(await readLearnedSkill(learningRootFor("project", workspace, homeDirectory), "verify-build-output"))
+      .toBeNull();
+    await expect(access(join(workspace, ".vibeharness", "learning", "history", "skill", "verify-build-output")))
+      .rejects.toThrow();
     expect(await service.clear()).toEqual({ cleared: ["project", "user"] });
   } finally {
     await runtime.dispose();

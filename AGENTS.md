@@ -1,37 +1,49 @@
+# AGENTS.md — VibeHarness
 
-不要忘了；一定要(尽量多地读取， 不要产生片面的理解。)读取源码，复刻，(目录规范! 代码规范!) ; 1 : 1 !!! !!! !!!
-不要忘了；一定要(尽量多地读取，不要产生片面的理解。)读取源码，复刻，(目录规范! 代码规范!) ; 1 : 1 !!! !!! !!!
-不要忘了；一定要按需(尽量多地读取，不要产生片面的理解。)读取源码，复刻，(目录规范! 代码规范!) ; 1 : 1 !!! !!! !!!
-全面 "对标" MewoCode。（甚至是复刻!!!）(desktop(ui)层, server层, kernel(agent runtime)层, 必要时可以调整 内核 (packages组
-全面 "对标" MewoCode。（甚至是复刻!!!）(desktop(ui)层, server层, kernel(agent runtime)层, 必要时可以调整 内核 (packages组
-全面 "对标" MewoCode。（甚至是复刻!!!）(desktop(ui)层, server层, kernel(agent runtime)层, 必要时可以调整 内核 (packages组
-全面 "对标" MewoCode。（甚至是复刻!!!）(desktop(ui)层, server层, kernel(agent runtime)层, 必要时可以调整 内核 (packages组
-全面 "对标" MewoCode。（甚至是复刻!!!）(desktop(ui)层, server层, kernel(agent runtime)层, 必要时可以调整 内核 (packages组
+## 项目是什么
 
-- 全面 "对标" MewoCode。（甚至是复刻!!!）(desktop(ui)层, server层, kernel(agent runtime)层, 必要时可以调整 内核 (packages组）
-- GUI：像素级复刻（允许照抄组件、编排、排版等）。
-- Agent 内核：用我们自己的内核；Agent 运行时和编排、功能要和它们的 agent 完全一致。
-- 确认技术栈：如果我没看错的话，这是一个 Electron 应用（已确认）。
-- 品牌：注意不要用它的名字，而是我们的名字。
-- agent 内核（src/packages, src/kernel）基本组件package 和 运行时内核
-- server（src/server）：相当于 BFF（backend for frontend）service，也是对齐我们的agent内核(kernel)的。
-- gui (src/client/desktop, mobile（mobile先不做实现）)：像素级、组件级对齐 MewoCode（注意用我们的名字）。
-packages/ (按照现有目录结构找规律) kernel/
-(按照现有目录结构找规律)  server/
-（按照标准的 TypeScript Backend for frontend service 的开发范式来建立 BFF 服务，目录结构也要整齐划一）
-- 从 src/client/desktop/ 出发，完成真正的用户体验 (组件，动画，用法，视觉效果等) 对齐 原项目
-- 上面的对接好 src/server/
-- 必要的时候改 src/kernel/
-- 初始约束：还有——不要修改 kernel 包。
-- 必要时的修订：必要的时候可以改造或者扩充我们的内核。
-- 修订的具体条件：如果你要增加或改动 kernel 也可以，不过确保增加或者改动都是可以复用的模块——我们的 kernel 是为了确保我们的 agent 的编程规范性创造的。
-- 再次确认：如果你真的需要修改 kernel 内核 packages 组合，随时修改就行了。
-给 agent 的执行口径：默认不动 kernel；只有当"复用模块 + 规范一致性"两个条件都满足时，才按修订条款动手，并在 .codex 记录动机。
-- 注意 子 Agent 工作流编排也在我们的实现范围之内。(子agent的模型要继承父agent的模型)
-- 要求 1:1 复刻 MewoCode 中的工作流可编辑界面。
-- 确保我们现在的每一个工具可以被 Spec 工具读取，Enhance 工具可控地改进。
-- 当前的 kernel 下的目录结构的组织和代码管理非常好。
-- 这个项目的其他层级（server、client）也要模仿这种细粒度和方式，整齐划一地进行组织。
-- 并且要尽量保证集成测试的覆盖率。
-- 注意以后编译产物禁止出现在 src 及其子目录。
-- 注意持续集成意识：适当 add 和 commit 和 push。
+VibeHarness 是一个基于 Electron 的桌面 AI 编程工作区，使用 React 19、Vite、TypeScript 和 Bun。它由可复用 Agent 微内核/SDK、产品级 Agent Kernel、本地 BFF 服务和桌面客户端组成。产品与界面始终使用 **VibeHarness** 品牌；MewoCode 仅作为用户指定的体验与功能对标参考，不要把其名称或品牌带入产品界面。
+
+## 开始工作前：先读，再改
+
+- 不要根据单个文件、截图或目录名形成片面判断。先读根目录 `README.md`、`CONTRIBUTING.md`、`docs/ARCHITECTURE.md`，再查看目标模块的入口、相邻实现、类型/接口、测试和调用方；跨层工作时追踪完整链路。
+- 按现有目录布局、命名、分层、错误处理、测试和 UI 组件风格实现；优先复用已有抽象，不要另造平行体系。改动前后都检查相关源码，避免只模仿表面或破坏既有约定。
+- 用户要求对标 MewoCode 的交互体验。桌面端目标是尽可能高保真地对齐其可见 UI、布局、组件组织、动画、操作方式与工作流（包括可编辑工作流界面）；同时确保功能真正接通本项目的 BFF 和 Agent Kernel。仅使用用户提供或获准使用的参考材料，不假设仓库里存在可用的参考源码；不能访问时应说明并基于可见材料实现。
+- 对标不意味着改换产品身份：所有名称、文案和资产应属于 VibeHarness。不要将对标描述误写为本项目已实现或已验证的能力。
+
+## 架构与目录边界
+
+- `src/packages/`：通用、可复用的微内核契约和实现（system、model、tool、context、loop、runtime、sdk 等）。保持领域无关与单向依赖，不放具体厂商协议或产品 UI。
+- `src/kernel/`：VibeHarness 的产品级 Agent 运行时、策略、工具、Provider、子 Agent 编排等。
+- `src/server/`：本地 loopback HTTP/SSE BFF 与宿主适配；负责把桌面请求接到 Agent Runtime 及会话、审批等服务，不把核心 Agent Loop/上下文策略搬进 BFF。
+- `src/client/desktop/`：Electron 主进程、Preload 和 React/Vite 桌面 UI。桌面体验是当前 UI 实现范围；mobile 暂不实现。
+- `test/`、各模块内测试、`scripts/`、`docs/`：分别查看现有组织方式后再增补。测试尽量贴近实现，并补足跨层集成覆盖。
+- 新增 server 代码遵循现有 TypeScript BFF 范式，保持目录职责清楚、命名一致、接口契约明确；不要绕过现有分层。
+- **严禁把编译、打包或生成产物写入 `src/` 及其子目录**；使用配置的输出目录（通常为 `build/`），并留意源码洁净度检查。
+
+## Kernel 修改门槛
+
+- 默认不修改 `src/kernel/` 或 `src/packages/`。先尝试通过 Desktop/BFF 现有接口完成需求。
+- 只有当需求确实无法通过现有接口实现，且改动能形成可复用模块、符合内核规范与依赖边界时，才考虑扩展/修改 Kernel 或 packages；“为了方便某个 UI”本身不足以成为理由。
+- 修改前后检查依赖方向、契约兼容性和测试；符合上述条件而改动 Kernel/packages 时，必须在 `.codex/decisions/` 写明动机、替代方案与影响。其他涉及核心契约、跨层接口或重要行为的调整，也按 `CONTRIBUTING.md` 建议在 `.codex/decisions/` 记录简明 ADR。该条件满足时允许进行必要的内核演进。
+
+## Agent、工具与工作流
+
+- 子 Agent 工作流编排属于产品范围。子 Agent 的模型应继承父 Agent 的模型选择，除非现有明确设置或用户要求另有规定；保持父子任务、审批、事件和结果关联完整。
+- 工作流编辑 UI 应按对标目标支持可视化编辑，并与实际运行语义一致，不能只做静态展示。
+- 工具契约、实现和暴露方式应一致。需要了解工具能力时先用 `Spec` 检查；通过 `Enhance` 做可控改进时，应限于该工具支持的结构化变更，并验证结果，不要绕过权限或审批。
+- 尊重工具的只读/写入/执行边界和审批要求。不要泄露密钥或凭据，不要把本地缓存、会话数据、参考源码、日志或构建产物纳入提交。
+
+## 验证与交付
+
+- 安装依赖：`bun install`。项目 `packageManager` 固定为 `bun@1.4.3`，贡献文档建议使用 Bun `>=1.4.3`；`package.json` 的 engines 下限目前是 `>=1.4.0`。
+- 开发启动：`bun run dev`。
+- 完整构建与源码洁净度检查：`bun run build`。
+- 类型检查（含测试）：`bun run check:types`。
+- 全量测试：`bun run test`；按需运行相关目录的 `bun test <path>`。
+- 桌面 UI 或平台行为变更还应做可行的手动交互验证；说明未能验证的部分。提交前查看 `git diff`，确认改动范围、测试结果和无意生成物。
+- 适当拆分提交并遵循 Conventional Commits；只有在用户/当前工作流授权且环境允许时才执行 commit 或 push，不要擅自发布。
+
+## 指令优先级
+
+遵守系统、开发者和当前工作流指令；再遵守用户当前请求；本文件与相关目录中更具体的 `AGENTS.md`/项目文档作为项目指导。遇到冲突或重要歧义，优先安全、可逆的做法，并在可能显著改变结果时先询问用户。

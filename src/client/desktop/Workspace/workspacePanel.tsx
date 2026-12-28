@@ -1122,6 +1122,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
             scheduleViewPositionSave(activeTab.path, { scrollTop: event.currentTarget.scrollTop });
           }}
           className={`workspace-editor__surface${activeKind === "spreadsheet" || activeKind === "word" || activeKind === "slides" || activeKind === "legacy-word" || activeKind === "legacy-office" ? " is-office" : ""}`}
+          data-editor-kind={activeKind ?? "empty"}
         >
           <WorkspaceFileEditorBoundary key={`${activeTab.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
           {activeKind === "spreadsheet" && activeTab.binaryContent ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingSheet")}</div>}>

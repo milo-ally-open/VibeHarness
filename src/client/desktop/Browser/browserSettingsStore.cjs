@@ -10,6 +10,7 @@ const ENGINE_HOME_URLS = Object.freeze({
   duckduckgo: "https://duckduckgo.com",
   baidu: "https://www.baidu.com",
 });
+const OAUTH_BROWSER_PREFERENCE_VERSION = 1;
 
 function isEngineHomeUrl(value) {
   return Object.values(ENGINE_HOME_URLS).some((url) =>
@@ -18,7 +19,7 @@ function isEngineHomeUrl(value) {
 
 const DEFAULT_BROWSER_SETTINGS = Object.freeze({
   openLinksInEmbeddedBrowser: true,
-  useEmbeddedBrowserForOAuth: false,
+  useEmbeddedBrowserForOAuth: true,
   persistCookiesAndStorage: true,
   searchEngine: "google",
   homeUrl: "https://www.google.com",
@@ -66,13 +67,46 @@ function createBrowserSettingsStore({ getFilePath }) {
 
   function loadFromDisk() {
     const filePath = getFilePath();
+    let parsed;
     try {
-      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      cached = normalizeBrowserSettings(parsed);
+      parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
     } catch {
       cached = { ...DEFAULT_BROWSER_SETTINGS };
+      return { ...cached };
+    }
+    cached = normalizeBrowserSettings(parsed);
+    if (parsed.oauthBrowserPreferenceVersion !== OAUTH_BROWSER_PREFERENCE_VERSION) {
+      // Earlier releases kept OAuth in the system browser and had no UI to
+      // change this preference. Migrate that implicit default to the visible
+      // in-app browser setting while preserving future explicit choices.
+      cached.useEmbeddedBrowserForOAuth = true;
+      try {
+        persist(cached);
+      } catch {
+        // Keep the migrated in-memory setting even when the preferences file is read-only.
+      }
     }
     return { ...cached };
+  }
+
+  function persist(next) {
+    const filePath = getFilePath();
+    const dir = path.dirname(filePath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tempPath = `${filePath}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tempPath, JSON.stringify({
+        ...next,
+        oauthBrowserPreferenceVersion: OAUTH_BROWSER_PREFERENCE_VERSION,
+      }, null, 2), "utf8");
+      fs.renameSync(tempPath, filePath);
+    } finally {
+      try {
+        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
   }
 
   function getSettings() {
@@ -89,20 +123,7 @@ function createBrowserSettingsStore({ getFilePath }) {
     }
     const next = normalizeBrowserSettings(changes, current);
     cached = next;
-    const filePath = getFilePath();
-    const dir = path.dirname(filePath);
-    fs.mkdirSync(dir, { recursive: true });
-    const tempPath = `${filePath}.${randomUUID()}.tmp`;
-    try {
-      fs.writeFileSync(tempPath, JSON.stringify(next, null, 2), "utf8");
-      fs.renameSync(tempPath, filePath);
-    } finally {
-      try {
-        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-      } catch {
-        // Ignore cleanup failure
-      }
-    }
+    persist(next);
     return { ...next };
   }
 

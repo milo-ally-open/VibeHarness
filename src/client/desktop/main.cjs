@@ -165,6 +165,13 @@ const browserHost = createBrowserHostController({
   getWorkspaceRoot: () => workspaceRoot,
   getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
   onAgentBrowserActivity: () => embeddedBrowser.revealForAgent(),
+  openOAuthInEmbedded: (targetUrl) => {
+    if (!browserSettingsStore.getSettings().useEmbeddedBrowserForOAuth) return false;
+    void embeddedBrowser.openInEmbedded(targetUrl).catch((error) => {
+      console.error("OAuth URL could not be opened in the embedded browser:", error);
+    });
+    return true;
+  },
   onComputerCommand: (command) => computerHost.handleCommand(command),
   getOAuthBrowserLaunchConfig: () => {
     if (!userDataFallbackActive) return undefined;

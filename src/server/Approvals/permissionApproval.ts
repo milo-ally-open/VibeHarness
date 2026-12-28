@@ -21,6 +21,7 @@ export function createHostApprovalHandler(options: {
   readonly workspaceFolders?: () => readonly WorkspaceFolderEntry[];
   readonly permissionModeForSession: (sessionId: string) => PermissionMode | Promise<PermissionMode>;
   readonly sessionModeForSession?: (sessionId: string) => SessionMode | Promise<SessionMode>;
+  readonly denyWithoutPromptForSession?: (sessionId: string) => boolean;
 }): (request: ToolApprovalRequest) => Promise<boolean> {
   const resolveTarget = (): string | readonly WorkspaceFolderEntry[] => {
     const folders = options.workspaceFolders?.();
@@ -33,8 +34,10 @@ export function createHostApprovalHandler(options: {
       return false;
     }
     const mode = await options.permissionModeForSession(request.context.sessionId);
+    const denyWithoutPrompt = await options.denyWithoutPromptForSession?.(request.context.sessionId) ?? false;
     if (mode === "full") return true;
     if (mode === "read-only") {
+      if (denyWithoutPrompt) return false;
       // Read-only remains the default. A user can explicitly authorize this
       // individual write/command through the same broker used by Ask mode.
       return requestWithFreshPreview(resolveTarget(), options.broker, request);
@@ -57,6 +60,7 @@ export function createHostApprovalHandler(options: {
         // Invalid or unsafe rule storage falls back to interactive approval.
       }
     }
+    if (denyWithoutPrompt) return false;
     // Ask mode must remain suspended until the renderer returns an explicit decision.
     return requestWithFreshPreview(resolveTarget(), options.broker, request);
   };

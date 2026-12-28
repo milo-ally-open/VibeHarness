@@ -10,8 +10,7 @@
   Instructions 会将工作区 `AGENTS.md`、`CLAUDE.md`、`.vibeharness/AGENTS.md`、项目规则
   和受限的 `@path` 引用放入每次模型请求；Rules 将项目规则保存在
   `.vibeharness/rules/*.md`，支持优先级、启用开关和 Token 预算。
-  Memory 将用户级与项目级事实分别保存在 `.vibeharness/memory/`，并把索引与使用准则
-  注入上下文；`memory_read`、`memory_write`、`memory_delete` 只操作结构化记忆条目。ReAct 在累计三个正常回合或增量达到阈值时，通过无工具模型请求提取候选操作，校验后再写入；模型请求失败不会中断用户回合。
+  Memory 将全局用户事实保存在主机数据目录的 `.vibeharness/memory/`，将项目事实保存在各工作区的 `.vibeharness/memory/`。索引与使用准则按一个 4,000 字符总预算注入，先保留用户索引，再按工作区文件夹顺序保留项目条目；单条描述最多 200 字符，超限时仅保留完整条目。Settings → Memory 的「加载保存的上下文」主开关即时阻止长期记忆、`AGENTS.md`/`CLAUDE.md`、项目规则、已学习偏好和 Skill 索引自动加入模型请求，并禁用 `memory_*` 工具；文件仍保留，当前会话历史不会被清除，明确要求检查文件时仍可由工具读取。「自动提取长期记忆」只控制后台模型提取。默认两项开启。ReAct 在累计约三个用户回合或增量达到 4,000 Token 后，通过无工具模型请求提取候选写入；输入摘录最多 8,000 Token，输出最多两次请求（2,500 与 8,000 Token）。后台提取只写入或更新，不自动删除；每项自动变化仅记录时间、scope、名称和操作，保存在该工作区 `.vibeharness/memory/activity.json`，最近 100 条可在 Settings 查看。设置保存在主机配置目录的 `VibeHarness/memory.json`。模型请求失败不会中断用户回合。
   对话中的 `@path` 会由 `FileMentions/` 在真实路径校验后读取并作为本轮临时上下文提供给模型；预览限制为每轮最多 8 个引用、单文件 2 MB、每文件 400 行和约 32,000 字符总量。PDF 使用 `pdfjs-dist` 提取最多 20 页文本，每次最多约 16,000 字符；`read` 工具支持 `pages` 参数，例如 `1-5` 或 `1-3,7`，单次最多读取 20 页。按 PDF 内容哈希和页范围缓存解析结果，缓存最多保留 500 项并放在工作区忽略目录中。桌面输入框提供工作区路径补全，引用内容不进入聊天时间线。工作区变更工具执行后会在下一次模型请求前刷新引用内容。
   大型 `exec` 输出会保存在 `.vibeharness/tool-output/`，模型拿到受限预览和路径后可用 `read` 的 `offset` / `limit` 分页查看；七天前的输出文件会在新输出写入时清理。
   `read` 也可将工作区内的 PNG、JPEG、GIF、WebP 作为图片附件交给当前视觉模型；附件限制为 4 MiB，校验扩展名与文件签名，并沿用工作区和 Agent bundle 路径保护。DeepSeek Flash 与 Codex Responses 模型都通过各自 Provider 的原生图片格式处理附件。`read_many` 一次读取最多 12 个工作区文件，在文件间公平分配输出预算，并逐文件报告失败；`list_dir` 隐藏构建和依赖目录，并限制目录输出量。`glob` 和 `grep` 通过随包提供的跨平台 ripgrep 搜索文件名与文本，支持结果上限、上下文行、取消和受保护路径过滤。四者都沿用工作区真实路径检查，不能读取 Agent bundle。
@@ -30,6 +29,8 @@ ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系�
 
 ## 模型、压缩与审批
 
+- 桌面上下文用量优先使用请求报告的窗口，其次使用所选模型的窗口。两者都缺失时界面标注默认 96k 窗口为估算值。Anthropic 流式用量合并 `message_start` 的输入与缓存用量和 `message_delta` 的输出用量。
+
 - DeepSeek 通过 Anthropic Messages 协议调用：`POST /anthropic/v1/messages`。历史中的 assistant 工具调用与后续工具结果会按 Messages 的 `tool_use` / `tool_result` 结构往返。
 - OpenAI 订阅与自定义 Responses Provider 通过 Responses API 调用。启用压缩时先请求 `/responses/compact`，把厂商返回的 opaque compaction item 原样带回同一模型请求；模型或端点不支持时，按 Agent 的上下文策略生成摘要并保留最近消息。DeepSeek Messages 当前走摘要回退。
 - Agent 在上下文接近窗口阈值时压缩；provider 明确报告上下文溢出时，runtime 也会进行一次压缩后重试。压缩请求经过 runtime 的用量计量与预算。摘要投影以原子 sidecar 持久化，后续轮次追加新消息后复用；provider 不透明投影只有在适配器声明稳定回放身份时才会持久化，并在重启后校验 Provider、模型及回放身份。任何一项不匹配都从完整 transcript 重新压缩。
@@ -38,8 +39,8 @@ ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系�
 - ReAct 流式输出期间会将最多 64,000 字符的 assistant 文本 checkpoint 写入会话目录；完成模型轮次后清理。进程重启后，session GET 会把匹配到中断 run 的部分回答补入 transcript，并用内容比对避免重复；这只是展示已生成文本，不会自动重放模型请求。
 - 宿主对 `read`、`read_many`、`list_dir`、`glob`、`grep`、`calculate`、`spec` 和 Git 只读操作应用 allowlist；其他工具先进入审批回路。桌面端通过 SSE 显示审批卡片，批准一次才执行；拒绝、取消或等待超时都会拒绝本次调用。
 - 澄清问题通过独立的 ask-user 请求/回答通道与工具审批分开处理：宿主 SSE 推送问题，answer API 按 call id 恢复等待中的工具；新 steer 和 abort 会结束等待，重连时可以查询该会话仍待回答的问题。与参考行为一致，默认不设置提问超时；宿主可通过 `startServer({ askUserTimeoutMs })` 显式设置。
-- 记忆工具由 Agent 自己的 host allowlist 管理；名称、scope 和内容长度受 schema/存储契约限制，不能指定任意文件路径。后台蒸馏当前复用所选模型，内核的 ModelRequest 尚无每请求输出 token 上限，也没有持久化蒸馏游标。
-- Learning 负责主动技能蒸馏（Active Skill Distillation）：用户可通过设置页选择目标工作区并点击「蒸馏当前对话」，或在聊天中使用 `/learn` 模式（配合 `distill_skill` 工具）从对话中提炼可复用的 `SKILL.md`，默认写入当前/所选工作区学习目录（`<workspace>/.vibeharness/learning/skills`）。所有蒸馏输出需经过内容安全检查、`listAuthoredSkillNames` 命名冲突校验与 `applyLearningOps` 后写入，不会变成可执行代码；普通回合结束不再触发后台自动学习模型请求。
+- 记忆工具由 Agent 自己的 host allowlist 管理；名称、scope 和内容长度受 schema/存储契约限制，不能指定任意文件路径。后台提取复用当前所选模型，并按 session 持久化游标，跳过已处理的 transcript 区间。
+- Learning 负责主动技能蒸馏（Active Skill Distillation）。用户在聊天中使用 `/learn` 模式，配合 `distill_skill` 从对话中提炼可复用的 `SKILL.md`，写入当前工作区的 `<workspace>/.vibeharness/learning/skills`。设置页用于查询、启停、编辑、定位和删除各工作区的技能。所有蒸馏输出需经过内容安全检查、`listAuthoredSkillNames` 命名冲突校验与 `applyLearningOps` 后写入，不会变成可执行代码；普通回合结束不会触发后台自动学习模型请求。
 - 对话运行中可以继续输入 steer 指令。BFF 将有界队列项写入 Agent-owned session journal，ReAct loop 在当前工具执行边界或并行工具批次收束后将它作为新的 user 消息继续执行。应用重启后，未投递的指令会作为待发送项展示；不会自动执行，用户可以放回输入框、重新排队或删除。
 
 目录表示职责边界；文件按实际用途命名。模块测试与实现相邻，领域接入文件只负责对外组装。

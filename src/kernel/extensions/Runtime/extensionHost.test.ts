@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BeforeToolCallHookRegistryToken,
+  SessionStoreToken,
   ToolCatalogToken,
   ToolExecutionMiddlewareRegistryToken,
 } from "@vibeharness/sdk";
@@ -79,6 +80,7 @@ test("extensions remain unloaded until enabled and register tools through their 
   const harness = await createAgentHarness({
     watch: false,
     extensionStorageRoot: join(directory, "extension-data"),
+    sessionDirectory: join(directory, "sessions"),
     extensionRoots: [{ path: root, source: "user" }],
   });
   try {
@@ -140,6 +142,8 @@ test("extensions remain unloaded until enabled and register tools through their 
       runId: "extension-turn-end-run",
       signal: abortedRun.signal,
     })) { /* Drain the run so the lifecycle hook completes. */ }
+    expect((await harness.runtime.get(SessionStoreToken).getOrCreate("extension-turn-end-session")).messages)
+      .toEqual([]);
     expect(Reflect.get(globalThis, "__vibeharnessTurnStartEvents")).toEqual([{
       hook: "turn_start",
       sessionId: "extension-turn-end-session",

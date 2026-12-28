@@ -60,6 +60,15 @@ test("distill_skill saves a validated project skill in the current workspace by 
       description: "Verify build and test boundaries after TypeScript changes",
     });
 
+    const rejectedUserScope = await catalog.execute("distill_skill", {
+      scope: "user",
+      name: "cross-workspace-skill",
+      description: "Must not become globally available",
+      content: "## Steps\nThis must remain workspace-local.",
+    }, { runId: "distill-user-scope", sessionId: "distill-user-scope" }, "task");
+    expect(rejectedUserScope.isError).toBe(true);
+    expect(await listLearnedSkills(learningRootFor("user", workspace, homeDirectory))).toEqual([]);
+
     const authoredDir = join(workspace, ".vibeharness", "skills", "authored-skill");
     await mkdir(authoredDir, { recursive: true });
     await writeFile(join(authoredDir, "SKILL.md"), "---\nname: authored-skill\ndescription: Existing skill\n---\nKeep me.\n");

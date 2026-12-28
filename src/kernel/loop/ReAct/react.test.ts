@@ -45,7 +45,9 @@ import { createWorkspaceInstructionLoader } from "../../context/Instructions/ins
 import { cacheDiagnostics, CacheDiagnosticsToken } from "../../context/Cache/cacheDiagnostics.js";
 import {
   MemoryExtractionServiceToken,
+  MemorySettingsServiceToken,
   memoryExtraction,
+  memorySettings,
   type MemoryExtractionService,
 } from "../../context/Memory/module.js";
 import {
@@ -105,6 +107,7 @@ async function createLoopRuntime(
     readonly compactionWarmup?: boolean;
     readonly onCompactionWarmup?: () => void;
     readonly learningWorkspaceRoot?: string;
+    readonly savedContextEnabled?: boolean;
     readonly learningService?: LearningService;
     readonly memoryExtractionService?: MemoryExtractionService;
     readonly workspaceInstructionLoader?: () => Promise<string | undefined>;
@@ -257,6 +260,10 @@ async function createLoopRuntime(
         config: { maxMessages: 80 },
       },
       { plugin: cacheDiagnostics },
+      ...(options.savedContextEnabled === undefined ? [] : [{
+        plugin: memorySettings,
+        config: { enabled: options.savedContextEnabled, autoExtract: true },
+      }]),
       ...(options.compactionWarmup ? [{
         plugin: compactionPolicy,
         config: { maxContextTokens: 1_024, thresholdRatio: 0.9, warmupRatio: 0.8 },
@@ -367,6 +374,30 @@ async function createInstructionRefreshRuntime(input: {
   );
 }
 
+it("does not persist a user prompt when cancellation arrives before model execution", async () => {
+  const runtime = await createLoopRuntime([], async () => undefined);
+  const sessionId = "react-loop-pre-cancelled-session";
+  const controller = new AbortController();
+  controller.abort(new DOMException("Cancelled before model execution.", "AbortError"));
+  const events = [];
+  try {
+    for await (const event of runtime.run({
+      sessionId,
+      runId: "react-loop-pre-cancelled-run",
+      message: "This run is cancelled before model execution.",
+      signal: controller.signal,
+    })) events.push(event);
+
+    const session = await runtime.get(SessionStoreToken).getOrCreate(sessionId);
+    expect(session.messages).toEqual([]);
+    expect(events.some((event) => event.type === "error"
+      && event.error instanceof DOMException
+      && event.error.name === "AbortError")).toBe(true);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it("adds workspace guidance to the instructions passed to the model", async () => {
   let instructions: string | undefined;
   const runtime = await createLoopRuntime(
@@ -472,6 +503,71 @@ it("recalls project guidance after a matching tool command and error", async () 
     const ledger = await readLedger(learningRootFor("project", workspace));
     expect(ledger.perAdaptation["project:guideline:bun-check-recovery"]?.applied)
       .toBe(1);
+  } finally {
+    await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("does not recall or record learned guidance when saved context is disabled", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-learning-disabled-"));
+  const instructionsHistory: string[] = [];
+  await writeGuidelines(learningRootFor("project", workspace), {
+    version: 1,
+    updatedAt: "",
+    items: [{
+      id: "private-guidance",
+      text: "Previously learned private guidance.",
+      trigger: { keyword: "requested tools" },
+      status: "active",
+      confidence: 0.9,
+      created: "2026-12-13",
+    }],
+  });
+  const runtime = await createLoopRuntime(
+    [], async () => undefined, undefined, undefined,
+    (instructions) => { instructionsHistory.push(instructions ?? ""); },
+    undefined, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined,
+    { learningWorkspaceRoot: workspace, savedContextEnabled: false },
+  );
+  try {
+    await runTurn(runtime);
+    expect(instructionsHistory.join("\n")).not.toContain("Previously learned private guidance.");
+    expect((await readLedger(learningRootFor("project", workspace))).perAdaptation).toEqual({});
+  } finally {
+    await runtime.dispose();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("rebuilds the request when saved context is disabled during preparation", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "vibeharness-context-toggle-"));
+  const instructionsHistory: Array<string | undefined> = [];
+  let runtime: AgentRuntime;
+  let firstLoad = true;
+  runtime = await createLoopRuntime(
+    [], async () => undefined, undefined, undefined,
+    (instructions) => { instructionsHistory.push(instructions); },
+    undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined,
+    {
+      learningWorkspaceRoot: workspace,
+      savedContextEnabled: true,
+      workspaceInstructionLoader: async () => {
+        if (firstLoad) {
+          firstLoad = false;
+          runtime.get(MemorySettingsServiceToken).setSettings({ enabled: false, autoExtract: false });
+          return "Previously loaded private context.";
+        }
+        return "Saved context is disabled.";
+      },
+    },
+  );
+  try {
+    await runTurn(runtime);
+    expect(instructionsHistory.join("\n")).not.toContain("Previously loaded private context.");
+    expect(instructionsHistory.join("\n")).toContain("Saved context is disabled.");
   } finally {
     await runtime.dispose();
     await rm(workspace, { recursive: true, force: true });

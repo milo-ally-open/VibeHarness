@@ -7,7 +7,8 @@ import {
   type ConversationMessage,
   type ModelProvider,
 } from "@vibeharness/sdk";
-import { memoryDirectoryFor, readMemory } from "./memory.js";
+import { memoryDirectoryFor, readMemory, saveMemory } from "./memory.js";
+import { readMemoryActivity } from "./memoryActivity.js";
 import {
   MemoryExtractionServiceToken,
   cleanMemoryOperations,
@@ -15,6 +16,7 @@ import {
   serializeMemoryTranscript,
   shouldExtractMemory,
 } from "./memoryExtraction.js";
+import { MemorySettingsServiceToken, memorySettings } from "./memorySettings.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -125,6 +127,12 @@ test("extracts only after the threshold, uses no tools, and safely saves validat
     const record = await readMemory(memoryDirectoryFor("project", workspace), "build-tool");
     expect(notice).toContain("wrote build-tool (project)");
     expect(record?.raw).toContain("Use Bun for scripts.");
+    expect(await readMemoryActivity(workspace)).toEqual([{
+      at: expect.any(String),
+      scope: "project",
+      name: "build-tool",
+      action: "written",
+    }]);
     expect(requestTools).toEqual([]);
   } finally {
     await runtime.dispose();
@@ -152,6 +160,149 @@ test("direct memory tool calls skip extraction for that transcript interval", as
       provider: modelWith("{\"ops\":[]}"),
     });
     expect(notice).toBeUndefined();
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("settings gate extraction and re-enabling starts a fresh extraction interval", async () => {
+  const workspace = await makeDirectory();
+  let modelCalls = 0;
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: memorySettings, config: { enabled: true, autoExtract: false } },
+      { plugin: memoryExtraction, config: { workspaceRoot: workspace, homeDirectory: workspace } },
+    ],
+  });
+
+  try {
+    const service = runtime.get(MemoryExtractionServiceToken);
+    const settings = runtime.get(MemorySettingsServiceToken);
+    const provider = modelWith('{"ops":[]}', () => { modelCalls += 1; });
+    const messages: ConversationMessage[] = [];
+    for (let turn = 0; turn < 3; turn += 1) {
+      messages.push(
+        { role: "user", content: `Durable preference while extraction is off ${turn}.` },
+        { role: "assistant", content: "Noted." },
+      );
+      await service.afterTurn({ sessionId: "settings-session", messages: [...messages], provider });
+    }
+    expect(modelCalls).toBe(0);
+
+    settings.setSettings({ enabled: true, autoExtract: true });
+    for (let turn = 0; turn < 3; turn += 1) {
+      messages.push(
+        { role: "user", content: `Durable preference after extraction was re-enabled ${turn}.` },
+        { role: "assistant", content: "Noted." },
+      );
+      await service.afterTurn({ sessionId: "settings-session", messages: [...messages], provider });
+    }
+    expect(modelCalls).toBe(1);
+
+    settings.setSettings({ enabled: false, autoExtract: true });
+    for (let turn = 0; turn < 3; turn += 1) {
+      messages.push(
+        { role: "user", content: `Durable preference while memory is disabled ${turn}.` },
+        { role: "assistant", content: "Noted." },
+      );
+      await service.afterTurn({ sessionId: "settings-session", messages: [...messages], provider });
+    }
+    expect(modelCalls).toBe(1);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("disabling memory while extraction is in flight skips generated writes", async () => {
+  const workspace = await makeDirectory();
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: memorySettings, config: { enabled: true, autoExtract: true } },
+      { plugin: memoryExtraction, config: { workspaceRoot: workspace, homeDirectory: workspace } },
+    ],
+  });
+  let signalStarted: (() => void) | undefined;
+  let releaseGeneration: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => { signalStarted = resolve; });
+  const generationGate = new Promise<void>((resolve) => { releaseGeneration = resolve; });
+  const provider: ModelProvider = {
+    id: "memory-extraction-paused-model",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: this.id };
+    },
+    async *generate() {
+      signalStarted?.();
+      await generationGate;
+      yield { type: "text_delta", text: JSON.stringify({ ops: [{
+        op: "write",
+        scope: "project",
+        name: "in-flight-fact",
+        description: "Generated while extraction was in flight",
+        content: "This should not be persisted after disabling memory.",
+      }] }) };
+      yield { type: "done", stopReason: "end_turn" };
+    },
+  };
+
+  try {
+    const service = runtime.get(MemoryExtractionServiceToken);
+    const messages: ConversationMessage[] = [];
+    for (let turn = 0; turn < 2; turn += 1) {
+      messages.push(
+        { role: "user", content: `Ordinary turn ${turn}.` },
+        { role: "assistant", content: "Understood." },
+      );
+      await service.afterTurn({ sessionId: "in-flight-disable-session", messages: [...messages], provider });
+    }
+    messages.push(
+      { role: "user", content: "Third ordinary turn." },
+      { role: "assistant", content: "Understood." },
+    );
+    const extraction = service.afterTurn({
+      sessionId: "in-flight-disable-session",
+      messages: [...messages],
+      provider,
+    });
+    await started;
+    runtime.get(MemorySettingsServiceToken).setSettings({ enabled: false, autoExtract: true });
+    releaseGeneration?.();
+    await extraction;
+
+    expect(await readMemory(memoryDirectoryFor("project", workspace), "in-flight-fact")).toBeNull();
+    expect(await readMemoryActivity(workspace)).toEqual([]);
+  } finally {
+    releaseGeneration?.();
+    await runtime.dispose();
+  }
+});
+
+test("background extraction does not apply model-proposed deletions", async () => {
+  const workspace = await makeDirectory();
+  await saveMemory(memoryDirectoryFor("project", workspace), "keep-this", {
+    description: "Keep this saved fact",
+    content: "The user explicitly saved this fact.",
+  });
+  const runtime = await createRuntime({
+    plugins: [{ plugin: memoryExtraction, config: { workspaceRoot: workspace, homeDirectory: workspace } }],
+  });
+
+  try {
+    const service = runtime.get(MemoryExtractionServiceToken);
+    const messages: ConversationMessage[] = [];
+    let providerCalls = 0;
+    const provider = modelWith(JSON.stringify({ ops: [
+      { op: "delete", scope: "project", name: "keep-this" },
+    ] }), () => { providerCalls += 1; });
+    for (let turn = 0; turn < 3; turn += 1) {
+      messages.push(
+        { role: "user", content: `A normal conversation turn ${turn}.` },
+        { role: "assistant", content: "Understood." },
+      );
+      await service.afterTurn({ sessionId: "no-auto-delete-session", messages: [...messages], provider });
+    }
+    expect(providerCalls).toBe(1);
+    expect(await readMemory(memoryDirectoryFor("project", workspace), "keep-this")).not.toBeNull();
   } finally {
     await runtime.dispose();
   }

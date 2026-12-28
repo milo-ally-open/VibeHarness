@@ -187,13 +187,6 @@
   white-space: nowrap;
 }
 
-.inspector-tools__card kbd {
-  margin-left: auto;
-  color: var(--fg-subtlest);
-  font: inherit;
-  font-size: var(--fs-xs);
-  white-space: nowrap;
-}
 
 @media (max-width: 300px) {
   .inspector-tools__grid {

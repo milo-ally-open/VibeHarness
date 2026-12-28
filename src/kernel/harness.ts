@@ -46,10 +46,12 @@ export interface AgentHarnessOptions {
   readonly manifestPath?: string;
   readonly folders?: readonly WorkspaceFolderInput[];
   readonly learningEnabled?: boolean;
+  readonly memorySettings?: { readonly enabled: boolean; readonly autoExtract: boolean };
   readonly builtinSkillsDirectory?: string;
   readonly extensionRoots?: readonly ExtensionRoot[];
   readonly extensionStorageRoot?: ExtensionHostOptions["storageRoot"];
   readonly extensionStatePath?: ExtensionHostOptions["statePath"];
+  readonly sessionDirectory?: string;
   readonly watch?: boolean;
   readonly approveTool?: (request: ToolApprovalRequest) => Promise<boolean>;
   readonly isFullAccessSession?: (sessionId: string) => boolean | Promise<boolean>;
@@ -123,6 +125,12 @@ export async function createAgentHarness(options: AgentHarnessOptions = {}): Pro
     } : {}),
     ...(options.learningEnabled === undefined ? {} : {
       "@vibeharness/agent.learning": { enabled: options.learningEnabled },
+    }),
+    ...(options.memorySettings === undefined ? {} : {
+      "@vibeharness/agent.memory-settings": options.memorySettings,
+    }),
+    ...(options.sessionDirectory === undefined ? {} : {
+      "@vibeharness/agent.sessions": { directory: options.sessionDirectory },
     }),
     "@vibeharness/agent.workspace-instructions": { builtinSkillsDirectory },
     "@vibeharness/agent.read": { builtinSkillsDirectory },

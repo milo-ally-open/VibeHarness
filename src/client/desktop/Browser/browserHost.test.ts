@@ -164,6 +164,37 @@ test("browser host opens external OAuth URLs through the desktop shell", async (
   expect(rejected.status).toBe(400);
 });
 
+test("browser host opens OAuth URLs in the embedded browser when enabled", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-test-"));
+  temporaryDirectories.push(directory);
+  const embedded: string[] = [];
+  const external: string[] = [];
+  const host = browserHost.createBrowserHostController({
+    getWorkspaceRoot: () => directory,
+    BrowserWindow: FakeBrowserWindow,
+    scratchRoot: join(directory, "previews"),
+    openExternal: async (url: string) => { external.push(url); },
+    openOAuthInEmbedded: async (url: string) => {
+      embedded.push(url);
+      return true;
+    },
+  });
+  hosts.push(host);
+  const { baseUrl, token } = await host.start();
+  const response = await fetch(new URL("/open-external", baseUrl), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-vibeharness-browser-token": token,
+    },
+    body: JSON.stringify({ url: "https://auth.openai.com/authorize" }),
+  });
+
+  expect(response.status).toBe(200);
+  expect(embedded).toEqual(["https://auth.openai.com/authorize"]);
+  expect(external).toEqual([]);
+});
+
 test("browser host authenticates commands and serves only canonical files inside the workspace", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-test-"));
   temporaryDirectories.push(directory);

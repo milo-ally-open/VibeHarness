@@ -1,0 +1,125 @@
+.mc-memory-settings__fresh-chat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.mc-memory-settings__fresh-chat p {
+  min-width: 0;
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.mc-memory-settings__fresh-chat .btn-quiet {
+  flex: none;
+}
+
+.mc-memory-settings__activity-toolbar {
+  min-height: 52px;
+}
+
+.mc-memory-settings__activity-toolbar .btn-quiet {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+}
+
+.mc-memory-settings__activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mc-memory-settings__activity-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 62px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.mc-memory-settings__activity-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mc-memory-settings__activity-main strong {
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-memory-settings__activity-main span,
+.mc-memory-settings__activity-meta time {
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+}
+
+.mc-memory-settings__activity-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.mc-memory-settings__activity-meta > span {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+}
+
+.mc-memory-settings__activity-meta > span[data-action="written"] {
+  color: var(--success, var(--fg-subtle));
+}
+
+.mc-memory-settings__activity-empty,
+.mc-memory-settings__activity-message,
+.mc-memory-settings__status {
+  margin: 0;
+  padding: 13px 16px;
+  color: var(--fg-subtle);
+  font-size: var(--fs-sm);
+}
+
+.mc-memory-settings__activity-message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mc-memory-settings__activity-message p {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .mc-memory-settings__fresh-chat {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .mc-memory-settings__activity-list li {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  .mc-memory-settings__activity-meta {
+    flex-wrap: wrap;
+  }
+}

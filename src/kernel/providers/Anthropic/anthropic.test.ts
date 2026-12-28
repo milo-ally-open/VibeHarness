@@ -33,11 +33,21 @@ test("AnthropicProvider encrypts API key, discovers models with reasoning capabi
     }
 
     const sse = [
+      {
+        type: "message_start",
+        message: {
+          usage: {
+            input_tokens: 12,
+            cache_read_input_tokens: 3,
+            cache_creation_input_tokens: 2,
+          },
+        },
+      },
       { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
       { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Step 1." } },
       { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } },
       { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Done." } },
-      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { input_tokens: 12, output_tokens: 5 } },
+      { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 5 } },
       { type: "message_stop" },
     ].map((item) => `data: ${JSON.stringify(item)}\n\n`).join("");
     return new Response(sse, { headers: { "content-type": "text/event-stream" } });
@@ -68,6 +78,13 @@ test("AnthropicProvider encrypts API key, discovers models with reasoning capabi
   expect(msgReq?.body?.output_config).toEqual({ effort: "high" });
   expect(events.some((event) => event.type === "reasoning_delta" && event.text === "Step 1.")).toBe(true);
   expect(events.some((event) => event.type === "text_delta" && event.text === "Done.")).toBe(true);
+  expect(events.filter((event) => event.type === "usage")).toEqual([{
+    type: "usage",
+    inputTokens: 12,
+    outputTokens: 5,
+    cacheReadTokens: 3,
+    cacheWriteTokens: 2,
+  }]);
 
   const cleared = await provider.clearApiKey();
   expect(cleared.connected).toBe(false);

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -29,8 +29,7 @@ test("browserSettingsStore persists sanitized browser settings and reloads clean
 
   const store = createBrowserSettingsStore({ getFilePath: () => filePath });
   expect(store.getSettings()).toEqual(DEFAULT_BROWSER_SETTINGS);
-  // System browsers support provider OAuth policies that reject embedded user agents.
-  expect(store.getSettings().useEmbeddedBrowserForOAuth).toBe(false);
+  expect(store.getSettings().useEmbeddedBrowserForOAuth).toBe(true);
 
   const updated = store.updateSettings({
     openLinksInEmbeddedBrowser: false,
@@ -69,4 +68,22 @@ test("search engine changes follow the homepage while preserving custom URLs", a
   });
   expect(store.updateSettings({ searchEngine: "google", homeUrl: "https://example.org" }))
     .toMatchObject({ homeUrl: "https://example.org" });
+});
+
+test("browserSettingsStore migrates the old OAuth default and preserves an explicit choice", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vh-browser-oauth-settings-"));
+  dirs.push(dir);
+  const filePath = join(dir, "browser-settings.json");
+  await writeFile(filePath, JSON.stringify({
+    ...DEFAULT_BROWSER_SETTINGS,
+    useEmbeddedBrowserForOAuth: false,
+  }));
+
+  const store = createBrowserSettingsStore({ getFilePath: () => filePath });
+  expect(store.getSettings().useEmbeddedBrowserForOAuth).toBe(true);
+  expect(JSON.parse(await readFile(filePath, "utf8")).oauthBrowserPreferenceVersion).toBe(1);
+
+  store.updateSettings({ useEmbeddedBrowserForOAuth: false });
+  const reloaded = createBrowserSettingsStore({ getFilePath: () => filePath });
+  expect(reloaded.getSettings().useEmbeddedBrowserForOAuth).toBe(false);
 });

@@ -281,3 +281,43 @@
   color: var(--fg-subtle);
   font-size: var(--fs-xs);
 }
+
+/* Compact task rows inspired by Codex's finished-subagent list. */
+.subagents-panel { padding: 4px 0 12px; }
+.subagents-panel__hint { margin: 12px 4px 18px; }
+.subagents-panel__finished-button {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.subagents-panel__finished-button:hover { color: var(--fg); }
+.subagents-panel__finished-body[data-open="true"] { padding-top: 6px; }
+.subagents-panel__card {
+  margin: 0;
+  padding: 12px 4px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  background: transparent;
+}
+.subagents-panel__card:hover { background: color-mix(in srgb, var(--surface-hover) 42%, transparent); }
+.subagents-panel__header { gap: 8px; }
+.subagents-panel__header strong { font-size: 14px; font-weight: 500; }
+.subagents-panel__header > span:first-of-type { color: var(--fg-subtlest); font-size: 11px; }
+.subagents-panel__task { margin: 6px 0 4px 23px; color: var(--fg-subtle); font-size: 13px; line-height: 1.45; }
+.subagents-panel__actions,
+.subagents-panel__steer { margin-left: 23px; }
+.subagents-panel__meta { margin-left: 23px; }
+.subagents-panel__output { margin: 7px 0 0 23px; }
+.subagents-panel__hint { display: none; }
+.subagents-panel__finished-button { min-height: 28px; }
+.subagents-panel__finished-chevron[data-open="true"] { transform: rotate(90deg); }

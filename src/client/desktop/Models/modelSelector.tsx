@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { LuCheck, LuChevronDown, LuChevronRight, LuSettings2 } from "react-icons/lu";
+import { LuCheck, LuChevronDown, LuChevronRight, LuInfo } from "react-icons/lu";
 import { translate, translateReasoningEffort } from "../I18n/i18n.js";
 import { formatProviderDisplayName, ProviderIcon } from "./providerIcon.js";
 import "./modelSelector.css";
@@ -22,6 +22,7 @@ export function ModelSelector({
   models,
   selectedId,
   reasoningEffort,
+  reasoningEffortsByModel = {},
   onSelect,
   onReasoningEffortChange,
   onManage,
@@ -30,34 +31,26 @@ export function ModelSelector({
   readonly models: readonly SelectableModel[];
   readonly selectedId: string;
   readonly reasoningEffort: string;
+  readonly reasoningEffortsByModel?: Readonly<Record<string, string>>;
   readonly onSelect: (modelId: string) => void;
-  readonly onReasoningEffortChange: (effort: string) => void;
+  readonly onReasoningEffortChange: (effort: string, modelId?: string) => void;
   readonly onManage: () => void;
   readonly showManage?: boolean;
 }) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const effortPanelRef = useRef<HTMLDivElement>(null);
+  const effortAnchorRef = useRef<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
-  const [showList, setShowList] = useState(false);
+  const [activeEffortModelId, setActiveEffortModelId] = useState<string | null>(null);
   const [style, setStyle] = useState<CSSProperties>({});
-  const selected = models.find((model) => model.id === selectedId);
-  const levels = selected?.reasoningEfforts ?? [];
-  const matchedIndex = levels.findIndex((level) => level.value === reasoningEffort);
-  const automatic = matchedIndex < 0;
-  const recommendedIndex = Math.max(0, levels.findIndex((level) => level.value === selected?.recommendedReasoningEffort));
-  const index = automatic ? recommendedIndex : matchedIndex;
-  const selectedLevel = levels[index];
-  const selectedEffortLabel = selectedLevel
-    ? translateReasoningEffort(selectedLevel.value, selectedLevel.label ?? selectedLevel.value)
-    : "";
-  const effortLabel = levels.length === 0
-    ? translate("model.reasoning")
-    : automatic
-      ? (selectedEffortLabel || translate("model.recommended"))
-      : selectedEffortLabel;
+  const [effortStyle, setEffortStyle] = useState<CSSProperties>({});
+  const selected = models.find((item) => item.id === selectedId);
+  const activeEffortModel = models.find((item) => item.id === activeEffortModelId);
+  const levels = activeEffortModel?.reasoningEfforts ?? [];
   const groupedModels = useMemo(() => {
     const groups = new Map<string, SelectableModel[]>();
-    for (const model of models) groups.set(model.provider, [...(groups.get(model.provider) ?? []), model]);
+    for (const item of models) groups.set(item.provider, [...(groups.get(item.provider) ?? []), item]);
     return [...groups.entries()];
   }, [models]);
 
@@ -69,14 +62,39 @@ export function ModelSelector({
     setStyle({ position: "fixed", left: Math.round(left), bottom: Math.round(window.innerHeight - rect.top + 10) });
   }, [open]);
 
+  useLayoutEffect(() => {
+    if (!open || !activeEffortModelId || !panelRef.current || !effortAnchorRef.current) return;
+    const panelRect = panelRef.current.getBoundingClientRect();
+    const anchorRect = effortAnchorRef.current.getBoundingClientRect();
+    const width = Math.min(204, window.innerWidth - 20);
+    const roomRight = window.innerWidth - panelRect.right - 10;
+    const roomLeft = panelRect.left - 10;
+    const placeRight = roomRight >= width || roomRight >= roomLeft;
+    const left = placeRight
+      ? Math.min(window.innerWidth - width - 10, panelRect.right + 8)
+      : Math.max(10, panelRect.left - width - 8);
+    const estimatedHeight = Math.min(320, levels.length * 34 + 44);
+    const top = Math.max(10, Math.min(anchorRect.top - 6, window.innerHeight - estimatedHeight - 10));
+    setEffortStyle({ position: "fixed", left: Math.round(left), top: Math.round(top), width: Math.round(width), maxHeight: Math.min(320, window.innerHeight - 24) });
+  }, [open, activeEffortModelId, models]);
+
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (panelRef.current?.contains(target) || anchorRef.current?.contains(target)) return;
+      if (panelRef.current?.contains(target)
+        || effortPanelRef.current?.contains(target)
+        || anchorRef.current?.contains(target)) return;
       setOpen(false);
+      setActiveEffortModelId(null);
     };
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        setActiveEffortModelId(null);
+        anchorRef.current?.focus();
+      }
+    };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
     return () => {
@@ -84,6 +102,14 @@ export function ModelSelector({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [open]);
+
+  const effortValueFor = (item: SelectableModel) => {
+    const configured = item.id === selectedId ? reasoningEffort : reasoningEffortsByModel[item.id] ?? item.recommendedReasoningEffort;
+    const match = item.reasoningEfforts?.find((level) => level.value === configured)
+      ?? item.reasoningEfforts?.find((level) => level.value === item.recommendedReasoningEffort)
+      ?? item.reasoningEfforts?.[0];
+    return match ? translateReasoningEffort(match.value, match.label ?? match.value) : "";
+  };
 
   return <>
     <button
@@ -93,85 +119,93 @@ export function ModelSelector({
       aria-haspopup="dialog"
       aria-expanded={open}
       aria-label={`${translate("model.select")}${selected ? `: ${selected.provider} ${selected.displayName}` : ""}`}
-      onClick={() => { if (!open) setShowList(models.length === 0); setOpen((value) => !value); }}
+      onClick={() => {
+        setActiveEffortModelId(null);
+        effortAnchorRef.current = null;
+        setOpen((value) => !value);
+      }}
     >
       <ProviderMark provider={selected?.provider ?? ""} />
       <span className="mc-model-trigger__name">{selected?.displayName ?? translate("model.select")}</span>
-      <span className="mc-model-trigger__effort">{effortLabel}</span>
+      <span className="mc-model-trigger__effort">{effortValueFor(selected ?? { id: "", provider: "", displayName: "" }) || translate("model.reasoning")}</span>
       <LuChevronDown className="mc-model-trigger__chevron" size={13} />
     </button>
-    {open ? createPortal(
+    {open ? createPortal(<>
       <div className="mc-model-popover" ref={panelRef} style={style} role="dialog" aria-label={translate("model.settings")}>
-        {showList ? <>
-          <div className="mc-model-popover__list" role="listbox" aria-label={translate("model.chooseByProvider")}>
-            {groupedModels.map(([provider, entries]) => <section className="mc-model-popover__group" key={provider}>
-              <div className="mc-model-popover__groupname">{formatProviderDisplayName(provider)}</div>
-              {entries.map((item) => <button
-                className="mc-model-popover__item"
-                type="button"
-                role="option"
-                aria-selected={item.id === selectedId}
+        <div className="mc-model-popover__heading">
+          <span>{"Model"}</span>
+        </div>
+        <div className="mc-model-popover__list" role="listbox" aria-label={translate("model.chooseByProvider")}>
+          {groupedModels.map(([provider, entries]) => <section className="mc-model-popover__group" key={provider}>
+            <div className="mc-model-popover__groupname">{formatProviderDisplayName(provider)}</div>
+            {entries.map((item) => {
+              const itemLevels = item.reasoningEfforts ?? [];
+              const itemEffort = effortValueFor(item);
+              return <div
+                className="mc-model-popover__row"
+                data-selected={item.id === selectedId}
                 key={item.id}
-                onClick={() => { onSelect(item.id); setShowList(false); }}
+                onMouseEnter={(event) => {
+                  effortAnchorRef.current = event.currentTarget;
+                  setActiveEffortModelId(itemLevels.length > 0 ? item.id : null);
+                }}
               >
-                <ProviderMark provider={item.provider} list />
-                <span className="mc-model-popover__itemname">{item.displayName}</span>
-                {item.id === selectedId && <LuCheck className="mc-model-popover__check" size={15} />}
-              </button>)}
-            </section>)}
-            {models.length === 0 && <p className="mc-model-popover__empty">{translate("model.none")}</p>}
-          </div>
-          {showManage && <div className="mc-model-popover__manage"><button type="button" onClick={onManage}><LuSettings2 size={14} />{translate("model.manage")}</button></div>}
-        </> : levels.length === 0 ? <>
-          <button className="mc-model-popover__levelbtn" type="button" aria-label={translate("model.back")} onClick={() => setShowList(true)}>
-            <span className="mc-model-popover__level">{translate("model.reasoning")}</span>
-            <span className="mc-model-popover__model">{selected?.displayName ?? translate("model.select")}<LuChevronRight size={13} /></span>
-          </button>
-          <div className="mc-reasoning-empty">
-            <span className="mc-reasoning-empty__eyebrow">{translate("model.intensity")}</span>
-            <strong>{translate("model.noLevels")}</strong>
-            <span>{translate("model.connectForLevels")}</span>
-          </div>
-        </> : <>
-          <button className="mc-model-popover__levelbtn" type="button" aria-label={translate("model.back")} onClick={() => setShowList(true)}>
-            <span className="mc-model-popover__level">
-              {selectedLevel ? translateReasoningEffort(selectedLevel.value, selectedLevel.label ?? selectedLevel.value) : ""}
-            </span>
-            <span className="mc-model-popover__model">{selected?.displayName ?? translate("model.select")}<LuChevronRight size={13} /></span>
-          </button>
-          <div className="mc-reasoning-control">
-            <div className="mc-reasoning-slider" style={{ "--reasoning-ratio": levels.length > 1 ? index / (levels.length - 1) : 1 } as CSSProperties}>
-              <div className="mc-reasoning-slider__rail" aria-hidden="true">
-                <div className="mc-reasoning-slider__fill" />
-                {levels.map((level, levelIndex) => {
-                  const ratio = levels.length > 1 ? levelIndex / (levels.length - 1) : 0.5;
-                  return <span
-                    className="mc-reasoning-slider__tick"
-                    data-active={levelIndex <= index}
-                    data-current={levelIndex === index}
-                    key={`${level.value}-${levelIndex}`}
-                    style={{ "--tick-ratio": ratio } as CSSProperties}
-                  />;
-                })}
-                <span className="mc-reasoning-slider__thumb" />
-              </div>
-              <input type="range" min={0} max={levels.length - 1} step={1} value={index} aria-label={translate("model.intensity")}
-                onChange={(event) => onReasoningEffortChange(levels[Number(event.target.value)]?.value ?? "")} />
-            </div>
-            <div className="mc-reasoning-control__steps" role="group" aria-label={translate("model.intensity")}>
-              {levels.map((level, levelIndex) => <button
-                key={`${level.value}-step-${levelIndex}`}
-                type="button"
-                className="mc-reasoning-control__step"
-                data-active={levelIndex === index}
-                onClick={() => onReasoningEffortChange(level.value)}
-              >
-                {translateReasoningEffort(level.value, level.label ?? level.value)}
-              </button>)}
-            </div>
-          </div>
-        </>}
-      </div>, document.body,
-    ) : null}
+                <button
+                  className="mc-model-popover__item"
+                  type="button"
+                  role="option"
+                  aria-selected={item.id === selectedId}
+                  onClick={() => { onSelect(item.id); setOpen(false); setActiveEffortModelId(null); }}
+                >
+                  <ProviderMark provider={item.provider} list />
+                  <span className="mc-model-popover__itemname">{item.displayName}</span>
+                  {itemEffort && <span className="mc-model-popover__itemeffort">{itemEffort}</span>}
+                  {item.id === selectedId && <LuCheck className="mc-model-popover__check" size={15} />}
+                </button>
+
+              </div>;
+            })}
+          </section>)}
+          {models.length === 0 && <p className="mc-model-popover__empty">{translate("model.none")}</p>}
+        </div>
+      </div>
+      {activeEffortModel && <div
+        className="mc-model-effort-popover"
+        ref={effortPanelRef}
+        style={effortStyle}
+        role="dialog"
+        aria-label={`${translate("model.intensity")}: ${activeEffortModel.displayName}`}
+      >
+        <div className="mc-model-effort-popover__heading">
+          <span>{translate("model.intensity")}</span>
+          <LuInfo size={14} aria-hidden="true" />
+        </div>
+        <div className="mc-model-effort-popover__list" role="listbox" aria-label={translate("model.intensity")}>
+          {levels.map((level) => {
+            const currentValue = activeEffortModel.id === selectedId
+              ? reasoningEffort
+              : reasoningEffortsByModel[activeEffortModel.id] ?? activeEffortModel.recommendedReasoningEffort;
+            const active = level.value === currentValue
+              || (!currentValue && (level.value === activeEffortModel.recommendedReasoningEffort || level.value === levels[0]?.value));
+            return <button
+              key={level.value}
+              type="button"
+              role="option"
+              aria-selected={active}
+              onClick={() => {
+                if (activeEffortModel.id !== selectedId) onSelect(activeEffortModel.id);
+                onReasoningEffortChange(level.value, activeEffortModel.id);
+                setOpen(false);
+                setActiveEffortModelId(null);
+                effortAnchorRef.current = null;
+              }}
+            >
+              <span>{translateReasoningEffort(level.value, level.label ?? level.value)}</span>
+              {active && <LuCheck size={14} aria-hidden="true" />}
+            </button>;
+          })}
+        </div>
+      </div>}
+    </>, document.body) : null}
   </>;
 }

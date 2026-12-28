@@ -40,3 +40,13 @@ test("runtime manifests stay outside the source tree and cleanup their private t
   }
   await expect(access(runtime!.path)).rejects.toMatchObject({ code: "ENOENT" });
 });
+
+test("the default Agent manifest registers automatic context compaction and provider overflow recovery", async () => {
+  const manifest = JSON.parse(await readFile(new URL("./vibeharness.agent.json", import.meta.url), "utf8")) as {
+    context?: Array<{ name?: string; exportName?: string }>;
+  };
+  expect(manifest.context).toContainEqual(expect.objectContaining({
+    name: "@vibeharness/agent.compaction-policy",
+    exportName: "compactionPolicy",
+  }));
+});

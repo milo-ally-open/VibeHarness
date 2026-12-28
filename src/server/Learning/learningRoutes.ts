@@ -16,8 +16,8 @@ import {
 } from "@vibeharness/sdk";
 import { readJson, sendJson } from "../Http/module.js";
 
-const skillActions = ["delete", "reactivate", "rollback"] as const;
-const skillScopes = ["user", "project"] as const;
+const skillActions = ["delete", "reactivate", "rollback", "retire"] as const;
+const skillScopes = ["project"] as const;
 
 export async function handleLearningRoutes(input: {
   readonly request: IncomingMessage;
@@ -65,11 +65,11 @@ export async function handleLearningRoutes(input: {
 
   if (request.method === "POST" && pathname === "/api/learning/consolidate") {
     const body = await readJson(request);
-    if (body.scope !== undefined && body.scope !== "user" && body.scope !== "project") {
-      sendJson(response, 400, { error: "scope must be user or project." });
+    if (body.scope !== undefined && body.scope !== "project") {
+      sendJson(response, 400, { error: "Learned skills are scoped to the current workspace." });
       return true;
     }
-    const scope = (body.scope === "user" ? "user" : "project") as "user" | "project";
+    const scope = "project" as const;
     const focus = typeof body.focus === "string" && body.focus.trim()
       ? body.focus.trim().slice(0, 2_000)
       : undefined;
@@ -145,8 +145,8 @@ export async function handleLearningRoutes(input: {
       return true;
     }
     const ok = await learning.manageSkill(
-      body.action as "delete" | "reactivate" | "rollback",
-      body.scope as "user" | "project",
+      body.action as (typeof skillActions)[number],
+      body.scope as "project",
       body.name,
     );
     if (ok) input.onSkillsChanged?.();

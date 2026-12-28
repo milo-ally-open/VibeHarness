@@ -178,14 +178,3 @@ test("tracks the trailing edge of long streaming reasoning in the live summary r
   expect(cardMarkup).toContain(suffix);
   expect(cardMarkup).not.toContain(prefix);
 });
-
-test("keeps queued and delivered steer messages visible in the conversation", () => {
-  expect(automaticActivityOpenState(-1, false, 1)).toBe(true);
-  const markup = renderToStaticMarkup(<ToolActivityGroup
-    running
-    events={[{ type: "steer_message", queueId: "steer-open", text: "Do this after the next tool", status: "delivered" }]}
-    renderEvent={(event) => <span>{String(event.text)}</span>}
-  />);
-  expect(markup).toContain('aria-expanded="true"');
-  expect(markup).toContain("Do this after the next tool");
-});

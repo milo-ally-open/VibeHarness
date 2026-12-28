@@ -125,9 +125,15 @@
 }
 
 .mc-select__option-label {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mc-select__option > svg,
+.mc-select__trigger > svg:not(.mc-select__chevron) {
+  flex: none;
 }
 
 .mc-select__check {

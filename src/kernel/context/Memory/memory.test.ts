@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MEMORY_INDEX_NAME,
+  MEMORY_INDEX_CONTEXT_BUDGET_CHARS,
   clearMemories,
   deleteMemory,
   isValidMemoryName,
@@ -19,6 +20,7 @@ import {
   saveMemory,
   writeMemoryFile,
 } from "./memory.js";
+import { buildWorkspaceFolderEntries } from "../../workspace/Folders/workspaceFolders.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -262,11 +264,59 @@ test("memory instructions include both scopes and bound large indexes", async ()
   expect(section.indexOf("User memory")).toBeLessThan(section.indexOf("Project memory"));
 
   const largeDirectory = memoryDirectoryFor("user", workspace, home);
-  for (let index = 0; index < 15; index += 1) {
+  for (let index = 0; index < 40; index += 1) {
     await saveMemory(largeDirectory, `fact-${index}`, {
       description: `${index}-${"x".repeat(150)}`,
       content: "A fact.",
     });
   }
-  expect(await loadMemorySection(workspace, home)).toContain("[memory index truncated]");
+  const largeSection = await loadMemorySection(workspace, home);
+  const indexStart = largeSection.indexOf("\n\n### User memory");
+  const indexContext = largeSection.slice(indexStart + 2);
+  expect(indexContext).toContain("[memory index truncated]");
+  expect(indexContext.length).toBeLessThanOrEqual(MEMORY_INDEX_CONTEXT_BUDGET_CHARS);
+});
+
+test("multi-folder memory indexes share one budget with stable scope priority", async () => {
+  const firstWorkspace = await makeDirectory("vibeharness-memory-first-");
+  const secondWorkspace = await makeDirectory("vibeharness-memory-second-");
+  const thirdWorkspace = await makeDirectory("vibeharness-memory-third-");
+  const home = await makeDirectory("vibeharness-memory-home-");
+  const folders = buildWorkspaceFolderEntries([
+    { id: "first", alias: "first", path: firstWorkspace },
+    { id: "second", alias: "second", path: secondWorkspace },
+    { id: "third", alias: "third", path: thirdWorkspace },
+  ]);
+  const scopeDirectories = [
+    memoryDirectoryFor("user", firstWorkspace, home),
+    ...folders.map((folder) => memoryDirectoryFor("project", folder.path, home)),
+  ];
+  const scopeNames = ["user", "first", "second", "third"];
+  for (let scopeIndex = 0; scopeIndex < scopeDirectories.length; scopeIndex += 1) {
+    for (let entryIndex = 0; entryIndex < 7; entryIndex += 1) {
+      await saveMemory(scopeDirectories[scopeIndex]!, `${scopeNames[scopeIndex]}-${entryIndex}`, {
+        description: "x".repeat(170),
+        content: "A fact.",
+      });
+    }
+  }
+
+  const section = await loadMemorySection(folders, home);
+  const indexStart = section.indexOf("\n\n### User memory");
+  const indexContext = section.slice(indexStart + 2);
+  expect(indexContext.length).toBeLessThanOrEqual(MEMORY_INDEX_CONTEXT_BUDGET_CHARS);
+  expect(indexContext).toContain("### User memory (cross-project)");
+  expect(indexContext).toContain("### Project memory (first)");
+  expect(indexContext.indexOf("### User memory")).toBeLessThan(
+    indexContext.indexOf("### Project memory (first)"),
+  );
+  expect(indexContext).toContain("[user-0](user-0.md)");
+  expect(indexContext).toContain("[first-0](first-0.md)");
+  expect(indexContext).toContain("[memory index truncated]");
+  expect(indexContext.split("\n").every((line) =>
+    line === ""
+    || line.startsWith("### ")
+    || line.startsWith("- [")
+    || line.startsWith("... [memory index truncated]"),
+  )).toBe(true);
 });

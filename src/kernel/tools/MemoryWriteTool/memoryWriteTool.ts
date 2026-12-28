@@ -7,6 +7,7 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { resolveMemoryDirectory, saveMemory } from "../../context/Memory/memory.js";
+import { MemorySettingsServiceToken, memoryIsEnabled } from "../../context/Memory/memorySettings.js";
 
 const configSchema = z.object({ workspaceRoot: z.string().min(1) });
 
@@ -15,8 +16,12 @@ export const memoryWrite = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
+  optionalInject: [MemorySettingsServiceToken],
 }, (context) => {
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
+  const memoryEnabled = () => memoryIsEnabled(context.has(MemorySettingsServiceToken)
+    ? context.get(MemorySettingsServiceToken)
+    : undefined);
   const contentProgram = createNumericToolProgram({
     toolId: "memory_write",
     operation: "set_max_content_characters",
@@ -47,6 +52,7 @@ export const memoryWrite = definePlugin({
       permissions: ["memory:write"],
     },
     execute: async ({ scope, name, description, content, type }) => {
+      if (!memoryEnabled()) throw new Error("Long-term memory is disabled in Settings.");
       if (content.length > contentProgram.value()) {
         throw new Error(
           `Memory content exceeds the configured ${contentProgram.value()}-character limit.`,
@@ -74,7 +80,7 @@ export const memoryWrite = definePlugin({
   const registration = catalog.register(tool, {
     pluginName: context.plugin.name,
     instanceId: context.plugin.instanceId,
-    isActive: () => context.isActive,
+    isActive: () => context.isActive && memoryEnabled(),
   });
   return () => registration.dispose();
 });

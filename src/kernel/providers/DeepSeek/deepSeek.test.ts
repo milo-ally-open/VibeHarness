@@ -19,6 +19,22 @@ test("discovers Anthropic Messages model IDs from a configurable endpoint", asyn
   expect(models).toEqual([{ id: "model-1", displayName: "Model One" }]);
 });
 
+test("provides a context window for every discovered DeepSeek model", async () => {
+  const provider = new DeepSeekProvider({
+    apiKey: "test-key",
+    baseUrl: "https://api.deepseek.com/anthropic",
+    model: "deepseek-flash",
+  }, async () => Response.json({ data: [
+    { id: "deepseek-flash" },
+    { id: "deepseek-v4-pro", context_window: 64_000 },
+  ] }));
+
+  expect(await provider.listModels()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "deepseek-flash", contextWindow: 128_000 }),
+    expect.objectContaining({ id: "deepseek-v4-pro", contextWindow: 64_000 }),
+  ]));
+});
+
 test("sends tool image attachments as Messages image blocks for vision models", async () => {
   let capturedBody: Record<string, unknown> | undefined;
   const provider = new DeepSeekProvider({

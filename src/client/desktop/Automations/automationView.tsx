@@ -10,9 +10,12 @@ import {
   LuPlay,
   LuPlus,
   LuRefreshCw,
+  LuShieldAlert,
   LuTrash2,
 } from "react-icons/lu";
 import { formatDate, intlLocale, translate } from "../I18n/i18n.js";
+import { CustomSelect } from "../Settings/customSelect.js";
+import { ProviderIcon } from "../Models/providerIcon.js";
 
 type ScheduleKind = "interval" | "daily" | "weekly" | "monthly" | "cron" | "once";
 type Autonomy = "off" | "observe" | "auto";
@@ -44,6 +47,7 @@ type Automation = {
 type AutomationModel = {
   readonly id: string;
   readonly displayName: string;
+  readonly provider?: string;
   readonly reasoningEfforts?: readonly { readonly value: string; readonly label?: string }[];
   readonly recommendedReasoningEffort?: string;
 };
@@ -53,11 +57,11 @@ const scheduleOptions: Array<[ScheduleKind, string]> = [
   ["monthly", "automation.monthly"], ["cron", "automation.cron"], ["once", "automation.once"],
 ];
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: { "content-type": "application/json", ...init?.headers },
-  });
+async function request<T>(path: string, init?: RequestInit, workspaceId?: string): Promise<T> {
+  const headers = new Headers(init?.headers);
+  if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  if (workspaceId) headers.set("x-vibeharness-workspace", workspaceId);
+  const response = await fetch(path, { ...init, headers });
   const result = await response.json() as T & { error?: string };
   if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
   return result;
@@ -76,18 +80,24 @@ export function AutomationNavigation() {
 
 export function AutomationView({
   models = [],
+  workspaces = [],
+  currentWorkspaceId = "",
   currentModel = "",
   currentReasoningEffort = "",
   onOpenSession,
   onConfirmFullAccess,
 }: {
   readonly models?: readonly AutomationModel[];
+  readonly workspaces?: readonly { readonly id: string; readonly name: string }[];
+  readonly currentWorkspaceId?: string;
   readonly currentModel?: string;
   readonly currentReasoningEffort?: string;
-  readonly onOpenSession?: (sessionId: string) => void;
+  readonly onOpenSession?: (sessionId: string, workspaceId: string) => void;
   readonly onConfirmFullAccess?: (title: string, onConfirmed: () => void) => void;
 }) {
   const [items, setItems] = useState<Automation[] | null>(null);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(currentWorkspaceId);
+  const [taskWorkspaceId, setTaskWorkspaceId] = useState(currentWorkspaceId);
   const [editing, setEditing] = useState<Automation | null | undefined>();
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -104,22 +114,40 @@ export function AutomationView({
   const [autonomy, setAutonomy] = useState<Autonomy>("auto");
   const [model, setModel] = useState(currentModel);
   const [reasoningEffort, setReasoningEffort] = useState(currentReasoningEffort);
+  const [modelSelectionTouched, setModelSelectionTouched] = useState(false);
+  const [reasoningSelectionTouched, setReasoningSelectionTouched] = useState(false);
   const [permissionMode, setPermissionMode] = useState<"read-only" | "ask" | "auto" | "full">("auto");
   const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
 
+  useEffect(() => {
+    if (editing !== null || modelSelectionTouched) return;
+    if (currentModel && model !== currentModel) setModel(currentModel);
+    if (!reasoningSelectionTouched) {
+      const selected = models.find((entry) => entry.id === (model || currentModel));
+      const nextEffort = currentReasoningEffort || selected?.recommendedReasoningEffort || selected?.reasoningEfforts?.[0]?.value || "";
+      if (nextEffort && nextEffort !== reasoningEffort) setReasoningEffort(nextEffort);
+    }
+  }, [currentModel, currentReasoningEffort, editing, model, modelSelectionTouched, models, reasoningEffort, reasoningSelectionTouched]);
+
+  useEffect(() => {
+    setSelectedWorkspaceId(currentWorkspaceId);
+    setTaskWorkspaceId(currentWorkspaceId);
+  }, [currentWorkspaceId]);
+
   const refresh = useCallback(async () => {
     try {
-      const result = await request<{ automations: Automation[] }>("/api/automations");
+      const result = await request<{ automations: Automation[] }>("/api/automations", undefined, selectedWorkspaceId);
       setItems(result.automations);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, []);
+  }, [selectedWorkspaceId]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
-    const events = new EventSource("/api/events");
+    if (!selectedWorkspaceId) return;
+    const events = new EventSource("/api/events?workspace=" + encodeURIComponent(selectedWorkspaceId));
     events.addEventListener("automations", () => { void refresh(); });
     events.addEventListener("automation-error", (event) => {
       const message = JSON.parse((event as MessageEvent<string>).data) as { error?: string };
@@ -127,10 +155,11 @@ export function AutomationView({
       void refresh();
     });
     return () => events.close();
-  }, [refresh]);
+  }, [refresh, selectedWorkspaceId]);
 
   function beginEdit(item?: Automation) {
     setEditing(item ?? null);
+    setTaskWorkspaceId(selectedWorkspaceId);
     setTitle(item?.title ?? "");
     setPrompt(item?.prompt ?? "");
     setKind(item?.kind ?? "daily");
@@ -144,6 +173,8 @@ export function AutomationView({
     setAutonomy(item?.autonomy ?? "auto");
     setModel(defaultAutomationModel(item, currentModel));
     setReasoningEffort(defaultAutomationReasoning(item, currentReasoningEffort));
+    setModelSelectionTouched(false);
+    setReasoningSelectionTouched(false);
     setPermissionMode(defaultAutomationPermission(item));
   }
 
@@ -178,9 +209,10 @@ export function AutomationView({
       if (kind === "cron") body.cron = cron;
       if (kind === "once") body.onceAt = new Date(onceAt).toISOString();
       if (maxRuns.trim()) body.maxRuns = Number(maxRuns);
-      await request("/api/automations", { method: "POST", body: JSON.stringify(body) });
+      await request("/api/automations", { method: "POST", body: JSON.stringify(body) }, taskWorkspaceId);
       setEditing(undefined);
-      await refresh();
+      if (taskWorkspaceId !== selectedWorkspaceId) setSelectedWorkspaceId(taskWorkspaceId);
+      else await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -191,7 +223,7 @@ export function AutomationView({
   async function action(id: string, path: string, init?: RequestInit) {
     setBusyId(id);
     try {
-      await request(path, init);
+      await request(path, init, selectedWorkspaceId);
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -199,6 +231,14 @@ export function AutomationView({
       setBusyId("");
     }
   }
+
+  const modelOptions = model && !models.some((entry) => entry.id === model)
+    ? [{ id: model, displayName: model }, ...models]
+    : models;
+  const selectedTaskModel = models.find((entry) => entry.id === model);
+  const taskReasoningOptions = selectedTaskModel?.reasoningEfforts?.length
+    ? selectedTaskModel.reasoningEfforts
+    : reasoningEffort ? [{ value: reasoningEffort, label: reasoningEffort }] : [];
 
   return <section className="mc-automation-view">
     <header className="mc-automation-view__header">
@@ -208,25 +248,127 @@ export function AutomationView({
         <button className="mc-settings__button mc-settings__button--primary" onClick={() => beginEdit()}><LuPlus size={14} />{translate("automation.create")}</button>
       </div>
     </header>
+    {workspaces.length > 0 && <div className="mc-automation-workspace"><span>{translate("automation.viewWorkspace")}</span><CustomSelect value={selectedWorkspaceId} ariaLabel={translate("automation.viewWorkspace")} disabled={editing !== undefined} className="mc-automation-workspace__select" options={workspaces.map((item) => ({ value: item.id, label: item.name }))} onChange={setSelectedWorkspaceId} /></div>}
     {error && <p className="git-error">{error}</p>}
     {editing !== undefined && <section className="mc-automation-editor">
       <h2>{translate(editing ? "automation.edit" : "automation.createScheduled")}</h2>
       <label className="mc-automation-field mc-automation-field--wide"><span>{translate("automation.name")}</span><input value={title} maxLength={80} onChange={(event) => setTitle(event.target.value)} placeholder={translate("automation.namePlaceholder")} /></label>
-      <label className="mc-automation-field mc-automation-field--wide"><span>{translate("automation.instructions")}</span><textarea rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={translate("automation.instructionsPlaceholder")} /></label>
-      <label className="mc-automation-field"><span>{translate("automation.frequency")}</span><select value={kind} onChange={(event) => setKind(event.target.value as ScheduleKind)}>{scheduleOptions.map(([value, label]) => <option key={value} value={value}>{translate(label)}</option>)}</select></label>
-      {kind === "interval" && <label className="mc-automation-field"><span>{translate("automation.intervalMinutes")}</span><input type="number" min={1} max={525600} value={intervalMinutes} onChange={(event) => setIntervalMinutes(event.target.value)} /></label>}
-      {["daily", "weekly", "monthly"].includes(kind) && <label className="mc-automation-field"><span>{translate("automation.time")}</span><input type="time" value={time} onChange={(event) => setTime(event.target.value)} /></label>}
-      {kind === "weekly" && <label className="mc-automation-field"><span>{translate("automation.weekday")}</span><select value={weekday} onChange={(event) => setWeekday(event.target.value)}>{localizedWeekdays().map((day, index) => <option value={index} key={day}>{day}</option>)}</select></label>}
-      {kind === "monthly" && <label className="mc-automation-field"><span>{translate("automation.monthDay")}</span><input type="number" min={1} max={31} value={dayOfMonth} onChange={(event) => setDayOfMonth(event.target.value)} /></label>}
-      {kind === "cron" && <label className="mc-automation-field mc-automation-field--wide"><span>{translate("automation.cron")}</span><input value={cron} onChange={(event) => setCron(event.target.value)} placeholder={translate("automation.cronPlaceholder")} /></label>}
-      {kind === "once" && <label className="mc-automation-field"><span>{translate("automation.runAt")}</span><input type="datetime-local" value={onceAt} onChange={(event) => setOnceAt(event.target.value)} /></label>}
-      <label className="mc-automation-field"><span>{translate("automation.maxRuns")}</span><input type="number" min={1} value={maxRuns} onChange={(event) => setMaxRuns(event.target.value)} placeholder={translate("automation.unlimited")} /></label>
-      <label className="mc-automation-field"><span>{translate("automation.model")}</span><select value={model} onChange={(event) => { const next = event.target.value; setModel(next); const nextModel = models.find((entry) => entry.id === next); setReasoningEffort(nextModel?.recommendedReasoningEffort ?? nextModel?.reasoningEfforts?.[0]?.value ?? ""); }}><option value="">{translate("automation.modelDefault")}</option>{models.map((entry) => <option key={entry.id} value={entry.id}>{entry.displayName}</option>)}</select></label>
-      <label className="mc-automation-field"><span>{translate("automation.reasoningEffort")}</span><select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)} disabled={!models.find((entry) => entry.id === model)?.reasoningEfforts?.length}><option value="">{translate("automation.reasoningDefault")}</option>{(models.find((entry) => entry.id === model)?.reasoningEfforts ?? []).map((effort) => <option key={effort.value} value={effort.value}>{effort.label ?? effort.value}</option>)}</select></label>
-      <label className="mc-automation-field"><span>{translate("automation.permissionMode")}</span><select value={permissionMode} onChange={(event) => setPermissionMode(event.target.value as "read-only" | "ask" | "auto" | "full")}><option value="read-only">{translate("main.readOnly")}</option><option value="ask">{translate("main.askEveryTime")}</option><option value="auto">{translate("main.workspaceAuto")}</option><option value="full">{translate("main.fullAccess")}</option></select><small>{translate(permissionMode === "full" ? "automation.permissionFullHelp" : permissionMode === "auto" ? "automation.permissionAutoHelp" : permissionMode === "read-only" ? "automation.permissionReadOnlyHelp" : "automation.permissionAskHelp")}</small></label>
-      <label className="mc-automation-field"><span>{translate("automation.autonomy")}</span><select value={autonomy} onChange={(event) => setAutonomy(event.target.value as Autonomy)}><option value="auto">{translate("automation.auto")}</option><option value="observe">{translate("automation.observe")}</option><option value="off">{translate("automation.off")}</option></select><small>{translate("automation.autonomyHelp")}</small></label>
+      <div className="mc-automation-editor__grid">
+        <label className="mc-automation-field mc-automation-field--wide">
+          <span>{translate("automation.instructions")}</span>
+          <textarea rows={4} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={translate("automation.instructionsPlaceholder")} />
+        </label>
+        {workspaces.length > 0 && <label className="mc-automation-field mc-automation-field--wide">
+          <span>{translate("automation.taskWorkspace")}</span>
+          <CustomSelect
+            value={taskWorkspaceId}
+            ariaLabel={translate("automation.taskWorkspace")}
+            disabled={editing !== null}
+            options={workspaces.map((item) => ({ value: item.id, label: item.name }))}
+            onChange={setTaskWorkspaceId}
+          />
+          <small>{translate(editing ? "automation.taskWorkspaceLocked" : "automation.taskWorkspaceHelp")}</small>
+        </label>}
+        <label className="mc-automation-field">
+          <span>{translate("automation.frequency")}</span>
+          <CustomSelect value={kind} ariaLabel={translate("automation.frequency")} options={scheduleOptions.map(([value, label]) => ({ value, label: translate(label) }))} onChange={(value) => setKind(value as ScheduleKind)} />
+        </label>
+        {kind === "interval" && <label className="mc-automation-field">
+          <span>{translate("automation.intervalMinutes")}</span>
+          <input type="number" min={1} max={525600} value={intervalMinutes} onChange={(event) => setIntervalMinutes(event.target.value)} />
+        </label>}
+        {["daily", "weekly", "monthly"].includes(kind) && <label className="mc-automation-field">
+          <span>{translate("automation.time")}</span>
+          <input type="time" value={time} onChange={(event) => setTime(event.target.value)} />
+        </label>}
+        {kind === "weekly" && <label className="mc-automation-field">
+          <span>{translate("automation.weekday")}</span>
+          <CustomSelect value={weekday} ariaLabel={translate("automation.weekday")} options={localizedWeekdays().map((day, index) => ({ value: String(index), label: day }))} onChange={setWeekday} />
+        </label>}
+        {kind === "monthly" && <label className="mc-automation-field">
+          <span>{translate("automation.monthDay")}</span>
+          <input type="number" min={1} max={31} value={dayOfMonth} onChange={(event) => setDayOfMonth(event.target.value)} />
+        </label>}
+        {kind === "cron" && <label className="mc-automation-field mc-automation-field--wide">
+          <span>{translate("automation.cron")}</span>
+          <input value={cron} onChange={(event) => setCron(event.target.value)} placeholder={translate("automation.cronPlaceholder")} />
+        </label>}
+        {kind === "once" && <label className="mc-automation-field">
+          <span>{translate("automation.runAt")}</span>
+          <input type="datetime-local" value={onceAt} onChange={(event) => setOnceAt(event.target.value)} />
+        </label>}
+        <label className="mc-automation-field">
+          <span>{translate("automation.maxRuns")}</span>
+          <input type="number" min={1} value={maxRuns} onChange={(event) => setMaxRuns(event.target.value)} placeholder={translate("automation.unlimited")} />
+        </label>
+        <label className="mc-automation-field">
+          <span>{translate("automation.model")}</span>
+          <CustomSelect
+            value={model}
+            ariaLabel={translate("automation.model")}
+            options={[
+              { value: "", label: translate("automation.modelDefault") },
+              ...modelOptions.map((entry) => ({
+                value: entry.id,
+                label: entry.displayName,
+                icon: <ProviderIcon provider={entry.provider ?? ""} size={16} />,
+              })),
+            ]}
+            onChange={(next) => {
+              setModelSelectionTouched(true);
+              setModel(next);
+              const nextModel = models.find((entry) => entry.id === next);
+              setReasoningEffort(nextModel?.recommendedReasoningEffort ?? nextModel?.reasoningEfforts?.[0]?.value ?? "");
+              setReasoningSelectionTouched(false);
+            }}
+          />
+        </label>
+        <label className="mc-automation-field">
+          <span>{translate("automation.reasoningEffort")}</span>
+          <CustomSelect
+            value={reasoningEffort}
+            ariaLabel={translate("automation.reasoningEffort")}
+            disabled={taskReasoningOptions.length === 0}
+            options={[
+              { value: "", label: translate("automation.reasoningDefault") },
+              ...taskReasoningOptions.map((effort) => ({
+                value: effort.value,
+                label: effort.label ?? effort.value,
+              })),
+            ]}
+            onChange={(next) => { setReasoningSelectionTouched(true); setReasoningEffort(next); }}
+          />
+        </label>
+        <label className="mc-automation-field">
+          <span>{translate("automation.permissionMode")}</span>
+          <CustomSelect
+            value={permissionMode}
+            ariaLabel={translate("automation.permissionMode")}
+            className="mc-composer__access"
+            valueClassName="mc-composer__pilllabel"
+            dataMode={permissionMode}
+            options={([
+              ["read-only", translate("main.readOnly")],
+              ["ask", translate("main.askEveryTime")],
+              ["auto", translate("main.workspaceAuto")],
+              ["full", translate("main.fullAccess")],
+            ] as const).map(([value, label]) => ({ value, label, icon: <LuShieldAlert size={14} /> }))}
+            onChange={(value) => setPermissionMode(value as PermissionMode)}
+          />
+          <small>{translate(permissionMode === "full" ? "automation.permissionFullHelp" : permissionMode === "auto" ? "automation.permissionAutoHelp" : permissionMode === "read-only" ? "automation.permissionReadOnlyHelp" : "automation.permissionAskHelp")}</small>
+        </label>
+        <label className="mc-automation-field">
+          <span>{translate("automation.autonomy")}</span>
+          <CustomSelect
+            value={autonomy}
+            ariaLabel={translate("automation.autonomy")}
+            options={([["auto", "automation.auto"], ["observe", "automation.observe"], ["off", "automation.off"]] as const).map(([value, label]) => ({ value, label: translate(label) }))}
+            onChange={(value) => setAutonomy(value as Autonomy)}
+          />
+          <small>{translate("automation.autonomyHelp")}</small>
+        </label>
+      </div>
       <div className="mc-automation-editor__actions">
-        <span>{translate("automation.scope")}</span>
         <button className="btn-quiet" onClick={() => setEditing(undefined)}>{translate("automation.cancel")}</button>
         <button className="mc-settings__button mc-settings__button--primary" disabled={busyId === "save" || !title.trim() || !prompt.trim()} onClick={() => void save()}>{translate(busyId === "save" ? "automation.saving" : "automation.save")}</button>
       </div>
@@ -244,7 +386,7 @@ export function AutomationView({
         <div className="mc-automation-card__meta"><span>{item.nextRunAt ? translate("automation.nextRun", { time: formatDate(new Date(item.nextRunAt), { dateStyle: "short", timeStyle: "short" }) }) : translate("automation.noNextRun")}</span><span>{translate("automation.triggered", { count: item.fireCount })}</span>{latest && <span><LuHistory size={13} />{translate("automation.recent", { status: historyLabel(latest.status) })} · {formatDate(new Date(latest.at), { dateStyle: "short", timeStyle: "short" })}</span>}</div>
         <div className="mc-automation-card__actions">
           <button type="button" className="btn-quiet" disabled={busyId === item.id} onClick={() => void action(item.id, `/api/automations/${encodeURIComponent(item.id)}/run`, { method: "POST", body: "{}" })}><LuPlay size={13} />{translate("automation.runNow")}</button>
-          {latest?.sessionId && onOpenSession && <button type="button" className="btn-quiet" onClick={() => onOpenSession(latest.sessionId!)}><LuExternalLink size={13} />{translate("automation.openSession")}</button>}
+          {latest?.sessionId && onOpenSession && <button type="button" className="btn-quiet" onClick={() => onOpenSession(latest.sessionId!, selectedWorkspaceId)}><LuExternalLink size={13} />{translate("automation.openSession")}</button>}
           <button type="button" className="btn-quiet" onClick={() => setExpandedHistory((current) => ({ ...current, [item.id]: !current[item.id] }))}><LuChevronDown size={13} />{translate("automation.history", { count: runHistory.length })}</button>
           {latest?.sessionId && (latest.status === "started" || latest.status === "waiting_approval") && <button type="button" className="btn-quiet" onClick={() => void action(item.id, `/api/sessions/${encodeURIComponent(latest.sessionId!)}/abort`, { method: "POST", body: "{}" })}><LuSquare size={13} />{translate("automation.stopRun")}</button>}
           <button className="btn-quiet" onClick={() => beginEdit(item)}><LuPencil size={13} />{translate("automation.edit")}</button>
@@ -256,7 +398,7 @@ export function AutomationView({
           <time>{formatDate(new Date(entry.at), { dateStyle: "short", timeStyle: "short" })}</time>
           <span>{translate(entry.trigger === "manual" ? "automation.manualTrigger" : "automation.scheduledTrigger")}</span>
           {entry.error && <span className="mc-automation-history__error">{entry.error}</span>}
-          {entry.sessionId && onOpenSession && <button type="button" className="btn-quiet" onClick={() => onOpenSession(entry.sessionId!)}><LuExternalLink size={13} />{translate("automation.openSession")}</button>}
+          {entry.sessionId && onOpenSession && <button type="button" className="btn-quiet" onClick={() => onOpenSession(entry.sessionId!, selectedWorkspaceId)}><LuExternalLink size={13} />{translate("automation.openSession")}</button>}
         </li>)}</ol>}
 
       </article>;

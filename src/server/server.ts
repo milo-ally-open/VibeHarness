@@ -73,6 +73,11 @@ import {
   parseRunImages,
 } from "./Sessions/module.js";
 import { handleLearningRoutes } from "./Learning/module.js";
+import {
+  handleMemoryActivityRoutes,
+  handleMemorySettingsRoutes,
+  readMemorySettings,
+} from "./Memory/module.js";
 import { handleGitRoutes } from "./Git/module.js";
 import { handleWorkspaceRoutes } from "./Workspace/module.js";
 import { handleWorkflowRoutes } from "./Workflow/module.js";
@@ -203,6 +208,8 @@ export async function startServer(options: {
   const userExtensionRoot = join(configRoot, "VibeHarness", "extensions");
   const extensionMarkerRoot = join(configRoot, "VibeHarness", "marketplace");
   const learningSettingsPath = join(configRoot, "VibeHarness", "learning.json");
+  const memorySettingsPath = join(configRoot, "VibeHarness", "memory.json");
+  const memorySettings = await readMemorySettings(memorySettingsPath);
   const learningEnabled = false;
   const approvals = options.approvalBroker ?? new ApprovalBroker();
   const permissionModes = new Map<string, PermissionMode>();
@@ -216,6 +223,7 @@ export async function startServer(options: {
   const askUsers = new AskUserBroker(options.askUserTimeoutMs);
   const eventClients = new Set<ServerResponse>();
   const activeRuns = new ActiveRuns();
+  const automationSessions = new Set<string>();
   const mutatingSessions = new Set<string>();
   const titleGenerations = new Map<string, Promise<void>>();
   const broadcast = (event: string, value: unknown): void => {
@@ -264,6 +272,7 @@ export async function startServer(options: {
   const harness = await createAgentHarness({
     folders: initialFolders,
     learningEnabled,
+    memorySettings,
     extensionStorageRoot: join(configRoot, "VibeHarness", "plugin-data"),
     extensionStatePath: join(configRoot, "VibeHarness", "extensions-state.json"),
     extensionRoots: [
@@ -300,6 +309,7 @@ export async function startServer(options: {
         if (stored !== "default" || !parentSessionId) return stored;
         return await readPersistentSessionMode(runtime.get(SessionDirectoryToken), parentSessionId);
       },
+      denyWithoutPromptForSession: (sessionId) => automationSessions.has(sessionId),
     }),
     isFullAccessSession: async (sessionId) => {
       await loadPermissionChain(sessionId);
@@ -430,6 +440,7 @@ export async function startServer(options: {
       automationScheduler.handleTurnComplete(sessionId, "error");
       return;
     }
+    automationSessions.add(sessionId);
     try {
       await sessionPermissions.set(sessionId, automation.permissionMode);
       if (automation.model) await writePersistentSessionModel(runtime.get(SessionDirectoryToken), sessionId, automation.model);
@@ -453,6 +464,7 @@ export async function startServer(options: {
     } catch {
       status = "error";
     } finally {
+      automationSessions.delete(sessionId);
       if (controller.signal.aborted) status = "aborted";
       activeRuns.finish(sessionId, controller);
       if (activeRuns.size === 0) notifyDesktopSessionExit();
@@ -736,6 +748,19 @@ export async function startServer(options: {
         runtime,
         settingsPath: learningSettingsPath,
         onSkillsChanged: () => broadcast("skills-changed", { reason: "learning" }),
+      })) return;
+      if (await handleMemorySettingsRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        runtime,
+        settingsPath: memorySettingsPath,
+      })) return;
+      if (await handleMemoryActivityRoutes({
+        request,
+        response,
+        pathname: url.pathname,
+        runtime,
       })) return;
       if (request.method === "GET" && url.pathname === "/api/plugins") {
         const plugins = runtime.get(ReloadManagerToken).list().map((plugin) => ({

@@ -26,6 +26,7 @@ export type PersistedSettingsSection =
   | "models"
   | "browser"
   | "approvals"
+  | "memory"
   | "learning"
   | "about";
 

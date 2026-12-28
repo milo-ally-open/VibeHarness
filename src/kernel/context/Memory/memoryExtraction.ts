@@ -10,9 +10,9 @@ import { createHash } from "node:crypto";
 import { readFile, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeJsonAtomic } from "../Persistence/persistence.js";
+import { appendMemoryActivity } from "./memoryActivity.js";
 import { z } from "zod";
 import {
-  deleteMemory,
   isMemoryType,
   isValidMemoryName,
   listMemories,
@@ -21,6 +21,7 @@ import {
   type MemoryScope,
   type MemoryType,
 } from "./memory.js";
+import { MemorySettingsServiceToken } from "./memorySettings.js";
 
 const TRANSCRIPT_TOKEN_LIMIT = 8_000;
 const MIN_EXTRACTION_TOKENS = 4_000;
@@ -72,7 +73,7 @@ const SYSTEM_PROMPT = [
   "You extract durable memory for a coding Agent from a conversation excerpt.",
   'Reply with only JSON: {"ops":[...]}. Do not include prose or code fences.',
   'A write op is {"op":"write","scope":"user"|"project","name":"kebab-case","type":"user"|"feedback"|"project"|"reference","description":"one line","content":"self-contained fact"}.',
-  'A delete op is {"op":"delete","scope":"user"|"project","name":"existing-name"}; only delete a listed existing fact that is wrong or outdated.',
+  "Return write operations only. Deleting saved memory requires an explicit memory_delete tool call by the Agent.",
   "Use {\"ops\":[]} when there is nothing useful to save. Save user preferences and corrections, durable project decisions, and useful external references.",
   "Do not save secrets, code structure, file paths, debugging recipes, repository facts, or ephemeral task details.",
   "Update an existing entry with the same name instead of creating a duplicate. User scope applies across workspaces; project scope only applies to this workspace.",
@@ -397,16 +398,19 @@ async function applyMemoryOperations(
     try {
       const directory = await resolveMemoryDirectory(operation.scope, workspace, home, operation.op === "write");
       if (!directory) continue;
-      if (operation.op === "write") {
-        const saved = await saveMemory(directory, operation.name, {
-          description: operation.description,
-          content: operation.content,
-          ...(operation.type ? { type: operation.type } : {}),
-        });
-        (saved.existed ? result.updated : result.written).push(`${operation.name} (${operation.scope})`);
-      } else if (await deleteMemory(directory, operation.name)) {
-        result.deleted.push(`${operation.name} (${operation.scope})`);
-      }
+      if (operation.op !== "write") continue;
+      const saved = await saveMemory(directory, operation.name, {
+        description: operation.description,
+        content: operation.content,
+        ...(operation.type ? { type: operation.type } : {}),
+      });
+      (saved.existed ? result.updated : result.written).push(`${operation.name} (${operation.scope})`);
+      await appendMemoryActivity(workspace, {
+        at: new Date().toISOString(),
+        scope: operation.scope,
+        name: operation.name,
+        action: saved.existed ? "updated" : "written",
+      }).catch(() => undefined);
     } catch {
       // Background memory failures must not break a completed user turn.
     }
@@ -466,6 +470,7 @@ export const memoryExtraction = definePlugin({
   name: "@vibeharness/agent.memory-extraction",
   version: "0.1.0",
   configSchema,
+  optionalInject: [MemorySettingsServiceToken],
   provides: [MemoryExtractionServiceToken],
 }, (context) => {
   const workspace = context.config.workspaceRoot
@@ -477,6 +482,10 @@ export const memoryExtraction = definePlugin({
   context.provide(MemoryExtractionServiceToken, {
     async afterTurn(input) {
       if (input.signal?.aborted) return undefined;
+      const settingsService = context.has(MemorySettingsServiceToken)
+        ? context.get(MemorySettingsServiceToken)
+        : undefined;
+      const settings = settingsService?.getSettings();
       const key = cursorKey(input.sessionId, input.storageDirectory);
       const state = await loadCursor(
         cursors,
@@ -498,6 +507,10 @@ export const memoryExtraction = definePlugin({
           // Cursor persistence is best-effort and must not break a completed user turn.
         }
       };
+      if (settings?.enabled === false || settings?.autoExtract === false) {
+        await persist(input.messages.length, 0);
+        return undefined;
+      }
       if (!hasNewUserMessage(input.messages, state.observedIndex)) {
         await persist(state.index, state.pendingTurns);
         return undefined;
@@ -520,6 +533,11 @@ export const memoryExtraction = definePlugin({
 
       try {
         const operations = await generateOperations(input, transcript, workspace, home);
+        const latestSettings = settingsService?.getSettings();
+        if (latestSettings?.enabled === false || latestSettings?.autoExtract === false) {
+          await persist(input.messages.length, 0);
+          return undefined;
+        }
         const result = await applyMemoryOperations(operations, workspace, home);
         await persist(input.messages.length, 0);
         return formatMemoryNotice(result);

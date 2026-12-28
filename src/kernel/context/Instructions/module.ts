@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { z } from "zod";
 import { createWorkspaceInstructionLoader } from "./instructions.js";
 import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
+import { MemorySettingsServiceToken, memoryIsEnabled } from "../Memory/memorySettings.js";
 import {
   buildWorkspaceFolderEntries,
   WorkspaceFolderRegistryToken,
@@ -27,7 +28,11 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
   name: "@vibeharness/agent.workspace-instructions",
   version: "0.1.0",
   configSchema,
-  optionalInject: [ExtensionSkillRootsToken, WorkspaceFolderRegistryToken],
+  optionalInject: [
+    ExtensionSkillRootsToken,
+    WorkspaceFolderRegistryToken,
+    MemorySettingsServiceToken,
+  ],
   provides: [WorkspaceInstructionProviderToken],
 }, (context) => {
   const workspace = context.config.workspaceRoot
@@ -47,6 +52,9 @@ export const workspaceInstructions = definePlugin<InstructionsConfig>({
     context.config.homeDirectory ?? (process.env.VIBEHARNESS_HOME?.trim() || homedir()),
     context.config.builtinSkillsDirectory,
     extensionSkillRoots,
+    () => memoryIsEnabled(context.has(MemorySettingsServiceToken)
+      ? context.get(MemorySettingsServiceToken)
+      : undefined),
   );
   context.provide(WorkspaceInstructionProviderToken, {
     workspaceRoot: workspace,

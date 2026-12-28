@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import {
   LuBoxes,
   LuCheck,
+  LuDatabase,
   LuFolder,
   LuGlobe,
   LuInfo,
@@ -26,9 +27,10 @@ import {
   type BuiltInProviderController,
 } from "./Connections/module.js";
 import { BrowserSettingsView } from "./Browser/browserSettings.js";
+import { MemorySettingsView } from "./Memory/memorySettingsView.js";
 
 type Model = { id: string; provider: string; displayName: string; reasoningEfforts?: Array<{ value: string; label?: string }>; recommendedReasoningEffort?: string };
-export type SettingsSection = "general" | "appearance" | "models" | "browser" | "approvals" | "learning" | "about";
+export type SettingsSection = "general" | "appearance" | "models" | "browser" | "approvals" | "memory" | "learning" | "about";
 export type ThemePreference = "system" | "light" | "dark";
 
 const sections = [
@@ -37,6 +39,7 @@ const sections = [
   ["models", LuBoxes, "settings.models"],
   ["browser", LuGlobe, "settings.browser"],
   ["approvals", LuShieldCheck, "settings.approvals"],
+  ["memory", LuDatabase, "settings.memory"],
   ["learning", LuSparkles, "settings.learning"],
   ["about", LuInfo, "settings.about"],
 ] as const;
@@ -74,7 +77,8 @@ type SettingsViewProps = {
   onRemoveApprovalRule: (id: string) => Promise<void>;
   onClearApprovalRules: () => Promise<void>;
   onOpenBrowser?: (url?: string) => void;
-  sessionId?: string;
+  onOpenLearningSkillFile?: (workspace: string, path: string) => void | Promise<void>;
+  onStartFreshSession?: () => void | Promise<void>;
 };
 
 export function SettingsNavigation({
@@ -110,11 +114,12 @@ export function SettingsContent(props: SettingsViewProps) {
     </>}
     {section === "browser" && <BrowserSettingsView onOpenBrowser={props.onOpenBrowser} />}
     {section === "approvals" && <ApprovalSettings {...props} />}
+    {section === "memory" && <MemorySettingsView onStartFreshSession={props.onStartFreshSession} />}
     {section === "learning" && <LearningView
-      sessionId={props.sessionId}
       workspace={props.workspace}
       workspaces={props.workspaces}
       workspaceNames={props.workspaceNames}
+      onOpenSkillFile={props.onOpenLearningSkillFile}
     />}
     {section === "about" && <AboutSettings />}
   </div>;

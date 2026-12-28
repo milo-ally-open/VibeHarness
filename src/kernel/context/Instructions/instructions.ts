@@ -36,6 +36,11 @@ const INSTRUCTIONS_PRECEDENCE = [
   "When project sources conflict, prefer workspace AGENTS.md, .vibeharness/AGENTS.md,",
   "CLAUDE.md, .vibeharness/rules, learned preferences, skill instructions, then ancestor AGENTS.md.",
 ].join(" ");
+const SAVED_CONTEXT_DISABLED_GUIDANCE = [
+  "Saved context is disabled by the user for this Agent request.",
+  "Do not claim to remember or use long-term memory, workspace instruction files, project rules, learned preferences, or Skill indexes. Those sources were not loaded.",
+  "Only inspect those files if the user explicitly asks you to inspect them.",
+].join(" ");
 const CJK_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x1100, 0x11ff],
   [0x3000, 0x30ff],
@@ -178,12 +183,13 @@ async function loadReferencedFiles(
   return included;
 }
 
-/** Loads workspace guidance safely and keeps the root guidance inside a fixed token budget. */
+/** Loads saved workspace context safely and keeps it inside a fixed token budget. */
 export async function loadWorkspaceInstructions(
   workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
   extensionSkillDirectories: readonly string[] = [],
+  memoryEnabled = true,
 ): Promise<string | undefined> {
   const folders = normalizeInstructionFolders(workspaceOrFolders);
   if (!folders.length) return undefined;
@@ -201,7 +207,23 @@ export async function loadWorkspaceInstructions(
       ].join("\n"),
     });
   }
-  const memorySection = await loadMemorySection(folders, homeRoot).catch(() => undefined);
+  const memorySection = memoryEnabled
+    ? await loadMemorySection(folders, homeRoot).catch(() => undefined)
+    : undefined;
+  if (!memoryEnabled) {
+    let environmentSection = "";
+    try {
+      environmentSection = `## Execution Environment\n${describeHostExecutionEnvironment(detectHostShellProfile())}`;
+    } catch {
+      environmentSection = "";
+    }
+    const workspaceSection = workspaceParts
+      .map((part) => `<!-- source: ${part.label} -->\n${part.text}`)
+      .join("\n\n");
+    return [workspaceSection, SAVED_CONTEXT_DISABLED_GUIDANCE, environmentSection]
+      .filter(Boolean)
+      .join("\n\n");
+  }
   const userLearningRoot = learningRoots(resolve(folders[0]!.path), homeRoot).user;
   const learnedProfiles = [await readProfile(userLearningRoot)];
 
@@ -269,6 +291,7 @@ export async function loadWorkspaceInstructions(
     environmentSection = "";
   }
   const trailingSections = [memorySection, environmentSection].filter(Boolean).join("\n\n");
+  const trailingTokenCost = trailingSections ? estimateTokens(trailingSections) + 2 : 0;
 
   if (!workspaceParts.length && !ancestors.length) {
     return trailingSections;
@@ -279,7 +302,7 @@ export async function loadWorkspaceInstructions(
     .join("\n\n");
   for (let index = ancestors.length - 1; index >= 0; index -= 1) {
     const candidate = `${ancestors[index]!.text}\n\n${text}`;
-    if (estimateTokens(candidate) > MAX_INSTRUCTIONS_TOKENS) break;
+    if (estimateTokens(candidate) + trailingTokenCost > MAX_INSTRUCTIONS_TOKENS) break;
     text = candidate;
   }
   if (!text.trim()) {
@@ -287,15 +310,14 @@ export async function loadWorkspaceInstructions(
   }
   const instructionHeader = `${INSTRUCTIONS_PREFIX}\n\n${INSTRUCTIONS_PRECEDENCE}\n\n`;
   let instructions = `${instructionHeader}${text}`;
-  if (estimateTokens(instructions) > MAX_INSTRUCTIONS_TOKENS) {
+  if (estimateTokens(instructions) + trailingTokenCost > MAX_INSTRUCTIONS_TOKENS) {
     const marker = "\n... [workspace instructions truncated]";
-    const environmentCost = environmentSection ? estimateTokens(environmentSection) + 2 : 0;
     const remaining = Math.max(
       0,
       MAX_INSTRUCTIONS_TOKENS
         - estimateTokens(instructionHeader)
         - estimateTokens(marker)
-        - environmentCost,
+        - trailingTokenCost,
     );
     instructions = `${instructionHeader}${sliceHeadToTokens(text, remaining)}${marker}`;
   }
@@ -310,8 +332,14 @@ export async function instructionSourceSignature(
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
   extensionSkillDirectories: readonly string[] = [],
+  memoryEnabled = true,
 ): Promise<string> {
   const folders = normalizeInstructionFolders(workspaceOrFolders);
+  const entries: string[] = [
+    `memory:${memoryEnabled ? "enabled" : "disabled"}`,
+    ...folders.map((folder) => `folder:${folder.id}:${folder.alias}:${normalizePath(folder.path)}`),
+  ];
+  if (!memoryEnabled) return entries.sort().join("|");
   const homeRoot = resolve(homeDirectory);
   const files = new Set<string>();
   const rulesDirectories: Array<{ folderRoot: string; rulesDirectory: string }> = [];
@@ -347,9 +375,6 @@ export async function instructionSourceSignature(
     }
   }
 
-  const entries: string[] = [
-    ...folders.map((folder) => `folder:${folder.id}:${folder.alias}:${normalizePath(folder.path)}`),
-  ];
   const visited = new Set<string>();
   const owningFolderRoot = (target: string): string | undefined =>
     folderRoots.find((folderRoot) => isWithin(folderRoot, target));
@@ -428,6 +453,7 @@ export function createWorkspaceInstructionLoader(
   homeDirectory = process.env.VIBEHARNESS_HOME?.trim() || homedir(),
   builtinSkillsDirectory?: string,
   extensionSkillRoots?: () => readonly string[],
+  memoryEnabled?: () => boolean,
 ): () => Promise<string | undefined> {
   let signature: string | undefined;
   let instructions: string | undefined;
@@ -436,11 +462,13 @@ export function createWorkspaceInstructionLoader(
       ? workspaceOrFolders()
       : workspaceOrFolders;
     const extensionDirectories = extensionSkillRoots ? extensionSkillRoots() : [];
+    const includeMemory = memoryEnabled?.() ?? true;
     const nextSignature = await instructionSourceSignature(
       resolvedInput,
       homeDirectory,
       builtinSkillsDirectory,
       extensionDirectories,
+      includeMemory,
     );
     if (nextSignature === signature) return instructions;
     const nextInstructions = await loadWorkspaceInstructions(
@@ -448,6 +476,7 @@ export function createWorkspaceInstructionLoader(
       homeDirectory,
       builtinSkillsDirectory,
       extensionDirectories,
+      includeMemory,
     );
     signature = nextSignature;
     instructions = nextInstructions;

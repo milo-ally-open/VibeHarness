@@ -32,6 +32,7 @@ import {
   MemoryExtractionServiceToken,
   type MemoryExtractionService,
 } from "../../context/Memory/module.js";
+import { MemorySettingsServiceToken, memoryIsEnabled } from "../../context/Memory/memorySettings.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
 import { ensureSessionModeContext } from "../../context/Sessions/sessionModeContext.js";
 import { estimateRequestBreakdown, scaleContextBreakdown } from "../../context/Sessions/contextBreakdown.js";
@@ -283,6 +284,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     WorkspaceInstructionProviderToken,
     WorkspaceFolderRegistryToken,
     MemoryExtractionServiceToken,
+    MemorySettingsServiceToken,
     WorkflowSessionToken,
     SubagentToolPolicyToken,
     SessionDirectoryToken,
@@ -349,6 +351,9 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     const release = context.acquireOperation();
     const loopGuard = new LoopGuard();
     const learningTrace = createTurnTrace();
+    const savedContextEnabled = () => memoryIsEnabled(context.has(MemorySettingsServiceToken)
+      ? context.get(MemorySettingsServiceToken)
+      : undefined);
     const messageRole = input.messageRole ?? "user";
     if (messageRole === "user") learningTrace.userTexts.push(input.message);
     const recalledGuidelines = new Map<string, Guideline>();
@@ -500,7 +505,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
     activeSessions.add(input.sessionId);
     activeRuns.set(runId, controller);
     try {
+      if (controller.signal.aborted) {
+        throw controller.signal.reason ?? new DOMException("Run cancelled before model execution.", "AbortError");
+      }
       const initialSession = await runtime.sessions.getOrCreate(input.sessionId);
+      if (controller.signal.aborted) {
+        throw controller.signal.reason ?? new DOMException("Run cancelled before model execution.", "AbortError");
+      }
       const turnStartIndex = initialSession.messages.length;
       let planFreshness = planFreshnessFromMessages(
         initialSession.messages,
@@ -516,7 +527,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         content: input.message,
         ...(messageRole === "user" && input.images?.length ? { images: input.images } : {}),
       });
-      if (messageRole === "user" && context.has(LearningServiceToken)) {
+      if (messageRole === "user" && savedContextEnabled() && context.has(LearningServiceToken)) {
         try {
           const learningTurn = await context.get(LearningServiceToken).beginTurn({
             sessionId: input.sessionId,
@@ -633,6 +644,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               )
             : undefined);
         const webSearchAvailable = await supportsWebSearch(selectedModel);
+        const savedContextAtLoad = savedContextEnabled();
         const workspaceInstructions = context.has(WorkspaceInstructionProviderToken)
           ? await context.get(WorkspaceInstructionProviderToken).load()
           : undefined;
@@ -643,19 +655,30 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           commands: learningTrace.commandFingerprints.map((item) => item.command),
           errors: learningTrace.errorSignatures,
         };
-        for (const scope of ["project", "user"] as const) {
-          const file = await readGuidelines(learningStorage[scope]);
-          const candidates = learningHoldout
-            ? file.items.filter((item) => item.status === "active")
-            : file.items;
-          for (const item of matchGuidelines(candidates, recallContext)) {
-            const id = adaptationId(scope, "guideline", item.id);
-            if (recalledGuidelines.has(id)) continue;
-            recalledGuidelines.set(id, item);
-            await recordApplied(learningStorage[scope], [id]).catch(() => undefined);
+        if (savedContextEnabled()) {
+          for (const scope of ["project", "user"] as const) {
+            if (!savedContextEnabled()) break;
+            const file = await readGuidelines(learningStorage[scope]);
+            if (!savedContextEnabled()) break;
+            const candidates = learningHoldout
+              ? file.items.filter((item) => item.status === "active")
+              : file.items;
+            for (const item of matchGuidelines(candidates, recallContext)) {
+              if (!savedContextEnabled()) break;
+              const id = adaptationId(scope, "guideline", item.id);
+              if (recalledGuidelines.has(id)) continue;
+              recalledGuidelines.set(id, item);
+              await recordApplied(learningStorage[scope], [id]).catch(() => undefined);
+            }
           }
         }
-        const learningNote = buildRecallNote([...recalledGuidelines.values()]);
+        if (!savedContextEnabled()) {
+          recalledGuidelines.clear();
+          learningTurnIndex = 0;
+        }
+        const learningNote = savedContextEnabled()
+          ? buildRecallNote([...recalledGuidelines.values()])
+          : undefined;
         const workflowRuntime = workflowService
           ? await workflowService.get(input.sessionId)
           : undefined;
@@ -678,6 +701,8 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...runtime.tools.list("task"),
           ...runtime.metaTools.list("meta"),
         ].filter((tool) => (webSearchAvailable || tool.definition.name !== "web_search")
+          && (savedContextEnabled()
+            || !["memory_read", "memory_write", "memory_delete"].includes(tool.definition.name))
           && (tool.definition.name !== "update_goal"
             || (input.sessionMode === "goal" && durableGoal?.status === "active" && !isSubagentSession)));
         const subagentTools = context.has(SubagentToolPolicyToken)
@@ -1058,6 +1083,13 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         let actualRequestModel = request.model;
         const requestStartAt = performance.now();
         yield* emitUsageEstimate();
+        if (savedContextAtLoad !== savedContextEnabled()) {
+          // A settings change during request preparation invalidates the
+          // assembled instructions and tool list. Rebuild before sending.
+          activePartial = undefined;
+          iteration -= 1;
+          continue;
+        }
         for await (const event of runtime.model.generate(request, { signal: controller.signal })) {
           if (event.type === "text_delta") {
             firstOutputAt ??= performance.now();
@@ -1658,7 +1690,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       }
       yield { type: "error", error: error instanceof Error ? error : new Error(String(error)) };
     } finally {
-      if (learningTurnIndex > 0 && context.has(LearningServiceToken)) {
+      if (learningTurnIndex > 0 && savedContextEnabled() && context.has(LearningServiceToken)) {
         await context.get(LearningServiceToken).endTurn({
           sessionId: input.sessionId,
           turnIndex: learningTurnIndex,

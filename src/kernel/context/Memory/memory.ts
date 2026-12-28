@@ -26,7 +26,9 @@ export const MEMORY_TYPES: readonly MemoryType[] = [
 export const MEMORY_INDEX_NAME = "MEMORY.md";
 
 const NAME_PATTERN = /^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$/;
-const MAX_MEMORY_INDEX_CHARS = 2_000;
+export const MEMORY_INDEX_CONTEXT_BUDGET_CHARS = 4_000;
+const MEMORY_INDEX_TRUNCATION_NOTICE = "... [memory index truncated]";
+const MAX_MEMORY_INDEX_ENTRY_DESCRIPTION_CHARS = 200;
 
 export interface MemoryEntry {
   readonly name: string;
@@ -369,7 +371,16 @@ const MEMORY_GUIDE = [
   "Save reusable information with memory_write: user preferences, corrections, project decisions, and external references.",
   "Keep one fact per entry, update rather than duplicate, and remove outdated facts with memory_delete.",
   "Never store secrets, repository facts, or details that only matter to the current task.",
+  "All memory indexes share one context budget. User memory and workspace folders are included in order, and earlier entries take priority when space runs out.",
 ].join(" ");
+
+function renderMemoryContextEntry(entry: MemoryEntry): string {
+  const description = entry.description.trim();
+  const boundedDescription = description.length > MAX_MEMORY_INDEX_ENTRY_DESCRIPTION_CHARS
+    ? `${description.slice(0, MAX_MEMORY_INDEX_ENTRY_DESCRIPTION_CHARS - 1)}…`
+    : description;
+  return renderIndexEntry({ ...entry, description: boundedDescription });
+}
 
 export async function loadMemorySection(
   workspaceOrFolders: string | readonly WorkspaceFolderEntry[],
@@ -398,6 +409,12 @@ export async function loadMemorySection(
     })),
   ];
   const parts: string[] = [];
+  const contentBudget = Math.max(
+    0,
+    MEMORY_INDEX_CONTEXT_BUDGET_CHARS - MEMORY_INDEX_TRUNCATION_NOTICE.length - 2,
+  );
+  let usedChars = 0;
+  let truncated = false;
   for (const { scope, workspace, label } of scopes) {
     const safeDirectory = await resolveMemoryDirectory(
       scope,
@@ -407,12 +424,31 @@ export async function loadMemorySection(
     if (!safeDirectory) continue;
     const entries = await listMemories(safeDirectory).catch(() => []);
     if (!entries.length) continue;
-    let section = `### ${label}\n${entries.map(renderIndexEntry).join("\n")}`;
-    if (section.length > MAX_MEMORY_INDEX_CHARS) {
-      section = `${section.slice(0, MAX_MEMORY_INDEX_CHARS)}\n... [memory index truncated]`;
+    const heading = `### ${label}`;
+    const separatorChars = parts.length ? 2 : 0;
+    const firstEntry = renderMemoryContextEntry(entries[0]!);
+    if (usedChars + separatorChars + heading.length + 1 + firstEntry.length > contentBudget) {
+      truncated = true;
+      break;
     }
-    parts.push(section);
+
+    const sectionLines = [heading];
+    let sectionChars = heading.length;
+    for (const entry of entries) {
+      const line = renderMemoryContextEntry(entry);
+      const extraChars = 1 + line.length;
+      if (usedChars + separatorChars + sectionChars + extraChars > contentBudget) {
+        truncated = true;
+        break;
+      }
+      sectionLines.push(line);
+      sectionChars += extraChars;
+    }
+    parts.push(sectionLines.join("\n"));
+    usedChars += separatorChars + sectionChars;
+    if (truncated) break;
   }
+  if (truncated) parts.push(MEMORY_INDEX_TRUNCATION_NOTICE);
   return [
     "## Memory",
     "",

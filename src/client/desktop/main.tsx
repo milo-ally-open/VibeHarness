@@ -4,6 +4,8 @@ import { ConfirmationHost } from "./Dialogs/confirmationHost.js";
 import { requestConfirmation } from "./Dialogs/confirmation.js";
 import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { GitDiffView } from "./Git/diffView.js";
+import { BranchSwitchErrorNotice, type GitBranchFailure } from "./Git/branchSwitchError.js";
+import { resolveDisplayContextWindow } from "./Chat/contextUsage.js";
 import { BranchDialog } from "./Git/branchDialog.js";
 import { resolveGitFolderSelection } from "./Git/repositorySelection.js";
 import { GitChangesPanel } from "./Git/changesPanel.js";
@@ -80,6 +82,7 @@ import {
 } from "./Workflow/module.js";
 import {
   ComposerFrame,
+  resizeComposerTextarea,
   EventCard,
   type AgentEvent,
   Markdown,
@@ -544,7 +547,7 @@ type GitCommit = {
 type GitBranch = { name: string; hash: string; upstream: string; current: boolean };
 
 class ApiResponseError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
     this.name = "ApiResponseError";
   }
@@ -559,7 +562,11 @@ const api = async <T,>(path: string, init: RequestInit = {}, workspacePath?: str
     headers,
   });
   const value = await response.json();
-  if (!response.ok) throw new ApiResponseError(value.error ?? `HTTP ${response.status}`, response.status);
+  if (!response.ok) throw new ApiResponseError(
+    value.error ?? `HTTP ${response.status}`,
+    response.status,
+    typeof value.code === "string" ? value.code : undefined,
+  );
   return value as T;
 };
 
@@ -1041,6 +1048,7 @@ function App() {
   const composerFolder = composerFolderOptions.find((folder) => folder.id === composerFolders[composerFolderKey])
     ?? composerFolderOptions[0];
   const [composerGitStatus, setComposerGitStatus] = useState<GitStatus | null>(null);
+  const [composerGitError, setComposerGitError] = useState<GitBranchFailure | null>(null);
   const [composerGitBranches, setComposerGitBranches] = useState<GitBranch[]>([]);
   const composerGitRequest = useRef(0);
   const composerFolderIdRef = useRef(composerFolder?.id);
@@ -1057,6 +1065,7 @@ function App() {
   const gitRefreshRequest = useRef(0);
   const gitRefreshInFlight = useRef(false);
   const [gitError, setGitError] = useState("");
+  const [gitBranchFailure, setGitBranchFailure] = useState<GitBranchFailure | null>(null);
   const [gitLoading, setGitLoading] = useState(false);
   const [gitCommits, setGitCommits] = useState<GitCommit[]>([]);
   const gitCommitsRef = useRef<GitCommit[]>([]);
@@ -1074,6 +1083,7 @@ function App() {
   const [gitAmend, setGitAmend] = useState<{ head: string; message: string; error: string } | null>(null);
   const gitStashRequest = useRef(0);
   const [branchDialogOpen, setBranchDialogOpen] = useState(false);
+  const [branchDialogError, setBranchDialogError] = useState<GitBranchFailure | null>(null);
   const [gitTab, setGitTab] = useState<"changes" | "history">(() => initialUiState.gitTab);
   useEffect(() => {
     writeUiViewState({
@@ -1260,6 +1270,22 @@ function App() {
   }
   const pendingWorkspaceChatRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    resizeComposerTextarea(textareaRef.current);
+  }, [draft]);
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || typeof ResizeObserver === "undefined") return;
+    let width = 0;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = textarea.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - width) < 1) return;
+      width = nextWidth;
+      resizeComposerTextarea(textarea);
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, []);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const reasoningSaveTimerRef = useRef<number | null>(null);
   const slashMatch = findSlashCommandMatch(draft, draftCaret ?? draft.length);
@@ -2309,25 +2335,6 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
-        event.preventDefault();
-        setQuickOpenOpen(true);
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchQuery("");
-        setSearchOpen(true);
-      }
-      if ((event.ctrlKey || event.metaKey) && event.altKey && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        setInspector(true);
-        setInspectorTab("sidechat");
-      }
-      if ((event.ctrlKey || event.metaKey) && (event.code === "Backquote" || event.key === "`")) {
-        event.preventDefault();
-        setInspector(true);
-        setInspectorTab("terminal");
-      }
       if (event.key === "Escape") {
         setSearchOpen(false);
         setSessionToDelete(null);
@@ -4960,15 +4967,15 @@ function App() {
   const anthropicHandlers = builtInProviderHandlers("anthropic", setAnthropicProfile, setAnthropicConnecting, setAnthropicError);
   const deepSeekHandlers = builtInProviderHandlers("deepseek", setDeepSeekProfile, () => {}, setDeepSeekError);
 
-  function changeSelectedReasoning(effort: string) {
+  function changeSelectedReasoning(effort: string, targetModelId = model) {
     setReasoningEfforts((current) => {
       const next = { ...current };
-      if (effort) next[model] = effort;
-      else delete next[model];
+      if (effort) next[targetModelId] = effort;
+      else delete next[targetModelId];
       localStorage.setItem("vibeharness.reasoningEfforts", JSON.stringify(next));
       return next;
     });
-    if (model.startsWith("openai/")) {
+    if (targetModelId.startsWith("openai/")) {
       setOpenAIReasoningEffort(effort);
       if (reasoningSaveTimerRef.current !== null) window.clearTimeout(reasoningSaveTimerRef.current);
       reasoningSaveTimerRef.current = window.setTimeout(() => {
@@ -4977,10 +4984,10 @@ function App() {
       }, 280);
       return;
     }
-    if (model.startsWith("google/") || model.startsWith("anthropic/") || model.startsWith("deepseek/")) {
-      const handler = model.startsWith("google/")
+    if (targetModelId.startsWith("google/") || targetModelId.startsWith("anthropic/") || targetModelId.startsWith("deepseek/")) {
+      const handler = targetModelId.startsWith("google/")
         ? googleHandlers
-        : model.startsWith("anthropic/")
+        : targetModelId.startsWith("anthropic/")
           ? anthropicHandlers
           : deepSeekHandlers;
       if (reasoningSaveTimerRef.current !== null) window.clearTimeout(reasoningSaveTimerRef.current);
@@ -4991,7 +4998,7 @@ function App() {
       return;
     }
 
-    const match = /^custom\/([^/]+)\/(.+)$/.exec(model);
+    const match = /^custom\/([^/]+)\/(.+)$/.exec(targetModelId);
     const profile = match ? providers.find((item) => item.id === match[1]) : undefined;
     if (!profile || !match) return;
     const modelId = match[2]!;
@@ -5193,12 +5200,12 @@ function App() {
     if (!folderId) setComposerGitBranches([]);
     if (!folderId) return;
     try {
-      const { repos } = await api<{ repos: GitRepoSummary[] }>("/api/git/repos");
+      const { repos } = await api<{ repos: GitRepoSummary[] }>("/api/git/repos", {}, workspace);
       if (request !== composerGitRequest.current || !repos.some((repo) => repo.folderId === folderId && repo.isRepo)) return;
       const folderQuery = `?folder=${encodeURIComponent(folderId)}`;
       const [status, branches] = await Promise.all([
-        api<GitStatus>(`/api/git/status${folderQuery}`),
-        api<{ branches: GitBranch[] }>(`/api/git/branches${folderQuery}`),
+        api<GitStatus>(`/api/git/status${folderQuery}`, {}, workspace),
+        api<{ branches: GitBranch[] }>(`/api/git/branches${folderQuery}`, {}, workspace),
       ]);
       if (request !== composerGitRequest.current) return;
       setComposerGitStatus(status);
@@ -5434,15 +5441,25 @@ function App() {
     }
   }
 
+  function openBranchDialog() {
+    setBranchDialogError(null);
+    setBranchDialogOpen(true);
+  }
+
   async function changeGitBranch(action: "create" | "switch", name: string, explicitFolderId?: string) {
     if (gitBranchChanging.current) return false;
     gitBranchChanging.current = true;
     const folderId = explicitFolderId ?? selectedGitFolderIdRef.current;
     try {
-      await (explicitFolderId ? api : gitApi)("/api/git/branch", {
+      setComposerGitError(null);
+      setGitBranchFailure(null);
+      setBranchDialogError(null);
+      const branchRequest: RequestInit = {
         method: "POST",
         body: JSON.stringify({ action, name, ...(folderId ? { folder: folderId } : {}) }),
-      });
+      };
+      if (explicitFolderId) await api("/api/git/branch", branchRequest, workspace);
+      else await gitApi("/api/git/branch", branchRequest);
       if (explicitFolderId) await refreshComposerGit();
       else {
         ++gitCommitRequest.current;
@@ -5453,8 +5470,17 @@ function App() {
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setGitError(message);
-      if (explicitFolderId) setStatus(message);
+      const failure: GitBranchFailure = {
+        message,
+        ...(error instanceof ApiResponseError && error.code ? { code: error.code } : {}),
+      };
+      setBranchDialogError(failure);
+      if (action === "switch") {
+        setGitError("");
+        setGitBranchFailure(failure);
+      }
+      else setGitError(message);
+      if (explicitFolderId) setComposerGitError(failure);
       return false;
     } finally {
       gitBranchChanging.current = false;
@@ -5896,6 +5922,15 @@ function App() {
     window.setTimeout(() => {
       window.dispatchEvent(new CustomEvent("vibe-open-workspace-file", { detail: { path } }));
     }, 0);
+  };
+  const openLearningSkillFile = async (targetWorkspace: string, path: string) => {
+    if (!sameWorkspacePath(targetWorkspace, workspaceRef.current)) {
+      await activateWorkspace(targetWorkspace);
+      if (!sameWorkspacePath(targetWorkspace, workspaceRef.current)) return;
+    }
+    setView("chat");
+    setContentTab("chat");
+    openWorkspaceFile(path);
   };
   const revealWorkspace = async (path = workspace) => {
     try {
@@ -6449,7 +6484,7 @@ function App() {
                   </button>
                   <button
                     className="icon-btn"
-                    title={translate("main.searchChatsShortcut")}
+                    title={translate("main.searchChats")}
                     aria-label={translate("main.searchChats")}
                     onClick={openSearch}
                   >
@@ -6788,6 +6823,20 @@ function App() {
                         )}
                       </div>
                     )}
+                    {composerGitError && <BranchSwitchErrorNotice
+                      className="mc-composer__branch-error"
+                      error={composerGitError.message}
+                      code={composerGitError.code}
+                      onOpenGit={() => {
+                        setComposerGitError(null);
+                        setGitError("");
+                        setGitWorkspace(workspace);
+                        if (composerFolder) setSelectedGitFolderId(composerFolder.id);
+                        setGitTab("changes");
+                        setGitAuxTab(null);
+                        setView("git");
+                      }}
+                    />}
                     {projectOpen && (
                       <div className="mc-projmenu" role="menu" aria-label={translate("main.selectWorkspaceFolder")}>
                         <div className="mc-projmenu__list">
@@ -7155,10 +7204,14 @@ function App() {
                         title={translate("chat.contextUsageTitle")}
                         onClick={() => setContextMenuOpen((open) => !open)}
                       >
-                        <ContextMeterRing usage={liveContextUsage} />
+                        <ContextMeterRing
+                          usage={liveContextUsage}
+                          modelContextWindow={selectedModel?.contextWindow}
+                        />
                       </button>
                       {contextMenuOpen && <ContextPopover
                         usage={liveContextUsage}
+                        modelContextWindow={selectedModel?.contextWindow}
                         onClose={() => setContextMenuOpen(false)}
                         compacting={contextCompacting}
                         actionMessage={contextActionMessage}
@@ -7169,6 +7222,7 @@ function App() {
                       models={models}
                       selectedId={model}
                       reasoningEffort={selectedReasoningEffort}
+                      reasoningEffortsByModel={reasoningEfforts}
                       onSelect={selectModel}
                       onReasoningEffortChange={changeSelectedReasoning}
                       onManage={() => {
@@ -7234,7 +7288,11 @@ function App() {
                 </button>
               </div>
             </header>
-            {gitError && <div className="git-error">{gitError}</div>}
+            {gitBranchFailure ? <BranchSwitchErrorNotice
+              className="git-error"
+              error={gitBranchFailure.message}
+              code={gitBranchFailure.code}
+            /> : gitError && <div className="git-error">{gitError}</div>}
             {gitMutationPending && <p className="muted-note" role="status">{translate("git.operationInProgress")}</p>}
             {!gitStatus && !gitLoading && !gitError && gitRepos.some((repo) => repo.folderId === selectedGitFolderId && !repo.isRepo) && (
               <div className="git-empty"><LuFolder size={24} /><p>{translate("git.folderNotRepository")}</p></div>
@@ -7291,7 +7349,7 @@ function App() {
                       <p className="muted-note">{translate("git.noMatches")}</p>}
                   </div>}
                 </div>
-                <button className="btn-quiet" disabled={gitMutationPending} onClick={() => setBranchDialogOpen(true)}>{translate("main.newBranch")}</button>
+                <button className="btn-quiet" disabled={gitMutationPending} onClick={openBranchDialog}>{translate("main.newBranch")}</button>
               </div>
               <details className="git-guide">
                 <summary>{translate("git.guideTitle")}</summary>
@@ -7304,7 +7362,7 @@ function App() {
                 busy={gitMutationPending} hasChanges={gitStatus.files.length > 0}
                 hasTrackedChanges={gitStatus.files.some((file) => !file.untracked)}
                 onSwitch={(name) => void changeGitBranch("switch", name)}
-                onAction={manageGit} onCreateBranch={() => setBranchDialogOpen(true)} />
+                onAction={manageGit} onCreateBranch={openBranchDialog} />
                 : gitTab === "history" ? gitCommitHash ? <section className="git-diff">
                 <button className="btn-quiet" onClick={() => {
                   ++gitCommitRequest.current;
@@ -7475,15 +7533,25 @@ function App() {
             approvalRulesError={approvalRulesError}
             onRemoveApprovalRule={removeApprovalRule}
             onClearApprovalRules={clearApprovalRules}
-            sessionId={session?.id}
+            onOpenLearningSkillFile={openLearningSkillFile}
+            onStartFreshSession={() => {
+              setView("chat");
+              void createSession();
+            }}
           /> : view === "plugins" ? <PluginView category={pluginCategory} /> : view === "automation" ? <AutomationView
             models={models}
+            workspaces={workspaces.map((id) => ({ id, name: workspaceDefinitions[id]?.name ?? workspaceNames[id] ?? workspaceName(id) }))}
+            currentWorkspaceId={workspace}
             currentModel={model}
             currentReasoningEffort={selectedReasoningEffort}
             onConfirmFullAccess={(title, onConfirm) => setFullAccessConfirmation({ kind: "automation", title, onConfirm })}
-            onOpenSession={(sessionId) => {
+            onOpenSession={(sessionId, workspaceId) => {
               setView("chat");
-              void selectSession(sessionId, workspaceRef.current, composerModeRevisionRef.current, false, { forceRefresh: true });
+              if (workspaceId && !sameWorkspacePath(workspaceId, workspaceRef.current)) {
+                void openWorkspaceSession(workspaceId, sessionId);
+              } else {
+                void selectSession(sessionId, workspaceRef.current, composerModeRevisionRef.current, false, { forceRefresh: true });
+              }
             }}
           /> : view === "architecture" ? <ArchitectureView
             profile={architectureProfile}
@@ -7797,7 +7865,7 @@ function App() {
         </>
       </div>
     </div>
-    {branchDialogOpen && <BranchDialog branches={gitBranches} onClose={() => setBranchDialogOpen(false)}
+    {branchDialogOpen && <BranchDialog branches={gitBranches} error={branchDialogError} onClose={() => setBranchDialogOpen(false)}
       onChange={changeGitBranch} />}
     {searchOpen && (
       <div
@@ -7843,7 +7911,7 @@ function App() {
               placeholder={translate("main.searchPlaceholder")}
             />
             <span className="mc-sesssearch__count">
-              {searchLoading ? "…" : searchQuery.trim() ? searchResults.length : "Ctrl+K"}
+              {searchLoading ? "…" : searchQuery.trim() ? searchResults.length : ""}
             </span>
           </div>
           {searchError ? (
@@ -8131,12 +8199,14 @@ function ContextUsage({ usage }: { usage: Session["usage"] }) {
 
 function ContextPopover({
   usage,
+  modelContextWindow,
   onClose,
   onCompact,
   compacting,
   actionMessage,
 }: {
   usage: NonNullable<Session["usage"]>["contextUsage"] | null;
+  modelContextWindow?: number;
   onClose: () => void;
   onCompact: () => void;
   compacting: boolean;
@@ -8157,7 +8227,8 @@ function ContextPopover({
     .filter((category) => category.key !== "other" || category.tokens > 0) : [];
   const used = usage?.usedTokens ?? 0;
   const hasBreakdown = breakdown !== undefined;
-  const window = usage?.contextWindow;
+  const displayWindow = resolveDisplayContextWindow(usage?.contextWindow, modelContextWindow);
+  const window = displayWindow.tokens;
   const ratio = window ? Math.min(1, Math.max(0, used / window)) : 0;
   const barBase = Math.max(window ?? 0, used);
 
@@ -8214,6 +8285,9 @@ function ContextPopover({
             ? translate("context.hintEstimate")
             : translate("context.hintMessages")}
     </p>
+    {displayWindow.estimated && <p className="mc-ctxpop__hint">
+      {translate("context.hintDefaultWindow", { window: formatContextTokens(displayWindow.tokens) })}
+    </p>}
     {actionMessage && <p className="mc-contextpop__action" role="status" aria-live="polite">{actionMessage}</p>}
     {hasBreakdown && <button className="mc-ctxpop__compact" type="button" onClick={onCompact} disabled={compacting}>
       {compacting ? <LuLoaderCircle className="mc-contextmeter__spin" size={14} /> : <LuMinus size={14} />}
@@ -8224,20 +8298,23 @@ function ContextPopover({
 
 function ContextMeterRing({
   usage,
+  modelContextWindow,
 }: {
   usage: NonNullable<Session["usage"]>["contextUsage"] | null;
+  modelContextWindow?: number;
 }) {
   const circumference = 2 * Math.PI * 7;
-  const ratio = usage?.contextWindow
-    ? Math.min(1, Math.max(0, usage.usedTokens / usage.contextWindow))
+  const contextWindow = resolveDisplayContextWindow(usage?.contextWindow, modelContextWindow).tokens;
+  const ratio = contextWindow
+    ? Math.min(1, Math.max(0, (usage?.usedTokens ?? 0) / contextWindow))
     : 0;
   const level = ratio > 0.9 ? "danger" : ratio > 0.7 ? "warn" : "idle";
-  const remaining = usage?.contextWindow ? Math.max(0, usage.contextWindow - usage.usedTokens) : null;
+  const remaining = contextWindow ? Math.max(0, contextWindow - (usage?.usedTokens ?? 0)) : null;
   const title = remaining === null
     ? translate("context.remainingWaiting")
     : translate("context.remaining", {
       remaining: formatContextTokens(remaining),
-      window: formatContextTokens(usage!.contextWindow!),
+      window: formatContextTokens(contextWindow!),
       percent: (ratio * 100).toFixed(1),
     });
   return <svg className="mc-contextmeter__ring" data-level={level} viewBox="0 0 18 18" role="img" aria-label={title}>

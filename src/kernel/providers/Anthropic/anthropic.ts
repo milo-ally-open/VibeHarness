@@ -247,15 +247,38 @@ function toMessages(
   return { system, messages: output };
 }
 
-function parseUsage(value: unknown): Usage | undefined {
+function parseUsage(value: unknown): Partial<Usage> | undefined {
   if (!isRecord(value)) return undefined;
-  const inputTokens = typeof value.input_tokens === "number" ? value.input_tokens : 0;
-  const outputTokens = typeof value.output_tokens === "number" ? value.output_tokens : 0;
-  const cacheReadTokens = typeof value.cache_read_input_tokens === "number" ? value.cache_read_input_tokens : undefined;
-  const cacheWriteTokens = typeof value.cache_creation_input_tokens === "number" ? value.cache_creation_input_tokens : undefined;
+  const inputTokens = typeof value.input_tokens === "number" && Number.isFinite(value.input_tokens)
+    ? Math.max(0, value.input_tokens)
+    : undefined;
+  const outputTokens = typeof value.output_tokens === "number" && Number.isFinite(value.output_tokens)
+    ? Math.max(0, value.output_tokens)
+    : undefined;
+  const cacheReadTokens = typeof value.cache_read_input_tokens === "number" && Number.isFinite(value.cache_read_input_tokens)
+    ? Math.max(0, value.cache_read_input_tokens)
+    : undefined;
+  const cacheWriteTokens = typeof value.cache_creation_input_tokens === "number" && Number.isFinite(value.cache_creation_input_tokens)
+    ? Math.max(0, value.cache_creation_input_tokens)
+    : undefined;
   return {
-    inputTokens,
-    outputTokens,
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens }),
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+  };
+}
+
+function mergeUsageSnapshots(
+  initial: Partial<Usage> | undefined,
+  final: Partial<Usage> | undefined,
+): Usage | undefined {
+  if (!initial && !final) return undefined;
+  const cacheReadTokens = final?.cacheReadTokens ?? initial?.cacheReadTokens;
+  const cacheWriteTokens = final?.cacheWriteTokens ?? initial?.cacheWriteTokens;
+  return {
+    inputTokens: final?.inputTokens ?? initial?.inputTokens ?? 0,
+    outputTokens: final?.outputTokens ?? initial?.outputTokens ?? 0,
     ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
     ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
   };
@@ -551,6 +574,8 @@ export class AnthropicProvider implements AnthropicModelProvider {
     const contentBlocks = new Map<number, Record<string, unknown>>();
     let completed = false;
     let stopReason: string | undefined;
+    let initialUsage: Partial<Usage> | undefined;
+    let finalUsage: Partial<Usage> | undefined;
 
     for await (const event of readSseEvents(response.body, {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -562,6 +587,9 @@ export class AnthropicProvider implements AnthropicModelProvider {
           ? event.error.message
           : "Anthropic Messages stream failed.";
         throw providerError(400, detail);
+      }
+      if (type === "message_start" && isRecord(event.message)) {
+        initialUsage = parseUsage(event.message.usage);
       }
       if (type === "content_block_start" && isRecord(event.content_block)) {
         const block = event.content_block;
@@ -617,10 +645,11 @@ export class AnthropicProvider implements AnthropicModelProvider {
         }
       } else if (type === "message_delta") {
         if (isRecord(event.delta) && typeof event.delta.stop_reason === "string") stopReason = event.delta.stop_reason;
-        const usage = parseUsage(event.usage);
-        if (usage) yield { type: "usage", ...usage };
+        finalUsage = parseUsage(event.usage) ?? finalUsage;
       } else if (type === "message_stop") {
         completed = true;
+        const usage = mergeUsageSnapshots(initialUsage, finalUsage);
+        if (usage) yield { type: "usage", ...usage };
         yield {
           type: "done",
           stopReason: stopReason === "tool_use" ? "tool_use" : stopReason === "max_tokens" ? "max_tokens" : "end_turn",

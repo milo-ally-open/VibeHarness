@@ -97,6 +97,7 @@ export class DevelopmentModuleLoader {
 
   constructor(options: DevelopmentModuleLoaderOptions = {}) {
     this.#cacheRoot = options.cacheRoot
+      ?? (process.env.VIBEHARNESS_MODULE_CACHE_DIR?.trim() || undefined)
       ?? resolveModuleCacheRoot();
   }
 

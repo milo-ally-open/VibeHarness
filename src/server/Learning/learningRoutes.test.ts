@@ -1,13 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  learningRootFor,
+  readLearnedSkill,
+  writeLearnedSkill,
+} from "../../kernel/context/Learning/store.js";
 import { startServer } from "../server.js";
 
 const temporaryDirectories: string[] = [];
 const environmentKeys = [
   "VIBEHARNESS_WORKSPACE_ROOT",
   "VIBEHARNESS_CONFIG_DIR",
+  "VIBEHARNESS_HOME",
   "VIBEHARNESS_SELF_LEARNING",
   "XDG_DATA_HOME",
 ] as const;
@@ -34,6 +40,7 @@ test("learning routes persist the enable switch and expose the snapshot", async 
   await mkdir(workspace);
   process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_HOME = root;
   process.env.XDG_DATA_HOME = join(root, "data");
   delete process.env.VIBEHARNESS_SELF_LEARNING;
 
@@ -54,6 +61,44 @@ test("learning routes persist the enable switch and expose the snapshot", async 
     const snapshot = await fetch(`${baseUrl}/api/learning/items`);
     expect(snapshot.status).toBe(200);
     expect(await snapshot.json()).toMatchObject({ enabled: true, skills: [], guidelines: [] });
+
+    const learningRoot = learningRootFor("project", workspace, root);
+    await writeLearnedSkill(learningRoot, {
+      name: "workspace-checks",
+      description: "Keep checks local to this workspace",
+      content: "## Steps\nRun workspace checks.",
+      scope: "project",
+      actor: "learner",
+    });
+    await mkdir(join(learningRoot, "history", "skill", "workspace-checks"), { recursive: true });
+    await writeFile(join(learningRoot, "history", "skill", "workspace-checks", "1.md"), "previous revision");
+    const skillAction = (action: string, scope = "project") => fetch(`${baseUrl}/api/learning/skill`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, scope, name: "workspace-checks" }),
+    });
+
+    const disabled = await skillAction("retire");
+    expect(disabled.status).toBe(200);
+    expect(await (await fetch(`${baseUrl}/api/learning/items`)).json()).toMatchObject({
+      skills: [expect.objectContaining({
+        name: "workspace-checks",
+        status: "retired",
+        editorPath: ".vibeharness/learning/skills/workspace-checks/SKILL.md",
+      })],
+    });
+    const enabledSkill = await skillAction("reactivate");
+    expect(enabledSkill.status).toBe(200);
+    expect(await (await fetch(`${baseUrl}/api/learning/items`)).json()).toMatchObject({
+      skills: [expect.objectContaining({ name: "workspace-checks", status: "active" })],
+    });
+    const globalSkillAction = await skillAction("delete", "user");
+    expect(globalSkillAction.status).toBe(400);
+    const deletedSkill = await skillAction("delete");
+    expect(deletedSkill.status).toBe(200);
+    expect(await deletedSkill.json()).toEqual({ ok: true });
+    expect(await readLearnedSkill(learningRoot, "workspace-checks")).toBeNull();
+    await expect(access(join(learningRoot, "history", "skill", "workspace-checks"))).rejects.toThrow();
 
     const invalid = await fetch(`${baseUrl}/api/learning`, {
       method: "PUT",
@@ -98,10 +143,15 @@ test("learning routes persist the enable switch and expose the snapshot", async 
     const restored = await fetch(`${baseUrl}/api/learning`);
     expect(await restored.json()).toEqual({ enabled: false });
 
+    const userLearningRoot = learningRootFor("user", workspace, root);
+    await mkdir(userLearningRoot, { recursive: true });
+    const userProfile = join(userLearningRoot, "profile.json");
+    await writeFile(userProfile, "user learning must remain");
     const deleted = await fetch(`${baseUrl}/api/learning/items`, { method: "DELETE" });
     expect(deleted.status).toBe(200);
-    expect(await deleted.json()).toEqual({ cleared: ["project", "user"] });
+    expect(await deleted.json()).toEqual({ cleared: ["project"] });
+    expect(await readFile(userProfile, "utf8")).toBe("user learning must remain");
   } finally {
     await server.close();
   }
-}, 20_000);
+}, 45_000);

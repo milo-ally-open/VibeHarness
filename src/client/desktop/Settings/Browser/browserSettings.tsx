@@ -22,7 +22,7 @@ type CookieSummary = {
 
 const DEFAULT_SETTINGS: BrowserSettingsData = {
   openLinksInEmbeddedBrowser: true,
-  useEmbeddedBrowserForOAuth: false,
+  useEmbeddedBrowserForOAuth: true,
   persistCookiesAndStorage: true,
   searchEngine: "google",
   homeUrl: "https://www.google.com",
@@ -121,6 +121,20 @@ export function BrowserSettingsView({
               type="checkbox"
               checked={settings.openLinksInEmbeddedBrowser}
               onChange={(event) => void applyPatch({ openLinksInEmbeddedBrowser: event.target.checked })}
+            />
+          </label>
+        </div>
+
+        <div className="mc-settings__row">
+          <div>
+            <strong>{translate("browserSettings.oauthInEmbedded")}</strong>
+            <span>{translate("browserSettings.oauthInEmbeddedDesc")}</span>
+          </div>
+          <label className="mc-wallpaper__toggle">
+            <input
+              type="checkbox"
+              checked={settings.useEmbeddedBrowserForOAuth}
+              onChange={(event) => void applyPatch({ useEmbeddedBrowserForOAuth: event.target.checked })}
             />
           </label>
         </div>

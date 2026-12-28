@@ -62,6 +62,7 @@ export async function discoverAnthropicMessagesModels(
 ): Promise<Array<{
   id: string;
   displayName?: string;
+  contextWindow?: number;
   reasoningEfforts?: Array<{ value: string; label?: string | undefined }>;
   recommendedReasoningEffort?: string;
 }>> {
@@ -79,6 +80,10 @@ export async function discoverAnthropicMessagesModels(
   const payload = await response.json() as { data?: Array<Record<string, unknown>> };
   return (payload.data ?? []).flatMap((model) => {
     if (typeof model.id !== "string") return [];
+    const rawContextWindow = model.context_window
+      ?? model.contextWindow
+      ?? model.input_token_limit
+      ?? model.inputTokenLimit;
     const capabilities = resolveModelReasoningCapabilities(
       model.id,
       readProviderModelReasoningCapabilities(model),
@@ -86,6 +91,12 @@ export async function discoverAnthropicMessagesModels(
     return [{
       id: model.id,
       ...(typeof model.display_name === "string" ? { displayName: model.display_name } : {}),
+      ...(typeof rawContextWindow === "number"
+        && Number.isSafeInteger(rawContextWindow)
+        && rawContextWindow > 0
+        && rawContextWindow <= 10_000_000
+        ? { contextWindow: rawContextWindow }
+        : {}),
       ...capabilities,
     }];
   });
@@ -349,7 +360,8 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
         id: entry.id,
         displayName: entry.displayName ?? entry.id,
         provider: this.id,
-        ...(entry.id === this.model ? { contextWindow: 128_000, maxOutputTokens: 8_192 } : {}),
+        contextWindow: entry.contextWindow ?? 128_000,
+        ...(entry.id === this.model ? { maxOutputTokens: 8_192 } : {}),
         ...(entry.id === this.model ? { vision: this.#config.supportsVision ?? isVisionModel(entry.id) } : {}),
         supportsTools: true,
         ...reasoning,

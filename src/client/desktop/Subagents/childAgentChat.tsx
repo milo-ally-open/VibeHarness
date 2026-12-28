@@ -19,6 +19,7 @@ import {
 import {
   ChatTimeline,
   ComposerFrame,
+  resizeComposerTextarea,
   EventCard,
   combinePersistedAndLiveToolEvents,
   mergeToolLifecycleEvents,
@@ -199,6 +200,22 @@ export const ChildAgentChatView = memo(function ChildAgentChatView({
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [permissionPopupPosition, setPermissionPopupPosition] = useState({ left: 16, bottom: 72 });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    resizeComposerTextarea(textareaRef.current);
+  }, [draft]);
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || typeof ResizeObserver === "undefined") return;
+    let width = 0;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = textarea.getBoundingClientRect().width;
+      if (Math.abs(nextWidth - width) < 1) return;
+      width = nextWidth;
+      resizeComposerTextarea(textarea);
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, []);
   const bodyRef = useRef<HTMLDivElement>(null);
   const permissionMenuRef = useRef<HTMLDivElement>(null);
   const permissionPopupRef = useRef<HTMLDivElement>(null);

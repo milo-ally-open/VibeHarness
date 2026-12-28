@@ -70,7 +70,7 @@ export const SubagentsPanel = memo(function SubagentsPanel({
   readonly onContinue: (childSessionId: string, message: string) => Promise<void>;
 }) {
   const doneId = useId();
-  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(true);
   const [now, setNow] = useState(Date.now());
   const ordered = [...runs].sort((left, right) => {
     if (left.status !== right.status) {
@@ -90,7 +90,7 @@ export const SubagentsPanel = memo(function SubagentsPanel({
   }, [active.length]);
 
   useEffect(() => {
-    setDoneOpen(false);
+    setDoneOpen(true);
   }, [foldSignature]);
 
   const renderRun = (run: SubagentActivity) => {

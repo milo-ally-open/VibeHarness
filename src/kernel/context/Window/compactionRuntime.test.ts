@@ -20,7 +20,14 @@ import { compactionPolicy } from "./window.js";
 import { digestMessages, readCompactionSnapshot } from "./compactionState.js";
 import { reactLoop } from "../../loop/ReAct/react.js";
 
-async function createAgent(directory: string, provider: ModelProvider) {
+async function createAgent(
+  directory: string,
+  provider: ModelProvider,
+  compactionConfig: { readonly maxContextTokens: number; readonly thresholdRatio: number } = {
+    maxContextTokens: 1_024,
+    thresholdRatio: 0.1,
+  },
+) {
   const modelPlugin = definePlugin({
     name: "compaction-runtime-test.model",
     version: "1",
@@ -42,7 +49,7 @@ async function createAgent(directory: string, provider: ModelProvider) {
       },
       {
         plugin: compactionPolicy,
-        config: { maxContextTokens: 1_024, thresholdRatio: 0.1, keepRecentMessages: 2 },
+        config: { ...compactionConfig, keepRecentMessages: 2 },
       },
       { plugin: createToolCatalog({ name: "compaction-runtime-test.tools", version: "1" }) },
       { plugin: reactLoop, config: {} },
@@ -160,6 +167,61 @@ test("compacts through ReAct, reuses the projection after restart, and recompact
       }));
     } finally {
       await changedEndpointRuntime.dispose();
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("automatically compacts and retries when the provider reports context overflow", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-compaction-overflow-"));
+  const generatedRequests: ModelRequest[] = [];
+  let generateCalls = 0;
+  let compactCalls = 0;
+  const provider: ModelProvider = {
+    id: "compaction-overflow-provider",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: this.id, contextWindow: 128_000 };
+    },
+    async compact() {
+      compactCalls += 1;
+      return { messages: [{ role: "assistant", content: "Automatic overflow summary." }] };
+    },
+    async *generate(request) {
+      generatedRequests.push(request);
+      generateCalls += 1;
+      if (generateCalls === 1) throw new Error("maximum context length exceeded");
+      yield { type: "text_delta", text: "Recovered after automatic compaction." };
+      yield { type: "done", stopReason: "end_turn" };
+    },
+  };
+
+  try {
+    const runtime = await createAgent(directory, provider, { maxContextTokens: 128_000, thresholdRatio: 0.9 });
+    try {
+      const sessions = runtime.get(SessionStoreToken);
+      await sessions.append("compaction-runtime-session", {
+        role: "user",
+        content: "Earlier context that fits the estimate but the provider rejects.",
+      });
+      const events = await run(runtime, "Continue without asking me to compact.", "compaction-overflow-run");
+
+      expect(events.some((event) => event.type === "done")).toBe(true);
+      expect(events.some((event) => event.type === "error")).toBe(false);
+      expect(compactCalls).toBe(1);
+      expect(generateCalls).toBe(2);
+      expect(generatedRequests[0]?.messages).toContainEqual(expect.objectContaining({
+        role: "user",
+        content: "Earlier context that fits the estimate but the provider rejects.",
+      }));
+      expect(generatedRequests[1]?.messages).toContainEqual(expect.objectContaining({
+        role: "assistant",
+        content: "Automatic overflow summary.",
+      }));
+      expect(JSON.stringify(generatedRequests[1]?.messages)).not.toContain("Earlier context that fits the estimate");
+    } finally {
+      await runtime.dispose();
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

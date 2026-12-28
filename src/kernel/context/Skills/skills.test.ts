@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { learningRootFor, setSkillStatus, writeLearnedSkill } from "../Learning/store.js";
 import { loadSkillIndex, userSkillReadRoots } from "./skills.js";
 
@@ -33,7 +33,7 @@ async function writeAuthoredSkill(
   await writeFile(join(directory, "SKILL.md"), `---\n${metadata}\n---\n${body}`);
 }
 
-test("indexes global user skills ahead of project skills while loading workspace-authored skills", async () => {
+test("indexes global authored skills and workspace learned skills without global learned skills", async () => {
   const { workspace, home } = await createRoots();
   await writeAuthoredSkill(
     workspace,
@@ -75,14 +75,32 @@ test("indexes global user skills ahead of project skills while loading workspace
   });
 
   const index = await loadSkillIndex(workspace, home);
-  expect(index.count).toBe(4);
+  expect(index.count).toBe(3);
   expect(index.text).toContain("Global authored skill wins");
   expect(index.text).not.toContain("Project authored skill");
   expect(index.text).toContain("Project only workflow");
   expect(index.text).not.toContain("Learned duplicate must lose");
   expect(index.text).toContain(".vibeharness/skills/project-only/SKILL.md");
   expect(index.text).toContain(join(home, ".vibeharness", "skills", "global-guide", "SKILL.md"));
-  expect(index.text).toContain("A learned release checklist");
+  expect(index.text).not.toContain("A learned release checklist");
+});
+
+test("learned skills are visible only from the workspace that owns them", async () => {
+  const { workspace, home } = await createRoots();
+  const otherWorkspace = join(dirname(workspace), "other-workspace");
+  await mkdir(otherWorkspace);
+  await writeLearnedSkill(learningRootFor("project", workspace, home), {
+    name: "workspace-alpha-only",
+    description: "A procedure learned in Alpha",
+    content: "Only Alpha should load this procedure.",
+    scope: "project",
+    actor: "learner",
+  });
+
+  const alpha = await loadSkillIndex(workspace, home);
+  const beta = await loadSkillIndex(otherWorkspace, home);
+  expect(alpha.text ?? "").toContain("A procedure learned in Alpha");
+  expect(beta.text ?? "").not.toContain("A procedure learned in Alpha");
 });
 
 test("omits retired learned skills and inlines bounded always-on authored skills", async () => {

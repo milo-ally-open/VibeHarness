@@ -15,6 +15,41 @@ const environmentKeys = [
 ] as const;
 const previousEnvironment = new Map(environmentKeys.map((key) => [key, process.env[key]]));
 
+test("scheduled runs silently deny tools that would otherwise wait for approval", async () => {
+  for (const permissionMode of ["read-only", "ask", "auto"] as const) {
+    const broker = new ApprovalBroker(1_000);
+    const handler = createHostApprovalHandler({
+      broker,
+      workspaceRoot: process.cwd(),
+      permissionModeForSession: () => permissionMode,
+      denyWithoutPromptForSession: (sessionId) => sessionId === "automation-session",
+    });
+    const allowed = await handler({
+      tool: "exec",
+      arguments: { command: "git reset --hard HEAD" },
+      context: { runId: `automation-${permissionMode}`, sessionId: "automation-session" },
+    });
+    expect(allowed).toBe(false);
+    expect(broker.listPending()).toEqual([]);
+    broker.close();
+  }
+
+  const fullBroker = new ApprovalBroker(1_000);
+  const fullHandler = createHostApprovalHandler({
+    broker: fullBroker,
+    workspaceRoot: process.cwd(),
+    permissionModeForSession: () => "full",
+    denyWithoutPromptForSession: () => true,
+  });
+  expect(await fullHandler({
+    tool: "exec",
+    arguments: { command: "git reset --hard HEAD" },
+    context: { runId: "automation-full", sessionId: "automation-session" },
+  })).toBe(true);
+  expect(fullBroker.listPending()).toEqual([]);
+  fullBroker.close();
+});
+
 afterEach(async () => {
   for (const key of environmentKeys) {
     const value = previousEnvironment.get(key);

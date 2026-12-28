@@ -312,6 +312,12 @@
       "config": { "workspaceRoot": "$workspace" }
     },
     {
+      "name": "@vibeharness/agent.memory-settings",
+      "entry": "./context/Memory/module.ts",
+      "exportName": "memorySettings",
+      "config": {}
+    },
+    {
       "name": "@vibeharness/agent.memory-extraction",
       "entry": "./context/Memory/module.ts",
       "exportName": "memoryExtraction",

@@ -7,6 +7,7 @@ import {
   instructionSourceSignature,
   loadWorkspaceInstructions,
 } from "./instructions.js";
+import { memoryDirectoryFor, saveMemory } from "../Memory/memory.js";
 import {
   learningRootFor,
   setSkillStatus,
@@ -60,6 +61,66 @@ test("injects the memory guide when the workspace has no local guidance", async 
   expect(instructions).toContain("## Memory");
   expect(instructions).toContain("memory_write");
   expect(instructions).not.toContain("<!-- source:");
+});
+
+test("the saved-context switch immediately gates and restores all persisted context", async () => {
+  const workspace = await makeWorkspace();
+  const homeDirectory = join(workspace, "home");
+  await mkdir(homeDirectory);
+  await writeFile(join(workspace, "AGENTS.md"), "Workspace rule: use the approved build command.");
+  await saveMemory(memoryDirectoryFor("project", workspace, homeDirectory), "workspace-build", {
+    description: "Build workflow",
+    content: "Use the approved build command.",
+  });
+  await writeProfile(learningRootFor("project", workspace, homeDirectory), {
+    version: 1,
+    updatedAt: "",
+    traits: [{
+      dimension: "coding_style",
+      statement: "Prefer small modules.",
+      confidence: 0.9,
+      evidence: [],
+      lastConfirmed: "2026-12-13",
+      status: "active",
+    }],
+  });
+  await writeLearnedSkill(learningRootFor("project", workspace, homeDirectory), {
+    name: "typecheck-recovery",
+    description: "Recover from typecheck errors.",
+    content: "Inspect diagnostics first.",
+    scope: "project",
+    actor: "learner",
+  });
+  let enabled = true;
+  const load = createWorkspaceInstructionLoader(
+    workspace,
+    homeDirectory,
+    undefined,
+    undefined,
+    () => enabled,
+  );
+
+  const initiallyEnabled = await load();
+  expect(initiallyEnabled).toContain("## Memory");
+  expect(initiallyEnabled).toContain("Workspace rule: use the approved build command.");
+  expect(initiallyEnabled).toContain("Prefer small modules.");
+  expect(initiallyEnabled).toContain("typecheck-recovery");
+
+  enabled = false;
+  const disabled = await load();
+  expect(disabled).not.toContain("## Memory");
+  expect(disabled).not.toContain("Workspace rule: use the approved build command.");
+  expect(disabled).not.toContain("Prefer small modules.");
+  expect(disabled).not.toContain("typecheck-recovery");
+  expect(disabled).toContain("Saved context is disabled by the user");
+  expect(disabled).toContain("## Execution Environment");
+
+  enabled = true;
+  const restored = await load();
+  expect(restored).toContain("## Memory");
+  expect(restored).toContain("Workspace rule: use the approved build command.");
+  expect(restored).toContain("Prefer small modules.");
+  expect(restored).toContain("typecheck-recovery");
 });
 
 test("loads user and project preferences after workspace rules", async () => {
@@ -119,18 +180,17 @@ test("indexes project and user skills after workspace rules and learned preferen
   const instructions = await loadWorkspaceInstructions(workspace, homeDirectory);
   expect(instructions).toContain("Available skills");
   expect(instructions).toContain("typecheck-recovery");
-  expect(instructions).toContain("writing-style");
+  // Distilled skills are workspace-scoped. A legacy/global learned skill must not
+  // leak into another workspace's skill index.
+  expect(instructions).not.toContain("writing-style");
   expect(instructions!.indexOf("Workspace instructions.")).toBeLessThan(
     instructions!.indexOf("Available skills"),
-  );
-  expect(instructions).toContain(
-    join(homeDirectory, ".vibeharness", "learning", "skills", "writing-style", "SKILL.md"),
   );
 
   await setSkillStatus(projectRoot, "typecheck-recovery", "retired");
   const afterRetirement = await loadWorkspaceInstructions(workspace, homeDirectory);
   expect(afterRetirement).not.toContain("typecheck-recovery");
-  expect(afterRetirement).toContain("writing-style");
+  expect(afterRetirement).not.toContain("writing-style");
 });
 
 test("indexes built-in skills and reloads cached instructions when a built-in changes", async () => {

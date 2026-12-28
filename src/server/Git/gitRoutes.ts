@@ -364,13 +364,22 @@ export async function handleGitRoutes(input: {
       });
       return true;
     }
-    if (body.action === "create") {
-      await createGitBranch(folder.path, body.name);
-    } else if (body.action === "switch") {
-      await switchGitBranch(folder.path, body.name);
-    } else {
+    if (body.action !== "create" && body.action !== "switch") {
       sendJson(response, 400, {
         error: "Branch action must be 'create' or 'switch'.",
+      });
+      return true;
+    }
+    try {
+      if (body.action === "create") await createGitBranch(folder.path, body.name);
+      else await switchGitBranch(folder.path, body.name);
+    } catch (error) {
+      if (!(error instanceof GitUnavailableError)) throw error;
+      const checkoutConflict = body.action === "switch"
+        && /(?:would be overwritten by (?:checkout|switch)|please commit your changes or stash them before you switch branches)/i.test(error.message);
+      sendJson(response, 409, {
+        code: checkoutConflict ? "git_checkout_conflict" : "git_branch_operation_failed",
+        error: error.message,
       });
       return true;
     }

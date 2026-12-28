@@ -135,6 +135,19 @@ interface ModelCatalogPayload {
   readonly models?: readonly Record<string, unknown>[];
 }
 
+function readContextWindow(model: Readonly<Record<string, unknown>>): number | undefined {
+  const value = model.context_window
+    ?? model.contextWindow
+    ?? model.input_token_limit
+    ?? model.inputTokenLimit;
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value > 0
+    && value <= 10_000_000
+    ? value
+    : undefined;
+}
+
 function base64Url(value: Uint8Array): string {
   return Buffer.from(value).toString("base64url");
 }
@@ -418,11 +431,13 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
         .filter((model) => typeof model.id === "string" && /^(?:gpt-|o[134]\b|codex)/i.test(model.id))
         .map((model) => {
           const id = model.id as string;
+          const contextWindow = readContextWindow(model);
           const capabilities = resolveModelReasoningCapabilities(id, readProviderModelReasoningCapabilities(model));
           return {
             id,
             displayName: typeof model.name === "string" ? model.name : id,
             provider: this.id,
+            ...(contextWindow === undefined ? {} : { contextWindow }),
             vision: true,
             ...capabilities,
           };
@@ -435,6 +450,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       .filter((model) => model.visibility === "list" && typeof model.slug === "string")
       .map((model) => {
         const id = model.slug as string;
+        const contextWindow = readContextWindow(model);
         const capabilities = resolveModelReasoningCapabilities(
           id,
           readProviderModelReasoningCapabilities(model),
@@ -443,6 +459,7 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
           id,
           displayName: typeof model.display_name === "string" ? model.display_name : id,
           provider: this.id,
+          ...(contextWindow === undefined ? {} : { contextWindow }),
           vision: true,
           ...capabilities,
         };

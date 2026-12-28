@@ -29,10 +29,10 @@ type InspectorToolsProps = {
 };
 
 const tools = [
-  { id: "workspace", label: "tool.files", shortcut: "Ctrl+P", icon: LuFile },
-  { id: "search", label: "tool.search", shortcut: "Ctrl+K", icon: LuSearch },
-  { id: "sidechat", label: "tool.sideChat", shortcut: "Ctrl+Alt+S", icon: LuMessageSquare },
-  { id: "terminal", label: "tool.terminal", shortcut: "Ctrl+`", icon: LuTerminal },
+  { id: "workspace", label: "tool.files", icon: LuFile },
+  { id: "search", label: "tool.search", icon: LuSearch },
+  { id: "sidechat", label: "tool.sideChat", icon: LuMessageSquare },
+  { id: "terminal", label: "tool.terminal", icon: LuTerminal },
   { id: "browser", label: "tool.browser", icon: LuGlobe },
   { id: "review", label: "tool.review", icon: LuListChecks },
   { id: "subagents", label: "tool.subagents", icon: LuUsers },
@@ -111,7 +111,7 @@ export function InspectorTools(props: InspectorToolsProps) {
             >
               <tool.icon size={14} aria-hidden="true" />
               <span>{translate(tool.label)}</span>
-              {"shortcut" in tool && <kbd>{tool.shortcut}</kbd>}
+
             </button>
             {tool.id === "workspace" && (
               <div className="inspector-tools__file-menu" ref={menuRef}>
