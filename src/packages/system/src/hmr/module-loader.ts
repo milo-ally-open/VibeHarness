@@ -1,6 +1,7 @@
 import { mkdir, readdir, unlink } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { PluginDefinition } from "../plugin.js";
 
@@ -8,6 +9,18 @@ let loadSequence = 0;
 const processBuildNonce = randomUUID().replaceAll("-", "").slice(0, 12);
 const cleanedCacheDirectories = new Set<string>();
 const cacheCleanupInFlight = new Map<string, Promise<void>>();
+
+function canonicalPath(path: string): string {
+  try { return realpathSync(path); } catch { return resolve(path); }
+}
+
+function metafileInputPath(input: string): string {
+  // Bun reports inputs relative to the process directory, including paths such
+  // as ../../../C:/Users/... when the source lives on another Windows drive.
+  const normalized = input.replaceAll("\\", "/");
+  const windowsAbsolute = /^(?:\.\.\/)*([a-z]:\/.*)$/i.exec(normalized)?.[1];
+  return resolve(windowsAbsolute ?? normalized);
+}
 
 async function pruneAbandonedBundles(cacheDirectory: string): Promise<void> {
   if (cleanedCacheDirectories.has(cacheDirectory)) return;
@@ -146,9 +159,17 @@ export class DevelopmentModuleLoader {
     const moduleExports = loaded as Record<string, unknown>;
     const candidate = reference.exportName ? moduleExports[reference.exportName] : moduleExports.default ?? moduleExports.plugin;
     if (!candidate || typeof candidate !== "object") throw new TypeError(`Module '${reference.modulePath}' has no plugin export.`);
-    const dependencies = new Set<string>([sourcePath]);
+    const dependencies = new Set<string>([sourcePath, canonicalPath(sourcePath)]);
+    const canonicalRoot = canonicalPath(bundleRoot);
     for (const inputPath of Object.keys(build.metafile?.inputs ?? {})) {
-      dependencies.add(resolve(bundleRoot, inputPath));
+      const canonicalInput = canonicalPath(metafileInputPath(inputPath));
+      dependencies.add(canonicalInput);
+      // Watchers report paths in the caller's root, which may be a symlink or
+      // junction. Preserve both identities for dependency matching.
+      const withinRoot = relative(canonicalRoot, canonicalInput);
+      if (!isAbsolute(withinRoot) && withinRoot !== ".." && !withinRoot.startsWith(".." + sep)) {
+        dependencies.add(resolve(bundleRoot, withinRoot));
+      }
     }
     return { plugin: candidate as PluginDefinition<unknown>, modulePath: sourcePath, dependencies };
   }

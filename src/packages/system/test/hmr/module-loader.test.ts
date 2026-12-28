@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DevelopmentModuleLoader, resolveModuleCacheRoot } from "../../src/hmr/module-loader.js";
@@ -8,6 +8,26 @@ test("development plugin cache is rooted in the host project, not the selected w
   expect(resolveModuleCacheRoot("C:/apps/vibeharness")).toBe(
     resolve("C:/apps/vibeharness", "node_modules", ".vibeharness-cache"),
   );
+});
+
+test("bundled dependencies retain both canonical and watched directory identities", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vh-hmr-dependencies-"));
+  const actual = join(root, "actual");
+  const alias = join(root, "alias");
+  try {
+    await mkdir(actual);
+    await symlink(actual, alias, process.platform === "win32" ? "junction" : "dir");
+    await writeFile(join(actual, "dependency.ts"), 'export const name = "test.dependency";');
+    await writeFile(join(actual, "plugin.ts"), 'import { name } from "./dependency"; export default { name };');
+    const loaded = await new DevelopmentModuleLoader({ cacheRoot: join(root, "cache") }).loadWithMetadata({
+      modulePath: join(alias, "plugin.ts"), watchRoot: alias,
+    });
+    expect(loaded.dependencies.has(join(alias, "dependency.ts"))).toBe(true);
+    expect(loaded.dependencies.has(await realpath(join(actual, "dependency.ts")))).toBe(true);
+    expect(loaded.dependencies.has(join(alias, "plugin.ts"))).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("concurrent Agent servers get separate plugin bundle outputs", async () => {
