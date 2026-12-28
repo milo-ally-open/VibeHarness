@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { readMcpConfigFile } from "@vibeharness/agent";
@@ -58,9 +58,19 @@ async function setupStore() {
     homeDirectory,
     skillsDirectory,
     markerDirectory,
+    bundlesDirectory,
     store: createMarketplaceStore({ bundlesDirectory, skillsDirectory, homeDirectory, markerDirectory }),
   };
 }
+
+test("bundled sources can be read through a directory alias", async () => {
+  const { root, bundlesDirectory, skillsDirectory, homeDirectory, markerDirectory } = await setupStore();
+  const alias = join(root, "bundles-alias");
+  await symlink(bundlesDirectory, alias, "junction");
+  const store = createMarketplaceStore({ bundlesDirectory: alias, skillsDirectory, homeDirectory, markerDirectory });
+  expect((await store.detail("skill", "demo-skill")).detail).toBe("Use this skill.");
+  expect(await store.install("skill", "demo-skill")).toMatchObject({ overwritten: false });
+});
 
 test("official skill detail, install, overwrite, and managed uninstall follow the catalog entry", async () => {
   const { store, skillsDirectory, markerDirectory } = await setupStore();

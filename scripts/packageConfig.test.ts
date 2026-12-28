@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { buildPackageConfig, resolveCurrentPackagePlatform } from "./packageConfig.js";
+import { buildPackageConfig, electronBuilderArguments, resolveCurrentPackagePlatform } from "./packageConfig.js";
+
+test("packaging never attempts to publish from CI", () => {
+  expect(electronBuilderArguments("builder", "--linux", "x64", "config.json"))
+    .toEqual(["builder", "--linux", "--x64", "--config", "config.json", "--publish", "never"]);
+});
 
 test("Windows builds the application directory for the offline installer", () => {
   const config = buildPackageConfig({

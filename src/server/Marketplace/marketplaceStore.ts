@@ -80,6 +80,10 @@ export function createMarketplaceStore(input: {
   const extensionsDirectory = resolve(input.extensionsDirectory ?? join(homeDirectory, ".vibeharness", "extensions"));
   const markerDirectory = resolve(input.markerDirectory);
   const indexPath = join(bundlesDirectory, "index.json");
+  async function isBundledSource(target: string): Promise<boolean> {
+    const root = await realpath(bundlesDirectory).catch(() => undefined);
+    return root !== undefined && isWithin(root, target);
+  }
 
   async function loadItems(): Promise<MarketItem[]> {
     let parsed: unknown;
@@ -159,7 +163,7 @@ export function createMarketplaceStore(input: {
       const item = await findItem(type, id);
       const entryRoot = itemRoot(item);
       const canonicalRoot = await realpath(entryRoot).catch(() => undefined);
-      if (!canonicalRoot || !isWithin(bundlesDirectory, canonicalRoot)) {
+      if (!canonicalRoot || !(await isBundledSource(canonicalRoot))) {
         throw new MarketplaceStoreError(`Marketplace item '${id}' has no safe bundled source.`, 404);
       }
       if (type === "skill") {
@@ -308,7 +312,7 @@ export function createMarketplaceStore(input: {
     }
     const target = itemRoot(item);
     const canonical = await realpath(target).catch(() => undefined);
-    if (!canonical || !isWithin(bundlesDirectory, canonical)) {
+    if (!canonical || !(await isBundledSource(canonical))) {
       throw new MarketplaceStoreError(`Marketplace item '${item.id}' has no safe bundled source.`, 404);
     }
     const info = await lstat(canonical);

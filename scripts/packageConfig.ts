@@ -14,6 +14,13 @@ export interface PackageConfigOptions {
   readonly windowsSigning?: boolean;
 }
 
+/** Packaging creates local artifacts. Publishing is a separate release step. */
+export function electronBuilderArguments(
+  builder: string, platformFlag: string, arch: string, configPath: string,
+): string[] {
+  return [builder, platformFlag, `--${arch}`, "--config", configPath, "--publish", "never"];
+}
+
 export function resolveCurrentPackagePlatform(
   nodePlatform: NodeJS.Platform = process.platform,
 ): PackagePlatform {

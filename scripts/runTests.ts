@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,7 +27,10 @@ export function testEnvironment(
 }
 
 if (import.meta.main) {
-  const root = await mkdtemp(join(tmpdir(), "vibeharness-test-"));
+  // Windows runners may expose TEMP through an 8.3 alias. Tests compare paths
+  // returned by realpath, so give child processes a canonical temp directory.
+  const temporaryDirectory = await realpath(tmpdir());
+  const root = await mkdtemp(join(temporaryDirectory, "vibeharness-test-"));
   let moduleCache: string | undefined;
   try {
     await mkdir(join(root, "home"));
@@ -39,7 +42,12 @@ if (import.meta.main) {
     const targets = process.argv.slice(2);
     const child = Bun.spawn({
       cmd: [process.execPath, "test", "--timeout=45000", ...targets],
-      env: testEnvironment(root, process.env, moduleCache),
+      env: testEnvironment(root, {
+        ...process.env,
+        TEMP: temporaryDirectory,
+        TMP: temporaryDirectory,
+        TMPDIR: temporaryDirectory,
+      }, moduleCache),
       stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",

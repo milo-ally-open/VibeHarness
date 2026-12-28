@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildPackageConfig, type PackagePlatform } from "./packageConfig.js";
+import { buildPackageConfig, electronBuilderArguments, type PackagePlatform } from "./packageConfig.js";
 import { prepareToolRuntimes } from "./toolRuntimeProvision.js";
 import { createBuildLog } from "./buildLogging.js";
 import { installerFingerprint, packageFingerprint, readPackageCache, writePackageCache } from "./packageCache.js";
@@ -151,7 +151,7 @@ async function packageWithLog(
   if (stageHit) log.log("Reusing verified Windows application staging directory.");
   else {
   if (platform === "win") await rm(stageStamp, { force: true });
-  await log.run("Electron builder", process.execPath, [builderBin, platformFlag, `--${targetArch}`, "--config", configPath], { cwd: projectRoot, progress: archiveProgress, env: {
+  await log.run("Electron builder", process.execPath, electronBuilderArguments(builderBin, platformFlag, targetArch, configPath), { cwd: projectRoot, progress: archiveProgress, env: {
     ...process.env,
     ELECTRON_BUILDER_CACHE: builderCacheDir,
     ELECTRON_CACHE: process.env.ELECTRON_CACHE || join(cacheRoot, "electron"),

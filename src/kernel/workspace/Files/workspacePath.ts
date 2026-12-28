@@ -47,15 +47,15 @@ export async function resolveWorkspacePath(
     try {
       const actualAncestor = await realpath(ancestor);
       const actualPath = resolve(actualAncestor, relative(ancestor, lexicalTarget));
-      if (!within(workspaceRoot, actualAncestor) || !within(workspaceRoot, actualPath)) {
+      if (!within(canonicalWorkspaceRoot, actualAncestor) || !within(canonicalWorkspaceRoot, actualPath)) {
         throw new Error("Resolved path escapes the task workspace.");
       }
       const symbolicLink = info?.isSymbolicLink() ?? false;
       const target = info && !symbolicLink ? await realpath(lexicalTarget) : actualPath;
-      if (!within(workspaceRoot, target)) {
+      if (!within(canonicalWorkspaceRoot, target)) {
         throw new Error("Resolved path escapes the task workspace.");
       }
-      if (within(protectedRoot, target)) {
+      if (within(canonicalProtectedRoot, target)) {
         throw new Error("Agent implementation files are protected.");
       }
       return { path: target, ...(info === undefined ? {} : { info }), symbolicLink };

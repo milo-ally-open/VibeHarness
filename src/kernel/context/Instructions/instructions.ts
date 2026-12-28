@@ -355,7 +355,8 @@ export async function instructionSourceSignature(
     join(homeRoot, ".vibeharness", "learning", "guidelines.json"),
     join(homeRoot, ".vibeharness", "memory", "MEMORY.md"),
   ]);
-  const folderRoots = folders.map((folder) => resolve(folder.path));
+  const folderRoots = await Promise.all(folders.map(async (folder) =>
+    await realpath(folder.path).catch(() => resolve(folder.path))));
   for (const folderRoot of folderRoots) {
     const rulesDirectory = join(folderRoot, ".vibeharness", "rules");
     rulesDirectories.push({ folderRoot, rulesDirectory });
