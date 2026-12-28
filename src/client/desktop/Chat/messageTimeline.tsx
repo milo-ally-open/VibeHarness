@@ -67,17 +67,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               planCallId={typeof latestPlanCallId === "string" ? latestPlanCallId : undefined}
               running={turnRunning}
               defaultOpen={defaultActivityOpen}
-              renderEvent={(event) => event.type === "steer_message"
-                ? <div className="mc-steer-message">
-                  <UserMessage
-                    content={typeof event.text === "string" ? event.text : ""}
-                    messageIndex={-1}
-                  />
-                  <span className="mc-steer-message__status">
-                    {translate(event.status === "delivered" ? "chat.steerDelivered" : "chat.steerQueued")}
-                  </span>
-                </div>
-                : renderEvent(event)}
+              renderEvent={renderEvent}
             />
             : <div className="mc-timeline-event" key={item.key}>
               {renderEvent(item.event)}
@@ -95,10 +85,19 @@ export const ChatTimeline = memo(function ChatTimeline({
             && hiddenPlanTurnIndex !== undefined
             && item.event.turnIndex === hiddenPlanTurnIndex) continue;
           if (item.event.type === "steer_message") {
-            // A steer is part of this still-running Agent turn. Keep it inside
-            // the activity group so thoughts after the steer do not become a
-            // detached second "thinking" section.
-            activity.push(item.event);
+            // A steer is an explicit user message in the transcript, not a detail of the foldable tool summary.
+            flushActivity();
+            flushDeferredAssistantContent();
+            const queueId = typeof item.event.queueId === "string" ? item.event.queueId : `event-${item.index}`;
+            nodes.push(<div className="mc-steer-message message-turn-item" key={`steer:${queueId}`}>
+              <UserMessage
+                content={typeof item.event.text === "string" ? item.event.text : ""}
+                messageIndex={-1}
+              />
+              <span className="mc-steer-message__status">
+                {translate(item.event.status === "delivered" ? "chat.steerDelivered" : "chat.steerQueued")}
+              </span>
+            </div>);
             continue;
           }
           if (item.event.type === "assistant_reasoning_stream") {

@@ -212,13 +212,13 @@ test("keeps plan state in the same ordered activity group before the final reply
   expect(markup.match(/The migration plan is ready\./g)).toHaveLength(1);
 });
 
-test("keeps interleaved thinking, tools, and a steer in one activity group before the answer", () => {
+test("keeps a steer as a normal conversation bubble between the surrounding tool summaries", () => {
   const events = mergeToolLifecycleEvents([
     { type: "assistant_reasoning_stream", text: "Checking the official source", receivedAt: "2026-12-15T10:00:01.000Z" },
     { type: "tool_start", callId: "search-1", tool: "web_search", receivedAt: "2026-12-15T10:00:02.000Z" },
     { type: "tool_result", callId: "search-1", tool: "web_search", result: "First result", receivedAt: "2026-12-15T10:00:03.000Z" },
     { type: "steer_message", queueId: "steer-1", text: "Please verify the official title.", status: "delivered", receivedAt: "2026-12-15T10:00:04.000Z" },
-      { type: "assistant_reasoning_stream", text: "Verifying the title", streaming: true, receivedAt: "2026-12-15T10:00:05.000Z" },
+    { type: "assistant_reasoning_stream", text: "Verifying the title", streaming: true, receivedAt: "2026-12-15T10:00:05.000Z" },
     { type: "tool_start", callId: "search-2", tool: "web_fetch", receivedAt: "2026-12-15T10:00:06.000Z" },
   ]);
   const markup = renderToStaticMarkup(createElement(ChatTimeline, {
@@ -237,24 +237,25 @@ test("keeps interleaved thinking, tools, and a steer in one activity group befor
     renderEvent: (event) => createElement("span", null, String(event.text ?? event.tool ?? event.type)),
   }));
 
-  expect((markup.match(/class="mc-toolactivity"/g) ?? [])).toHaveLength(1);
-  expect(markup).not.toContain("思考 0 次");
-  const rowsStart = markup.indexOf("mc-toolactivity__items");
-  const firstThought = markup.indexOf("Checking the official source", rowsStart);
-  const firstTool = markup.indexOf("web_search", rowsStart);
-  const steer = markup.indexOf("Please verify the official title.", rowsStart);
-  const secondThought = markup.indexOf("Verifying the title", rowsStart);
-  const secondTool = markup.indexOf("web_fetch", rowsStart);
+  expect((markup.match(/class="mc-toolactivity"/g) ?? [])).toHaveLength(2);
+  expect(markup).not.toContain("鎬濊€?0 娆?");
+  const firstGroup = markup.indexOf("mc-toolactivity__items");
+  const firstThought = markup.indexOf("Checking the official source", firstGroup);
+  const firstTool = markup.indexOf("web_search", firstGroup);
+  const firstGroupEnd = markup.indexOf("</section>", firstGroup);
+  const steer = markup.indexOf("Please verify the official title.");
+  const secondThought = markup.indexOf("Verifying the title", steer);
+  const secondTool = markup.indexOf("web_fetch", secondThought);
   const answer = markup.indexOf("The official page lists the release date.");
   expect(firstThought).toBeLessThan(firstTool);
-  expect(firstTool).toBeLessThan(steer);
+  expect(firstTool).toBeLessThan(firstGroupEnd);
+  expect(firstGroupEnd).toBeLessThan(steer);
   expect(steer).toBeLessThan(secondThought);
   expect(secondThought).toBeLessThan(secondTool);
   expect(secondTool).toBeLessThan(answer);
   expect(markup.match(/The official page lists the release date\./g)).toHaveLength(1);
   expect(markup.indexOf("Verifying the title", answer)).toBe(-1);
 });
-
 test("places persisted-only reasoning inside the activity group before the answer", () => {
   const markup = renderToStaticMarkup(createElement(ChatTimeline, {
     messages: [
