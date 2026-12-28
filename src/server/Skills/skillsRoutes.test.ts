@@ -41,6 +41,7 @@ test("skills API lists available sources and reads one selected entry", async ()
     "---\nname: base-guide\ndescription: Packaged procedure\n---\nBuilt-in body");
   process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_HOME = home;
   process.env.XDG_DATA_HOME = join(root, "data");
   process.env.USERPROFILE = home;
   process.env.HOME = home;
@@ -81,7 +82,7 @@ test("skills hot-reload broadcasts SSE skills-changed and updates /api/skills fo
     mkdir(home, { recursive: true }),
     mkdir(builtin, { recursive: true }),
   ]);
-  delete process.env.VIBEHARNESS_HOME;
+  process.env.VIBEHARNESS_HOME = home;
   process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
   process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
   process.env.XDG_DATA_HOME = join(root, "data");

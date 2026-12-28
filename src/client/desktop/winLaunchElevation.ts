@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { win32 } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -207,7 +207,7 @@ export async function ensureExecutableNotLowIntegrity(options: {
       return { status: "not-needed" };
     }
     await runIcacls([options.executablePath, "/setintegritylevel", "Medium"]);
-    await runIcacls([dirname(options.executablePath), "/setintegritylevel", "Medium", "/T"]).catch(() => undefined);
+    await runIcacls([win32.dirname(options.executablePath), "/setintegritylevel", "Medium", "/T"]).catch(() => undefined);
     return { status: "repaired", previousRid: fileRid };
   } catch (error) {
     return {
