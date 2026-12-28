@@ -34,6 +34,19 @@ export function isSessionModeContextNote(message: ConversationMessage): boolean 
   return message.metadata?.[CONTEXT_NOTE_KIND] === CONTEXT_NOTE_TYPE;
 }
 
+/** Keep the transcript intact while sending only the current mode instructions to the model. */
+export function projectSessionModeContext(messages: readonly ConversationMessage[]): readonly ConversationMessage[] {
+  let latest = -1;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (isSessionModeContextNote(messages[index]!)) {
+      latest = index;
+      break;
+    }
+  }
+  if (latest < 0) return messages;
+  return messages.filter((message, index) => index === latest || !isSessionModeContextNote(message));
+}
+
 export async function ensureSessionModeContext(
   sessions: SessionStore,
   sessionId: string,

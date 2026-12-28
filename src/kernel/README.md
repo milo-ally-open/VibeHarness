@@ -21,6 +21,8 @@
 - `platform/module.ts` 按当前操作系统选择 `platform/Windows/`、`platform/MacOS/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
 - `vibeharness.agent.json` 按 `model`、`tool`、`context`、`loop` 四个维度声明插件及配置；harness 在 Agent 包内转换为 kernel bundle loader 所需的运行清单，不改变 kernel 契约。
 
+会话保留模式切换和 Goal 进度的历史记录。发送模型请求时仅包含最新的模式说明，避免旧说明重复占用上下文。
+
 ## Spec 与 Enhance
 
 ReAct 会把 `spec` 和 `enhance` 暴露在独立的 meta 工具面，并在系统指令中要求 Agent 先用 `spec` 查看工具接口与近期调用，再仅通过 `enhance` 请求目标工具明确支持的结构化改动。`spec` 可返回可演化工具的能力、约束、当前状态和调用结果，不读取源码；`enhance` 只调用目标工具自己的 `ToolProgram` 生成候选版本，由 System 校验版本、约束和候选状态后提交。meta 工具自身不注册为可演化目标，任务工具与 meta 工具也不能跨面调用。

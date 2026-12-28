@@ -34,7 +34,7 @@ import {
 } from "../../context/Memory/module.js";
 import { MemorySettingsServiceToken, memoryIsEnabled } from "../../context/Memory/memorySettings.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
-import { ensureSessionModeContext } from "../../context/Sessions/sessionModeContext.js";
+import { ensureSessionModeContext, projectSessionModeContext } from "../../context/Sessions/sessionModeContext.js";
 import { estimateRequestBreakdown, scaleContextBreakdown } from "../../context/Sessions/contextBreakdown.js";
 import {
   appendPersistentSessionUsage,
@@ -512,7 +512,6 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
       if (controller.signal.aborted) {
         throw controller.signal.reason ?? new DOMException("Run cancelled before model execution.", "AbortError");
       }
-      const turnStartIndex = initialSession.messages.length;
       let planFreshness = planFreshnessFromMessages(
         initialSession.messages,
         NO_PLAN_NUDGE_SESSIONS.has(input.sessionId),
@@ -755,8 +754,7 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           "Use tools efficiently: batch related file reads with read_many and related searches with grep paths or regex alternatives. Use git diff without path for a repository-wide review. Reuse results until files or repository state change. If a call fails, use its error to correct the arguments or approach before retrying; do not repeat an unchanged failed call. Keep update_plan for meaningful task milestones and use update_goal only in active Goal mode.",
         ].filter((part): part is string => Boolean(part?.trim())).join("\n\n");
         const contextMessages = [
-          ...session.messages.slice(0, turnStartIndex),
-          ...session.messages.slice(turnStartIndex),
+          ...projectSessionModeContext(session.messages),
           ...(fileMentionContext
             ? [{ role: "user" as const, content: fileMentionContext }]
             : []),

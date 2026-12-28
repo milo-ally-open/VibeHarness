@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Session, SessionStore } from "@vibeharness/sdk";
-import { ensureSessionModeContext, isSessionModeContextNote } from "./sessionModeContext.js";
+import { ensureSessionModeContext, isSessionModeContextNote, projectSessionModeContext } from "./sessionModeContext.js";
 
 function memorySessions(): SessionStore {
   const sessions = new Map<string, Session>();
@@ -80,4 +80,24 @@ test("refreshes goal instructions when the durable goal changes", async () => {
   expect(session?.messages).toHaveLength(2);
   expect(session?.messages[0]?.content).toContain(initial.objective);
   expect(session?.messages[1]?.content).toContain("API migrated; verification remains.");
+});
+
+test("projects only the latest mode note without changing the stored transcript", async () => {
+  const sessions = memorySessions();
+  await ensureSessionModeContext(sessions, "session", "plan");
+  await sessions.append("session", { role: "user", content: "Implement the feature." });
+  await ensureSessionModeContext(sessions, "session", "goal", false, {
+    objective: "Implement the feature.", status: "active", updatedAt: "2026-12-23T00:00:00.000Z",
+  });
+  await sessions.append("session", { role: "developer", content: "Keep this instruction." });
+  await ensureSessionModeContext(sessions, "session", "goal", false, {
+    objective: "Implement the feature.", status: "active", progress: "Tests passed.",
+    updatedAt: "2026-12-23T00:01:00.000Z",
+  });
+  const messages = (await sessions.get("session"))!.messages;
+  const projected = projectSessionModeContext(messages);
+  expect(messages).toHaveLength(5);
+  expect(projected).toEqual([messages[1]!, messages[3]!, messages[4]!]);
+  expect(projected.filter(isSessionModeContextNote)).toHaveLength(1);
+  expect(projectSessionModeContext([])).toEqual([]);
 });

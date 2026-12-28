@@ -28,6 +28,7 @@ import { ProviderError } from "@vibeharness/model";
 import { z } from "zod";
 import { reactLoop } from "../module.js";
 import { SessionDirectoryToken } from "../../context/Sessions/sessions.js";
+import { ensureSessionModeContext, isSessionModeContextNote } from "../../context/Sessions/sessionModeContext.js";
 import {
   createSessionUsageAnchor,
   readPersistentSessionUsage,
@@ -1516,6 +1517,31 @@ it("persists plan, goal, and learn mode instructions as hidden session context w
     } finally {
       await runtime.dispose();
     }
+  }
+});
+
+it("sends only the current mode instructions while retaining previous notes in the session", async () => {
+  let captured: readonly { readonly role: string; readonly content: string }[] = [];
+  const runtime = await createLoopRuntime(
+    [], async () => undefined,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    (messages) => { captured = messages; },
+  );
+  const sessionId = "mode-projection-session";
+  try {
+    const sessions = runtime.get(SessionStoreToken);
+    await ensureSessionModeContext(sessions, sessionId, "plan");
+    await ensureSessionModeContext(sessions, sessionId, "learn");
+    const events = await runTurn(runtime, undefined, undefined, "default", sessionId);
+    expect(events.at(-1)?.type).toBe("done");
+    const stored = await sessions.get(sessionId);
+    expect(stored?.messages.filter(isSessionModeContextNote)).toHaveLength(3);
+    const modeNotes = captured.filter((message) => message.content.startsWith("Runtime context: [mode]"));
+    expect(modeNotes).toHaveLength(1);
+    expect(modeNotes[0]?.content).toContain("Default mode is active");
+    expect(captured.some((message) => message.content === "Run the requested tools.")).toBe(true);
+  } finally {
+    await runtime.dispose();
   }
 });
 
