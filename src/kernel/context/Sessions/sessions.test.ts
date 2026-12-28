@@ -17,6 +17,7 @@ import {
   readPersistentSessionModel,
   readPersistentSessionMode,
   readPersistentSessionGoal,
+  readPersistentSessionMetadataBundle,
   readPersistentSessionTraceId,
   readPersistentSessionUsage,
   searchPersistentSessions,
@@ -26,6 +27,7 @@ import {
   writePersistentSessionModel,
   writePersistentSessionMode,
   writePersistentSessionGoal,
+  updateActivePersistentSessionGoal,
   writePersistentSessionTraceId,
   writePersistentWorkflowProfile,
   persistentSessions,
@@ -33,6 +35,7 @@ import {
 import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { listWorkspaceCheckpoints } from "../Checkpoints/checkpoints.js";
 import { writeCompactionSnapshot } from "../Window/compactionState.js";
+import { releaseWorkspaceIndexDb, retainWorkspaceIndexDb } from "../Persistence/sqliteIndex.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -535,6 +538,29 @@ test("persists validated goal state with lifecycle, evidence, and progress", asy
     ...goal,
     objective: " ",
   })).rejects.toThrow(/valid session goal/i);
+});
+
+test("queued goal updates respect user pauses and clear the session index", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-goal-queue-"));
+  temporaryDirectories.push(directory);
+  retainWorkspaceIndexDb(directory);
+  const goal = { objective: "Verify the feature.", status: "active" as const, updatedAt: new Date().toISOString() };
+  try {
+    await writePersistentSessionGoal(directory, "session", goal);
+    const pause = writePersistentSessionGoal(directory, "session", { ...goal, status: "paused" });
+    const update = updateActivePersistentSessionGoal(directory, "session", (current) => ({
+      ...current, status: "complete", evidence: ["Tests passed."],
+    }));
+    await pause;
+    expect(await update).toMatchObject({ updated: false, goal: { status: "paused" } });
+    expect((await readPersistentSessionMetadataBundle(directory, "session")).goal?.status).toBe("paused");
+    await writePersistentSessionGoal(directory, "session", undefined);
+    expect((await readPersistentSessionMetadataBundle(directory, "session")).goal).toBeUndefined();
+    expect(await updateActivePersistentSessionGoal(directory, "session", (current) => current))
+      .toMatchObject({ updated: false, goal: undefined });
+  } finally {
+    releaseWorkspaceIndexDb(directory);
+  }
 });
 
 test("searches saved message history and returns safe excerpts with message positions", async () => {

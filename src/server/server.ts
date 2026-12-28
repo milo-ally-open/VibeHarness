@@ -32,6 +32,7 @@ import {
   readPersistentSessionMode,
   readPersistentSessionGoal,
   writePersistentSessionGoal,
+  updateActivePersistentSessionGoal,
   readPersistentSessionTitle,
   releaseWorkspaceIndexDb,
   retainWorkspaceIndexDb,
@@ -1688,15 +1689,15 @@ export async function startServer(options: {
               if (continuation.action === "pause" && !mutatingSessions.has(sessionId)) {
                 mutatingSessions.add(sessionId);
                 try {
-                  const current = await readPersistentSessionGoal(sessionsDirectory, sessionId);
-                  if (current?.status === "active" && !controller.signal.aborted) {
-                    await writePersistentSessionGoal(sessionsDirectory, sessionId, {
+                  await updateActivePersistentSessionGoal(sessionsDirectory, sessionId, (current) => {
+                    if (controller.signal.aborted || current.objective !== nextGoal?.objective) return undefined;
+                    return {
                       ...current,
                       status: "paused",
                       updatedAt: new Date().toISOString(),
                       stopReason: "Automatic continuation paused after repeated turns without recorded progress. Resume to retry.",
-                    });
-                  }
+                    };
+                  });
                 } finally {
                   mutatingSessions.delete(sessionId);
                 }

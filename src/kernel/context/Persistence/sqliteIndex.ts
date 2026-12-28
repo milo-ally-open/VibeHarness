@@ -295,7 +295,7 @@ export function replaceIndexedSessionMetadata(
     readonly mode?: "default" | "plan" | "goal" | "learn";
     readonly model?: string;
     readonly traceId?: string;
-    readonly goalJson?: string;
+    readonly goalJson?: string | null;
   },
 ): void {
   withDb(directory, (handle) => {

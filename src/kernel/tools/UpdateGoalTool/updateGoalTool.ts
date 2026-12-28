@@ -6,9 +6,8 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import {
-  readPersistentSessionGoal,
   SessionDirectoryToken,
-  writePersistentSessionGoal,
+  updateActivePersistentSessionGoal,
 } from "../../context/Sessions/sessions.js";
 
 const updateGoalSchema = z.object({
@@ -63,27 +62,32 @@ export const updateGoalTool = definePlugin({
       maxOutputBytes: 8_000,
     },
     execute: async ({ status, progress, evidence, stopReason }, execution) => {
-      const current = await readPersistentSessionGoal(directory, execution.sessionId);
-      if (execution.signal?.aborted) return { content: "Goal update cancelled.", isError: true };
-      if (!current) return { content: "No durable goal is set for this session.", isError: true };
-      if (current.status === "paused") return { content: "The user paused this goal. Resume it before updating it.", isError: true };
-      if (current.status !== "active") return { content: "This goal is no longer active. The user must resume it before it can be updated.", isError: true };
-      const base = status === "active"
-        ? (({ stopReason: _stopReason, ...rest }) => rest)(current)
-        : current;
-      const next = {
-        ...base,
-        status,
-        updatedAt: new Date().toISOString(),
-        ...(progress === undefined ? {} : { progress }),
-        ...(evidence === undefined ? {} : { evidence }),
-        ...(stopReason === undefined ? {} : { stopReason }),
-      };
-      await writePersistentSessionGoal(directory, execution.sessionId, next);
+      const result = await updateActivePersistentSessionGoal(directory, execution.sessionId, (current) => {
+        if (execution.signal?.aborted) return undefined;
+        const base = status === "active"
+          ? (({ stopReason: _stopReason, ...rest }) => rest)(current)
+          : current;
+        return {
+          ...base,
+          status,
+          updatedAt: new Date().toISOString(),
+          ...(progress === undefined ? {} : { progress }),
+          ...(evidence === undefined ? {} : { evidence }),
+          ...(stopReason === undefined ? {} : { stopReason }),
+        };
+      });
+      if (!result.updated || !result.goal) {
+        const content = execution.signal?.aborted
+          ? "Goal update cancelled."
+          : !result.goal ? "No durable goal is set for this session."
+            : result.goal.status === "paused" ? "The user paused this goal. Resume it before updating it."
+              : "This goal is no longer active. The user must resume it before it can be updated.";
+        return { content, isError: true };
+      }
       return {
         content: [
           `Goal status updated: ${status}.`,
-          `Objective: ${current.objective}`,
+          `Objective: ${result.goal.objective}`,
           ...(progress ? [`Progress: ${progress}`] : []),
           ...(evidence?.length ? [`Evidence:\n${evidence.map((item) => `- ${item}`).join("\n")}`] : []),
           ...(stopReason ? [`Stop reason: ${stopReason}`] : []),

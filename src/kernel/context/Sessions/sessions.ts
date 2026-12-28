@@ -1210,7 +1210,7 @@ function restorePersistentSessionGoal(value: unknown): PersistentSessionGoal | u
 async function updateSessionMetadata(
   directory: string,
   sessionId: string,
-  patch: Partial<PersistentSessionMetadata>,
+  patch: Partial<PersistentSessionMetadata> | ((current: PersistentSessionMetadata) => Partial<PersistentSessionMetadata> | undefined),
   onlyIfTitleIsMissing = false,
 ): Promise<boolean> {
   const target = sessionMetadataPath(directory, sessionId);
@@ -1224,7 +1224,9 @@ async function updateSessionMetadata(
   try {
     const current = await readSessionMetadataPath(target);
     if (onlyIfTitleIsMissing && current.title) return false;
-    const next = { ...current, ...patch };
+    const changes = typeof patch === "function" ? patch(current) : patch;
+    if (changes === undefined) return false;
+    const next = { ...current, ...changes };
     await mkdir(dirname(target), { recursive: true });
     const temporary = `${target}.${randomUUID()}.tmp`;
     try {
@@ -1239,7 +1241,7 @@ async function updateSessionMetadata(
           ...(next.mode === undefined ? {} : { mode: next.mode }),
           ...(next.model === undefined ? {} : { model: next.model }),
           ...(next.traceId === undefined ? {} : { traceId: next.traceId }),
-          ...(next.goal === undefined ? {} : { goalJson: JSON.stringify(next.goal) }),
+          goalJson: next.goal === undefined ? null : JSON.stringify(next.goal),
         });
       }
       const resolvedDir = resolve(directory);
@@ -1501,6 +1503,25 @@ export async function writePersistentSessionGoal(
     throw new Error("A valid session goal is required.");
   }
   await updateSessionMetadata(directory, sessionId, { goal });
+}
+
+/** Apply an agent update only while the goal is active, inside the metadata write queue. */
+export async function updateActivePersistentSessionGoal(
+  directory: string,
+  sessionId: string,
+  update: (current: PersistentSessionGoal) => PersistentSessionGoal | undefined,
+): Promise<{ updated: boolean; goal: PersistentSessionGoal | undefined }> {
+  let goal: PersistentSessionGoal | undefined;
+  const updated = await updateSessionMetadata(directory, sessionId, (metadata) => {
+    goal = metadata.goal;
+    if (goal?.status !== "active") return undefined;
+    const next = update(goal);
+    if (next === undefined) return undefined;
+    if (!restorePersistentSessionGoal(next)) throw new Error("A valid session goal is required.");
+    goal = next;
+    return { goal: next };
+  });
+  return { updated, goal };
 }
 
 export async function readPersistentSessionTraceId(
