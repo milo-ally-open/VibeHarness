@@ -20,6 +20,7 @@ import { z } from "zod";
 import { persistToolOutput } from "../ToolOutput/toolOutput.js";
 import { WorkspaceInstructionProviderToken } from "../Instructions/module.js";
 import { SessionDirectoryToken } from "../Sessions/sessions.js";
+import { isSessionModeContextNote, projectSessionModeContext } from "../Sessions/sessionModeContext.js";
 import {
   appendCompactionEnded,
   appendCompactionStarted,
@@ -67,6 +68,16 @@ const SUMMARY_CONTEXT_MARGIN_TOKENS = 256;
 const COMPACTION_OUTPUT_RESERVE_TOKENS = 8_192;
 const COMPACTION_HEADROOM_RATIO = 0.15;
 const COMPACTION_HEADROOM_MIN_TOKENS = 16_000;
+
+/** Mode instructions are current runtime state even when a provider summarizes history. */
+function preserveCurrentMode(
+  messages: readonly ConversationMessage[],
+  source: readonly ConversationMessage[],
+): readonly ConversationMessage[] {
+  const current = [...source].reverse().find(isSessionModeContextNote);
+  if (!current) return messages;
+  return [...messages.filter((message) => !isSessionModeContextNote(message)), current];
+}
 
 async function compactionReplayIdentity(
   provider: ModelProvider,
@@ -538,7 +549,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
       );
       if (projection) {
         snapshots.set(input.session.id, snapshot);
-        return projection;
+        return preserveCurrentMode(projection, sessionMessages);
       }
     }
     return undefined;
@@ -559,7 +570,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
       const messages = input.session.messages.length > 0
         ? input.session.messages
         : input.messages;
-      return estimateRequestTokens({ ...input, messages })
+      return estimateRequestTokens({ ...input, messages: projectSessionModeContext(messages) })
         >= compactionTriggerTokens(contextWindow, context.config.thresholdRatio);
     },
     async compact(input) {
@@ -572,7 +583,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
       const sourceMessages = input.session.messages.length > 0
         ? input.session.messages
         : input.messages;
-      const source = { ...input, messages: sourceMessages };
+      const source = { ...input, messages: projectSessionModeContext(sourceMessages) };
       const provider = input.provider ?? context.get(ModelProviderToken);
       const providerReplayIdentity = await compactionReplayIdentity(provider, input.model);
       const snapshotDirectory = getSnapshotDirectory();
@@ -602,7 +613,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
         const result = warmupProjection
           ? { messages: warmupProjection, mode: warmup?.mode ?? "summary" }
           : await compact(source, context.config, workspaceRoot, spillCache);
-        const compacted = result.messages;
+        const compacted = preserveCurrentMode(result.messages, sourceMessages);
         const snapshot: CompactionSnapshot = {
           sourceMessageCount: sourceMessages.length,
           sourceDigest: digestMessages(sourceMessages),
@@ -676,7 +687,7 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
       const workspaceRoot = context.has(WorkspaceInstructionProviderToken)
         ? context.get(WorkspaceInstructionProviderToken).workspaceRoot
         : undefined;
-      const source = { ...input, messages: sourceMessages };
+      const source = { ...input, messages: projectSessionModeContext(sourceMessages) };
       const controller = new AbortController();
       const abortWarmup = () => controller.abort(
         input.signal?.reason ?? new DOMException("Compaction warmup was cancelled.", "AbortError"),
@@ -699,14 +710,15 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
           );
           if (controller.signal.aborted) return;
           const providerReplayIdentity = await compactionReplayIdentity(provider, input.model);
+          const messages = preserveCurrentMode(result.messages, sourceMessages);
           warmup.snapshot = {
             sourceMessageCount: sourceMessages.length,
             sourceDigest,
             providerId: provider.id,
             ...(input.model === undefined ? {} : { model: input.model }),
-            providerBound: isProviderBound(result.messages),
+            providerBound: isProviderBound(messages),
             ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
-            messages: result.messages,
+            messages,
             updatedAt: new Date().toISOString(),
           };
           warmup.mode = result.mode;

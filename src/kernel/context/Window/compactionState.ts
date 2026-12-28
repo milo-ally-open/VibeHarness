@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationMessage } from "@vibeharness/sdk";
+import { isSessionModeContextNote } from "../Sessions/sessionModeContext.js";
 
 const VERSION = 1;
 const MESSAGE_ROLES = new Set(["system", "developer", "user", "assistant", "tool"]);
@@ -27,7 +28,7 @@ export function digestMessages(messages: readonly ConversationMessage[]): string
 }
 
 export function isProviderBound(messages: readonly ConversationMessage[]): boolean {
-  return messages.some((message) => message.metadata !== undefined);
+  return messages.some((message) => message.metadata !== undefined && !isSessionModeContextNote(message));
 }
 
 function isConversationMessage(value: unknown): value is ConversationMessage {

@@ -19,6 +19,53 @@ import { readCompactionHistory } from "../Turns/turnJournal.js";
 import { estimateConversationTokens, estimateTextTokens } from "./tokenBudget.js";
 import { digestMessages, readCompactionSnapshot, writeCompactionSnapshot } from "./compactionState.js";
 
+test("compaction ignores superseded mode notes and preserves the current mode in snapshots", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibe-mode-compaction-"));
+  const requests: unknown[] = [];
+  const provider: ModelProvider = {
+    id: "mode-compaction-model",
+    async listModels() { return []; },
+    async resolveModel(id) { return { id, displayName: id, provider: this.id, contextWindow: 1_024 }; },
+    async compact(request) {
+      requests.push(request);
+      return { messages: [{ role: "assistant", content: "Earlier work summarized." }] };
+    },
+    async *generate() { yield { type: "done" }; },
+  };
+  const runtime = await createRuntime({ plugins: [
+    { plugin: definePlugin({ name: "mode-compaction.provider", version: "1", provides: [ModelProviderToken] }, (context) => {
+      context.provide(ModelProviderToken, provider);
+    }) },
+    { plugin: definePlugin({ name: "mode-compaction.directory", version: "1", provides: [SessionDirectoryToken] }, (context) => {
+      context.provide(SessionDirectoryToken, directory);
+    }) },
+    { plugin: compactionPolicy, config: { maxContextTokens: 1_024, thresholdRatio: 0.5 } },
+  ] });
+  const old = { role: "developer" as const, content: "Old mode. ".repeat(1_000),
+    metadata: { "vibeharness.context-note": "session-mode", mode: "plan" } };
+  const current = { role: "developer" as const, content: "Current goal mode.",
+    metadata: { "vibeharness.context-note": "session-mode", mode: "goal" } };
+  const messages = [old, { role: "user" as const, content: "Implement the feature." }, current];
+  const request = { session: { ...session(), messages }, messages, provider, model: "test" };
+  try {
+    const policy = runtime.get(CompactionPolicyToken);
+    expect(await policy.shouldCompact(request)).toBe(false);
+    const compacted = await policy.compact(request);
+    expect((requests[0] as { messages: unknown[] }).messages).toEqual(messages.slice(1));
+    expect(compacted).toEqual([{ role: "assistant", content: "Earlier work summarized." }, current]);
+    const snapshot = await readCompactionSnapshot(directory, request.session.id);
+    expect(snapshot).toMatchObject({ sourceMessageCount: 3, sourceDigest: digestMessages(messages), providerBound: false });
+    const newer = { ...current, content: "Default mode.", metadata: { "vibeharness.context-note": "session-mode", mode: "default" } };
+    const updated = [...messages, newer, { role: "user" as const, content: "Next task." }];
+    const replay = await policy.compact({ ...request, session: { ...request.session, messages: updated }, messages: updated });
+    expect(replay).toEqual([{ role: "assistant", content: "Earlier work summarized." }, updated[4]!, newer]);
+    expect(requests).toHaveLength(1);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 function session() {
   const now = new Date();
   return { id: "compact-test", createdAt: now, updatedAt: now, messages: [] };
@@ -205,6 +252,7 @@ test("summarizes older messages through the runtime provider and keeps recent me
 
 test("prewarms a summary in the background and adopts it with later session messages", async () => {
   let generationCalls = 0;
+  let summaryInput = "";
   let signalSummaryStarted!: () => void;
   let releaseSummary!: () => void;
   const summaryStarted = new Promise<void>((resolve) => { signalSummaryStarted = resolve; });
@@ -215,8 +263,9 @@ test("prewarms a summary in the background and adopts it with later session mess
     async resolveModel(modelId) {
       return { id: modelId, displayName: modelId, provider: this.id, contextWindow: 10_000 };
     },
-    async *generate() {
+    async *generate(request) {
       generationCalls += 1;
+      summaryInput = request.messages.map((message) => message.content).join("\n");
       signalSummaryStarted();
       await summaryGate;
       yield { type: "text_delta", text: "Warmup summary of the old work." };
@@ -236,10 +285,14 @@ test("prewarms a summary in the background and adopts it with later session mess
   try {
     const policy = runtime.get(CompactionPolicyToken);
     const originalMessages = [
+      { role: "developer" as const, content: "Superseded plan instructions.",
+        metadata: { "vibeharness.context-note": "session-mode", mode: "plan" } },
       { role: "user" as const, content: "Old request and requirements." },
       { role: "assistant" as const, content: "Old implementation findings." },
       { role: "user" as const, content: "Recent issue." },
       { role: "assistant" as const, content: "Recent diagnosis." },
+      { role: "developer" as const, content: "Current goal instructions.",
+        metadata: { "vibeharness.context-note": "session-mode", mode: "goal" } },
     ];
     const warmupRequest = {
       session: { ...session(), id: "warmup-session", messages: originalMessages },
@@ -260,6 +313,8 @@ test("prewarms a summary in the background and adopts it with later session mess
     const laterMessages = [
       ...originalMessages,
       { role: "user" as const, content: "A later message." },
+      { role: "developer" as const, content: "Current default instructions.",
+        metadata: { "vibeharness.context-note": "session-mode", mode: "default" } },
     ];
     const compaction = policy.compact({
       session: { ...warmupRequest.session, messages: laterMessages },
@@ -271,8 +326,10 @@ test("prewarms a summary in the background and adopts it with later session mess
     const compacted = await compaction;
 
     expect(generationCalls).toBe(1);
+    expect(summaryInput).not.toContain("Superseded plan instructions.");
     expect(compacted[0]?.content).toContain("Warmup summary");
     expect(compacted.at(-1)).toEqual(laterMessages.at(-1));
+    expect(compacted.some((message) => message.content === "Current goal instructions.")).toBe(false);
     expect(compactionUsage).toEqual([expect.objectContaining({
       inputTokens: 700,
       outputTokens: 90,
