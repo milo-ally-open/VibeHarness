@@ -1,4 +1,19 @@
 import type { PersistentSessionGoal } from "@vibeharness/agent";
+import { ProviderError } from "@vibeharness/model";
+
+/** Bound recovery across runs after the provider's own retry policy has finished. */
+export const MAX_GOAL_PROVIDER_RECOVERIES = 2;
+
+export function goalProviderRecoveryDelay(
+  error: unknown,
+  goal: PersistentSessionGoal | undefined,
+  attempts: number,
+  hasQueuedPrompts: boolean,
+): number | undefined {
+  if (!(error instanceof ProviderError) || !error.retryable || goal?.status !== "active"
+    || hasQueuedPrompts || attempts >= MAX_GOAL_PROVIDER_RECOVERIES) return undefined;
+  return 1_000 * 2 ** attempts;
+}
 
 /** Continue only when the durable goal is still active and the last segment recorded progress. */
 export function shouldContinueGoalSegment(

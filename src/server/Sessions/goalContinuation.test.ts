@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
-import { decideGoalContinuation, goalContinuationMessage, MAX_STALLED_GOAL_SEGMENTS, shouldContinueGoalSegment } from "./goalContinuation.js";
+import { ProviderError } from "@vibeharness/model";
+import { decideGoalContinuation, goalContinuationMessage, goalProviderRecoveryDelay, MAX_STALLED_GOAL_SEGMENTS, shouldContinueGoalSegment } from "./goalContinuation.js";
 
 const activeGoal: PersistentSessionGoal = {
   objective: "Finish the feature",
@@ -10,6 +11,16 @@ const activeGoal: PersistentSessionGoal = {
 };
 
 describe("goal continuation", () => {
+  it("recovers only retryable provider failures for active goals within the retry limit", () => {
+    const error = new ProviderError("network", "Stream interrupted");
+    expect(goalProviderRecoveryDelay(error, activeGoal, 0, false)).toBe(1_000);
+    expect(goalProviderRecoveryDelay(error, activeGoal, 1, false)).toBe(2_000);
+    expect(goalProviderRecoveryDelay(error, activeGoal, 2, false)).toBeUndefined();
+    expect(goalProviderRecoveryDelay(error, activeGoal, 0, true)).toBeUndefined();
+    expect(goalProviderRecoveryDelay(error, { ...activeGoal, status: "paused" }, 0, false)).toBeUndefined();
+    expect(goalProviderRecoveryDelay(new ProviderError("auth", "Denied"), activeGoal, 0, false)).toBeUndefined();
+    expect(goalProviderRecoveryDelay(new Error("network"), activeGoal, 0, false)).toBeUndefined();
+  });
   it("retries an unchanged active goal and pauses only after repeated stalls", () => {
     for (let count = 0; count < MAX_STALLED_GOAL_SEGMENTS - 1; count++) {
       expect(decideGoalContinuation(activeGoal, activeGoal, false, count))

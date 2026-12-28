@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { setTimeout as waitForTimeout } from "node:timers/promises";
 import {
   ModelFallbackPolicyToken,
   SessionStoreToken,
@@ -64,7 +65,7 @@ import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
 import { SessionPermissionStore } from "./Approvals/sessionPermissionStore.js";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ActiveRuns, createRuntimeConfigWatcher } from "./Runtime/module.js";
-import { decideGoalContinuation, goalContinuationMessage } from "./Sessions/goalContinuation.js";
+import { decideGoalContinuation, goalContinuationMessage, goalProviderRecoveryDelay } from "./Sessions/goalContinuation.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
@@ -1459,6 +1460,7 @@ export async function startServer(options: {
         let segmentMessageRole: "user" | "developer" = body.planHandoff === true ? "developer" : "user";
         let segmentIndex = 0;
         let stalledGoalSegments = 0;
+        let goalProviderRecoveries = 0;
         const goalWorkFingerprints = new Set<string>();
         let lastGoal: PersistentSessionGoal | undefined;
         let finalCache: unknown = null;
@@ -1535,6 +1537,7 @@ export async function startServer(options: {
             let hasNewGoalWork = false;
             let segmentStatus: "completed" | "aborted" | "error" = "completed";
             let segmentError: string | undefined;
+            let deferredGoalError: Error | undefined;
             permissionBlockedRunEvents.set(segmentRunId, (event) => {
               if (!response.writableEnded) {
                 sse(response, "agent", { type: "permission_blocked", ...event });
@@ -1565,6 +1568,10 @@ export async function startServer(options: {
                 if (event.type === "error") {
                   segmentStatus = "error";
                   segmentError = event.error.message;
+                  if (sessionMode === "goal") {
+                    deferredGoalError = event.error;
+                    break;
+                  }
                 }
                 if (event.type === "steer_delivered") userSteerDelivered = true;
                 if (sessionMode === "goal" && event.type === "tool_result" && !event.isError
@@ -1638,9 +1645,40 @@ export async function startServer(options: {
               }
               permissionBlockedRunEvents.delete(segmentRunId);
             }
+            if (deferredGoalError && !controller.signal.aborted && !response.writableEnded) {
+              const currentGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+              const queued = await readQueuedPrompts(sessionsDirectory, sessionId);
+              const delay = currentGoal?.objective === lastGoal?.objective && !userSteerDelivered
+                ? goalProviderRecoveryDelay(deferredGoalError, currentGoal, goalProviderRecoveries, queued.length > 0)
+                : undefined;
+              if (delay !== undefined) {
+                try {
+                  await waitForTimeout(delay, undefined, { signal: controller.signal });
+                } catch (error) {
+                  if (!controller.signal.aborted) throw error;
+                }
+                if (controller.signal.aborted || response.writableEnded) break;
+                const resumedGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+                const resumedQueue = await readQueuedPrompts(sessionsDirectory, sessionId);
+                if (resumedGoal?.status === "active" && resumedGoal.objective === currentGoal?.objective && !resumedQueue.length) {
+                  goalProviderRecoveries += 1;
+                  segmentIndex += 1;
+                  segmentRunId = randomUUID();
+                  segmentMessageRole = "developer";
+                  segmentMessage = `${goalContinuationMessage(resumedGoal, stalledGoalSegments)}\n\nThe previous model stream was interrupted. Inspect the recorded session and workspace before taking action. Do not repeat completed side effects.`;
+                  lastGoal = resumedGoal;
+                  sse(response, "agent", { type: "goal_continuation", runId: segmentRunId, segment: segmentIndex + 1, progress: resumedGoal.progress ?? "" });
+                  continue;
+                }
+              }
+              sse(response, "agent", { type: "error", runId: segmentRunId, error: deferredGoalError });
+              terminalSent = true;
+              break;
+            }
             if (segmentStatus !== "completed" || sessionMode !== "goal") {
               break;
             }
+            goalProviderRecoveries = 0;
             const nextGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
             const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
             const userPromptQueued = queuedPrompts.length > 0 || userSteerDelivered;

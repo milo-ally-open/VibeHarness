@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../server.js";
 
-test.each([true, false])("goal continuation completes when the goal was set in advance: %s", async (setInAdvance) => {
+test.each([
+  { setInAdvance: true, interrupt: false },
+  { setInAdvance: false, interrupt: false },
+  { setInAdvance: true, interrupt: true },
+])("goal continuation completes with setup $setInAdvance and interruption $interrupt", async ({ setInAdvance, interrupt }) => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-goal-continuation-"));
   const keys = ["VIBEHARNESS_WORKSPACE_ROOT", "VIBEHARNESS_CONFIG_DIR", "VIBEHARNESS_CREDENTIALS_KEY", "XDG_DATA_HOME"] as const;
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
@@ -27,7 +31,7 @@ test.each([true, false])("goal continuation completes when the goal was set in a
       } else {
         goalCalls += 1;
         goalToolAvailability.push(hasGoalTool);
-        if (goalCalls === 2) {
+        if (goalCalls === (interrupt ? 3 : 2)) {
           const item = {
             type: "function_call", id: "goal-complete", call_id: "goal-complete",
             name: "update_goal", arguments: JSON.stringify({
@@ -38,6 +42,11 @@ test.each([true, false])("goal continuation completes when the goal was set in a
         } else {
           events = [{ type: "response.output_text.delta", delta: "Work segment finished." }];
         }
+      }
+      if (interrupt && body.tools?.length && goalCalls === 1) {
+        return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), {
+          headers: { "content-type": "text/event-stream" },
+        });
       }
       events.push({ type: "response.completed", response: { usage: { input_tokens: 10, output_tokens: 5 } } });
       return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`, {
@@ -82,11 +91,12 @@ test.each([true, false])("goal continuation completes when the goal was set in a
       const data = frame.split(/\r?\n/).find((line) => line.startsWith("data: "));
       return data ? [JSON.parse(data.slice(6)) as Record<string, unknown>] : [];
     });
-    expect(frames.filter((event) => event.type === "goal_continuation")).toHaveLength(1);
+    expect(frames.filter((event) => event.type === "goal_continuation")).toHaveLength(interrupt ? 2 : 1);
+    expect(frames.filter((event) => event.type === "error")).toHaveLength(0);
     expect(frames.find((event) => event.type === "goal_stopped")).toMatchObject({ reason: "goal_complete" });
     expect(frames.filter((event) => event.type === "done")).toHaveLength(1);
-    expect(goalCalls).toBe(3);
-    expect(goalToolAvailability).toEqual([true, true, false]);
+    expect(goalCalls).toBe(interrupt ? 4 : 3);
+    expect(goalToolAvailability).toEqual(interrupt ? [true, true, true, false] : [true, true, false]);
     const detail = await fetch(`${base}/api/sessions/${session.id}`).then((response) => response.json());
     expect(detail).toMatchObject({ session: { goal: { objective: "Verify the result.", status: "complete", evidence: ["Verification passed."] } } });
   } finally {
