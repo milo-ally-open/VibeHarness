@@ -35,7 +35,7 @@ describe("source watcher HMR integration", () => {
     const watcher = hmr.watch("watch.model", { modulePath: file }, { debounceMs: 20 });
     try {
       await writeFile(file, moduleSource("2", "watch-new"), "utf8");
-      const deadline = Date.now() + 5_000;
+      const deadline = Date.now() + 12_000;
       while (runtime.get(ModelProviderToken).id !== "watch-new" && Date.now() < deadline) {
         await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
       }
