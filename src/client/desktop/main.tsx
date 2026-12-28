@@ -182,6 +182,7 @@ import {
   type TrajectoryMessage,
   type TrajectoryTurn,
 } from "./Chat/trajectoryRows.js";
+import { appendQueuedSteerMessage, reconcileQueuedSteerMessage } from "./Chat/steerTimeline.js";
 import {
   createWorkspaceSessionSnapshotGate,
   WorkspacePanel,
@@ -4082,23 +4083,84 @@ function App() {
     // explicit New Chat action instead of silently dropping the message.
     let targetSession = override?.session ?? session ?? await createSession(workspace);
     if (!targetSession) return;
+    const activeSession = targetSession;
     if (busy) {
-      const queued: PendingComposerMessage = {
-        id: crypto.randomUUID(),
-        sessionId: targetSession.id,
-        text,
-        mode: modeForSend,
-        images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })),
-        ...(queuedPromptId ? { queuedPromptId } : {}),
-      };
-      setPendingComposerMessages((items) => [...items, queued]);
-      if (!override?.preserveComposerDraft) {
+      // Images cannot be injected into the current model turn by /steer; keep those as a normal follow-up turn.
+      if (sentImages.length > 0) {
+        setPendingComposerMessages((items) => [...items, {
+          id: crypto.randomUUID(),
+          sessionId: activeSession.id,
+          text,
+          mode: modeForSend,
+          images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })),
+          ...(queuedPromptId ? { queuedPromptId } : {}),
+        }]);
         setDraft("");
         setComposerImages([]);
         setSelectedSlashCommand(null);
         setSelectedSlashSkills([]);
         setDraftQueueId(null);
         setMentionQuery(null);
+        return;
+      }
+      const queueId = queuedPromptId ?? crypto.randomUUID();
+      updateSessionRun(activeSession.id, (current) => ({
+        ...current,
+        events: appendQueuedSteerMessage(current.events, {
+          queueId,
+          text,
+          receivedAt: Date.now(),
+        }) as AgentEvent[],
+      }));
+      // Move the accepted follow-up out of the composer immediately; its timeline row stays queued.
+      if (composerDraftRevisionRef.current === submittedDraftRevision) {
+        setDraft((current) => current === submittedDraft ? "" : current);
+      }
+      setComposerImages([]);
+      setSelectedSlashCommand(null);
+      setSelectedSlashSkills([]);
+      setDraftQueueId(null);
+      setMentionQuery(null);
+      writeComposerDraft(sessionWorkspaceRef.current.get(activeSession.id) ?? workspace, null, "");
+      try {
+        const queued = await api<{ queued: boolean; queueId: string }>(
+          `/api/sessions/${encodeURIComponent(activeSession.id)}/steer`,
+          { method: "POST", body: JSON.stringify({ message: text, ...(queuedPromptId ? { queueId: queuedPromptId } : {}) }) },
+          sessionWorkspaceRef.current.get(activeSession.id) ?? workspace,
+        );
+        if (!queuedPromptId) {
+          updateSessionRun(activeSession.id, (current) => ({
+            ...current,
+            events: reconcileQueuedSteerMessage(current.events, queueId, queued.queueId) as AgentEvent[],
+          }));
+        }
+      } catch (error) {
+        updateSessionRun(activeSession.id, (current) => ({
+          ...current,
+          events: current.events.filter((event) =>
+            event.type !== "steer_message" || event.queueId !== queueId),
+        }));
+        if (error instanceof ApiResponseError && error.status === 409) {
+          setPendingComposerMessages((items) => [...items, {
+            id: queueId,
+            sessionId: activeSession.id,
+            text,
+            mode: modeForSend,
+            images: [],
+            ...(queuedPromptId ? { queuedPromptId } : {}),
+          }]);
+          return;
+        }
+        if (composerDraftRevisionRef.current === submittedDraftRevision) {
+          setDraft(submittedDraft);
+          setComposerImages(submittedImages);
+          setSelectedSlashCommand(submittedSlashCommand);
+          setSelectedSlashSkills(submittedSlashSkills);
+          setDraftQueueId(queuedPromptId ?? null);
+          setMentionQuery(submittedMentionQuery);
+          writeComposerDraft(sessionWorkspaceRef.current.get(activeSession.id) ?? workspace, null, submittedDraft);
+        }
+        setStatus(error instanceof Error ? error.message : String(error));
       }
       return;
     }

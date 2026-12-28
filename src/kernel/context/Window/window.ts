@@ -1,4 +1,4 @@
-import {
+﻿import {
   CompactionPolicyToken,
   ContextManagerToken,
   ModelProviderToken,
@@ -711,6 +711,22 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
           };
           warmup.mode = result.mode;
           warmup.state = "ready";
+          const snapshotDirectory = getSnapshotDirectory();
+          if (snapshotDirectory
+            && sourceMessages.length > 0
+            && (!warmup.snapshot.providerBound || warmup.snapshot.providerReplayIdentity !== undefined)) {
+            await writeCompactionSnapshot(snapshotDirectory, input.session.id, {
+              sourceMessageCount: warmup.snapshot.sourceMessageCount,
+              sourceDigest: warmup.snapshot.sourceDigest,
+              providerId: warmup.snapshot.providerId,
+              ...(warmup.snapshot.model === undefined ? {} : { model: warmup.snapshot.model }),
+              providerBound: warmup.snapshot.providerBound,
+              ...(warmup.snapshot.providerReplayIdentity === undefined
+                ? {}
+                : { providerReplayIdentity: warmup.snapshot.providerReplayIdentity }),
+              messages: warmup.snapshot.messages,
+            }).catch(() => undefined);
+          }
           warmupFailures.delete(input.session.id);
           warmupCooldowns.delete(input.session.id);
         } catch {

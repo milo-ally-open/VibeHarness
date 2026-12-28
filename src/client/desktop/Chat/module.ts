@@ -1,4 +1,5 @@
 export { Markdown } from "./markdown.js";
+export { appendQueuedSteerMessage, markSteerMessageDelivered, reconcileQueuedSteerMessage, type SteerTimelineItem, type SteerTimelineMessage } from "./steerTimeline.js";
 export { ComposerFrame, type ComposerFrameProps } from "./composerFrame.js";
 export { EventCard, type AgentEvent } from "./eventCard.js";
 export { ToolEventCard, ToolPreparationCard } from "./toolEventCard.js";

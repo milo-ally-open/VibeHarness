@@ -17,7 +17,7 @@ import { WorkspaceInstructionProviderToken } from "../Instructions/module.js";
 import { SessionDirectoryToken } from "../Sessions/sessions.js";
 import { readCompactionHistory } from "../Turns/turnJournal.js";
 import { estimateConversationTokens, estimateTextTokens } from "./tokenBudget.js";
-import { digestMessages, writeCompactionSnapshot } from "./compactionState.js";
+import { digestMessages, readCompactionSnapshot, writeCompactionSnapshot } from "./compactionState.js";
 
 function session() {
   const now = new Date();
@@ -1112,6 +1112,68 @@ test("reuses a durable provider-bound projection after runtime restart", async (
       await changedProviderRuntime.dispose();
     }
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("persists a completed background compaction warmup for a later runtime", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-compaction-warmup-resume-"));
+  const provider: ModelProvider = {
+    id: "warmup-persist-provider",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: this.id, contextWindow: 10_000 };
+    },
+    async *generate() {
+      yield { type: "text_delta", text: "Persisted background summary." };
+      yield { type: "usage", inputTokens: 800, outputTokens: 80 };
+      yield { type: "done" };
+    },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "window-warmup-persist.model",
+          version: "1",
+          provides: [ModelProviderToken],
+        }, (context) => context.provide(ModelProviderToken, provider)),
+      },
+      {
+        plugin: definePlugin({
+          name: "window-warmup-persist.directory",
+          version: "1",
+          provides: [SessionDirectoryToken],
+        }, (context) => context.provide(SessionDirectoryToken, directory)),
+      },
+      { plugin: compactionPolicy, config: { keepRecentMessages: 1 } },
+    ],
+  });
+  try {
+    const messages = [
+      { role: "user" as const, content: "Older request." },
+      { role: "assistant" as const, content: "Older response." },
+      { role: "user" as const, content: "Recent request." },
+      { role: "assistant" as const, content: "Recent response." },
+    ];
+    await runtime.get(CompactionPolicyToken).warmup?.({
+      session: { ...session(), id: "warmup-persist-session", messages },
+      messages,
+      provider,
+      model: "warmup-persist-model",
+      usage: { inputTokens: 8_500, outputTokens: 100 },
+    });
+    let snapshot = await readCompactionSnapshot(directory, "warmup-persist-session");
+    for (let attempt = 0; !snapshot && attempt < 50; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      snapshot = await readCompactionSnapshot(directory, "warmup-persist-session");
+    }
+    expect(snapshot).toBeDefined();
+    expect(snapshot?.sourceMessageCount).toBe(messages.length);
+    expect(snapshot?.sourceDigest).toBe(digestMessages(messages));
+    expect(snapshot?.messages[0]?.content).toContain("Persisted background summary.");
+  } finally {
+    await runtime.dispose();
     await rm(directory, { recursive: true, force: true });
   }
 });
