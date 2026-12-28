@@ -31,6 +31,19 @@ const previousEnvironment = new Map(
   environmentKeys.map((key) => [key, process.env[key]]),
 );
 
+// Replace the active JSONL file directly. Writing a legacy JSON file alongside
+// it makes fixture selection depend on filesystem timestamp resolution.
+async function writeSessionFixture(directory: string, session: {
+  id: string; createdAt: string; updatedAt: string; messages: readonly unknown[];
+}): Promise<void> {
+  const key = createHash("sha256").update(session.id).digest("hex");
+  const { messages, ...header } = session;
+  const lines = [JSON.stringify({ type: "session", ...header }),
+    ...messages.map((message) => JSON.stringify({ type: "message", message }))];
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, `${key}.jsonl`), `${lines.join("\n")}\n`);
+}
+
 afterEach(async () => {
   for (const key of environmentKeys) {
     const value = previousEnvironment.get(key);
@@ -195,14 +208,12 @@ test("session routes delete the active chat without creating a replacement", asy
       workspaceKey,
       "sessions",
     );
-    const sessionFile = `${createHash("sha256").update(session.id).digest("hex")}.json`;
-    await mkdir(sessionDirectory, { recursive: true });
-    await writeFile(join(sessionDirectory, sessionFile), JSON.stringify({
+    await writeSessionFixture(sessionDirectory, {
       id: session.id,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       messages: [{ role: "user", content: "Please improve calculator behavior." }],
-    }));
+    });
     const exportResponse = await fetch(`${baseUrl}/api/sessions/${session.id}/export`);
     expect(exportResponse.status).toBe(200);
     expect(await exportResponse.json()).toMatchObject({
@@ -821,9 +832,7 @@ test("session tail query aligns backward to a user message boundary instead of s
       workspaceKey,
       "sessions",
     );
-    const sessionFile = `${createHash("sha256").update(session.id).digest("hex")}.json`;
-    await mkdir(sessionDirectory, { recursive: true });
-    await writeFile(join(sessionDirectory, sessionFile), JSON.stringify({
+    await writeSessionFixture(sessionDirectory, {
       id: session.id,
       createdAt: "2026-12-26T08:00:00.000Z",
       updatedAt: "2026-12-26T08:05:00.000Z",
@@ -847,7 +856,7 @@ test("session tail query aligns backward to a user message boundary instead of s
         { role: "tool", name: "calc", toolCallId: "c2", content: "4", createdAt: "2026-12-26T08:01:05.000Z" },
         { role: "assistant", content: "Turn 2 final reply", createdAt: "2026-12-26T08:01:06.000Z" },
       ],
-    }));
+    });
 
     // With 8 total messages and tail=4, raw slice(-4) would start on the c2 tool-call assistant
     // message (index 4). Boundary alignment walks back to "Turn 2 prompt" (index 2).
