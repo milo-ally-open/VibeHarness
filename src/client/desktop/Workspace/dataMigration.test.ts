@@ -106,3 +106,27 @@ test("concurrent first launches do not fail when they race the migration marker"
   expect(await readFile(join(destination, "legacy-session.json"), "utf8")).toBe("legacy");
   expect(JSON.parse(await readFile(marker, "utf8"))).toHaveProperty("action");
 });
+
+test("does not import legacy cache after primary data was copied", () => {
+  const { shouldImportLegacyCache } = require("./dataMigration.cjs") as {
+    shouldImportLegacyCache(options: {
+      primaryMigrationReason: string;
+      destinationHasData: boolean;
+      legacyCacheExists: boolean;
+      cacheMigrationDecided: boolean;
+    }): boolean;
+  };
+
+  expect(shouldImportLegacyCache({
+    primaryMigrationReason: "copied",
+    destinationHasData: true,
+    legacyCacheExists: true,
+    cacheMigrationDecided: false,
+  })).toBe(false);
+  expect(shouldImportLegacyCache({
+    primaryMigrationReason: "source-missing",
+    destinationHasData: false,
+    legacyCacheExists: true,
+    cacheMigrationDecided: false,
+  })).toBe(true);
+});

@@ -425,6 +425,8 @@ export async function handleSessionMutationRoutes(input: {
     }
     mutatingSessions.add(sessionId);
     try {
+      const sessionStore = runtime.get(SessionStoreToken) as unknown as { flush?: (id?: string) => Promise<void> };
+      await sessionStore.flush?.(sessionId);
       const session = await runtime.get(SessionStoreToken).get(sessionId);
       if (!session) {
         sendJson(response, 404, { error: "Session not found." });

@@ -101,4 +101,10 @@ async function migrateLegacyDataOnce(source, destination, markerPath) {
   return { migrated: !destinationHasData, reason: destinationHasData ? "destination-already-populated" : "copied" };
 }
 
-module.exports = { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce };
+function shouldImportLegacyCache(options) {
+  if (options.cacheMigrationDecided || !options.legacyCacheExists) return false;
+  return ["source-missing", "source-not-directory"].includes(options.primaryMigrationReason)
+    && !options.destinationHasData;
+}
+
+module.exports = { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce, shouldImportLegacyCache };

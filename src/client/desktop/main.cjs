@@ -49,7 +49,7 @@ const {
 const { createNativeNotificationController } = require("./Notifications/nativeNotification.cjs");
 const { createTerminalSessions } = require("./Inspector/terminalSessions.cjs");
 const { normalizeHostLocale, translateHost } = require("./I18n/hostI18n.cjs");
-const { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce } = require("./Workspace/dataMigration.cjs");
+const { copyDirectoryWithoutOverwriting, migrateLegacyDataOnce, shouldImportLegacyCache } = require("./Workspace/dataMigration.cjs");
 const {
   clampWindowBounds,
   createDesktopStateStore,
@@ -208,12 +208,46 @@ async function prepareWritableDataDirectories() {
     vibeHarnessHomeLayout.vibeHarnessDataDir,
     migrationMarker,
   );
-  if (migration.reason === "destination-already-populated") {
-    console.info("Keeping existing VIBEHARNESS_HOME data; legacy migration will not re-add removed sessions.");
-  } else {
-    await copyDirectoryWithoutOverwriting(legacyCacheData, vibeHarnessHomeLayout.vibeHarnessDataDir);
+  const legacyCacheMigrationMarker = path.join(
+    vibeHarnessHomeLayout.home,
+    ".legacy-vibeharness-cache-data-migration-v1.json",
+  );
+  let cacheMigrationDecided = false;
+  try {
+    await readFile(legacyCacheMigrationMarker, "utf8");
+    cacheMigrationDecided = true;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
   }
-
+  let destinationHasData = false;
+  try {
+    destinationHasData = (await readdir(vibeHarnessHomeLayout.vibeHarnessDataDir)).length > 0;
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
+  const legacyCacheExists = existsSync(legacyCacheData);
+  const importLegacyCache = shouldImportLegacyCache({
+    primaryMigrationReason: migration.reason,
+    destinationHasData,
+    legacyCacheExists,
+    cacheMigrationDecided,
+  });
+  const importedLegacyCache = importLegacyCache
+    ? await copyDirectoryWithoutOverwriting(legacyCacheData, vibeHarnessHomeLayout.vibeHarnessDataDir)
+    : false;
+  if (!importLegacyCache && (migration.reason === "destination-already-populated" || migration.reason === "already-migrated")) {
+    console.info("Keeping existing VIBEHARNESS_HOME data; legacy migration will not re-add removed sessions.");
+  }
+  if (legacyCacheExists && !cacheMigrationDecided
+    && migration.reason !== "copy-failed"
+    && (!importLegacyCache || importedLegacyCache)) {
+    await writeFile(legacyCacheMigrationMarker, JSON.stringify({
+      completedAt: new Date().toISOString(),
+      action: importLegacyCache ? "copied-legacy-cache-once" : "kept-authoritative-destination",
+    }), { flag: "wx" }).catch((error) => {
+      if (error?.code !== "EEXIST") throw error;
+    });
+  }
   app.setPath("userData", vibeHarnessHomeLayout.userDataDir);
   userDataFallbackActive = vibeHarnessHomeLayout.source !== "install-dir" && vibeHarnessHomeLayout.source !== "env";
   const userDataMigrationMarker = path.join(
