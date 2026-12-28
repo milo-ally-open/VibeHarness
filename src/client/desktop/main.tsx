@@ -7476,7 +7476,16 @@ function App() {
             onRemoveApprovalRule={removeApprovalRule}
             onClearApprovalRules={clearApprovalRules}
             sessionId={session?.id}
-          /> : view === "plugins" ? <PluginView category={pluginCategory} /> : view === "automation" ? <AutomationView /> : view === "architecture" ? <ArchitectureView
+          /> : view === "plugins" ? <PluginView category={pluginCategory} /> : view === "automation" ? <AutomationView
+            models={models}
+            currentModel={model}
+            currentReasoningEffort={selectedReasoningEffort}
+            onConfirmFullAccess={(title, onConfirm) => setFullAccessConfirmation({ kind: "automation", title, onConfirm })}
+            onOpenSession={(sessionId) => {
+              setView("chat");
+              void selectSession(sessionId, workspaceRef.current, composerModeRevisionRef.current, false, { forceRefresh: true });
+            }}
+          /> : view === "architecture" ? <ArchitectureView
             profile={architectureProfile}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
@@ -8025,8 +8034,10 @@ function App() {
         setFullAccessConfirmation(null);
         if (confirmed.kind === "parent") {
           void applyParentPermission("full");
-        } else {
+        } else if (confirmed.kind === "subagent") {
           void applySubagentPermission(confirmed.sessionId, "full");
+        } else {
+          confirmed.onConfirm();
         }
       }}
     />}

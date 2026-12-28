@@ -322,5 +322,14 @@ test("key React components render localized copy cleanly when switching between 
     />);
     expect(subagentFullAccessHtml).toContain(translate("main.subagentFullAccessConfirmTitle"));
     expect(subagentFullAccessHtml).toContain(translate("main.subagentFullAccessConfirmBody"));
+
+    const automationFullAccessHtml = renderToStaticMarkup(<FullAccessConfirmDialog
+      target={{ kind: "automation", title: "Check training logs", onConfirm: () => undefined }}
+      onCancel={() => undefined}
+      onConfirm={() => undefined}
+    />);
+    expect(automationFullAccessHtml).toContain(translate("automation.fullAccessConfirmTitle"));
+    expect(automationFullAccessHtml).toContain(translate("automation.fullAccessConfirmBody"));
+    expect(automationFullAccessHtml).toContain("Check training logs");
   }
 });

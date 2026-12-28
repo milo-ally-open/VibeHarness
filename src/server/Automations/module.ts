@@ -15,6 +15,16 @@ export interface AutomationScheduler {
   setEnabled(id: string, enabled: boolean): AutomationRecord;
   runNow(id: string): Promise<boolean>;
   handleTurnComplete(sessionId: string, status: string): void;
+  handleApprovalStatus(sessionId: string, approvalId: string, pending: boolean): void;
+}
+
+export interface AutomationHistoryEntry {
+  at: string;
+  status: string;
+  sessionId?: string;
+  error?: string;
+  scheduledAt?: string;
+  trigger?: "manual" | "schedule";
 }
 
 export interface AutomationRecord {
@@ -25,7 +35,20 @@ export interface AutomationRecord {
   kind: string;
   enabled: boolean;
   nextRunAt: string | null;
-  history: Array<{ at: string; status: string; error?: string }>;
+  history: AutomationHistoryEntry[];
   autonomy: string;
+  permissionMode: "read-only" | "ask" | "auto" | "full";
+  model?: string;
+  reasoningEffort?: string;
   fireCount: number;
+  decisions: Array<{
+    at: string;
+    triggerId: string;
+    scheduledAt: string;
+    trigger: "manual" | "schedule";
+    outcome: string;
+    sessionId?: string;
+    result?: "ok" | "error";
+    error?: string;
+  }>;
 }

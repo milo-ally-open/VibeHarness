@@ -39,6 +39,7 @@ import {
   CacheDiagnosticsToken,
   SteeringQueueToken,
   writePersistentSessionModel,
+  writePersistentSessionTitleIfMissing,
   writePersistentSessionMode,
   WorkflowSessionToken,
   addApprovalRule,
@@ -417,7 +418,11 @@ export async function startServer(options: {
   };
   let automationScheduler: AutomationScheduler;
 
-  const runAutomation = async (sessionId: string, message: string): Promise<void> => {
+  const runAutomation = async (
+    sessionId: string,
+    message: string,
+    automation: AutomationRecord,
+  ): Promise<void> => {
     await initialMcpReady;
     let status = "completed";
     const controller = new AbortController();
@@ -426,27 +431,39 @@ export async function startServer(options: {
       return;
     }
     try {
-      permissionModes.set(sessionId, "ask");
+      await sessionPermissions.set(sessionId, automation.permissionMode);
+      if (automation.model) await writePersistentSessionModel(runtime.get(SessionDirectoryToken), sessionId, automation.model);
+      await writePersistentSessionTitleIfMissing(
+        runtime.get(SessionDirectoryToken),
+        sessionId,
+        "[Automation] " + automation.title,
+      );
       const stream = runtime.run({
         sessionId,
         runId: randomUUID(),
         message,
+        ...(automation.model ? { model: automation.model } : {}),
+        ...(automation.reasoningEffort ? { reasoningEffort: automation.reasoningEffort } : {}),
         signal: controller.signal,
       });
-      for await (const event of stream) broadcast("agent", event);
+      for await (const event of stream) {
+        if (event.type === "error") status = "error";
+        broadcast("agent", event);
+      }
     } catch {
       status = "error";
     } finally {
+      if (controller.signal.aborted) status = "aborted";
       activeRuns.finish(sessionId, controller);
       if (activeRuns.size === 0) notifyDesktopSessionExit();
       automationScheduler.handleTurnComplete(sessionId, status);
-      broadcast("automation-session-complete", { sessionId, status });
+      broadcast("automation-session-complete", { sessionId, status, automationId: automation.id });
     }
   };
 
   automationScheduler = createScheduler({
     filePath: () => join(configRoot, "VibeHarness", "automations", `${workspaceKey}.json`),
-    openSession: async ({ cwd }: { cwd: string }) => {
+    openSession: async ({ cwd }: { cwd: string; automation?: AutomationRecord }) => {
       const normalizedCwd = resolve(cwd);
       const matchesFolder = getWorkspaceFolders().some((folder) => resolve(folder.path) === normalizedCwd);
       if (normalizedCwd !== workspaceRoot && !matchesFolder) {
@@ -456,8 +473,8 @@ export async function startServer(options: {
       await runtime.get(SessionStoreToken).getOrCreate(sessionId);
       return { sessionId };
     },
-    deliver: async ({ sessionId, message }: { sessionId: string; message: string }) => {
-      void runAutomation(sessionId, message);
+    deliver: async ({ sessionId, message, automation }: { sessionId: string; message: string; automation: AutomationRecord }) => {
+      void runAutomation(sessionId, message, automation);
     },
     onEvent: (event: { type?: string; automation?: unknown; error?: string }) => {
       if (event.type === "changed") {
@@ -472,6 +489,7 @@ export async function startServer(options: {
     },
   });
   const unsubscribeApprovals = approvals.subscribe((approval) => {
+    automationScheduler.handleApprovalStatus(approval.sourceSessionId, approval.approvalId, true);
     broadcast("approval", approval);
     void appendApprovalRequested(
       runtime.get(SessionDirectoryToken),
@@ -486,6 +504,7 @@ export async function startServer(options: {
     });
   });
   const unsubscribeApprovalSettled = approvals.subscribeSettled(({ approval, approved, reason }) => {
+    automationScheduler.handleApprovalStatus(approval.sourceSessionId, approval.approvalId, false);
     broadcast("approval_resolved", {
       approvalId: approval.approvalId,
       approved,
@@ -771,6 +790,20 @@ export async function startServer(options: {
       }
       if (request.method === "POST" && url.pathname === "/api/automations") {
         const body = await readJson(request);
+        const existing = typeof body.id === "string"
+          ? automationScheduler.list().find((item) => item.id === body.id)
+          : undefined;
+        if (body.permissionMode !== undefined
+          && !["read-only", "ask", "auto", "full"].includes(String(body.permissionMode))) {
+          sendJson(response, 400, { error: "Invalid automation permission mode." });
+          return;
+        }
+        if (body.permissionMode === "full"
+          && body.fullAccessConfirmed !== true
+          && existing?.permissionMode !== "full") {
+          sendJson(response, 403, { error: "Full Access must be confirmed in the desktop warning dialog before saving this automation." });
+          return;
+        }
         const automation = automationScheduler.save({ ...body, cwd: workspaceRoot });
         sendJson(response, 200, { automation });
         return;

@@ -12,8 +12,11 @@ const { createScheduler, computeNextRun } = require("./automationScheduler.cjs")
 
 interface Automation {
   id: string;
-  history: Array<{ status: string; sessionId?: string }>;
-  decisions: Array<{ outcome: string; result?: string }>;
+  model?: string;
+  reasoningEffort?: string;
+  permissionMode?: string;
+  history: Array<{ at?: string; status: string; sessionId?: string; scheduledAt?: string; trigger?: string; error?: string }>;
+  decisions: Array<{ outcome: string; result?: string; sessionId?: string; error?: string }>;
 }
 
 interface TestScheduler {
@@ -82,5 +85,78 @@ test("persists manual runs and settles their history from Agent completion", asy
     });
   } finally {
     scheduler.stop();
+  }
+});
+
+
+test("persists execution configuration, passes it to hooks, and tracks manual run metadata", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-automation-config-"));
+  directories.push(directory);
+  const seenOpen: Array<Record<string, unknown>> = [];
+  const seenDeliver: Array<Record<string, unknown>> = [];
+  const scheduler = createScheduler({
+    filePath: () => join(directory, "automations.json"),
+    openSession: async (input: Record<string, unknown>) => { seenOpen.push(input); return { sessionId: "configured-session" }; },
+    deliver: async (input: Record<string, unknown>) => { seenDeliver.push(input); },
+  });
+  try {
+    const task = scheduler.save({
+      title: "Configured run",
+      prompt: "Check the build",
+      cwd: directory,
+      kind: "daily",
+      time: "09:00",
+      autonomy: "auto",
+      permissionMode: "full",
+      model: "anthropic/claude-test",
+      reasoningEffort: "high",
+    });
+    expect(task).toMatchObject({ permissionMode: "full", model: "anthropic/claude-test", reasoningEffort: "high" });
+    expect(await scheduler.runNow(task.id)).toBe(true);
+    expect(seenOpen[0]).toMatchObject({ cwd: directory, automation: { permissionMode: "full", model: "anthropic/claude-test" } });
+    expect(seenDeliver[0]).toMatchObject({ sessionId: "configured-session", automation: { reasoningEffort: "high" } });
+    expect(scheduler.list()[0]?.history[0]).toMatchObject({ status: "started", trigger: "manual", sessionId: "configured-session" });
+    scheduler.handleApprovalStatus("configured-session", "approval-1", true);
+    expect(scheduler.list()[0]?.history[0]?.status).toBe("waiting_approval");
+    scheduler.handleApprovalStatus("configured-session", "approval-1", false);
+    expect(scheduler.list()[0]?.history[0]?.status).toBe("started");
+    scheduler.handleTurnComplete("configured-session", "completed");
+    expect(scheduler.list()[0]?.history[0]?.status).toBe("ok");
+  } finally {
+    scheduler.stop();
+  }
+});
+
+test("keeps legacy tasks guarded and converts prior-process runs to an error on restart", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-automation-recovery-"));
+  directories.push(directory);
+  const filePath = join(directory, "automations.json");
+  let now = Date.now();
+  const first = createScheduler({
+    filePath: () => filePath,
+    now: () => now,
+    openSession: async () => ({ sessionId: "legacy-session" }),
+    deliver: async () => undefined,
+  });
+  const task = first.save({ title: "Legacy", prompt: "Review", cwd: directory, kind: "daily", time: "23:59" });
+  expect(task.permissionMode).toBe("ask");
+  expect(await first.runNow(task.id)).toBe(true);
+  first.stop();
+
+  now += 1;
+  const second = createScheduler({
+    filePath: () => filePath,
+    now: () => now,
+    openSession: async () => ({ sessionId: "should-not-open" }),
+    deliver: async () => undefined,
+  });
+  try {
+    second.start();
+    const recovered = second.list()[0]!;
+    expect(recovered.history[0]).toMatchObject({ status: "error", sessionId: "legacy-session" });
+    expect(recovered.history[0]?.error).toContain("server restarted");
+    expect(recovered.decisions[0]).toMatchObject({ result: "error" });
+  } finally {
+    second.stop();
   }
 });

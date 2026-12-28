@@ -5,7 +5,8 @@ import { translate } from "../I18n/i18n.js";
 
 export type FullAccessTarget =
   | { readonly kind: "parent" }
-  | { readonly kind: "subagent"; readonly sessionId: string };
+  | { readonly kind: "subagent"; readonly sessionId: string }
+  | { readonly kind: "automation"; readonly title: string; readonly onConfirm: () => void };
 
 export function FullAccessConfirmDialog({
   target,
@@ -24,6 +25,7 @@ export function FullAccessConfirmDialog({
   }, [target.kind, target.kind === "subagent" ? target.sessionId : ""]);
 
   const isSubagent = target.kind === "subagent";
+  const isAutomation = target.kind === "automation";
   const dialog = <div
     className="mc-sesssearch-backdrop mc-approval-dialog-backdrop"
     role="presentation"
@@ -60,15 +62,16 @@ export function FullAccessConfirmDialog({
       <div className="approval-title">
         <LuShieldAlert size={18} />
         <strong id="mc-full-access-dialog-title">
-          {translate(isSubagent ? "main.subagentFullAccessConfirmTitle" : "main.fullAccessConfirmTitle")}
+          {translate(isAutomation ? "automation.fullAccessConfirmTitle" : isSubagent ? "main.subagentFullAccessConfirmTitle" : "main.fullAccessConfirmTitle")}
         </strong>
       </div>
       <p id="mc-full-access-dialog-description" className="mc-approval-dialog__scope">
-        {translate(isSubagent ? "main.subagentFullAccessConfirmLead" : "main.fullAccessConfirmLead")}
+        {translate(isAutomation ? "automation.fullAccessConfirmLead" : isSubagent ? "main.subagentFullAccessConfirmLead" : "main.fullAccessConfirmLead")}
+        {isAutomation && <strong className="mc-full-access-confirm__target">{target.title}</strong>}
       </p>
       <div className="approval-risk">
         <strong>{translate("main.fullAccessConfirmRiskHeading")}</strong>
-        <span>{translate(isSubagent ? "main.subagentFullAccessConfirmBody" : "main.fullAccessConfirmBody")}</span>
+        <span>{translate(isAutomation ? "automation.fullAccessConfirmBody" : isSubagent ? "main.subagentFullAccessConfirmBody" : "main.fullAccessConfirmBody")}</span>
       </div>
       <div className="approval-actions">
         <button type="button" className="btn-quiet" onClick={onCancel}>

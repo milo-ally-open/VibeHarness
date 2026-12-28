@@ -41,7 +41,8 @@ const PENDING_TRIGGER_TTL_MS = 24 * 60 * 60_000;
 const DELIVER_ATTEMPTS = 2;
 
 const AUTOMATION_KINDS = ["interval", "daily", "weekly", "monthly", "cron", "once"];
-const HISTORY_STATUSES = ["started", "ok", "error", "missed"];
+const HISTORY_STATUSES = ["started", "waiting_approval", "ok", "error", "aborted", "missed"];
+const AUTOMATION_PERMISSION_MODES = ["read-only", "ask", "auto", "full"];
 
 function generateId() {
   return `auto-${crypto.randomBytes(5).toString("hex")}`;
@@ -165,6 +166,9 @@ function normalizeAutomation(raw) {
   const cwd = typeof source.cwd === "string" ? source.cwd.trim() : "";
   if (!cwd) return fail("cwd is required");
 
+  if (source.permissionMode !== undefined && !AUTOMATION_PERMISSION_MODES.includes(source.permissionMode)) {
+    return fail("unknown permission mode");
+  }
   const kind = source.kind;
   if (!AUTOMATION_KINDS.includes(kind)) return fail("unknown schedule kind");
 
@@ -172,6 +176,16 @@ function normalizeAutomation(raw) {
     typeof source.createdAt === "string" && source.createdAt ? source.createdAt : iso(Date.now());
   /** 缺省 auto：老任务保持原行为，不因为升级就突然不跑了 */
   const autonomy = AUTONOMY_MODES.includes(source.autonomy) ? source.autonomy : "auto";
+
+  const permissionMode = AUTOMATION_PERMISSION_MODES.includes(source.permissionMode)
+    ? source.permissionMode
+    : "ask"; // Legacy tasks keep the previous guarded behavior.
+  const model = typeof source.model === "string" && source.model.trim()
+    ? source.model.trim().slice(0, 512)
+    : undefined;
+  const reasoningEffort = typeof source.reasoningEffort === "string" && source.reasoningEffort.trim()
+    ? source.reasoningEffort.trim().slice(0, 80)
+    : undefined;
 
   const value = {
     id: typeof source.id === "string" && source.id ? source.id : generateId(),
@@ -186,6 +200,9 @@ function normalizeAutomation(raw) {
     fireCount: Number.isFinite(Number(source.fireCount)) ? Math.max(0, Math.floor(Number(source.fireCount))) : 0,
     history: [],
     autonomy,
+    permissionMode,
+    ...(model ? { model } : {}),
+    ...(reasoningEffort ? { reasoningEffort } : {}),
     mandate: normalizeMandate(source.mandate, autonomy, createdAt),
     decisions: normalizeDecisions(source.decisions),
     pendingTrigger: normalizePendingTrigger(source.pendingTrigger),
@@ -238,6 +255,8 @@ function normalizeAutomation(raw) {
       status: entry.status,
       ...(entry.sessionId ? { sessionId: String(entry.sessionId) } : {}),
       ...(entry.error ? { error: String(entry.error).slice(0, 500) } : {}),
+      ...(typeof entry.scheduledAt === "string" && entry.scheduledAt ? { scheduledAt: entry.scheduledAt } : {}),
+      ...(entry.trigger === "manual" || entry.trigger === "schedule" ? { trigger: entry.trigger } : {}),
     });
     if (value.history.length >= HISTORY_LIMIT) break;
   }
@@ -340,6 +359,7 @@ function createScheduler(options) {
   const now = () => (typeof opts.now === "function" ? opts.now() : Date.now());
   /** 正在触发的任务 id：tick 与手动「立即运行」并发时防重复 */
   const firing = new Set();
+  const pendingApprovals = new Map();
   /** 已触发未收尾的 sessionId → automationId：turn_complete 关联用 */
   let automations = [];
   let timer = null;
@@ -366,8 +386,28 @@ function createScheduler(options) {
       if (normalized.ok) automations.push(normalized.value);
       else log.warn?.("[scheduler] dropped invalid automation:", normalized.error);
     }
+    // Startup means these entries belong to a previous server process; never leave them appearing live.
+    for (const automation of automations) {
+      let interrupted = false;
+      for (const entry of automation.history) {
+        if (entry.status === "started" || entry.status === "waiting_approval") {
+          entry.status = "error";
+          entry.error = "The server restarted before this automation run finished.";
+          interrupted = true;
+        }
+      }
+      for (const decision of automation.decisions) {
+        if (decision.outcome === "executed" && decision.result === undefined) {
+          decision.result = "error";
+          decision.error ??= "The server restarted before this automation run finished.";
+          interrupted = true;
+        }
+      }
+      if (interrupted) automation.pendingTrigger = null;
+    }
     // 排序稳定：创建时间早的在前（UI 渲染顺序跟存储顺序一致）
     automations.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    persist();
   }
 
   function persist() {
@@ -449,7 +489,7 @@ function createScheduler(options) {
    * 2. off / observe 档不发任何请求，只留决策记录。
    */
   async function fire(automation, { manual = false } = {}) {
-    if (firing.has(automation.id)) return false;
+    if (firing.has(automation.id) || automation.history.some((entry) => entry.status === "started" || entry.status === "waiting_approval")) return false;
     firing.add(automation.id);
     try {
       const message = buildMessage(automation);
@@ -479,14 +519,14 @@ function createScheduler(options) {
 
       let sessionId = "";
       try {
-        const opened = await opts.openSession({ cwd: automation.cwd });
+        const opened = await opts.openSession({ cwd: automation.cwd, automation: JSON.parse(JSON.stringify(automation)) });
         sessionId = String(opened?.sessionId ?? "");
         if (!sessionId) throw new Error("openSession returned no sessionId");
       } catch (error) {
         const errorText =
           error instanceof Error ? error.message : String(error ?? "openSession failed");
         recordDecision(automation, { ...base, outcome: "failed", error: errorText });
-        recordHistory(automation, { status: "error", error: errorText });
+        recordHistory(automation, { status: "error", sessionId, scheduledAt: trigger.scheduledAt, trigger: trigger.trigger, error: errorText });
         automation.pendingTrigger = null;
         if (!manual) advanceSchedule(automation, now());
         persist();
@@ -503,7 +543,7 @@ function createScheduler(options) {
       for (let attempt = 0; attempt < DELIVER_ATTEMPTS; attempt += 1) {
         if (attempt > 0) await delay(retryDelayMs());
         try {
-          await opts.deliver({ sessionId, cwd: automation.cwd, message });
+          await opts.deliver({ sessionId, cwd: automation.cwd, message, automation: JSON.parse(JSON.stringify(automation)) });
           delivered = true;
           break;
         } catch (error) {
@@ -515,7 +555,7 @@ function createScheduler(options) {
         const errorText =
           lastError instanceof Error ? lastError.message : String(lastError ?? "deliver failed");
         recordDecision(automation, { ...base, outcome: "failed", sessionId, error: errorText });
-        recordHistory(automation, { status: "error", error: errorText });
+        recordHistory(automation, { status: "error", sessionId, scheduledAt: trigger.scheduledAt, trigger: trigger.trigger, error: errorText });
         automation.pendingTrigger = null;
         if (!manual) advanceSchedule(automation, now());
         persist();
@@ -525,7 +565,7 @@ function createScheduler(options) {
       }
 
       automation.pendingTrigger = null;
-      recordHistory(automation, { status: "started", sessionId });
+      recordHistory(automation, { status: (pendingApprovals.get(sessionId)?.size ?? 0) > 0 ? "waiting_approval" : "started", sessionId, scheduledAt: trigger.scheduledAt, trigger: trigger.trigger });
       recordDecision(automation, { ...base, outcome: "executed", sessionId, phase: "delivered" });
       if (!manual) {
         automation.fireCount += 1;
@@ -576,8 +616,8 @@ function createScheduler(options) {
           autonomy: automation.autonomy,
         };
         try {
-          await opts.deliver({ sessionId, cwd: automation.cwd, message: buildMessage(automation) });
-          recordHistory(automation, { status: "started", sessionId });
+          await opts.deliver({ sessionId, cwd: automation.cwd, message: buildMessage(automation), automation: JSON.parse(JSON.stringify(automation)) });
+          recordHistory(automation, { status: "started", sessionId, scheduledAt: pending.scheduledAt, trigger: pending.trigger });
           recordDecision(automation, { ...decision, outcome: "executed", sessionId, phase: "delivered" });
         } catch (error) {
           recordDecision(automation, {
@@ -721,16 +761,37 @@ function createScheduler(options) {
           decision.result = status === "ok" || status === "completed" ? "ok" : "error";
           dirty = true;
         }
-        const entry = automation.history[0];
-        if (!entry || entry.status !== "started" || entry.sessionId !== id) continue;
+        const entry = automation.history.find(
+          (item) => item.sessionId === id && (item.status === "started" || item.status === "waiting_approval"),
+        );
+        if (!entry) continue;
         // runtime 发的原始值是 "completed"/"aborted"/"error"（"ok" 只用于 trace 映射）
-        entry.status = status === "ok" || status === "completed" ? "ok" : "error";
+        entry.status = status === "ok" || status === "completed" ? "ok" : status === "aborted" ? "aborted" : "error";
         dirty = true;
       }
       if (dirty) {
         persist();
         changed();
       }
+    },
+    /** Track when a running automation is blocked on an explicit approval. */
+    handleApprovalStatus(sessionId, approvalId, pending) {
+      const targetSessionId = String(sessionId ?? "");
+      const targetApprovalId = String(approvalId ?? "");
+      if (!targetSessionId || !targetApprovalId) return;
+      let ids = pendingApprovals.get(targetSessionId);
+      if (!ids) { ids = new Set(); pendingApprovals.set(targetSessionId, ids); }
+      if (pending) ids.add(targetApprovalId); else ids.delete(targetApprovalId);
+      if (ids.size === 0) pendingApprovals.delete(targetSessionId);
+      const waiting = (pendingApprovals.get(targetSessionId)?.size ?? 0) > 0;
+      let dirty = false;
+      for (const automation of automations) {
+        const entry = automation.history.find((item) => item.sessionId === targetSessionId);
+        if (!entry || (entry.status !== "started" && entry.status !== "waiting_approval")) continue;
+        const nextStatus = waiting ? "waiting_approval" : "started";
+        if (entry.status !== nextStatus) { entry.status = nextStatus; dirty = true; }
+      }
+      if (dirty) { persist(); changed(); }
     },
     /** 测试辅助：注入假的调度状态（直接替换内存列表并落盘）/ 手动驱动一轮 tick。 */
     _replaceAll(list) {
