@@ -2,7 +2,7 @@
 
 在对应平台和架构的机器上安装 Bun，执行 `bun install --frozen-lockfile`，然后运行
 `bun run package:win`、`bun run package:linux` 或 `bun run package:mac`。
-默认输出至 `dist/installers`。Windows 使用 Inno Setup 和独立启动器生成可选择安装目录的单文件离线安装程序，当前文件名为 `VibeHarness-Setup-r7-<版本>-<架构>.exe`。只需分发此 EXE，无需附带其他文件或联网下载。启动器会探测可写的私有临时目录，并为安装进程单独设置 TEMP 和 TMP。安装前会检查目标目录写入权限及已有文件是否可替换。若目录受保护，请选择当前用户可写的目录，或使用安装器提供的管理员安装模式。Linux 生成 AppImage 和 deb，macOS 生成 dmg 和 zip。旧版 NSIS 安装包请勿继续分发。
+默认输出至 `dist/installers`。Windows 使用 Inno Setup 和独立启动器生成可选择安装目录的单文件离线安装程序，当前文件名为 `VibeHarness-Setup-r8-<版本>-<架构>.exe`。只需分发此 EXE，无需附带其他文件或联网下载。启动器会探测可写的私有临时目录，并为安装进程单独设置 TEMP 和 TMP。安装前会检查目标目录写入权限及已有文件是否可替换。浏览选择目录时使用所选的完整路径，不再自动追加 VibeHarness。若目录受保护，请选择当前用户可写的目录，或使用安装器提供的管理员安装模式。Linux 生成 AppImage 和 deb，macOS 生成 dmg 和 zip。旧版 NSIS 安装包请勿继续分发。
 
 安装包包含桌面界面、本地服务、Bun，以及对应平台的 Python、pip、Node.js 和 Git。Linux 还包含 bubblewrap。用户运行应用无需另外安装这些运行时。系统图形库、操作系统安全策略和模型服务凭据仍由用户环境提供。
 

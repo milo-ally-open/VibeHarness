@@ -5,6 +5,7 @@ AppName=VibeHarness
 AppVersion={#AppVersion}
 AppPublisher=VibeHarness
 DefaultDirName={code:DefaultInstallDir}
+AppendDefaultDirName=no
 DefaultGroupName=VibeHarness
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog

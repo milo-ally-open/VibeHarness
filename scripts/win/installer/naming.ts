@@ -1,7 +1,7 @@
 export function windowsInstallerName(version: string, arch: string) {
-  return `VibeHarness-Setup-r7-${version}-${arch}.exe`;
+  return `VibeHarness-Setup-r8-${version}-${arch}.exe`;
 }
 
 export function isWindowsInstaller(name: string) {
-  return /^VibeHarness-Setup-r7-\d.*\.exe$/.test(name);
+  return /^VibeHarness-Setup-r8-\d.*\.exe$/.test(name);
 }
