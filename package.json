@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "A small kernel for building programmable Agent runtimes.",
+  "homepage": "https://github.com/milo-ally-open/VibeHarness#readme",
   "author": "VibeHarness",
   "packageManager": "bun@1.4.3",
   "main": "src/client/desktop/main.cjs",

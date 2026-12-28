@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { buildPackageConfig, resolveCurrentPackagePlatform } from "./packageConfig.js";
 
 test("Windows builds the application directory for the offline installer", () => {
@@ -33,6 +34,7 @@ test("buildPackageConfig supports optional MSI, Linux, and macOS targets", () =>
     platform: "linux",
   }) as Record<string, unknown>;
   expect(linux.linux).toMatchObject({ target: ["AppImage", "deb"] });
+  expect(linux.deb).toMatchObject({ compression: "gz" });
 
   const mac = buildPackageConfig({
     projectRoot: "/repo",
@@ -53,4 +55,9 @@ test("packages the selected architecture's private tool runtimes on every platfo
       });
     }
   }
+});
+
+test("Linux package metadata includes a project homepage for Debian builds", async () => {
+  const metadata = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { homepage?: string };
+  expect(new URL(metadata.homepage ?? "").protocol).toBe("https:");
 });

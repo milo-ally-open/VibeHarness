@@ -105,6 +105,8 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
         maintainer: "VibeHarness",
         icon: resolve(root, "src/client/desktop/Renderer/logo-vibe.png"),
       },
+      // Gzip keeps native Debian builds and installation fast.
+      deb: { compression: "gz" },
     };
   }
 

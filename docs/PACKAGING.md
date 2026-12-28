@@ -4,7 +4,7 @@
 `bun run package:win`、`bun run package:linux` 或 `bun run package:mac`。
 默认输出至 `dist/installers`。Windows 使用 Inno Setup 和独立启动器生成可选择安装目录的单文件离线安装程序，当前文件名为 `VibeHarness-Setup-r8-<版本>-<架构>.exe`。只需分发此 EXE，无需附带其他文件或联网下载。启动器会探测可写的私有临时目录，并为安装进程单独设置 TEMP 和 TMP。安装前会检查目标目录写入权限及已有文件是否可替换。浏览选择目录时使用所选的完整路径，不再自动追加 VibeHarness。若目录受保护，请选择当前用户可写的目录，或使用安装器提供的管理员安装模式。Linux 生成 AppImage 和 deb，macOS 生成 dmg 和 zip。旧版 NSIS 安装包请勿继续分发。
 
-安装包包含桌面界面、本地服务、Bun，以及对应平台的 Python、pip、Node.js 和 Git。Linux 还包含 bubblewrap。用户运行应用无需另外安装这些运行时。系统图形库、操作系统安全策略和模型服务凭据仍由用户环境提供。
+安装包包含桌面界面、本地服务、Bun，以及对应平台的 Python、pip、Node.js 和 Git。Linux 还包含 bubblewrap，Debian 包使用 gzip 以加快构建和解压。用户运行应用无需另外安装这些运行时。系统图形库、操作系统安全策略和模型服务凭据仍由用户环境提供。
 
 Windows 构建使用非固实 7z 快速压缩，安装时由 Inno Setup 解包并记录卸载文件。应用输入未变化时，修改安装器可复用 Electron 暂存目录和经 SHA256 校验的归档。完整安装包未变化时可直接复用安装包。首次构建仍需读取全部依赖文件，安装耗时也受磁盘和实时安全扫描影响。
 
