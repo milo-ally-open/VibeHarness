@@ -102,7 +102,9 @@ function actionSummary(event: ToolLifecycleEvent | undefined) {
 export function automaticActivityOpenState(
   _currentEventIndex: number,
   userToggled: boolean,
+  steerMessageCount = 0,
 ): boolean | undefined {
+  if (steerMessageCount > 0) return true;
   return userToggled ? undefined : false;
 }
 
@@ -136,15 +138,20 @@ export function ToolActivityGroup({
       break;
     }
   }
-  // Keep thinking and tool activity folded by default even during live runs
-  // unless the user explicitly toggles the panel open.
-  const [open, setOpen] = useState(defaultOpen);
+  // Keep activity folded by default, but reveal steering activity immediately and keep it expanded so a delivered message does not look like a frozen run.
+  const steerMessageCount = visibleEvents.filter((event) =>
+    event.type === "steer_message").length;
+  const [open, setOpen] = useState(defaultOpen || steerMessageCount > 0);
   const [taskOpen, setTaskOpen] = useState(true);
   const userToggledRef = useRef(defaultOpen);
   useEffect(() => {
-    const nextOpen = automaticActivityOpenState(currentEventIndex, userToggledRef.current);
+    const nextOpen = automaticActivityOpenState(
+      currentEventIndex,
+      userToggledRef.current,
+      steerMessageCount,
+    );
     if (nextOpen !== undefined) setOpen(nextOpen);
-  }, [currentEventIndex]);
+  }, [currentEventIndex, steerMessageCount]);
   const detailId = useId();
   const taskListId = useId();
   const planCompleted = planSteps.filter((step) => step.status === "completed").length;
