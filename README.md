@@ -14,10 +14,14 @@
 
 ## 核心功能
 
-| 工作区 | Agent | 扩展 |
-| --- | --- | --- |
-| 多工作区与会话、文件编辑、终端、Git 工作台 | 流式对话、工具审批、子 Agent、可视化工作流 | Skills、MCP、插件、定时任务 |
-| 文件与文档预览、上下文用量与压缩 | 可配置的记忆与工作区指令、文件检查点 | 通过 Spec / Enhance 查看和调整工具约束 |
+| 模块 | 能力 |
+| --- | --- |
+| 桌面工作区 | 多工作区与会话、文件编辑及文档预览、集成终端、Git 工作台 |
+| Agent 执行 | 流式对话、工具审批、子 Agent、可视化工作流、文件检查点 |
+| 上下文 | 用量明细、上下文压缩、可配置的记忆与工作区指令 |
+| 扩展生态 | Skills、MCP、插件、定时任务，以及 Spec / Enhance 工具约束管理 |
+
+工作区负责组织代码与会话，Agent 通过受控工具执行任务。桌面端提供执行轨迹、审批和源码变更视图。
 
 ## 快速开始
 
@@ -36,17 +40,29 @@ bun run dev
 | `bun run test` | 类型检查及单元、集成测试 |
 | `bun run package:win` | 构建 Windows 安装包 |
 
+生产模式可使用 `bun run gui` 启动桌面端，使用 `bun run server` 单独启动本地 BFF。更多平台的打包方式见[打包文档](docs/PACKAGING.md)。
+
 ## 系统架构
 
 ```mermaid
 flowchart TB
-    Desktop["Desktop · Electron / React"]
-    BFF["Server · HTTP / SSE"]
-    Kernel["Kernel · Agent / Tools / Providers"]
-    SDK["Packages · Runtime / SDK / Contracts"]
-    Desktop <--> BFF
-    BFF --> Kernel
-    Kernel --> SDK
+    subgraph Desktop["Desktop · Electron"]
+      UI["React / Vite · Chat / Git / Workflow"]
+      Main["Main / Preload · Host integration"]
+    end
+    subgraph Server["Server · Local BFF"]
+      API["HTTP / SSE · Sessions / Approvals"]
+    end
+    subgraph Kernel["Kernel · Agent runtime"]
+      Agent["Agent loop · Tools / Providers / Context"]
+    end
+    subgraph Packages["Packages · Shared contracts"]
+      SDK["Runtime / SDK / System"]
+    end
+    UI <--> API
+    Main --> API
+    API --> Agent
+    Agent --> SDK
 ```
 
 | 层级 | 职责 |
@@ -58,18 +74,19 @@ flowchart TB
 
 ## 模型接入
 
-| 供应商 | 接入方式 |
-| --- | --- |
-| <img src="src/client/desktop/Models/assets/model-provider-openai.svg" width="20" alt="" /> OpenAI | ChatGPT OAuth、API Key |
-| <img src="src/client/desktop/Models/assets/model-provider-anthropic.svg" width="20" alt="" /> Anthropic | Claude OAuth、API Key |
-| <img src="src/client/desktop/Models/assets/model-provider-gemini.svg" width="20" alt="" /> Google | Google OAuth、Gemini API Key |
-| <img src="src/client/desktop/Models/assets/model-provider-deepseek.svg" width="20" alt="" /> DeepSeek | API Key |
+| 供应商 | 接入方式 | 协议 |
+| --- | --- | --- |
+| <img src="src/client/desktop/Models/assets/model-provider-openai.svg" width="20" alt="" /> OpenAI | ChatGPT OAuth、API Key | Responses |
+| <img src="src/client/desktop/Models/assets/model-provider-anthropic.svg" width="20" alt="" /> Anthropic | Claude OAuth、API Key | Messages |
+| <img src="src/client/desktop/Models/assets/model-provider-gemini.svg" width="20" alt="" /> Google | Google OAuth、Gemini API Key | Gemini |
+| <img src="src/client/desktop/Models/assets/model-provider-deepseek.svg" width="20" alt="" /> DeepSeek | API Key | Anthropic 兼容 |
 
 模型能力与用量展示取决于供应商提供的信息。凭据由桌面端安全存储管理。
 
 ## 文档
 
 - [架构与依赖边界](docs/ARCHITECTURE.md)
+- [Kernel 模块](src/kernel/README.md) · [Server 接口](src/server/README.md)
 - [SDK 快速开始](docs/SDK_QUICKSTART.md) · [插件开发](docs/PLUGIN_DEVELOPMENT.md)
 - [打包与发布](docs/PACKAGING.md) · [项目状态](docs/PROJECT_STATUS.md)
 - [开发与贡献](CONTRIBUTING.md)
