@@ -46,6 +46,7 @@ test("buildPackageConfig supports optional MSI, Linux, and macOS targets", () =>
     platform: "mac",
   }) as Record<string, unknown>;
   expect(mac.mac).toMatchObject({ target: ["dmg", "zip"] });
+  expect(String(mac.afterPack)).toContain("afterPack.cjs");
   expect(resolveCurrentPackagePlatform("darwin")).toBe("mac");
   expect(resolveCurrentPackagePlatform("linux")).toBe("linux");
   expect(resolveCurrentPackagePlatform("win32")).toBe("win");

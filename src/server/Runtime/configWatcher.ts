@@ -1,5 +1,6 @@
 import { existsSync, watch, type FSWatcher } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createPollingWatcher, IGNORED_ENTRY_NAMES } from "@vibeharness/agent";
 
 export interface ConfigWatcherOptions {
   readonly workspaceRoot: string;
@@ -19,6 +20,8 @@ export interface ConfigWatcher {
   setFolders?(folders: readonly string[]): void;
   close(): void;
 }
+
+type ConfigSource = { path: string; kind: "mcp" | "extensions" | "skills" | "commands" };
 
 function safeWatch(
   target: string,
@@ -334,6 +337,50 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
 
   syncDirectoryWatchers();
 
+  const pollingSources = (): ConfigSource[] => {
+    const sources: ConfigSource[] = [];
+    const add = (root: string, path: string, kind: (typeof sources)[number]["kind"]): void => {
+      sources.push({ path: resolve(root, path), kind });
+    };
+    for (const root of [...folderRoots, homeDirectory]) {
+      add(root, ".agents/skills", "skills");
+      add(root, ".agents/plugins", "extensions");
+      add(root, ".agents/mcp.json", "mcp");
+      add(root, ".codex", "mcp");
+      add(root, ".mcp.json", "mcp");
+      add(root, ".vibeharness/mcp.json", "mcp");
+      add(root, ".vibeharness/skills", "skills");
+      add(root, ".vibeharness/learning/skills", "skills");
+      add(root, ".vibeharness/extensions", "extensions");
+      add(root, ".vibeharness/commands", "commands");
+    }
+    add(configDirectory, "VibeHarness/extensions-state.json", "extensions");
+    add(configDirectory, "VibeHarness/extensions", "extensions");
+    add(configDirectory, "VibeHarness/commands", "commands");
+    sources.push({ path: userExtensionRoot, kind: "extensions" });
+    for (const path of options.pluginDirectories?.() ?? []) sources.push({ path: resolve(path), kind: "extensions" });
+    return sources;
+  };
+  // Reconcile macOS notifications with a bounded scan of configuration sources.
+  const polling = process.platform === "darwin" ? createPollingWatcher({
+    roots: () => pollingSources().map((source) => source.path),
+    ignoredNames: IGNORED_ENTRY_NAMES,
+    onChange: (paths) => {
+      const changes = new Set<"mcp" | "extensions" | "skills" | "commands">();
+      for (const source of pollingSources()) {
+        if (paths.some((path) => {
+          const part = relative(source.path, path);
+          return part === "" || (!isAbsolute(part) && part !== ".." && !part.startsWith(`..${sep}`));
+        })) changes.add(source.kind);
+      }
+      syncDirectoryWatchers();
+      schedule({
+        mcp: changes.has("mcp"), extensions: changes.has("extensions"),
+        skills: changes.has("skills"), commands: changes.has("commands"),
+      });
+    },
+  }) : undefined;
+
   return {
     setFolders(nextFolders) {
       if (closed) return;
@@ -343,6 +390,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
     close() {
       if (closed) return;
       closed = true;
+      polling?.close();
       if (timer) clearTimeout(timer);
       timer = undefined;
       for (const w of watchers.values()) {

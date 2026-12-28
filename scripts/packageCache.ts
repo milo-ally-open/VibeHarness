@@ -57,7 +57,7 @@ export async function packageFingerprint(root: string, runtimeDirectory: string,
   // Provisioned runtimes are pinned by the manifest and checked separately.
   hash.update(await digestFile(join(runtimeDirectory, "manifest.json")));
   for (const path of ["package.json", "bun.lock", "scripts/packageConfig.ts", "scripts/packageRunner.ts",
-    "scripts/packageCache.ts"]) hash.update(path).update(await digestFile(join(root, path)));
+    "scripts/packageCache.ts", "scripts/mac/afterPack.cjs"]) hash.update(path).update(await digestFile(join(root, path)));
   return hash.digest("hex");
 }
 

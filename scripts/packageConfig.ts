@@ -119,6 +119,7 @@ export function buildPackageConfig(options: PackageConfigOptions): Record<string
 
   return {
     ...base,
+    afterPack: resolve(root, "scripts/mac/afterPack.cjs"),
     mac: {
       target: options.dirOnly ? ["dir"] : ["dmg", "zip"],
       category: "public.app-category.developer-tools",

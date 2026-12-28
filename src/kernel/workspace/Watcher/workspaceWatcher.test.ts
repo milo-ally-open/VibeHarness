@@ -18,7 +18,7 @@ async function makeWorkspace(): Promise<string> {
 }
 
 async function waitForChange(changes: WorkspaceChange[]): Promise<WorkspaceChange> {
-  const deadline = Date.now() + 3_000;
+  const deadline = Date.now() + 8_000;
   while (Date.now() < deadline) {
     const change = changes[0];
     if (change) return change;

@@ -1,7 +1,8 @@
 import { watch, type FSWatcher } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { IGNORED_ENTRY_NAMES } from "../Files/files.js";
 import type { WorkspaceFolderEntry } from "../Folders/workspaceFolders.js";
+import { createPollingWatcher } from "./pollingWatcher.js";
 
 const DEFAULT_DEBOUNCE_MS = 500;
 const MAX_PATHS = 200;
@@ -128,6 +129,18 @@ export function createWorkspaceWatcher(options: {
     }
   }
 
+  // FSEvents can miss changes made immediately after a directory is created.
+  // Keep native notifications and reconcile bounded snapshots on macOS.
+  const polling = process.platform === "darwin" ? createPollingWatcher({
+    roots: () => [...["HEAD", "index", "packed-refs", "refs"].map((name) =>
+      resolve(root, ".git", name)), root],
+    ignoredNames: IGNORED_ENTRY_NAMES,
+    intervalMs: 3_000,
+    onChange: (paths) => {
+      for (const path of paths) onEvent("change", relative(root, path));
+    },
+  }) : undefined;
+
   return {
     root,
     close() {
@@ -137,6 +150,7 @@ export function createWorkspaceWatcher(options: {
       timer = undefined;
       watcher?.close();
       watcher = undefined;
+      polling?.close();
       pendingPaths.clear();
       pendingGit = false;
     },

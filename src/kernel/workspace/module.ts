@@ -8,3 +8,4 @@ export * from "./Folders/workspaceFolderScope.js";
 export * from "./Patch/patch.js";
 export * from "./Search/search.js";
 export * from "./Watcher/workspaceWatcher.js";
+export * from "./Watcher/pollingWatcher.js";
