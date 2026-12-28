@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,12 +7,22 @@ export function testEnvironment(
   environment: NodeJS.ProcessEnv,
   moduleCache: string,
 ): NodeJS.ProcessEnv {
+  // Git hooks, signing, repository overrides and injected config must never
+  // redirect a test's Git commands into the developer's repository.
+  const inherited = Object.fromEntries(
+    Object.entries(environment).filter(([key]) => !key.toUpperCase().startsWith("GIT_")),
+  );
   return {
-    ...environment,
+    ...inherited,
     VIBEHARNESS_HOME: join(root, "home"),
     VIBEHARNESS_CONFIG_DIR: join(root, "config"),
+    XDG_CONFIG_HOME: join(root, "xdg-config"),
     XDG_DATA_HOME: join(root, "data"),
     VIBEHARNESS_MODULE_CACHE_DIR: moduleCache,
+    GIT_CONFIG_GLOBAL: join(root, "gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_TERMINAL_PROMPT: "0",
   };
 }
 
@@ -21,6 +31,7 @@ if (import.meta.main) {
   let moduleCache: string | undefined;
   try {
     await mkdir(join(root, "home"));
+    await writeFile(join(root, "gitconfig"), "", { flag: "wx" });
     // Bundled plugins resolve external packages from the project's node_modules.
     const cacheParent = join(process.cwd(), "node_modules", ".vibeharness-cache");
     await mkdir(cacheParent, { recursive: true });
@@ -35,7 +46,10 @@ if (import.meta.main) {
     });
     process.exitCode = await child.exited;
   } finally {
-    if (moduleCache) await rm(moduleCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      if (moduleCache) await rm(moduleCache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } finally {
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   }
 }

@@ -27,7 +27,7 @@ bun install
 | `bun run test` | 运行全量类型检查 + 所有单元与集成测试 |
 | `bun run test:watch` | 监听模式运行内核基础测试 |
 
-`bun run test` 使用临时应用数据目录，避免加载本机的 VibeHarness 配置和 MCP。GitHub Actions 会在 Windows、Linux 和 macOS 上运行同一套检查。构建与打包脚本的测试可用 `bun test --timeout=45000 scripts` 单独运行。
+`bun run test` 使用临时应用数据、插件缓存和 Git 配置，避免读取本机配置或操作真实仓库。GitHub Actions 会在 Windows、Linux 和 macOS 上运行同一套检查。构建与打包脚本的测试可用 `bun test --timeout=45000 scripts` 单独运行。
 
 ---
 
