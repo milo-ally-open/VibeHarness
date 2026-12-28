@@ -66,7 +66,7 @@ import { createHostApprovalHandler } from "./Approvals/permissionApproval.js";
 import { SessionPermissionStore } from "./Approvals/sessionPermissionStore.js";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ActiveRuns, createRuntimeConfigWatcher } from "./Runtime/module.js";
-import { decideGoalContinuation, goalContinuationMessage, goalProviderRecoveryDelay } from "./Sessions/goalContinuation.js";
+import { decideGoalContinuation, goalContinuationMessage, goalProviderRecoveryDelay, goalWorkFingerprint } from "./Sessions/goalContinuation.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
@@ -1577,9 +1577,7 @@ export async function startServer(options: {
                 if (event.type === "steer_delivered") userSteerDelivered = true;
                 if (sessionMode === "goal" && event.type === "tool_result" && !event.isError
                   && !["update_goal", "update_plan", "admit"].includes(event.tool)) {
-                  const fingerprint = createHash("sha256")
-                    .update(JSON.stringify([event.tool, event.input, event.result]))
-                    .digest("hex");
+                  const fingerprint = goalWorkFingerprint(event.tool, event.input, event.result);
                   if (!goalWorkFingerprints.has(fingerprint)) {
                     hasNewGoalWork = true;
                     goalWorkFingerprints.add(fingerprint);

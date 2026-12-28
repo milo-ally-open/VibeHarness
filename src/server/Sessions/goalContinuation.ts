@@ -1,5 +1,13 @@
 import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ProviderError } from "@vibeharness/model";
+import { createHash } from "node:crypto";
+
+/** Repeated commands may print timestamps or other volatile output without doing new work. */
+export function goalWorkFingerprint(tool: string, input: unknown, result: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([tool, input, tool === "exec" ? null : result]))
+    .digest("hex");
+}
 
 /** Bound recovery across runs after the provider's own retry policy has finished. */
 export const MAX_GOAL_PROVIDER_RECOVERIES = 2;
@@ -15,28 +23,15 @@ export function goalProviderRecoveryDelay(
   return 1_000 * 2 ** attempts;
 }
 
-/** Continue only when the durable goal is still active and the last segment recorded progress. */
+/** A new evidence entry can demonstrate progress. Reworded status text cannot. */
 export function shouldContinueGoalSegment(
   previous: PersistentSessionGoal | undefined,
   next: PersistentSessionGoal | undefined,
   hasQueuedPrompts: boolean,
 ): boolean {
   if (next?.status !== "active" || hasQueuedPrompts) return false;
-  const before = {
-    objective: previous?.objective,
-    status: previous?.status,
-    progress: previous?.progress,
-    evidence: previous?.evidence,
-    stopReason: previous?.stopReason,
-  };
-  const after = {
-    objective: next.objective,
-    status: next.status,
-    progress: next.progress,
-    evidence: next.evidence,
-    stopReason: next.stopReason,
-  };
-  return JSON.stringify(before) !== JSON.stringify(after);
+  const previousEvidence = new Set(previous?.evidence ?? []);
+  return (next.evidence ?? []).some((entry) => !previousEvidence.has(entry));
 }
 
 /** Allow a few recovery turns when the model finishes without updating the goal. */
