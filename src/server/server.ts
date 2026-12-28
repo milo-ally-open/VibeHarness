@@ -1382,6 +1382,24 @@ export async function startServer(options: {
             });
             return;
           }
+          sessionMode = requestedSessionMode
+            ?? await readPersistentSessionMode(sessionsDirectory, sessionId);
+          if (sessionMode === "goal" && !await readPersistentSessionGoal(sessionsDirectory, sessionId)) {
+            const objective = body.message.trim();
+            if (!objective || objective.length > 4_000) {
+              sendJson(response, 400, {
+                error: "Goal mode requires a text objective between 1 and 4,000 characters.",
+              });
+              return;
+            }
+            // API callers may enter Goal mode and send the first task in one request.
+            // Persist it before the runtime exposes update_goal or attempts continuation.
+            await writePersistentSessionGoal(sessionsDirectory, sessionId, {
+              objective,
+              status: "active",
+              updatedAt: new Date().toISOString(),
+            });
+          }
           if (requestedModel) {
             await writePersistentSessionModel(sessionsDirectory, sessionId, requestedModel);
           }
@@ -1390,8 +1408,6 @@ export async function startServer(options: {
           }
           selectedModel = requestedModel
             ?? await readPersistentSessionModel(sessionsDirectory, sessionId);
-          sessionMode = requestedSessionMode
-            ?? await readPersistentSessionMode(sessionsDirectory, sessionId);
         } finally {
           mutatingSessions.delete(sessionId);
         }
