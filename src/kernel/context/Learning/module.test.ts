@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -299,7 +299,12 @@ test("manually consolidates a session and exposes skill lifecycle controls", asy
       .toBeNull();
     await expect(access(join(workspace, ".vibeharness", "learning", "history", "skill", "verify-build-output")))
       .rejects.toThrow();
-    expect(await service.clear()).toEqual({ cleared: ["project", "user"] });
+    const userLearning = learningRootFor("user", workspace, homeDirectory);
+    await mkdir(userLearning, { recursive: true });
+    const userProfile = join(userLearning, "profile.json");
+    await writeFile(userProfile, "keep user profile");
+    expect(await service.clear()).toEqual({ cleared: ["project"] });
+    expect(await readFile(userProfile, "utf8")).toBe("keep user profile");
   } finally {
     await runtime.dispose();
   }
