@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { workspaceGitEnvironment } from "./gitEnvironment.js";
 import {
   commitGitChanges,
   amendGitCommit,
@@ -28,7 +29,65 @@ import {
   unstageGitPaths,
 } from "./git.js";
 
-const execFileAsync = promisify(execFile);
+const executeFile = promisify(execFile);
+const execFileAsync = (file: string, args: string[]) =>
+  executeFile(file, args, { env: workspaceGitEnvironment(process.env) });
+
+test("workspace Git ignores inherited repository and index overrides", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-git-environment-"));
+  const intended = join(root, "intended");
+  const other = join(root, "other");
+  const keys = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
+  const previous = new Map(keys.map((key) => [key, process.env[key]]));
+  try {
+    for (const repo of [intended, other]) {
+      await mkdir(repo);
+      await execFileAsync("git", ["init", "-q", repo]);
+      await writeFile(join(repo, "file.txt"), "initial\n");
+      await execFileAsync("git", ["-C", repo, "add", "file.txt"]);
+      await execFileAsync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "initial"]);
+      await writeFile(join(repo, "file.txt"), "changed\n");
+    }
+    try {
+      process.env.GIT_DIR = join(other, ".git");
+      process.env.GIT_WORK_TREE = other;
+      process.env.GIT_INDEX_FILE = join(other, ".git", "index");
+      process.env.GIT_CONFIG_COUNT = "1";
+      process.env.GIT_CONFIG_KEY_0 = "core.worktree";
+      process.env.GIT_CONFIG_VALUE_0 = other;
+
+      const sanitized = workspaceGitEnvironment({ git_dir: "other", GIT_SSH_COMMAND: "ssh", GIT_AUTHOR_NAME: "Test" });
+      expect(sanitized).toEqual({ GIT_SSH_COMMAND: "ssh", GIT_AUTHOR_NAME: "Test" });
+      expect(workspaceGitEnvironment({
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "core.worktree",
+        GIT_CONFIG_VALUE_0: other,
+        GIT_CONFIG_KEY_1: "http.https://example.invalid/.extraheader",
+        GIT_CONFIG_VALUE_1: "test-header",
+      })).toEqual({
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "http.https://example.invalid/.extraheader",
+        GIT_CONFIG_VALUE_0: "test-header",
+      });
+      expect(await realpath((await getGitStatus(intended)).root)).toBe(await realpath(intended));
+      await stageGitPaths(intended, ["file.txt"]);
+    } finally {
+      for (const key of keys) {
+        const value = previous.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    const staged = async (repo: string) =>
+      (await execFileAsync("git", ["-C", repo, "diff", "--cached", "--name-only"])).stdout.trim();
+    expect(await staged(intended)).toBe("file.txt");
+    expect(await staged(other)).toBe("");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 let repository = "";
 
 beforeAll(async () => {

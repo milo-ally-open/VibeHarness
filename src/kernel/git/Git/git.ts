@@ -3,6 +3,7 @@ import { bundledToolExecutable, toolProcessEnvironment } from "../../runtimes/to
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { workspaceGitEnvironment } from "./gitEnvironment.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -458,7 +459,7 @@ async function runGit(
       maxBuffer: 2 * 1024 * 1024,
       windowsHide: true,
       env: toolProcessEnvironment({
-          ...process.env,
+          ...workspaceGitEnvironment(process.env),
           ...(options.remote || readOnly ? {
           ...(options.remote ? { GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" } : {}),
           GIT_OPTIONAL_LOCKS: "0",
