@@ -27,7 +27,7 @@ async function waitForChange(changes: WorkspaceChange[]): Promise<WorkspaceChang
   throw new Error("Workspace watcher did not emit a change in time.");
 }
 
-test("batches regular file changes and ignores generated directories", async () => {
+test("reports regular file changes and ignores generated directories", async () => {
   const root = await makeWorkspace();
   const changes: WorkspaceChange[] = [];
   const watcher = createWorkspaceWatcher({
@@ -38,17 +38,27 @@ test("batches regular file changes and ignores generated directories", async () 
   try {
     await writeFile(join(root, "one.txt"), "one");
     await writeFile(join(root, "two.txt"), "two");
-    const change = await waitForChange(changes);
-    expect(change.root).toBe(root);
-    expect(change.paths).toContain("one.txt");
-    expect(change.paths).toContain("two.txt");
-    expect(change.git).toBe(false);
+    // Native watchers may deliver consecutive writes in separate batches.
+    const deadline = Date.now() + 8_000;
+    const observed = new Set<string>();
+    while (Date.now() < deadline) {
+      for (const change of changes) {
+        expect(change.root).toBe(root);
+        expect(change.git).toBe(false);
+        for (const path of change.paths) observed.add(path);
+      }
+      if (observed.has("one.txt") && observed.has("two.txt")) break;
+      await new Promise((resolveWait) => setTimeout(resolveWait, 20));
+    }
+    expect([...observed]).toContain("one.txt");
+    expect([...observed]).toContain("two.txt");
 
     changes.length = 0;
     await mkdir(join(root, "node_modules"));
     await writeFile(join(root, "node_modules", "ignored.txt"), "ignored");
     await new Promise((resolveWait) => setTimeout(resolveWait, 150));
-    expect(changes).toEqual([]);
+    expect(changes.flatMap((change) => change.paths)
+      .filter((path) => path.startsWith("node_modules"))).toEqual([]);
   } finally {
     watcher.close();
   }
