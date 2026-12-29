@@ -711,6 +711,7 @@ export const zhCN = {
   "mainRuntime.goalPausedSendBlocked": "当前目标已暂停；请先使用 /goal resume，或切换回普通模式发送其他消息。",
   "mainRuntime.goalProgress": "目标继续推进：{progress}",
   "mainRuntime.goalProgressing": "目标继续推进…",
+  "mainRuntime.goalRecovering": "正在重新连接模型以继续目标（第 {attempt} 次）…",
   "mainRuntime.goalResumed": "目标已恢复。",
   "mainRuntime.goalSaved": "目标已保存。",
   "mainRuntime.goalStopBlocked": "目标已阻塞",

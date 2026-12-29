@@ -713,6 +713,7 @@ export const ko: Record<TranslationKey, string> = {
   "mainRuntime.goalPausedSendBlocked": "현재 목표가 일시 중지되었습니다. 먼저 /goal resume를 사용하거나 기본 모드로 전환하세요.",
   "mainRuntime.goalProgress": "목표 계속 진행 중: {progress}",
   "mainRuntime.goalProgressing": "목표 계속 진행 중…",
+  "mainRuntime.goalRecovering": "목표를 계속하기 위해 모델에 다시 연결 중 ({attempt}번째 시도)…",
   "mainRuntime.goalResumed": "목표를 다시 시작했습니다.",
   "mainRuntime.goalSaved": "목표를 저장했습니다.",
   "mainRuntime.goalStopBlocked": "목표 차단됨",

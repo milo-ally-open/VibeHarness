@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { startServer } from "../server.js";
 
 test.each([
-  { setInAdvance: true, interrupt: false },
-  { setInAdvance: false, interrupt: false },
-  { setInAdvance: true, interrupt: true },
-])("goal continuation completes with setup $setInAdvance and interruption $interrupt", async ({ setInAdvance, interrupt }) => {
+  { setInAdvance: true, interrupt: false, cancelDuringRecovery: false },
+  { setInAdvance: false, interrupt: false, cancelDuringRecovery: false },
+  { setInAdvance: true, interrupt: true, cancelDuringRecovery: false },
+  { setInAdvance: true, interrupt: true, cancelDuringRecovery: true },
+])("goal continuation setup $setInAdvance, interruption $interrupt, cancellation $cancelDuringRecovery", async ({ setInAdvance, interrupt, cancelDuringRecovery }) => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-goal-continuation-"));
   const keys = ["VIBEHARNESS_WORKSPACE_ROOT", "VIBEHARNESS_CONFIG_DIR", "VIBEHARNESS_CREDENTIALS_KEY", "XDG_DATA_HOME"] as const;
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
@@ -87,10 +88,40 @@ test.each([
       message: "Verify the result.", model: `custom/${saved.id}/mock`, permissionMode: "full", sessionMode: "goal",
     });
     expect(run.status).toBe(200);
-    const frames = (await run.text()).split(/\r?\n\r?\n/).flatMap((frame) => {
+    let streamText = "";
+    if (cancelDuringRecovery) {
+      const reader = run.body!.getReader();
+      const decoder = new TextDecoder();
+      let cancelled = false;
+      while (true) {
+        const { value, done } = await reader.read();
+        streamText += decoder.decode(value, { stream: !done });
+        if (!cancelled && streamText.includes('"type":"goal_recovering"')) {
+          const abort = await post(`/api/sessions/${session.id}/abort`, {});
+          expect(abort.status).toBe(202);
+          cancelled = true;
+        }
+        if (done) break;
+      }
+      expect(cancelled).toBe(true);
+    } else {
+      streamText = await run.text();
+    }
+    const frames = streamText.split(/\r?\n\r?\n/).flatMap((frame) => {
       const data = frame.split(/\r?\n/).find((line) => line.startsWith("data: "));
       return data ? [JSON.parse(data.slice(6)) as Record<string, unknown>] : [];
     });
+    if (cancelDuringRecovery) {
+      expect(frames.find((event) => event.type === "goal_recovering")).toMatchObject({ attempt: 1 });
+      expect(frames.filter((event) => event.type === "error")).toEqual([
+        expect.objectContaining({ error: expect.objectContaining({ name: "AbortError" }) }),
+      ]);
+      expect(frames.filter((event) => event.type === "done")).toHaveLength(0);
+      expect(goalCalls).toBe(1);
+      const detail = await fetch(`${base}/api/sessions/${session.id}`).then((response) => response.json());
+      expect(detail).toMatchObject({ session: { goal: { status: "active" } } });
+      return;
+    }
     expect(frames.filter((event) => event.type === "goal_continuation")).toHaveLength(interrupt ? 2 : 1);
     expect(frames.filter((event) => event.type === "error")).toHaveLength(0);
     expect(frames.find((event) => event.type === "goal_stopped")).toMatchObject({ reason: "goal_complete" });

@@ -713,6 +713,7 @@ export const ja: Record<TranslationKey, string> = {
   "mainRuntime.goalPausedSendBlocked": "現在の目標は一時停止中です。先に /goal resume を使うか、通常モードに切り替えて送信してください。",
   "mainRuntime.goalProgress": "目標を続行中：{progress}",
   "mainRuntime.goalProgressing": "目標を続行中…",
+  "mainRuntime.goalRecovering": "目標を続行するためモデルに再接続中（{attempt} 回目）…",
   "mainRuntime.goalResumed": "目標を再開しました。",
   "mainRuntime.goalSaved": "目標を保存しました。",
   "mainRuntime.goalStopBlocked": "目標がブロックされました",

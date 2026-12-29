@@ -4619,6 +4619,12 @@ function App() {
       ...(runTurnIndex === undefined ? {} : { turnIndex: runTurnIndex }),
       ...(runAttemptId === undefined ? {} : { runAttemptId }),
     } as AgentEvent;
+    if (data.type === "goal_recovering") {
+      const status = translate("mainRuntime.goalRecovering", { attempt: Number(data.attempt ?? 1) });
+      updateSessionRun(runSessionId, (current) => ({ ...current, busy: true, toolProgress: null, status }));
+      if (sessionIdRef.current === runSessionId) setStatus(status);
+      return;
+    }
     if (data.type === "goal_continuation") {
       batch.flush();
       completionTracker.terminal = false;

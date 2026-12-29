@@ -713,6 +713,7 @@ export const en: Record<TranslationKey, string> = {
   "mainRuntime.goalPausedSendBlocked": "The current goal is paused; run /goal resume first or switch back to default mode.",
   "mainRuntime.goalProgress": "Goal progressing: {progress}",
   "mainRuntime.goalProgressing": "Goal progressing…",
+  "mainRuntime.goalRecovering": "Reconnecting the model for Goal (attempt {attempt})…",
   "mainRuntime.goalResumed": "Goal resumed.",
   "mainRuntime.goalSaved": "Goal saved.",
   "mainRuntime.goalStopBlocked": "Goal blocked",

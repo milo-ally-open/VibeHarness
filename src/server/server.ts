@@ -1652,6 +1652,12 @@ export async function startServer(options: {
                 ? goalProviderRecoveryDelay(deferredGoalError, currentGoal, goalProviderRecoveries, queued.length > 0)
                 : undefined;
               if (delay !== undefined) {
+                sse(response, "agent", {
+                  type: "goal_recovering",
+                  runId: segmentRunId,
+                  attempt: goalProviderRecoveries + 1,
+                  delayMs: delay,
+                });
                 try {
                   await waitForTimeout(delay, undefined, { signal: controller.signal });
                 } catch (error) {
@@ -1738,8 +1744,16 @@ export async function startServer(options: {
             });
           }
           if (!response.writableEnded) {
-            if (!terminalSent && !controller.signal.aborted) {
-              sse(response, "agent", { type: "done", runId: segmentRunId });
+            if (!terminalSent) {
+              if (controller.signal.aborted) {
+                const reason = controller.signal.reason;
+                sse(response, "agent", {
+                  type: "error", runId: segmentRunId,
+                  error: { name: "AbortError", message: reason instanceof Error ? reason.message : "Run cancelled." },
+                });
+              } else {
+                sse(response, "agent", { type: "done", runId: segmentRunId });
+              }
             }
             await emitSessionUsageSnapshot();
             sse(response, "agent", {
