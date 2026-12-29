@@ -22,6 +22,7 @@ const MAX_PDF_CACHE_ENTRIES = 500;
 export interface PdfDocument {
   readonly pageCount: number;
   pageText(page: number): Promise<string>;
+  destroy?(): Promise<void>;
 }
 
 export type PdfLoader = (data: Uint8Array) => Promise<PdfDocument>;
@@ -40,15 +41,18 @@ export interface PdfTextOptions {
   readonly maxChars?: number;
   readonly cacheRoot?: string;
   readonly cache?: boolean;
+  readonly signal?: AbortSignal;
 }
 
 const defaultPdfLoader: PdfLoader = async (data) => {
   const specifier = "pdfjs-dist/legacy/build/pdf.mjs";
   const pdfjs = await import(specifier) as unknown as {
     getDocument(options: Record<string, unknown>): {
+      destroy(): Promise<void>;
       promise: Promise<{
         numPages: number;
         getPage(page: number): Promise<{
+          cleanup(): void;
           getTextContent(): Promise<{
             items: Array<{ str?: string; hasEOL?: boolean }>;
           }>;
@@ -56,22 +60,32 @@ const defaultPdfLoader: PdfLoader = async (data) => {
       }>;
     };
   };
-  const document = await pdfjs.getDocument({
+  const task = pdfjs.getDocument({
     data: new Uint8Array(data),
     disableFontFace: true,
     isEvalSupported: false,
     useSystemFonts: true,
     verbosity: 0,
-  }).promise;
+  });
+  const document = await task.promise.catch(async (error: unknown) => {
+    await task.destroy();
+    throw error;
+  });
 
   return {
     pageCount: document.numPages,
     async pageText(page) {
-      const content = await (await document.getPage(page)).getTextContent();
-      return content.items.map((item) =>
-        `${item.str ?? ""}${item.hasEOL ? "\n" : ""}`,
-      ).join("");
+      const pageHandle = await document.getPage(page);
+      try {
+        const content = await pageHandle.getTextContent();
+        return content.items.map((item) =>
+          `${item.str ?? ""}${item.hasEOL ? "\n" : ""}`,
+        ).join("");
+      } finally {
+        pageHandle.cleanup();
+      }
     },
+    destroy: () => task.destroy(),
   };
 };
 
@@ -85,7 +99,20 @@ export async function readPdfText(
     throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
   }
 
-  const data = await readFile(file);
+  options.signal?.throwIfAborted();
+  const data = await readFile(file, options.signal ? { signal: options.signal } : undefined);
+  return readPdfTextBytes(data, options);
+}
+
+/** Reuse the same PDF bytes for text extraction and visual rendering. */
+export async function readPdfTextBytes(
+  data: Uint8Array,
+  options: PdfTextOptions & { readonly loader?: PdfLoader } = {},
+): Promise<PdfTextResult> {
+  options.signal?.throwIfAborted();
+  if (data.byteLength > MAX_PDF_BYTES) {
+    throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
+  }
   const dataHash = createHash("sha256").update(data).digest("hex");
   const maxChars = options.maxChars ?? MAX_PDF_PREVIEW_CHARS;
   const selection = options.pages?.trim() ?? "default";
@@ -94,11 +121,12 @@ export async function readPdfText(
     : await ensurePdfCacheDirectory(options.cacheRoot).catch(() => undefined);
   if (cacheDir) {
     const rangeHash = createHash("sha256")
-      .update(`${selection}:${maxChars}`)
+      .update(`v2:${selection}:${maxChars}`)
       .digest("hex");
     const cacheFileName = `${dataHash}-${rangeHash}.json`;
     const cachePath = join(cacheDir, cacheFileName);
     const cached = await readCachedResult(cachePath, dataHash);
+    options.signal?.throwIfAborted();
     if (cached) return { ...cached, cached: true };
     const result = await extractPdfText(data, options.loader ?? defaultPdfLoader, options);
     await writeCachedResult(cacheDir, cachePath, dataHash, result);
@@ -116,60 +144,59 @@ export async function extractPdfText(
     throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
   }
 
+  options.signal?.throwIfAborted();
   const document = await loader(data);
-  const previewLimit = Math.max(
-    512,
-    Math.min(MAX_PDF_PREVIEW_CHARS, options.maxChars ?? MAX_PDF_PREVIEW_CHARS),
-  );
-  const pageCount = Math.max(0, document.pageCount);
-  const requested = parsePdfPageRange(options.pages, pageCount);
-  const selectedPages = requested.pages;
-  const pages: Array<{ page: number; text: string }> = [];
-  let characters = 0;
-  let usedCharacters = 0;
+  try {
+    const previewLimit = Math.max(
+      512,
+      Math.min(MAX_PDF_PREVIEW_CHARS, options.maxChars ?? MAX_PDF_PREVIEW_CHARS),
+    );
+    const pageCount = Math.max(0, document.pageCount);
+    const selectedPages = parsePdfPageRange(options.pages, pageCount).pages;
+    const pages: Array<{ page: number; text: string }> = [];
+    let characters = 0;
+    let usedCharacters = 0;
 
-  for (const page of selectedPages) {
-    const text = (await document.pageText(page)).trim();
-    characters += text.length;
-    const pageText = text.slice(0, MAX_PDF_PAGE_CHARS);
-    const prefix = `[page ${page}]`;
-    const remaining = previewLimit - usedCharacters;
-    if (remaining <= prefix.length) break;
-    const boundedText = pageText.slice(0, remaining - prefix.length - 1);
-    const truncated = boundedText.length < text.length;
-    const section = text.length === 0
-      ? `${prefix} (no extractable text)`
-      : `${prefix}\n${boundedText}${truncated ? "\n... [page truncated]" : ""}`;
-    pages.push({ page, text: section });
-    usedCharacters += section.length + 1;
+    for (const page of selectedPages) {
+      options.signal?.throwIfAborted();
+      const prefix = `[page ${page}]`;
+      const remaining = previewLimit - usedCharacters;
+      // Stop before extracting pages that cannot fit in the response.
+      if (remaining <= prefix.length + 1) break;
+      const text = (await document.pageText(page)).trim();
+      characters += text.length;
+      const boundedText = text.slice(0, Math.min(MAX_PDF_PAGE_CHARS, remaining - prefix.length - 1));
+      const truncated = boundedText.length < text.length;
+      const section = text.length === 0
+        ? `${prefix} (no extractable text)`
+        : `${prefix}\n${boundedText}${truncated ? "\n... [page truncated]" : ""}`;
+      pages.push({ page, text: section });
+      usedCharacters += section.length + 1;
+    }
+
+    const averageCharacters = pages.length === 0 ? 0 : characters / pages.length;
+    const scanned = pageCount === 0 || averageCharacters < 50;
+    const nextSelected = selectedPages[pages.length];
+    const lastRequested = selectedPages.at(-1) ?? 0;
+    const continuation = nextSelected !== undefined
+      ? `\n... [selected pages remain; call read with pages="${selectedPages.slice(pages.length).join(",")}"]`
+      : lastRequested < pageCount
+        ? `\n... [more pages available; call read with pages="${lastRequested + 1}-${Math.min(
+          pageCount,
+          lastRequested + MAX_PDF_PAGES_PER_REQUEST,
+        )}" to continue]`
+        : "";
+    const output = [
+      `PDF text preview (${pageCount} pages; extracted ${characters} characters; selected ${selectedPages.join(", ")}):`,
+      ...pages.map((page) => page.text),
+      ...(scanned ? ["This PDF has little or no extractable text; it may be a scan."] : []),
+      continuation,
+    ].filter(Boolean).join("\n\n");
+
+    return { output, scanned, pages: pageCount, extractedPages: pages.length, characters, cached: false };
+  } finally {
+    await document.destroy?.();
   }
-
-  const averageCharacters = selectedPages.length === 0
-    ? 0
-    : characters / selectedPages.length;
-  const scanned = pageCount === 0 || averageCharacters < 50;
-  const lastRequested = selectedPages.at(-1) ?? 0;
-  const continuation = lastRequested < pageCount
-    ? `\n... [more pages available; call read with pages="${lastRequested + 1}-${Math.min(
-      pageCount,
-      lastRequested + MAX_PDF_PAGES_PER_REQUEST,
-    )}" to continue]`
-    : "";
-  const output = [
-    `PDF text preview (${pageCount} pages; extracted ${characters} characters; selected ${selectedPages.join(", ")}):`,
-    ...pages.map((page) => page.text),
-    ...(scanned ? ["This PDF has little or no extractable text; it may be a scan."] : []),
-    continuation,
-  ].filter(Boolean).join("\n\n");
-
-  return {
-    output,
-    scanned,
-    pages: pageCount,
-    extractedPages: pages.length,
-    characters,
-    cached: false,
-  };
 }
 
 async function ensurePdfCacheDirectory(customCacheRoot?: string): Promise<string> {

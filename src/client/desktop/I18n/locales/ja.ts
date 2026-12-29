@@ -281,7 +281,7 @@ export const ja: Record<TranslationKey, string> = {
   "composerImages.defaultName": "画像",
   "composerImages.readError": "画像を読み込めませんでした。",
   "composerImages.tooLarge": "画像サイズが大きすぎます：{name}",
-  "composerAttachments.tooLarge": "ファイルが 16 MiB を超えています：{name}",
+  "composerAttachments.tooLarge": "ファイルが {limit} MiB を超えています：{name}",
   "composerAttachments.workspaceRequired": "ファイルを追加する前にワークスペースを選択してください。",
   "composerAttachments.retry": "再試行",
   "composerImages.unsupportedType": "未対応の画像形式です：{type}",

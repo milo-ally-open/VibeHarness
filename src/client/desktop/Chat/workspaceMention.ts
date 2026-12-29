@@ -7,6 +7,19 @@ export type WorkspaceMention = {
   readonly displayPath: string;
 };
 
+/** Quote paths containing characters that terminate a bare @ reference. */
+export function needsQuotedMention(path: string): boolean {
+  return /[\s@"'(),，。；：、！？（）\[\]{}<>]/u.test(path);
+}
+
+/** Keep an @ inside an unfinished quoted path from starting a new query. */
+export function findMentionStart(value: string, caret: number): number {
+  if (caret <= 0) return -1;
+  const quoted = value.lastIndexOf('@"', caret - 1);
+  if (quoted >= 0 && !value.slice(quoted + 2, caret).includes('"')) return quoted;
+  return value.lastIndexOf("@", caret - 1);
+}
+
 /** Highlight matching characters in order, including matches across directory names. */
 export function mentionHighlight(text: string, query: string): Array<{ text: string; matched: boolean }> {
   const needle = query.toLocaleLowerCase().replace(/\s/g, "");

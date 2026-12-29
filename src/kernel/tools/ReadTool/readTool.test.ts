@@ -499,6 +499,25 @@ test("read chooses text, generated source images, or both on demand", async () =
   } finally { await runtime.dispose(); }
 });
 
+test("read_many selects visual output per file in auto mode and honors text mode", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "diagram.png"), ONE_PIXEL_PNG);
+  await writeFile(join(workspaceRoot, "notes.txt"), "Notes for the diagram.");
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { sessionId: "session-batch-visual", runId: "run-batch-visual", model: "test-model" };
+    const result = await catalog.execute("read_many", { paths: ["diagram.png", "notes.txt"] }, context);
+    expect(result.images).toHaveLength(1);
+    expect(result.images?.[0]?.label).toContain("diagram.png");
+    expect(result.content).toContain("Notes for the diagram.");
+    const textOnly = await catalog.execute("read_many", {
+      paths: ["diagram.png", "notes.txt"], modality: "text",
+    }, context);
+    expect(textOnly.images).toBeUndefined();
+    expect(textOnly.content).toContain("metadata only");
+  } finally { await runtime.dispose(); }
+});
+
 test("read tool attaches a workspace image for a vision-capable selected model", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
   await writeFile(join(workspaceRoot, "diagram.png"), ONE_PIXEL_PNG);

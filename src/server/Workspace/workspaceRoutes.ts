@@ -12,7 +12,7 @@ import {
 } from "@vibeharness/agent";
 import { coalesceServerWork, readJson, sendJson } from "../Http/module.js";
 import { searchWorkspaceSnapshot } from "./workspaceSearch.js";
-import { MAX_ATTACHMENT_REQUEST_BYTES, saveWorkspaceAttachment } from "./workspaceAttachments.js";
+import { MAX_ATTACHMENT_REQUEST_BYTES, saveWorkspaceAttachment, streamWorkspaceAttachment } from "./workspaceAttachments.js";
 
 const MAX_EDITABLE_FILE_BYTES = 1_048_576;
 const MAX_WORKSPACE_WRITE_REQUEST_BYTES = 5 * 1_048_576;
@@ -114,6 +114,22 @@ export async function handleWorkspaceRoutes(input: {
     const query = (searchParams.get("query") ?? "").slice(0, 200);
     const result = await searchWorkspaceSnapshot(selected ? [selected] : activeFolders, query);
     sendJson(response, 200, result);
+    return true;
+  }
+  if (method === "POST" && pathname === "/api/attachments/binary") {
+    const targetFolder = selectFolder(searchParams.get("folder"));
+    if (!targetFolder) {
+      sendJson(response, 404, { error: "Unknown workspace folder." });
+      return true;
+    }
+    try {
+      const attachment = await streamWorkspaceAttachment(targetFolder.path, searchParams.get("name") ?? "", request);
+      const path = activeFolders.length > 1 ? `${targetFolder.alias}/${attachment.path}` : attachment.path;
+      sendJson(response, 201, { path, name: attachment.name });
+    } catch (error) {
+      if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
+      sendJson(response, error instanceof RangeError ? 413 : 400, { error: error.message });
+    }
     return true;
   }
   if (method === "POST" && pathname === "/api/attachments") {

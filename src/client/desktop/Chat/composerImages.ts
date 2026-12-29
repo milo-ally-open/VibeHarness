@@ -1,5 +1,6 @@
 import { translate } from "../I18n/i18n.js";
 import { MAX_MESSAGE_IMAGES, MAX_IMAGE_BASE64_LENGTH } from "@vibeharness/model";
+import { composerImageMime } from "./composerAttachments.js";
 
 export type ComposerImage = {
   readonly id: string;
@@ -50,6 +51,10 @@ function resizeImage(
 
 /** Prepare an image like MeowCode's composer: preserve GIF, resize/compress other types. */
 export async function prepareComposerImage(file: File): Promise<ComposerImage> {
+  const inferred = composerImageMime(file);
+  if (inferred && !SUPPORTED_IMAGE_TYPES.has(file.type)) {
+    file = new File([file], file.name, { type: inferred, lastModified: file.lastModified });
+  }
   if (!SUPPORTED_IMAGE_TYPES.has(file.type)) {
     throw new TypeError(translate("composerImages.unsupportedType", { type: file.type || file.name }));
   }

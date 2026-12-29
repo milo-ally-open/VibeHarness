@@ -77,6 +77,30 @@ it("identifies scanned PDFs with no useful text layer", async () => {
   expect(result.output).toContain("little or no extractable text");
 });
 
+it("reports unreturned selected pages and releases the document when the preview fills", async () => {
+  const readPages: number[] = [];
+  let destroyed = false;
+  const result = await extractPdfText(new Uint8Array([1]), async () => ({
+    pageCount: 9,
+    async pageText(page) { readPages.push(page); return "x".repeat(2000); },
+    async destroy() { destroyed = true; },
+  }), { pages: "2,5,9", maxChars: 512 });
+  expect(readPages).toEqual([2]);
+  expect(result.output).toContain('pages="5,9"');
+  expect(destroyed).toBe(true);
+});
+
+it("releases the document if extraction fails or is cancelled", async () => {
+  const controller = new AbortController();
+  let destroyed = false;
+  await expect(extractPdfText(new Uint8Array([1]), async () => ({
+    pageCount: 2,
+    async pageText() { controller.abort(); return "first page"; },
+    async destroy() { destroyed = true; },
+  }), { signal: controller.signal })).rejects.toThrow();
+  expect(destroyed).toBe(true);
+});
+
 it("parses explicit page ranges and enforces the per-call cap", () => {
   expect(parsePdfPageRange("1-3, 5", 8).pages).toEqual([1, 2, 3, 5]);
   expect(parsePdfPageRange("1-30", 4).pages).toEqual([1, 2, 3, 4]);

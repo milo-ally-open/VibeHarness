@@ -100,9 +100,9 @@ import {
 } from "./Chat/module.js";
 import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
-import { attachmentReferences, createPendingComposerFiles, isComposerImage, MAX_ATTACHMENT_BYTES, readAttachmentData, type ComposerAttachment, type PendingComposerFile } from "./Chat/composerAttachments.js";
+import { attachmentReferences, binaryAttachmentUrl, createPendingComposerFiles, isInlineComposerImage, MAX_FILE_ATTACHMENT_BYTES, type ComposerAttachment, type PendingComposerFile } from "./Chat/composerAttachments.js";
 import { useComposerFiles } from "./Chat/useComposerFiles.js";
-import { deleteComposerMention, mentionHighlight, splitComposerMentions, type WorkspaceMention } from "./Chat/workspaceMention.js";
+import { deleteComposerMention, findMentionStart, mentionHighlight, needsQuotedMention, splitComposerMentions, type WorkspaceMention } from "./Chat/workspaceMention.js";
 import { ComposerMentionMirror } from "./Chat/composerMentionMirror.js";
 import { WorkspaceFileIcon } from "./Workspace/workspaceFileIcon.js";
 import { ApprovalDialog, type ApprovalPrompt } from "./Chat/approvalDialog.js";
@@ -154,7 +154,7 @@ import {
   MODE_SLASH_COMMANDS,
   filterSlashCommands,
   encodePluginCommandPrompt,
-  encodeSkillReferencePrompt,
+  encodeComposerReferences,
   bindSlashSkill,
   type InstalledSlashSkill,
   encodeTypedPluginCommand,
@@ -180,6 +180,7 @@ import {
   type SlashSkillSuggestion,
 } from "./Chat/slashCommands.js";
 import { SlashCommandMenu } from "./Chat/slashCommandMenu.js";
+import { ComposerAddMenu, type ComposerPlugin } from "./Chat/composerAddMenu.js";
 import {
   formatManualCompactionError,
   requestManualCompaction,
@@ -379,7 +380,7 @@ type MentionQuery = {
 };
 
 function findMentionQuery(value: string, caret: number): MentionQuery | null {
-  const start = value.lastIndexOf("@", Math.max(0, caret - 1));
+  const start = findMentionStart(value, caret);
   if (start < 0) return null;
   const previous = value[start - 1];
   if (previous && /[\w.+-]/.test(previous)) return null;
@@ -698,7 +699,6 @@ function App() {
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [fullAccessConfirmation, setFullAccessConfirmation] = useState<FullAccessTarget | null>(null);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
-  const [plusFlyout, setPlusFlyout] = useState<"plugins" | "skills" | null>(null);
   const [composerMode, setComposerMode] = useState<ComposerMode>(() => {
     const pending = localStorage.getItem("vibeharness.pendingComposerMode");
     return pending === "plan" || pending === "goal" || pending === "learn" ? pending : "default";
@@ -782,6 +782,7 @@ function App() {
   const [selectedSlashCommand, setSelectedSlashCommand] =
     useState<SlashCommandSuggestion | null>(null);
   const [selectedSlashSkills, setSelectedSlashSkills] = useState<SlashSkillSuggestion[]>([]);
+  const [selectedComposerPlugins, setSelectedComposerPlugins] = useState<ComposerPlugin[]>([]);
   const [sessionRuns, setSessionRuns] = useState<Record<string, SessionRunView>>({});
   const sessionRunsRef = useRef(sessionRuns);
   sessionRunsRef.current = sessionRuns;
@@ -996,7 +997,7 @@ function App() {
   const [installedPlugins, setInstalledPlugins] = useState<readonly { id: string; name: string; enabled: boolean }[]>([]);
   useEffect(() => {
     setInstalledPlugins([]);
-    if (!workspace || plusFlyout !== "plugins") return;
+    if (!workspace) return;
     let active = true;
     let requestId = 0;
     const refresh = (scan = false) => {
@@ -1018,7 +1019,7 @@ function App() {
       window.removeEventListener("vibe-harness:extension-discovery-changed", onChange);
       window.removeEventListener("vibe-harness:extensions-changed", onChange);
     };
-  }, [workspace, plusFlyout]);
+  }, [workspace]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => initialUiState.settingsSection);
   const [openAI, setOpenAI] = useState(false);
   const [openAIReasoningEffort, setOpenAIReasoningEffort] = useState("");
@@ -1444,6 +1445,7 @@ function App() {
   useEffect(() => {
     setSelectedSlashCommand(null);
     setSelectedSlashSkills([]);
+    setSelectedComposerPlugins([]);
     setInputHistoryState(INITIAL_INPUT_HISTORY_STATE);
   }, [session?.id]);
 
@@ -1657,7 +1659,6 @@ function App() {
       if (!(target instanceof Element)) return;
       if (!target.closest(".mc-pluswrap")) {
         setPlusMenuOpen(false);
-        setPlusFlyout(null);
       }
       if (!target.closest(".mc-composer__accesswrap")) setPermissionMenuOpen(false);
       if (!target.closest(".mc-composer__agentwrap")) setWorkflowMenuOpen(false);
@@ -3848,7 +3849,7 @@ function App() {
     if (!mentionQuery) return;
     const isDirectory = entry.type === "directory";
     const pathText = `${entry.displayPath}${isDirectory ? "/" : ""}`;
-    const quoted = mentionQuery.quoted || pathText.includes(" ");
+    const quoted = mentionQuery.quoted || needsQuotedMention(pathText);
     const inserted = quoted
       ? `@"${pathText}${isDirectory ? "" : '" '}`
       : `@${pathText}${isDirectory ? "" : " "}`;
@@ -3875,6 +3876,7 @@ function App() {
   }
 
   function insertSlashSuggestion(command: SlashCommandSuggestion) {
+    setSelectedComposerPlugins([]);
     const next = replaceSlashCommandMatch(
       draft,
       slashMatch,
@@ -3976,6 +3978,14 @@ function App() {
     });
   }
 
+  function selectComposerPlugin(plugin: ComposerPlugin) {
+    setSelectedSlashCommand(null);
+    setSelectedComposerPlugins((items) => items.some((item) => item.id === plugin.id) ? items : [...items, plugin]);
+    setDraftQueueId(null);
+    setMentionQuery(null);
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
   async function send(override?: {
     readonly content: string;
     readonly mode: ComposerMode;
@@ -3990,7 +4000,7 @@ function App() {
       composerModeRef.current = override.mode;
       setComposerMode(override.mode);
     }
-    const typedGoalCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0
+    const typedGoalCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0 && selectedComposerPlugins.length === 0
       ? parseGoalSlashCommand(draft)
       : null;
     if (typedGoalCommand) {
@@ -4025,7 +4035,7 @@ function App() {
       else await changeGoal(typedGoalCommand.action, undefined, target);
       return;
     }
-    const typedModeCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0
+    const typedModeCommand = !override && !selectedSlashCommand && selectedSlashSkills.length === 0 && selectedComposerPlugins.length === 0
       ? parseModeSlashCommand(draft)
       : null;
     if (typedModeCommand && !typedModeCommand.task) {
@@ -4066,8 +4076,8 @@ function App() {
     }
     const rawContent = override?.content ?? typedModeCommand?.task ?? (selectedSlashCommand
       ? encodePluginCommandPrompt(selectedSlashCommand, draft.trim())
-      : selectedSlashSkills.length > 0
-        ? encodeSkillReferencePrompt(boundSlashSkills, draft.trim())
+      : selectedSlashSkills.length > 0 || selectedComposerPlugins.length > 0
+        ? encodeComposerReferences(boundSlashSkills, selectedComposerPlugins, draft.trim())
         : encodeTypedPluginCommand(draft.trim(), slashCommands));
     const content = override?.content !== undefined
       ? rawContent
@@ -4076,7 +4086,7 @@ function App() {
         content: rawContent,
         defaultPrompt: translate("chat.learnDefaultPrompt"),
         hasImages: sentImages.length > 0,
-        hasStructuredSelection: Boolean(selectedSlashCommand || selectedSlashSkills.length > 0),
+        hasStructuredSelection: Boolean(selectedSlashCommand || selectedSlashSkills.length > 0 || selectedComposerPlugins.length > 0),
       });
     const submittedAttachments = override ? [] : composerAttachments;
     const references = attachmentReferences(submittedAttachments);
@@ -4085,10 +4095,11 @@ function App() {
     const submittedDraftRevision = composerDraftRevisionRef.current;
     const submittedSlashCommand = selectedSlashCommand;
     const submittedSlashSkills = selectedSlashSkills;
+    const submittedComposerPlugins = selectedComposerPlugins;
     const submittedMentionQuery = mentionQuery;
     const queuedPromptId = override?.queuedPromptId ?? draftQueueId;
     if ((!text && sentImages.length === 0)
-      || (!override && selectedSlashSkills.length > 0 && !draft.trim())) return;
+      || (!override && (selectedSlashSkills.length > 0 || selectedComposerPlugins.length > 0) && !draft.trim())) return;
     if (!override && submittedDraft.trim()) {
       setSentInputHistory((current) => appendInputHistory(current, submittedDraft));
       setInputHistoryState(INITIAL_INPUT_HISTORY_STATE);
@@ -4115,6 +4126,7 @@ function App() {
         setComposerAttachments([]);
         setSelectedSlashCommand(null);
         setSelectedSlashSkills([]);
+        setSelectedComposerPlugins([]);
         setDraftQueueId(null);
         setMentionQuery(null);
         return;
@@ -4136,6 +4148,7 @@ function App() {
       setComposerAttachments([]);
       setSelectedSlashCommand(null);
       setSelectedSlashSkills([]);
+      setSelectedComposerPlugins([]);
       setDraftQueueId(null);
       setMentionQuery(null);
       writeComposerDraft(sessionWorkspaceRef.current.get(activeSession.id) ?? workspace, null, "");
@@ -4174,6 +4187,7 @@ function App() {
           setComposerAttachments(submittedAttachments);
           setSelectedSlashCommand(submittedSlashCommand);
           setSelectedSlashSkills(submittedSlashSkills);
+          setSelectedComposerPlugins(submittedComposerPlugins);
           setDraftQueueId(queuedPromptId ?? null);
           setMentionQuery(submittedMentionQuery);
           writeComposerDraft(sessionWorkspaceRef.current.get(activeSession.id) ?? workspace, null, submittedDraft);
@@ -4229,6 +4243,7 @@ function App() {
       setComposerAttachments((current) => current === submittedAttachments ? [] : current);
       setSelectedSlashCommand((current) => current === submittedSlashCommand ? null : current);
       setSelectedSlashSkills((current) => current === submittedSlashSkills ? [] : current);
+      setSelectedComposerPlugins((current) => current === submittedComposerPlugins ? [] : current);
       setDraftQueueId((current) => current === queuedPromptId ? null : current);
       setMentionQuery((current) => current === submittedMentionQuery ? null : current);
     };
@@ -5059,20 +5074,22 @@ function App() {
     const { file, id } = entry;
     try {
       controller.signal.throwIfAborted();
-      if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(translate("composerAttachments.tooLarge", { name: file.name }));
-      if (isComposerImage(file)) {
+      if (file.size > MAX_FILE_ATTACHMENT_BYTES) {
+        throw new Error(translate("composerAttachments.tooLarge", {
+          name: file.name, limit: 512,
+        }));
+      }
+      if (isInlineComposerImage(file)) {
         if (!imageAllowed) throw new Error(translate("mainRuntime.maxImagesPerMessage", { count: MAX_COMPOSER_IMAGES }));
         const image = await prepareComposerImage(file);
         controller.signal.throwIfAborted();
         finishFile(id, { image });
       } else {
         if (!workspace) throw new Error(translate("composerAttachments.workspaceRequired"));
-        const data = await readAttachmentData(file);
-        controller.signal.throwIfAborted();
-        const attachment = await api<ComposerAttachment>("/api/attachments", {
+        const attachment = await api<ComposerAttachment>(binaryAttachmentUrl(file.name, composerFolder?.id), {
           method: "POST", signal: controller.signal,
-          body: JSON.stringify({ name: file.name, mimeType: file.type || "application/octet-stream", data,
-            ...(composerFolder?.id ? { folderId: composerFolder.id } : {}) }),
+          headers: { "content-type": "application/octet-stream" },
+          body: file,
         }, workspace);
         controller.signal.throwIfAborted();
         finishFile(id, { attachment });
@@ -5091,11 +5108,11 @@ function App() {
     const entries = createPendingComposerFiles(files);
     updatePending((items) => [...items, ...entries]);
     let remainingImages = Math.max(0, MAX_COMPOSER_IMAGES - composerImages.length
-      - pendingComposerFiles.filter((item) => item.status === "loading" && isComposerImage(item.file)).length);
+      - pendingComposerFiles.filter((item) => item.status === "loading" && isInlineComposerImage(item.file)).length);
     const jobs = entries.map((entry) => {
       const controller = new AbortController();
       attachmentControllers.current.set(entry.id, controller);
-      const imageAllowed = !isComposerImage(entry.file) || remainingImages-- > 0;
+      const imageAllowed = !isInlineComposerImage(entry.file) || remainingImages-- > 0;
       return { entry, controller, imageAllowed };
     });
     // Process sequentially to avoid decoding or uploading many large files at once.
@@ -6825,6 +6842,16 @@ function App() {
                     ><LuX size={12} /></button>
                   </span>)}
                 </div>}
+                {selectedComposerPlugins.length > 0 && <div className="mc-composer__skillrow">
+                  {selectedComposerPlugins.map((plugin) => <span className="mc-skillchip" key={plugin.id}>
+                    <LuPuzzle className="mc-skillchip__icon" size={14} />
+                    <span className="mc-skillchip__name">{plugin.name || plugin.id}</span>
+                    <button className="mc-skillchip__x" type="button" aria-label={translate("main.removeCommand")}
+                      onClick={() => setSelectedComposerPlugins((items) => items.filter((item) => item.id !== plugin.id))}>
+                      <LuX size={12} />
+                    </button>
+                  </span>)}
+                </div>}
                 <div className="mc-composer__header">
                 {workspace && composerFolder ? (
                   <div
@@ -7122,72 +7149,34 @@ function App() {
                     <div className="mc-pluswrap">
                       <button className="mc-composer__icon" type="button" title={translate("main.plusMenuTitle")}
                         aria-label={translate("main.plusMenuAria")} aria-haspopup="menu" aria-expanded={plusMenuOpen}
-                        onClick={() => { setPlusFlyout(null); setPlusMenuOpen((current) => !current); }}>
+                        onClick={() => setPlusMenuOpen((current) => !current)}>
                         <LuPlus size={18} />
                       </button>
-                      {plusMenuOpen && <div className="mc-plusmenu" role="menu" aria-label={translate("main.plusMenuDialogAria")}>
-                        <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy || uploadingAttachments}
-                          onClick={() => { setPlusMenuOpen(false); imageInputRef.current?.click(); }}>
-                          <LuPaperclip size={15} /><span>{translate("main.addFile")}</span>
-                        </button>
-                        <div className="mc-plusmenu__divider" />
-                        {(["plan", "goal", "learn"] as const).map((mode) => <button key={mode}
-                          className="mc-plusmenu__item" type="button" role="menuitemradio"
-                          aria-checked={composerMode === mode} data-active={composerMode === mode}
-                          onClick={() => {
-                            if (mode === "plan") {
-                              if (composerModeRef.current !== "plan") toggleSessionComposerMode(mode);
-                              setInspector(true);
-                              setInspectorTab("plan");
-                            } else if (mode === "goal") {
-                              if (composerModeRef.current !== "goal") toggleSessionComposerMode(mode);
-                              openGoalPanel();
-                            } else toggleSessionComposerMode(mode);
-                            setPlusMenuOpen(false);
-                          }}>
-                          {mode === "plan" ? <LuListChecks size={15} /> : mode === "goal" ? <LuTarget size={15} /> : <LuSparkles size={15} />}
-                          <span>{mode === "plan" ? translate("chat.planMode") : mode === "goal" ? translate("chat.goalMode") : translate("chat.learnMode")}</span>
-                          {composerMode === mode && <LuCheck size={14} />}
-                        </button>)}
-                        <div className="mc-plusmenu__divider" />
-                        <div className="mc-plusmenu__row" onMouseEnter={() => setPlusFlyout("plugins")}>
-                          <button className="mc-plusmenu__item" type="button" aria-haspopup="menu"
-                            aria-expanded={plusFlyout === "plugins"} data-active={plusFlyout === "plugins"}
-                            onClick={() => setPlusFlyout(plusFlyout === "plugins" ? null : "plugins")}>
-                            <LuPuzzle size={15} /><span>{translate("main.plugins")}</span><LuChevronRight size={14} />
-                          </button>
-                          {plusFlyout === "plugins" && <div className="mc-plusmenu__flyout" role="menu" aria-label={translate("main.selectPluginCmdAria")}>
-                            <div className="mc-plusmenu__group">{translate("plugins.installed")} · {installedPlugins.length}</div>
-                            {installedPlugins.map((plugin) => <button
-                              className="mc-plusmenu__item" type="button" role="menuitem" key={plugin.id}
-                              onClick={() => {
-                                setPluginDetailId(plugin.id); setPluginCategory("plugins"); setView("plugins");
-                                setPlusMenuOpen(false); setPlusFlyout(null);
-                              }}>
-                              <LuPuzzle size={14} /><span>{plugin.name || plugin.id}</span>
-                            </button>)}
-                            <button className="mc-plusmenu__item" type="button"
-                              onClick={() => { setPluginDetailId(""); setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); setPlusFlyout(null); }}>{translate("main.browsePlugins")}</button>
-                          </div>}
-                        </div>
-                        <div className="mc-plusmenu__row" onMouseEnter={() => setPlusFlyout("skills")}>
-                          <button className="mc-plusmenu__item" type="button" aria-haspopup="menu"
-                            aria-expanded={plusFlyout === "skills"} data-active={plusFlyout === "skills"}
-                            onClick={() => setPlusFlyout(plusFlyout === "skills" ? null : "skills")}>
-                            <LuSparkles size={15} /><span>{translate("main.skills")}</span><LuChevronRight size={14} />
-                          </button>
-                          {plusFlyout === "skills" && <div className="mc-plusmenu__flyout" role="menu" aria-label={translate("main.selectSkillAria")}>
-                            <div className="mc-plusmenu__group">{translate("main.availableSkills", { count: slashSkills.length })}</div>
-                            {slashSkills.slice(0, 12).map((skill) => <button className="mc-plusmenu__item" type="button"
-                              role="menuitem" key={skill.id} onClick={() => {
-                                setPlusMenuOpen(false); setPlusFlyout(null); void selectSlashSkill(skill);
-                              }}><LuSparkles size={14} /><span>{skill.name}{skill.installed ? "" : ` · ${translate("main.installAndUse")}`}</span>
-                            </button>)}
-                            {slashSkills.length === 0 && <button className="mc-plusmenu__item" type="button"
-                              onClick={() => { setPluginCategory("skills"); setView("plugins"); setPlusMenuOpen(false); }}>{translate("main.browseSkills")}</button>}
-                          </div>}
-                        </div>
-                      </div>}
+                      {plusMenuOpen && <ComposerAddMenu
+                        mode={composerMode} plugins={installedPlugins} commands={slashCommands}
+                        skills={slashSkills} icons={slashIcons} fileDisabled={busy || uploadingAttachments}
+                        onAddFile={() => { setPlusMenuOpen(false); imageInputRef.current?.click(); }}
+                        onMode={(mode) => {
+                          if (mode === "plan") {
+                            if (composerModeRef.current !== "plan") toggleSessionComposerMode(mode);
+                            setInspector(true); setInspectorTab("plan");
+                          } else if (mode === "goal") {
+                            if (composerModeRef.current !== "goal") toggleSessionComposerMode(mode);
+                            openGoalPanel();
+                          } else toggleSessionComposerMode(mode);
+                          setPlusMenuOpen(false);
+                        }}
+                        onPlugin={(plugin) => {
+                          const commands = slashCommands.filter((command) => command.source === "plugin:" + plugin.id);
+                          if (commands.length === 1) insertSlashSuggestion(commands[0]!);
+                          else selectComposerPlugin(plugin);
+                          setPlusMenuOpen(false);
+                        }}
+                        onCommand={(command) => { insertSlashSuggestion(command); setPlusMenuOpen(false); }}
+                        onSkill={(skill) => { setPlusMenuOpen(false); void selectSlashSkill(skill); }}
+                        onBrowse={() => { setPluginDetailId(""); setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); }}
+                        onClose={() => { setPlusMenuOpen(false); textareaRef.current?.focus(); }}
+                      />}
                     </div>
                     <div className="mc-composer__accesswrap">
                       <button

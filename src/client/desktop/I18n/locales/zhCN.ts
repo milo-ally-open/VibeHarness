@@ -279,7 +279,7 @@ export const zhCN = {
   "composerImages.defaultName": "图片",
   "composerImages.readError": "无法读取图片。",
   "composerImages.tooLarge": "图片过大：{name}",
-  "composerAttachments.tooLarge": "文件超过 16 MiB：{name}",
+  "composerAttachments.tooLarge": "文件超过 {limit} MiB：{name}",
   "composerAttachments.workspaceRequired": "请先选择工作区再添加文件。",
   "composerAttachments.retry": "重试",
   "composerImages.unsupportedType": "不支持的图片格式：{type}",

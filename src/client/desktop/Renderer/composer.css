@@ -1092,7 +1092,6 @@
 .mc-plusmenu__item > svg:first-child { flex: none; color: var(--fg-subtle); }
 .mc-plusmenu__item > svg:last-child { flex: none; margin-left: auto; color: var(--fg-subtle); }
 .mc-plusmenu__item > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mc-plusmenu__divider { height: 1px; margin: 6px 4px; background: var(--border); }
 .mc-plusmenu__row { position: relative; }
 .mc-plusmenu__group { padding: 5px 10px 7px; color: var(--fg-subtle); font-size: var(--fs-caption); }
 .mc-mode-chip {
@@ -1937,8 +1936,7 @@
   letter-spacing: 0.02em;
 }
 .mc-slashmenu__item {
-  display: grid;
-  grid-template-columns: 18px minmax(120px, 0.72fr) minmax(0, 1fr);
+  display: flex;
   align-items: center;
   gap: 9px;
   width: 100%;
@@ -1967,10 +1965,10 @@
 .mc-slashmenu__list { max-height: 250px; }
 .mc-slashmenu__list > li { min-width: 0; }
 .mc-slashmenu__title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 0 0 auto;
+  max-width: calc(100% - 36px);
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: var(--fs-sm);
   color: var(--fg);
   font-weight: var(--fw-medium);
@@ -1986,6 +1984,7 @@
   color: var(--fg);
 }
 .mc-slashmenu__desc {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2000,8 +1999,54 @@
   background: color-mix(in srgb, var(--bg-elevated) 88%, #15243b 12%);
   backdrop-filter: blur(22px) saturate(125%);
 }
+
+/* Composer menus share the slash list's anchor and scrolling behavior. */
+.mc-composer .mc-pluswrap { position: static; }
+.mc-mention.mc-addmenu {
+  display: block;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  width: 100%;
+  max-width: 100%;
+  max-height: min(450px, calc(100vh - 120px));
+  box-sizing: border-box;
+  overflow-y: auto;
+  z-index: 80;
+  animation-duration: 90ms;
+}
+.mc-addmenu__group {
+  padding: 7px 9px 3px;
+  color: var(--fg-subtlest);
+  font-size: var(--fs-xs);
+}
+.mc-addmenu__item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mc-addmenu__item:hover, .mc-addmenu__item:focus-visible { background: var(--surface-hover); }
+.mc-addmenu__item > svg, .mc-addmenu__item > img { flex: none; color: var(--fg-subtle); width: 16px; height: 16px; }
+.mc-addmenu__item > span {
+  flex: 0 0 auto;
+  max-width: calc(100% - 34px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mc-addmenu__item > small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-subtle); font-size: var(--fs-xs); }
 @media (max-width: 560px) {
-  .mc-slashmenu__item { grid-template-columns: 18px minmax(0, 0.9fr) minmax(0, 1fr); }
   .mc-slashmenu__desc { font-size: var(--fs-xs); }
 }
 
@@ -2036,11 +2081,6 @@
 }
 .mc-plusmenu__row {
   position: relative;
-}
-.mc-plusmenu__divider {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--border);
 }
 .mc-plusmenu__flyout {
   position: absolute;

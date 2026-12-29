@@ -8,6 +8,15 @@ const VISUAL_DOCUMENTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xl
 const IMAGES = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const VIDEOS = new Set([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"]);
 
+/** Avoid resolving model capabilities for plain text reads. */
+export function mayReadVisuals(path: string, mode?: ReadModality, includeImages?: boolean): boolean {
+  if (mode === "image" || mode === "both") return true;
+  if (mode === "text") return false;
+  const extension = extname(path).toLowerCase();
+  return IMAGES.has(extension) || VIDEOS.has(extension)
+    || (includeImages !== false && VISUAL_DOCUMENTS.has(extension));
+}
+
 /** Auto keeps source and tabular text cheap, and adds visuals for media and documents. */
 export function resolveReadModality(path: string, mode: ReadModality | undefined, vision: boolean, includeImages?: boolean): ResolvedReadModality {
   if (mode && mode !== "auto") {

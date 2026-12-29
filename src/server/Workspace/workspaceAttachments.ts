@@ -1,17 +1,23 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
 import { basename, join, relative, isAbsolute, sep } from "node:path";
 
 export const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 export const MAX_ATTACHMENT_REQUEST_BYTES = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 4096;
+export const MAX_STREAM_ATTACHMENT_BYTES = 512 * 1024 * 1024;
 
-/** Store an attachment under the selected workspace without exposing it to Git. */
-export async function saveWorkspaceAttachment(root: string, name: string, data: string) {
+function validateAttachmentName(name: string) {
   if (!name || name !== basename(name) || /[\\/\x00-\x1f<>:"|?*]/.test(name)
     || name === "." || name === ".." || /[. ]$/.test(name) || name.length > 160
     || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) {
     throw new TypeError("Invalid attachment filename.");
   }
+}
+
+/** Store an attachment under the selected workspace without exposing it to Git. */
+export async function saveWorkspaceAttachment(root: string, name: string, data: string) {
+  validateAttachmentName(name);
   if (data.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) {
     throw new RangeError("Attachment exceeds the 16 MiB limit.");
   }
@@ -22,6 +28,12 @@ export async function saveWorkspaceAttachment(root: string, name: string, data: 
   if (bytes.length > MAX_ATTACHMENT_BYTES) throw new RangeError("Attachment exceeds the 16 MiB limit.");
   if (bytes.toString("base64") !== data) throw new TypeError("Attachment content must be valid base64.");
 
+  const { path, destination } = await createAttachmentDirectory(root);
+  await writeFile(join(destination, name), bytes, { flag: "wx" });
+  return { path: `${path}/${name}`, name };
+}
+
+async function createAttachmentDirectory(root: string) {
   const canonicalRoot = await realpath(root);
   let directory = canonicalRoot;
   for (const part of [".vibeharness", "attachments"]) {
@@ -43,6 +55,35 @@ export async function saveWorkspaceAttachment(root: string, name: string, data: 
   const id = randomUUID();
   const destination = join(directory, id);
   await mkdir(destination);
-  await writeFile(join(destination, name), bytes, { flag: "wx" });
-  return { path: `.vibeharness/attachments/${id}/${name}`, name };
+  return { path: `.vibeharness/attachments/${id}`, destination };
+}
+
+/** Stream binary uploads to disk without allocating a base64 copy of the file. */
+export async function streamWorkspaceAttachment(root: string, name: string, request: IncomingMessage) {
+  validateAttachmentName(name);
+  const declared = request.headers["content-length"];
+  if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_STREAM_ATTACHMENT_BYTES)) {
+    throw new RangeError("Attachment exceeds the 512 MiB limit.");
+  }
+  const { path, destination } = await createAttachmentDirectory(root);
+  const target = join(destination, name);
+  let file: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    file = await open(target, "wx");
+    let size = 0;
+    for await (const chunk of request) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      if (size > MAX_STREAM_ATTACHMENT_BYTES) throw new RangeError("Attachment exceeds the 512 MiB limit.");
+      await file.writeFile(bytes);
+    }
+    await file.close();
+    file = undefined;
+    return { path: `${path}/${name}`, name };
+  } catch (error) {
+    await file?.close().catch(() => undefined);
+    await unlink(target).catch(() => undefined);
+    await rmdir(destination).catch(() => undefined);
+    throw error;
+  }
 }

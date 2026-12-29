@@ -84,6 +84,7 @@ flowchart TB
 ## 文档
 
 - [架构与依赖边界](docs/ARCHITECTURE.md)
+- [文件与多模态上下文](docs/FILE_CONTEXT.md)
 - [Kernel 模块](src/kernel/README.md) · [Server 接口](src/server/README.md)
 - [SDK 快速开始](docs/SDK_QUICKSTART.md) · [插件开发](docs/PLUGIN_DEVELOPMENT.md)
 - [打包与发布](docs/PACKAGING.md) · [项目状态](docs/PROJECT_STATUS.md)

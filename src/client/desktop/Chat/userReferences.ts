@@ -21,7 +21,7 @@ export type ParsedUserMessage = {
 };
 
 const ATTACHMENT_LINE = /^【附件】(.*?) · (.+)$/;
-const SKILL_LINE = /^【技能引用】(.+?) · ([^\n·]+)$/;
+const SKILL_LINE = /^【技能引用】(.+?) · ([^\n·]+?)(?: · ".*")?$/;
 const PLUGIN_LINE = /^【插件引用】(.+?) · ([^\n·]+)$/;
 const COMMAND_LINE = /^【插件命令】(.*?)(?:\n|$)/;
 

@@ -281,7 +281,7 @@ export const ko: Record<TranslationKey, string> = {
   "composerImages.defaultName": "이미지",
   "composerImages.readError": "이미지를 읽을 수 없습니다.",
   "composerImages.tooLarge": "이미지가 너무 큽니다: {name}",
-  "composerAttachments.tooLarge": "파일이 16 MiB를 초과합니다: {name}",
+  "composerAttachments.tooLarge": "파일이 {limit} MiB를 초과합니다: {name}",
   "composerAttachments.workspaceRequired": "파일을 추가하기 전에 작업 공간을 선택하세요.",
   "composerAttachments.retry": "다시 시도",
   "composerImages.unsupportedType": "지원하지 않는 이미지 형식: {type}",

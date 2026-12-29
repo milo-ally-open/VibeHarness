@@ -77,6 +77,19 @@ test("workspace routes browse and read files inside the configured workspace", a
     });
     expect(invalidAttachment.status).toBe(400);
 
+    const binaryData = Buffer.alloc(17 * 1024 * 1024 + 7, 0x5a);
+    const binaryResponse = await fetch(`${baseUrl}/api/attachments/binary?name=${encodeURIComponent("录屏.mp4")}`, {
+      method: "POST", headers: { "content-type": "application/octet-stream" }, body: binaryData,
+    });
+    expect(binaryResponse.status).toBe(201);
+    const binaryAttachment = await binaryResponse.json() as { path: string; name: string };
+    expect(binaryAttachment.name).toBe("录屏.mp4");
+    expect(await readFile(join(workspace, binaryAttachment.path))).toEqual(binaryData);
+    const badBinary = await fetch(`${baseUrl}/api/attachments/binary?name=..%2Foutside.txt`, {
+      method: "POST", body: "data",
+    });
+    expect(badBinary.status).toBe(400);
+
     const fileResponse = await fetch(`${baseUrl}/api/workspace/file?path=src/agent.ts`);
     expect(fileResponse.status).toBe(200);
     expect(await fileResponse.json()).toMatchObject({

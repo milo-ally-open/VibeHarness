@@ -281,7 +281,7 @@ export const en: Record<TranslationKey, string> = {
   "composerImages.defaultName": "image",
   "composerImages.readError": "Could not read image.",
   "composerImages.tooLarge": "Image is too large: {name}",
-  "composerAttachments.tooLarge": "File exceeds 16 MiB: {name}",
+  "composerAttachments.tooLarge": "File exceeds {limit} MiB: {name}",
   "composerAttachments.workspaceRequired": "Select a workspace before adding files.",
   "composerAttachments.retry": "Retry",
   "composerImages.unsupportedType": "Unsupported image format: {type}",

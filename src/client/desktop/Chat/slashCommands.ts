@@ -362,6 +362,17 @@ export function encodeSkillReferencePrompt(
   return [references.join("\n"), message.trim()].filter(Boolean).join("\n\n");
 }
 
+export function encodeComposerReferences(
+  skills: readonly Pick<SlashSkillSuggestion, "id" | "name" | "path">[],
+  plugins: readonly { readonly id: string; readonly name: string }[],
+  message: string,
+): string {
+  const skillPrompt = encodeSkillReferencePrompt(skills, "");
+  const pluginLines = plugins.map((plugin) => `【插件引用】${plugin.name || plugin.id} · ${plugin.id}`);
+  const header = [skillPrompt, ...pluginLines].filter(Boolean).join("\n");
+  return [header, message.trim()].filter(Boolean).join("\n\n");
+}
+
 export function parseSkillReferencePrompt(text: string): {
   readonly skills: Array<{ readonly name: string; readonly id: string; readonly path?: string }>;
   readonly body: string;

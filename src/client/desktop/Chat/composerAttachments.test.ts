@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { attachmentReferences, createPendingComposerFiles, isComposerImage, MAX_ATTACHMENT_BYTES, readAttachmentData } from "./composerAttachments.js";
-import { deleteComposerMention, mentionHighlight, splitComposerMentions } from "./workspaceMention.js";
+import { attachmentReferences, binaryAttachmentUrl, composerImageMime, createPendingComposerFiles, isInlineComposerImage, MAX_INLINE_IMAGE_BYTES } from "./composerAttachments.js";
+import { deleteComposerMention, findMentionStart, mentionHighlight, needsQuotedMention, splitComposerMentions } from "./workspaceMention.js";
 
 test("file attachments retain workspace paths with spaces and multiple folders", async () => {
   expect(attachmentReferences([{ name: "a", path: "docs/a b.pdf" }, { name: "b", path: "other/b.txt" }]))
     .toBe('@"docs/a b.pdf" @"other/b.txt"');
-  expect(await readAttachmentData(new File(["hello"], "hello.txt"))).toBe("aGVsbG8=");
+  const url = new URL(binaryAttachmentUrl("数据 & notes.xlsx", "folder 1"), "http://localhost");
+  expect(url.searchParams.get("name")).toBe("数据 & notes.xlsx");
+  expect(url.searchParams.get("folder")).toBe("folder 1");
 });
 
 test("mention highlighting follows fuzzy matches across a path", () => {
@@ -14,14 +16,19 @@ test("mention highlighting follows fuzzy matches across a path", () => {
   expect(parts.filter((part) => part.matched).map((part) => part.text).join("")).toBe("Wfts");
 });
 
-test("oversized attachments are rejected before reading their contents", async () => {
-  let read = false;
-  const file = {
-    size: MAX_ATTACHMENT_BYTES + 1,
-    arrayBuffer: async () => { read = true; return new ArrayBuffer(0); },
-  } as File;
-  await expect(readAttachmentData(file)).rejects.toThrow("16 MiB");
-  expect(read).toBe(false);
+test("quotes paths that cannot be represented as bare mentions", () => {
+  expect(needsQuotedMention("src/@types/index.ts")).toBe(true);
+  expect(needsQuotedMention("docs/说明（最终版）.pdf")).toBe(true);
+  expect(needsQuotedMention("src/main.ts")).toBe(false);
+  const quoted = 'review @"src/@types/node';
+  expect(findMentionStart(quoted, quoted.length)).toBe(7);
+});
+
+test("images without MIME are recognized and large images use the file upload path", () => {
+  const image = new File(["data"], "PHOTO.PNG");
+  expect(composerImageMime(image)).toBe("image/png");
+  expect(isInlineComposerImage(image)).toBe(true);
+  expect(isInlineComposerImage({ name: "photo.png", type: "image/png", size: MAX_INLINE_IMAGE_BYTES + 1 } as File)).toBe(false);
 });
 
 test("selected files have immediate independent pending entries", () => {
@@ -31,8 +38,8 @@ test("selected files have immediate independent pending entries", () => {
     ["sheet.xlsx", "loading"], ["photo.png", "loading"],
   ]);
   expect(pending[0]!.id).not.toBe(pending[1]!.id);
-  expect(isComposerImage(files[0]!)).toBe(false);
-  expect(isComposerImage(files[1]!)).toBe(true);
+  expect(isInlineComposerImage(files[0]!)).toBe(false);
+  expect(isInlineComposerImage(files[1]!)).toBe(true);
 });
 
 test("selected mentions render as separate parts and delete atomically", () => {

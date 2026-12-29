@@ -15,11 +15,11 @@ import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import { recordRead } from "../../context/ReadState/readState.js";
-import { readPdfText } from "../../context/Pdf/pdf.js";
+import { MAX_PDF_BYTES, readPdfTextBytes } from "../../context/Pdf/pdf.js";
 import { isOfficeDocument, readOfficeDocument } from "../../context/Documents/officeDocument.js";
 import { inspectVideo } from "../VideoTool/video.js";
 import { readAudioMetadata } from "./audioMetadata.js";
-import { READ_MODALITIES, resolveReadModality, type ReadModality } from "./readModality.js";
+import { mayReadVisuals, READ_MODALITIES, resolveReadModality, type ReadModality } from "./readModality.js";
 import { imageDimensions } from "./imageDimensions.js";
 import { estimateTextTokens } from "../../context/Window/tokenBudget.js";
 import { sliceLinesForModel, type SourceLine } from "../../workspace/Files/lineSlice.js";
@@ -370,16 +370,21 @@ export async function readWorkspaceFile(
   }
 
   if (extname(target).toLowerCase() === ".pdf") {
-    const pdf = wantsText ? await readPdfText(target, {
+    if (metadata.size > MAX_PDF_BYTES) throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
+    const bytes = await readFile(target, options.signal ? { signal: options.signal } : undefined);
+    if (bytes.byteLength > MAX_PDF_BYTES) throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
+    const sourceHash = createHash("sha256").update(bytes).digest("hex");
+    const pdf = wantsText ? await readPdfTextBytes(bytes, {
       ...(options.pages === undefined ? {} : { pages: options.pages }),
+      ...(options.signal ? { signal: options.signal } : {}),
       maxChars: MAX_READ_OUTPUT_CHARS,
     }) : undefined;
-    await recordRead(target);
+    await recordRead(target, sourceHash);
     let visual: { images: readonly ImageAttachment[]; note: string } | undefined;
     if (wantsImage) {
       try {
-        const { renderPdfPages } = await import("../../context/Pdf/pdfVisual.js");
-        const rendered = await renderPdfPages(target, options.pages, options.signal);
+        const { renderPdfBytes } = await import("../../context/Pdf/pdfVisual.js");
+        const rendered = await renderPdfBytes(bytes, options.pages, options.signal);
         visual = { images: rendered.images, note: `\nVisual pages attached: ${rendered.images.map((image) => image.label).join(", ")}.`
           + (rendered.omitted.length ? ` Remaining visual pages: ${rendered.omitted.join(", ")}. Request them with pages.` : "") };
       } catch (error) {
@@ -536,9 +541,7 @@ export const read = definePlugin({
       const additionalReadRoots = [...skillRoots, ...outputRoots];
       const effectiveLimit = Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());
       const extension = extname(path).toLowerCase();
-      const couldBeImage = modality === "image" || modality === "both" || (modality !== "text" && (
-        IMAGE_MIME_BY_EXT[extension] !== undefined || VIDEO_EXTENSIONS.has(extension)
-        || ([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension) && include_images !== false)));
+      const couldBeImage = mayReadVisuals(path, modality, include_images);
       const vision = couldBeImage && provider
         ? await selectedModelSupportsVision(provider, execution.model, visionCache)
         : false;

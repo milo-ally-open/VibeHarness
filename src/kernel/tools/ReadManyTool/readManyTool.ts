@@ -10,7 +10,7 @@ import { extname, relative, resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
 import { isMediaFile, readWorkspaceFile, selectedModelSupportsVision } from "../ReadTool/readTool.js";
-import { READ_MODALITIES } from "../ReadTool/readModality.js";
+import { mayReadVisuals, READ_MODALITIES } from "../ReadTool/readModality.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
 import { toolOutputReadRoots } from "../../context/ToolOutput/toolOutput.js";
 import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
@@ -36,7 +36,7 @@ const inputSchema = z.object({
   paths: z.array(z.string().trim().min(1)).min(1).max(MAX_READ_MANY_PATHS),
   folder: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
-  modality: z.enum(READ_MODALITIES).optional().describe("Batch auto defaults to text. image and both require a vision model and share an eight-image limit."),
+  modality: z.enum(READ_MODALITIES).optional().describe("Auto selects visuals when supported. image and both require a vision model. The batch shares an eight-image limit."),
 });
 
 function dedupeKey(root: string, path: string, folder?: string): string {
@@ -88,7 +88,7 @@ export const readMany = definePlugin({
     definition: {
       name: "read_many",
       description: "Read several workspace files in one call. The token budget is shared fairly. "
-        + "Auto uses text for speed. Choose modality=image or both for visual previews on vision models. "
+        + "Auto selects visuals for supported files when the model supports vision. Choose text for speed or image/both for explicit visual previews. "
         + "The batch shares an eight-image limit. Use read for focused continuation.",
       inputSchema,
       permissions: ["workspace:read"],
@@ -121,14 +121,15 @@ export const readMany = definePlugin({
         128,
         Math.floor(TOTAL_READ_BUDGET_TOKENS / unique.length),
       );
-      const visual = modality === "image" || modality === "both";
-      const vision = visual && await selectedModelSupportsVision(provider, execution.model, visionCache);
-      if (visual && !vision) return { content: 'Image output requires a vision-capable model. Use modality="text".', isError: true };
+      const explicitVisual = modality === "image" || modality === "both";
+      const wantsVisual = unique.some((path) => mayReadVisuals(path, modality));
+      const vision = wantsVisual && await selectedModelSupportsVision(provider, execution.model, visionCache);
+      if (explicitVisual && !vision) return { content: 'Image output requires a vision-capable model. Use modality="text".', isError: true };
       const images: import("@vibeharness/sdk").ImageAttachment[] = [];
       const readOne = async (path: string) => {
         let content: string;
         try {
-          if (visual && images.length >= 8) return `=== ${displayPath(path)} ===\nVisual batch limit reached. Read this file separately.`;
+          if (vision && mayReadVisuals(path, modality) && images.length >= 8) return `=== ${displayPath(path)} ===\nVisual batch limit reached. Read this file separately.`;
           const result = await readWorkspaceFile(root, protectedRoot, path, {
             ...(isMediaFile(path) || extname(path).toLowerCase() === ".pdf"
               ? (limit === undefined ? {} : { limit })
@@ -137,7 +138,7 @@ export const readMany = definePlugin({
             workspaceFolders,
             ...(folder ? { folder } : {}),
             additionalReadRoots,
-            modality: modality === "image" || modality === "both" ? modality : "text",
+            modality: modality ?? "auto",
             vision: Boolean(vision),
             ...(execution.signal ? { signal: execution.signal } : {}),
             ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
@@ -153,8 +154,8 @@ export const readMany = definePlugin({
         return `=== ${displayPath(path)} ===\n${content}`;
       };
       // Rendering is expensive. Keep visual work bounded and preserve file ordering.
-      const sections = visual ? [] as string[] : await Promise.all(unique.map(readOne));
-      if (visual) for (const path of unique) sections.push(await readOne(path));
+      const sections = vision ? [] as string[] : await Promise.all(unique.map(readOne));
+      if (vision) for (const path of unique) sections.push(await readOne(path));
 
       return {
         content: `Read ${unique.length} files:\n\n${sections.join("\n\n")}`,
