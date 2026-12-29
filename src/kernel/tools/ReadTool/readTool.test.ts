@@ -456,6 +456,17 @@ test("read tool extracts a selected PDF page range", async () => {
   }
 });
 
+test("read tool directs PDF pagination through pages", async () => {
+  const { runtime } = await startReadRuntime();
+  try {
+    const definition = runtime.get(ToolCatalogToken).list().find((tool) => tool.definition.name === "read")?.definition;
+    expect(definition?.description).toContain("For PDF page selection, use pages");
+    expect(definition?.description).not.toContain("offset/limit select PDF pages");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("read tool ignores a PDF page range when reading an ordinary text file", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   await writeFile(join(workspaceRoot, "notes.txt"), "plain text", "utf8");

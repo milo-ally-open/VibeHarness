@@ -36,7 +36,8 @@ const configSchema = z.object({
 const inputSchema = z.object({
   paths: z.array(z.string().trim().min(1)).min(1).max(MAX_READ_MANY_PATHS),
   folder: z.string().trim().min(1).optional(),
-  limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
+  limit: z.number().int().min(1).max(MAX_READ_LINES).optional()
+    .describe("Maximum text lines or spreadsheet rows per file. For PDFs this limits the initial pages; use read with pages for a specific page selection."),
   modality: z.enum(READ_MODALITIES).optional().describe("Auto selects visuals when supported. image and both require a vision model. The batch shares an eight-image limit."),
 });
 

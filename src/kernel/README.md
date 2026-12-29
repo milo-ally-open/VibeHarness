@@ -6,7 +6,7 @@
 
 ### 文件读取与附件
 
-- `read` 支持文本、PDF、PNG/JPEG/GIF/WebP、DOC/DOCX、PPT/PPTX、XLS/XLSX/XLSM/XLSB/ODS、CSV/TSV。表格可用 `sheet` 选择工作表，用 `offset` 和 `limit` 读取行。Office 文件上限为 32 MiB，压缩包解压体积和条目数也有上限。
+- `read` 支持文本、PDF、PNG/JPEG/GIF/WebP/AVIF/BMP/ICO/TIFF、DOC/DOCX、PPT/PPTX、XLS/XLSX/XLSM/XLSB/ODS、CSV/TSV。PDF 页码使用 `pages`，最多读取 20 页文本和 8 页视觉预览；`offset` / `limit` 用于文本行或表格行。表格可用 `sheet` 选择工作表。Office 文件上限为 32 MiB，压缩包解压体积和条目数也有上限。
 - 视频通过现有 `ffmpeg`/`ffprobe` 检查，视觉模型可读取九帧概览。精确时间点使用 `read_video`。音频通过 `ffprobe` 返回元数据，语音转写需要单独的工具。
 - 桌面端的 Add file 保存文件到所选工作区的 `.vibeharness/attachments/`，目录内的 Git 忽略规则防止误提交。模型收到带引号的路径引用，文本和 Office 内容按预算预览，图片由支持视觉的模型直接接收。工作区路径搜索支持模糊匹配。
 
@@ -21,7 +21,7 @@
   Memory 将全局用户事实保存在主机数据目录的 `.vibeharness/memory/`，将项目事实保存在各工作区的 `.vibeharness/memory/`。索引与使用准则按一个 4,000 字符总预算注入，先保留用户索引，再按工作区文件夹顺序保留项目条目；单条描述最多 200 字符，超限时仅保留完整条目。Settings → Memory 的「加载保存的上下文」主开关即时阻止长期记忆、`AGENTS.md`/`CLAUDE.md`、项目规则、已学习偏好和 Skill 索引自动加入模型请求，并禁用 `memory_*` 工具；文件仍保留，当前会话历史不会被清除，明确要求检查文件时仍可由工具读取。「自动提取长期记忆」只控制后台模型提取。默认两项开启。ReAct 在累计约三个用户回合或增量达到 4,000 Token 后，通过无工具模型请求提取候选写入；输入摘录最多 8,000 Token，输出最多两次请求（2,500 与 8,000 Token）。后台提取只写入或更新，不自动删除；每项自动变化仅记录时间、scope、名称和操作，保存在该工作区 `.vibeharness/memory/activity.json`，最近 100 条可在 Settings 查看。设置保存在主机配置目录的 `VibeHarness/memory.json`。模型请求失败不会中断用户回合。
   对话中的 `@path` 会由 `FileMentions/` 在真实路径校验后读取并作为本轮临时上下文提供给模型；预览限制为每轮最多 8 个引用、单文件 2 MB、每文件 400 行和约 32,000 字符总量。PDF 使用 `pdfjs-dist` 提取最多 20 页文本，每次最多约 16,000 字符；`read` 工具支持 `pages` 参数，例如 `1-5` 或 `1-3,7`，单次最多读取 20 页。按 PDF 内容哈希和页范围缓存解析结果，缓存最多保留 500 项并放在工作区忽略目录中。桌面输入框提供工作区路径补全，引用内容不进入聊天时间线。工作区变更工具执行后会在下一次模型请求前刷新引用内容。
   大型 `exec` 输出会保存在 `.vibeharness/tool-output/`，模型拿到受限预览和路径后可用 `read` 的 `offset` / `limit` 分页查看；七天前的输出文件会在新输出写入时清理。
-  `read` 也可将工作区内的 PNG、JPEG、GIF、WebP 作为图片附件交给当前视觉模型；附件限制为 4 MiB，校验扩展名与文件签名，并沿用工作区和 Agent bundle 路径保护。DeepSeek Flash 与 Codex Responses 模型都通过各自 Provider 的原生图片格式处理附件。`read_many` 一次读取最多 12 个工作区文件，在文件间公平分配输出预算，并逐文件报告失败；`list_dir` 隐藏构建和依赖目录，并限制目录输出量。`glob` 和 `grep` 通过随包提供的跨平台 ripgrep 搜索文件名与文本，支持结果上限、上下文行、取消和受保护路径过滤。四者都沿用工作区真实路径检查，不能读取 Agent bundle。
+  `read` 可按 `modality=auto|text|image|both` 返回文本、视觉内容或两者；PDF 页面、Office 文档预览、工作表行与嵌入图像、图像文件和视频帧都通过同一工具结果返回，桌面端可展开查看。读取图像时校验扩展名与文件签名，必要时有界缩放或转为模型兼容格式，并沿用工作区和 Agent bundle 路径保护。`read_many` 一次读取最多 12 个工作区文件，在文件间公平分配输出预算，并逐文件报告失败；`list_dir` 隐藏构建和依赖目录，并限制目录输出量。`glob` 和 `grep` 通过随包提供的跨平台 ripgrep 搜索文件名与文本，支持结果上限、上下文行、取消和受保护路径过滤。四者都沿用工作区真实路径检查，不能读取 Agent bundle。
   `write`、`edit`、`multi_edit`、`patch`、`delete_file`、`move_file` 和通过宿主 OS 强制沙箱运行的 `exec` 会按会话及运行轮次记录文件前像与结果；会话检查器提供冲突检测后的恢复入口。`multi_edit` 按序计划并验证多文件替换；`patch` 支持 Codex 风格的新增、更新和删除 hunk，全部预校验通过后才写入；`delete_file` 和 `move_file` 也支持 checkpoint 恢复，包含符号链接本身而不跟随操作链接目标。变更工具都需要宿主审批，且 workflow 模式下须先 `admit`。`exec` 快照扫描跳过 `.git` 和 `node_modules`，单文件超过 4 MiB 会标记为不可恢复，整个工作区扫描上限为 25,000 个文件和 512 MiB。
 - `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/`、`workspace/Folders/` 与 `git/Git/`。其中 `WorkspaceFolderRegistryToken` 管理工作区容器内平等的 `1..N` 个文件夹（支持 `<alias>/path` 与 `folder` 参数、唯一匹配解析、歧义拦截、只读标记及多根 checkpoint / Windows 沙箱 `--writable` 授权）。
 - `providers/module.ts` 暴露模型插件；`providers/DeepSeek/`、`providers/OpenAI/` 分别维护 provider 实现，跨 provider 选择逻辑直接放在 `providers/router.ts`。

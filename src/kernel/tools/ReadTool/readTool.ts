@@ -79,9 +79,9 @@ export function isMediaFile(path: string): boolean {
 const readInputSchema = z.object({
   path: z.string().min(1),
   folder: z.string().trim().min(1).optional(),
-  offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. For PDF, used as the first page only when pages is absent."),
-  limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows. For PDF without pages, maximum pages, capped at 20."),
-  pages: z.string().trim().min(1).max(200).optional().describe("PDF or visual Office page selection, such as 1-5 or 1-3,7. Takes precedence over offset and limit for PDF."),
+  offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. PDF page selection uses pages."),
+  limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows. PDF page selection uses pages."),
+  pages: z.string().trim().min(1).max(200).optional().describe("Use for PDF page selection, such as 1-5 or 1-3,7. Do not use offset or limit to select PDF pages."),
   page_text_offset: z.number().int().min(1).optional().describe("Resume long PDF page text at this 1-based UTF-16 character offset. Select exactly one page with pages."),
   sheet: z.string().trim().min(1).max(255).optional().describe("Spreadsheet tab name."),
   modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
@@ -563,8 +563,8 @@ export const read = definePlugin({
     definition: {
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
-        + "Use offset/limit for text lines or spreadsheet rows. For PDF use pages like 1-5 or 1-3,7; "
-        + "if pages is absent, offset/limit select PDF pages instead. When both are supplied, pages wins. "
+        + "Use offset/limit for text lines or spreadsheet rows. For PDF page selection, use pages like 1-5 or 1-3,7; "
+        + "pages takes precedence if offset or limit are also present. "
         + "For long PDF pages, resume text with pages and page_text_offset as indicated in the result. "
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
