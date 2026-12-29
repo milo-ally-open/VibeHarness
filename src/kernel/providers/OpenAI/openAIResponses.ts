@@ -156,7 +156,7 @@ function modelInfo(provider: ConfiguredProvider, modelId: string): ModelInfo {
     ...(model.maxOutputTokens === undefined
       ? {}
       : { maxOutputTokens: model.maxOutputTokens }),
-    ...(model.vision === undefined ? {} : { vision: model.vision }),
+    vision: model.vision ?? true,
     ...reasoning,
     supportsTools: true,
   };

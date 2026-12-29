@@ -5,7 +5,6 @@ import {
   createNumericToolProgram,
   defineTool,
   type ImageAttachment,
-  type ModelProvider,
   type ToolCatalog,
 } from "@vibeharness/sdk";
 import { createHash } from "node:crypto";
@@ -18,6 +17,7 @@ import { recordRead } from "../../context/ReadState/readState.js";
 import { MAX_PDF_BYTES, MAX_PDF_PAGES_PER_REQUEST, readPdfTextBytes } from "../../context/Pdf/pdf.js";
 import { isOfficeDocument, MAX_DOCUMENT_BYTES, readOfficeDocumentBytes } from "../../context/Documents/officeDocument.js";
 import { inspectVideo } from "../VideoTool/video.js";
+import { ModelVisionCache } from "../modelVision.js";
 import { readAudioMetadata } from "./audioMetadata.js";
 import { mayReadVisuals, READ_MODALITIES, resolveReadModality, type ReadModality } from "./readModality.js";
 import { imageDimensions } from "./imageDimensions.js";
@@ -512,7 +512,7 @@ export const read = definePlugin({
   const extensionSkillRoots = context.has(ExtensionSkillRootsToken)
     ? context.get(ExtensionSkillRootsToken)
     : undefined;
-  const visionCache = new Map<string, boolean>();
+  const visionCache = new ModelVisionCache();
   const lineLimitProgram = createNumericToolProgram({
     toolId: "read",
     operation: "set_line_limit",
@@ -560,7 +560,7 @@ export const read = definePlugin({
       const extension = extname(path).toLowerCase();
       const couldBeImage = mayReadVisuals(path, modality, include_images);
       const vision = couldBeImage && provider
-        ? await selectedModelSupportsVision(provider, execution.model, visionCache)
+        ? await visionCache.supports(provider, execution.model)
         : false;
       const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
       const result = await readWorkspaceFile(root, protectedRoot, path, {
@@ -596,31 +596,6 @@ export const read = definePlugin({
   });
   return () => registration.dispose();
 });
-
-export async function selectedModelSupportsVision(
-  provider: ModelProvider | undefined,
-  selectedModel: string | undefined,
-  cache: Map<string, boolean>,
-): Promise<boolean> {
-  if (!provider) return false;
-  const defaultProvider = process.env.VIBEHARNESS_DEFAULT_PROVIDER === "openai"
-    ? "openai"
-    : "deepseek";
-  const key = selectedModel ?? `default:${defaultProvider}`;
-  const cached = cache.get(key);
-  if (cached !== undefined) return cached;
-
-  try {
-    const supportsVision = selectedModel
-      ? (await provider.resolveModel(selectedModel)).vision === true
-      : (await provider.listModels())
-        .find((candidate) => candidate.provider === defaultProvider)?.vision === true;
-    cache.set(key, supportsVision);
-    return supportsVision;
-  } catch {
-    return false;
-  }
-}
 
 function matchesImageSignature(
   bytes: Buffer,

@@ -9,7 +9,8 @@ import {
 import { extname, relative, resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
-import { isMediaFile, readWorkspaceFile, selectedModelSupportsVision } from "../ReadTool/readTool.js";
+import { isMediaFile, readWorkspaceFile } from "../ReadTool/readTool.js";
+import { ModelVisionCache } from "../modelVision.js";
 import { mayReadVisuals, READ_MODALITIES } from "../ReadTool/readModality.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
 import { toolOutputReadRoots } from "../../context/ToolOutput/toolOutput.js";
@@ -71,7 +72,7 @@ export const readMany = definePlugin({
     : undefined;
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
   const provider = context.has(ModelProviderToken) ? context.get(ModelProviderToken) : undefined;
-  const visionCache = new Map<string, boolean>();
+  const visionCache = new ModelVisionCache();
   const lineLimitProgram = createNumericToolProgram({
     toolId: "read_many",
     operation: "set_line_limit",
@@ -123,7 +124,7 @@ export const readMany = definePlugin({
       );
       const explicitVisual = modality === "image" || modality === "both";
       const wantsVisual = unique.some((path) => mayReadVisuals(path, modality));
-      const vision = wantsVisual && await selectedModelSupportsVision(provider, execution.model, visionCache);
+      const vision = wantsVisual && await visionCache.supports(provider, execution.model);
       if (explicitVisual && !vision) return { content: 'Image output requires a vision-capable model. Use modality="text".', isError: true };
       const images: import("@vibeharness/sdk").ImageAttachment[] = [];
       const readOne = async (path: string) => {

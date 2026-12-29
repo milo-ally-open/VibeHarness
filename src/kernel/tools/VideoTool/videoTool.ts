@@ -5,13 +5,13 @@ import {
   ToolCatalogToken,
   createNumericToolProgram,
   createServiceToken,
-  type ModelProvider,
   type ToolCatalog,
 } from "@vibeharness/sdk";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { z } from "zod";
 import { resolveWorkspacePath } from "../../workspace/Files/workspacePath.js";
+import { ModelVisionCache } from "../modelVision.js";
 import {
   defaultVideoProcessRunner,
   inspectVideo,
@@ -60,7 +60,7 @@ export const videoTool = definePlugin({
   const runner = context.has(VideoProcessRunnerToken)
     ? context.get(VideoProcessRunnerToken)
     : defaultVideoProcessRunner;
-  const visionCache = new Map<string, boolean>();
+  const visionCache = new ModelVisionCache();
   const frameLimit = createNumericToolProgram({
     toolId: "read_video",
     operation: "set_frame_limit",
@@ -105,7 +105,7 @@ export const videoTool = definePlugin({
           return { content: "The selected path is not a regular file.", isError: true };
         }
         const canonicalTarget = target.path;
-        if (mode !== "meta" && !(await selectedModelSupportsVision(provider, execution.model, visionCache))) {
+        if (mode !== "meta" && !(await visionCache.supports(provider, execution.model))) {
           return {
             content: 'This model cannot receive video frames. Use mode="meta" or select a model with image input enabled.',
             isError: true,
@@ -147,26 +147,3 @@ function isWithin(root: string, target: string): boolean {
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
 }
 
-async function selectedModelSupportsVision(
-  provider: ModelProvider | undefined,
-  modelId: string | undefined,
-  cache: Map<string, boolean>,
-): Promise<boolean> {
-  if (!provider) return false;
-  const defaultProvider = process.env.VIBEHARNESS_DEFAULT_PROVIDER === "openai"
-    ? "openai"
-    : "deepseek";
-  const key = modelId ?? `default:${defaultProvider}`;
-  const cached = cache.get(key);
-  if (cached !== undefined) return cached;
-  try {
-    const model = modelId
-      ? await provider.resolveModel(modelId)
-      : (await provider.listModels()).find((item) => item.provider === defaultProvider);
-    const supportsVision = model?.vision === true;
-    cache.set(key, supportsVision);
-    return supportsVision;
-  } catch {
-    return false;
-  }
-}

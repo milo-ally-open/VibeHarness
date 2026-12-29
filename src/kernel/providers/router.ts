@@ -83,7 +83,7 @@ class ModelRouter implements ModelProvider {
           ...(model.maxOutputTokens === undefined
             ? {}
             : { maxOutputTokens: model.maxOutputTokens }),
-          ...(model.vision === undefined ? {} : { vision: model.vision }),
+          vision: model.vision ?? true,
           ...resolveModelReasoningCapabilities(model.id, model),
         } satisfies ModelInfo));
     }));
@@ -167,7 +167,7 @@ class ModelRouter implements ModelProvider {
           supportsTools: true,
           contextWindow: model.contextWindow,
           ...(model.maxOutputTokens === undefined ? {} : { maxOutputTokens: model.maxOutputTokens }),
-          ...(model.vision === undefined ? {} : { vision: model.vision }),
+          vision: model.vision ?? true,
         };
         if (!compatibleFallback(info, currentInfo, needsTools, needsVision, input.request.maxOutputTokens)) continue;
         candidates.push({ model: id, provider: profile.name });

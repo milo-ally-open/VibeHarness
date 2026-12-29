@@ -18,7 +18,16 @@ test("exposes the configured output limit as model metadata", async () => {
   expect(await provider.resolveModel("model-a")).toMatchObject({
     contextWindow: 64_000,
     maxOutputTokens: 12_000,
+    vision: true,
   });
+});
+
+test("respects an explicit text-only custom model capability", async () => {
+  const provider = new OpenAIResponsesProvider({
+    id: "custom-text", name: "Text", baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses", models: [{ id: "text", enabled: true, contextWindow: 64_000, vision: false }],
+  });
+  expect((await provider.resolveModel("text")).vision).toBe(false);
 });
 
 test("encodes image attachments only for vision-capable Responses models", () => {
