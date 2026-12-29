@@ -47,3 +47,25 @@ VibeHarness 是一个基于 Electron 的桌面 AI 编程工作区，使用 React
 ## 指令优先级
 
 遵守系统、开发者和当前工作流指令；再遵守用户当前请求；本文件与相关目录中更具体的 `AGENTS.md`/项目文档作为项目指导。遇到冲突或重要歧义，优先安全、可逆的做法，并在可能显著改变结果时先询问用户。
+
+YOU NEED TO READ AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BUGS WILL BE REPORT IN IT !!!!!!!!!!
+
+YOU NEED TO READ AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BUGS WILL BE REPORT IN IT !!!!!!!!!!
+
+YOU NEED TO READ AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BUGS WILL BE REPORT IN IT !!!!!!!!!!
+
+YOU NEED TO THIS AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BUGS WILL BE REPORT IN IT !!!!!!!!!!
+
+## 持续维护记录
+
+- `.codex/` 是本机工作记录，受 `.gitignore` 保护。不要使用 `git add -f`。`1c5bf17` 已从 `main` 当前树移除所有已跟踪的 `.codex` 文件并保留本地副本。旧提交历史仍包含这些文件，未经用户明确授权不要重写 `main` 历史或 force-push。
+- 脚本迁移后入口位于 `scripts/build/`、`scripts/check/`、`scripts/package/`、`scripts/runtimes/` 和 `scripts/test/`。迁移引用已检查，Read 测试 63 项、脚本测试 19 项、文档链接检查通过。每次迁移后仍需检查 `package.json`、文档和 GitHub Actions 的入口。
+- 尚未完成的产品目标包括完整核验多模态 Read、主动上传、`@` 文件引用和图片预览缩放。不要因局部测试通过就宣称整个目标完成。
+- `1c5bf17` 的 Windows、Linux 和 macOS CI 已通过。每次推送后都要核验最新 `main` 的 CI 结果。
+- 工作区仍有未提交的 Monaco 编辑器改动。先检查改动目的和相关测试，再决定是否提交，不能顺手混入无关更改。
+
+## 本地测试记录与 GitHub 边界
+
+- `.codex/` 是本地工作区记录目录，保持 Git 忽略状态。禁止强制添加、提交或上传 `.codex/decisions/` 中的内容到 GitHub。
+- 只做测试任务时不得修改产品实现。发现缺陷后，在本文件追加简明复现步骤、期望行为、实际行为和测试证据，供实现代理处理。
+- 2026-12-29 全量构建观察：`bun run test` 的构建、类型检查和测试通过；Vite 报告多个压缩 chunk 超过 500 kB，`workspaceExtendedOfficeEditor` chunk 约 4.08 MB。该告警不阻塞构建，但编辑器加载体积需要后续性能排查。
