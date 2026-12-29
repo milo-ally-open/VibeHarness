@@ -1463,6 +1463,7 @@ export async function startServer(options: {
         let stalledGoalSegments = 0;
         let goalProviderRecoveries = 0;
         const goalWorkFingerprints = new Set<string>();
+        const seenGoalEvidence = new Set<string>();
         let lastGoal: PersistentSessionGoal | undefined;
         let finalCache: unknown = null;
         let finalUsage = {
@@ -1528,6 +1529,7 @@ export async function startServer(options: {
         try {
           if (sessionMode === "goal") {
             lastGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
+            for (const evidence of lastGoal?.evidence ?? []) seenGoalEvidence.add(evidence);
           }
           while (!response.writableEnded && !controller.signal.aborted) {
             await appendTurnStarted(sessionsDirectory, sessionId, {
@@ -1673,6 +1675,7 @@ export async function startServer(options: {
                   segmentMessageRole = "developer";
                   segmentMessage = `${goalContinuationMessage(resumedGoal, stalledGoalSegments)}\n\nThe previous model stream was interrupted. Inspect the recorded session and workspace before taking action. Do not repeat completed side effects.`;
                   lastGoal = resumedGoal;
+                  for (const evidence of resumedGoal.evidence ?? []) seenGoalEvidence.add(evidence);
                   sse(response, "agent", { type: "goal_continuation", runId: segmentRunId, segment: segmentIndex + 1, progress: resumedGoal.progress ?? "" });
                   continue;
                 }
@@ -1688,7 +1691,8 @@ export async function startServer(options: {
             const nextGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
             const queuedPrompts = await readQueuedPrompts(sessionsDirectory, sessionId);
             const userPromptQueued = queuedPrompts.length > 0 || userSteerDelivered;
-            const continuation = decideGoalContinuation(lastGoal, nextGoal, userPromptQueued, stalledGoalSegments, hasNewGoalWork);
+            const continuation = decideGoalContinuation(lastGoal, nextGoal, userPromptQueued, stalledGoalSegments, hasNewGoalWork, seenGoalEvidence);
+            for (const evidence of nextGoal?.evidence ?? []) seenGoalEvidence.add(evidence);
             stalledGoalSegments = continuation.stalledSegments;
             if (continuation.action !== "continue") {
               if (continuation.action === "pause" && !mutatingSessions.has(sessionId)) {

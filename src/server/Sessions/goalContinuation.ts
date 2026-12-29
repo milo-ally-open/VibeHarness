@@ -28,9 +28,10 @@ export function shouldContinueGoalSegment(
   previous: PersistentSessionGoal | undefined,
   next: PersistentSessionGoal | undefined,
   hasQueuedPrompts: boolean,
+  seenEvidence?: ReadonlySet<string>,
 ): boolean {
   if (next?.status !== "active" || hasQueuedPrompts) return false;
-  const previousEvidence = new Set(previous?.evidence ?? []);
+  const previousEvidence = seenEvidence ?? new Set(previous?.evidence ?? []);
   return (next.evidence ?? []).some((entry) => !previousEvidence.has(entry));
 }
 
@@ -43,9 +44,10 @@ export function decideGoalContinuation(
   hasQueuedPrompts: boolean,
   stalledSegments: number,
   hasNewToolWork = false,
+  seenEvidence?: ReadonlySet<string>,
 ): { action: "stop" | "continue" | "pause"; stalledSegments: number } {
   if (next?.status !== "active" || hasQueuedPrompts) return { action: "stop", stalledSegments };
-  const progressed = hasNewToolWork || shouldContinueGoalSegment(previous, next, false);
+  const progressed = hasNewToolWork || shouldContinueGoalSegment(previous, next, false, seenEvidence);
   const stalled = progressed ? 0 : stalledSegments + 1;
   return { action: stalled >= MAX_STALLED_GOAL_SEGMENTS ? "pause" : "continue", stalledSegments: stalled };
 }

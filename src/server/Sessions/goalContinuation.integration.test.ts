@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { startServer } from "../server.js";
 
 test.each([
-  { setInAdvance: true, interrupt: false, cancelDuringRecovery: false },
-  { setInAdvance: false, interrupt: false, cancelDuringRecovery: false },
-  { setInAdvance: true, interrupt: true, cancelDuringRecovery: false },
-  { setInAdvance: true, interrupt: true, cancelDuringRecovery: true },
-])("goal continuation setup $setInAdvance, interruption $interrupt, cancellation $cancelDuringRecovery", async ({ setInAdvance, interrupt, cancelDuringRecovery }) => {
+  { setInAdvance: true, interrupt: false, cancelDuringRecovery: false, cycleEvidence: false },
+  { setInAdvance: false, interrupt: false, cancelDuringRecovery: false, cycleEvidence: false },
+  { setInAdvance: true, interrupt: true, cancelDuringRecovery: false, cycleEvidence: false },
+  { setInAdvance: true, interrupt: true, cancelDuringRecovery: true, cycleEvidence: false },
+  { setInAdvance: true, interrupt: false, cancelDuringRecovery: false, cycleEvidence: true },
+])("goal continuation setup $setInAdvance, interruption $interrupt, cancellation $cancelDuringRecovery, recycled evidence $cycleEvidence", async ({ setInAdvance, interrupt, cancelDuringRecovery, cycleEvidence }) => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-goal-continuation-"));
   const keys = ["VIBEHARNESS_WORKSPACE_ROOT", "VIBEHARNESS_CONFIG_DIR", "VIBEHARNESS_CREDENTIALS_KEY", "XDG_DATA_HOME"] as const;
   const previous = new Map(keys.map((key) => [key, process.env[key]]));
@@ -32,7 +33,15 @@ test.each([
       } else {
         goalCalls += 1;
         goalToolAvailability.push(hasGoalTool);
-        if (goalCalls === (interrupt ? 3 : 2)) {
+        if (cycleEvidence && goalCalls % 2 === 1) {
+          const item = {
+            type: "function_call", id: `goal-${goalCalls}`, call_id: `goal-${goalCalls}`,
+            name: "update_goal", arguments: JSON.stringify({
+              status: "active", progress: "Still working.", evidence: [goalCalls % 4 === 1 ? "A" : "B"],
+            }),
+          };
+          events = [{ type: "response.output_item.added", item }, { type: "response.output_item.done", item }];
+        } else if (!cycleEvidence && goalCalls === (interrupt ? 3 : 2)) {
           const item = {
             type: "function_call", id: "goal-complete", call_id: "goal-complete",
             name: "update_goal", arguments: JSON.stringify({
@@ -111,6 +120,15 @@ test.each([
       const data = frame.split(/\r?\n/).find((line) => line.startsWith("data: "));
       return data ? [JSON.parse(data.slice(6)) as Record<string, unknown>] : [];
     });
+    if (cycleEvidence) {
+      expect(frames.filter((event) => event.type === "goal_continuation")).toHaveLength(4);
+      expect(frames.find((event) => event.type === "goal_stopped")).toMatchObject({ reason: "no_progress" });
+      expect(frames.filter((event) => event.type === "error")).toHaveLength(0);
+      expect(goalCalls).toBe(10);
+      const detail = await fetch(`${base}/api/sessions/${session.id}`).then((response) => response.json());
+      expect(detail).toMatchObject({ session: { goal: { status: "paused" } } });
+      return;
+    }
     if (cancelDuringRecovery) {
       expect(frames.find((event) => event.type === "goal_recovering")).toMatchObject({ attempt: 1 });
       expect(frames.filter((event) => event.type === "error")).toEqual([

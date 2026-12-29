@@ -59,6 +59,17 @@ describe("goal continuation", () => {
     expect(shouldContinueGoalSegment(previous, { ...previous, evidence: ["B", "A"] }, false)).toBe(false);
   });
 
+  it("does not count evidence reused from an earlier segment as progress", () => {
+    const previous = { ...activeGoal, evidence: ["B"] };
+    const reused = { ...activeGoal, evidence: ["A"] };
+    const seen = new Set(["A", "B"]);
+    expect(shouldContinueGoalSegment(previous, reused, false, seen)).toBe(false);
+    expect(decideGoalContinuation(previous, reused, false, 2, false, seen))
+      .toEqual({ action: "pause", stalledSegments: 3 });
+    expect(decideGoalContinuation(previous, { ...reused, evidence: ["C"] }, false, 2, false, seen))
+      .toEqual({ action: "continue", stalledSegments: 0 });
+  });
+
   it("stops when progress did not change even if the timestamp changed", () => {
     expect(shouldContinueGoalSegment(activeGoal, {
       ...activeGoal,
