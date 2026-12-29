@@ -1491,6 +1491,7 @@ export async function startServer(options: {
                 type: "session_usage",
                 sessionId,
                 runId: segmentRunId,
+                ...(selectedModel === undefined ? {} : { model: selectedModel }),
                 usage: sessionUsage,
               });
             }

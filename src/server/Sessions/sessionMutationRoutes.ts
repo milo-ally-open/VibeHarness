@@ -19,6 +19,7 @@ import {
   writePersistentSessionGoal,
   readPersistentSessionTitle,
   readPersistentSessionTraceId,
+  summarizePersistentSessionUsage,
   digestMessages,
   isProviderBound,
   readCompactionSnapshot,
@@ -254,6 +255,9 @@ export async function handleSessionMutationRoutes(input: {
         return true;
       }
       const model = body.model.trim();
+      const usage = await summarizePersistentSessionUsage(
+        runtime.get(SessionDirectoryToken), sessionId, { messages: session.messages, selectedModel: model },
+      );
       await writePersistentSessionModel(
         runtime.get(SessionDirectoryToken),
         sessionId,
@@ -262,7 +266,7 @@ export async function handleSessionMutationRoutes(input: {
       // Warm provider metadata while the user is composing. This does not
       // generate tokens or delay the model-selection response.
       void runtime.get(ModelProviderToken).resolveModel(model).catch(() => undefined);
-      sendJson(response, 200, { model });
+      sendJson(response, 200, { model, usage });
     } finally {
       mutatingSessions.delete(sessionId);
     }

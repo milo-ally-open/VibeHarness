@@ -414,7 +414,25 @@ test("session routes delete the active chat without creating a replacement", asy
       body: JSON.stringify({ model: "openai/gpt-6-luna" }),
     });
     expect(savedModel.status).toBe(200);
-    expect(await savedModel.json()).toEqual({ model: "openai/gpt-6-luna" });
+    expect(await savedModel.json()).toMatchObject({
+      model: "openai/gpt-6-luna",
+      usage: { contextUsage: { source: "usage", contextWindow: 128_000 } },
+    });
+    const switchedModel = await fetch(`${baseUrl}/api/sessions/${session.id}/model`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "anthropic/claude-sonnet-5-5" }),
+    });
+    expect(switchedModel.status).toBe(200);
+    const switchedBody = await switchedModel.json() as { usage: { contextUsage: Record<string, unknown> } };
+    expect(switchedBody.usage.contextUsage.source).toBe("estimate");
+    expect(switchedBody.usage.contextUsage).not.toHaveProperty("contextWindow");
+    expect(switchedBody.usage.contextUsage).not.toHaveProperty("breakdown");
+    await fetch(`${baseUrl}/api/sessions/${session.id}/model`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "openai/gpt-6-luna" }),
+    });
     const invalidModel = await fetch(`${baseUrl}/api/sessions/${session.id}/model`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -767,6 +785,7 @@ test("session run SSE streams live session_usage and run_metrics after each mode
     expect(sessionUsageEvents[0]).toMatchObject({
       type: "session_usage",
       sessionId: session.id,
+      model: modelId,
       usage: {
         calls: 1,
         bySource: {

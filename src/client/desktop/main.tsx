@@ -5,7 +5,8 @@ import { requestConfirmation } from "./Dialogs/confirmation.js";
 import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import { GitDiffView } from "./Git/diffView.js";
 import { BranchSwitchErrorNotice, type GitBranchFailure } from "./Git/branchSwitchError.js";
-import { resolveDisplayContextWindow } from "./Chat/contextUsage.js";
+import { reconcileContextUsage, resolveActiveContextUsage, resolveDisplayContextWindow } from "./Chat/contextUsage.js";
+import { createModelWriteQueue } from "./Models/modelWriteQueue.js";
 import { BranchDialog } from "./Git/branchDialog.js";
 import { resolveGitFolderSelection } from "./Git/repositorySelection.js";
 import { GitChangesPanel } from "./Git/changesPanel.js";
@@ -288,6 +289,7 @@ type Session = {
       model: string;
     };
     contextUsage?: {
+      model?: string;
       usedTokens: number;
       source: "usage" | "estimate";
       contextWindow?: number;
@@ -338,6 +340,18 @@ type Session = {
   }>;
   messages?: TrajectoryMessage[];
 };
+function applySessionUsageSnapshot(
+  current: Session,
+  incoming: NonNullable<Session["usage"]>,
+  sourceModel?: string,
+): Session {
+  const { contextUsage: _contextUsage, ...totals } = incoming;
+  const contextUsage = reconcileContextUsage(
+    current.usage?.contextUsage, incoming.contextUsage, sourceModel, current.model,
+  );
+  return { ...current, usage: { ...totals, ...(contextUsage ? { contextUsage } : {}) } };
+}
+
 type PermissionMode = "read-only" | "ask" | "auto" | "full";
 type SubagentSettings = {
   model?: string;
@@ -645,6 +659,7 @@ function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const workspaceSessionSnapshotGateRef = useRef(createWorkspaceSessionSnapshotGate());
   const sessionCacheRef = useRef(createSessionDetailCache<Session>({ maxEntries: 16 }));
+  const modelWriteQueueRef = useRef(createModelWriteQueue<NonNullable<Session["usage"]>>());
   const hoverPrefetchTimerRef = useRef<number | null>(null);
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const [loadingFullHistory, setLoadingFullHistory] = useState(false);
@@ -3667,12 +3682,37 @@ function App() {
     sessionModelRef.current = modelId;
     localStorage.setItem("vibeharness.model", modelId);
     if (session?.id) {
-      void api(`/api/sessions/${encodeURIComponent(session.id)}/model`, {
-        method: "PUT",
-        body: JSON.stringify({ model: modelId }),
-      }).catch((error) => {
-        setStatus(error instanceof Error ? error.message : String(error));
+      const sessionId = session.id;
+      const workspacePath = workspaceRef.current;
+      updateSessionRun(sessionId, (current) => {
+        if (!current.metrics?.contextUsage) return current;
+        const { contextUsage: _contextUsage, ...metrics } = current.metrics;
+        return { ...current, metrics };
       });
+      void modelWriteQueueRef.current.enqueue(
+        sessionId, session.model ?? modelRef.current,
+        () => api<{ model: string; usage: NonNullable<Session["usage"]> }>(
+          `/api/sessions/${encodeURIComponent(sessionId)}/model`,
+          { method: "PUT", body: JSON.stringify({ model: modelId }) },
+        ),
+        ({ committed, failure }) => {
+          const update = (current: Session): Session => ({
+            ...current, model: committed.model, ...(committed.usage ? { usage: committed.usage } : {}),
+          });
+          setSession((current) => current?.id === sessionId ? update(current) : current);
+          const cached = sessionCacheRef.current.get(workspacePath, sessionId);
+          if (cached) sessionCacheRef.current.set(workspacePath, sessionId, update(cached.session), cached.tailApplied);
+          if (failure) {
+            if (sessionIdRef.current === sessionId && sessionModelRef.current === modelId) {
+              setModel(committed.model);
+              sessionModelRef.current = committed.model;
+              if (committed.model) localStorage.setItem("vibeharness.model", committed.model);
+              else localStorage.removeItem("vibeharness.model");
+            }
+            setStatus(failure.error instanceof Error ? failure.error.message : String(failure.error));
+          }
+        },
+      ).catch((error) => setStatus(error instanceof Error ? error.message : String(error)));
     }
   }
 
@@ -4659,15 +4699,16 @@ function App() {
     if (data.type === "session_usage") {
       const nextUsage = data.usage as Session["usage"] | undefined;
       if (!nextUsage) return;
+      const sourceModel = typeof data.model === "string" ? data.model : undefined;
       setSession((current) => current?.id === runSessionId
-        ? { ...current, usage: nextUsage }
+        ? applySessionUsageSnapshot(current, nextUsage, sourceModel)
         : current);
       const cached = sessionCacheRef.current.get(runWorkspace, runSessionId);
       if (cached) {
         sessionCacheRef.current.set(
           runWorkspace,
           runSessionId,
-          { ...cached.session, usage: nextUsage },
+          applySessionUsageSnapshot(cached.session, nextUsage, sourceModel),
           cached.tailApplied,
         );
       }
@@ -4693,6 +4734,7 @@ function App() {
       const contextUsage = {
         usedTokens: inputTokens,
         source: "estimate" as const,
+        ...(typeof data.model === "string" ? { model: data.model } : {}),
         ...(contextWindow === undefined ? {} : { contextWindow }),
         breakdown,
         skillCount: typeof data.skillCount === "number" ? data.skillCount : 0,
@@ -5942,7 +5984,12 @@ function App() {
     }
   };
   const visualUsage = runMetrics?.usage ?? session?.usage?.latestChat ?? null;
-  const liveContextUsage = runMetrics?.contextUsage ?? session?.usage?.contextUsage ?? null;
+  const liveContextUsage = resolveActiveContextUsage({
+    model,
+    live: runMetrics?.contextUsage,
+    saved: session?.usage?.contextUsage,
+    savedModel: session?.model ?? session?.usage?.latestChat?.model,
+  });
   const selectedModel = models.find((item) => item.id === model);
   const customModelSelection = /^custom\/([^/]+)\/(.+)$/.exec(model);
   const customModelProfile = customModelSelection
