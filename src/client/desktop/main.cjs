@@ -1,7 +1,7 @@
 const { app, BrowserWindow, Notification, dialog, ipcMain, nativeTheme, protocol, safeStorage, screen, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
-const { homedir, tmpdir } = require("node:os");
+const { homedir } = require("node:os");
 const { existsSync } = require("node:fs");
 const { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } = require("node:fs/promises");
 const http = require("node:http");
@@ -168,7 +168,7 @@ const computerHost = createComputerHostController({
   getLocale: currentHostLocale,
 });
 const browserHost = createBrowserHostController({
-  scratchRoot: path.join(tmpdir(), "vibeharness-previews", randomUUID()),
+  scratchRoot: path.join(vibeHarnessHomeLayout?.tempDir || path.join(app.getPath("userData"), "tmp"), "browser-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
   getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
   onAgentBrowserActivity: () => embeddedBrowser.revealForAgent(),

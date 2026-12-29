@@ -89,8 +89,13 @@ test("configure Chromium paths synchronously in an existing writable desktop dir
   dirs.push(root);
   const options = { env: { VIBEHARNESS_HOME: join(root, "custom") }, installRoot: root, homeDir: root };
   const calls: [string, string][] = [];
+  const switches: [string, string][] = [];
   const configured = configureDesktopChromiumPaths({
     getPath: () => join(root, "old"),
+    commandLine: {
+      hasSwitch: () => false,
+      appendSwitch: (name: string, value: string) => switches.push([name, value]),
+    },
     setPath: (name, value) => {
       expect(existsSync(value)).toBe(true);
       calls.push([name, value]);
@@ -98,6 +103,7 @@ test("configure Chromium paths synchronously in an existing writable desktop dir
   }, options);
   expect(configured.previousUserData).toBe(join(root, "old"));
   expect(calls).toEqual([["userData", join(root, "custom", "desktop")], ["sessionData", join(root, "custom", "desktop")]]);
+  expect(switches).toEqual([["disk-cache-size", String(64 * 1024 * 1024)]]);
   expect(configured.layout).toEqual(await resolveVibeHarnessHome(options));
   expect((await readdir(configured.layout.home)).some((name) => name.startsWith(".vibeharness-write-"))).toBe(false);
 });

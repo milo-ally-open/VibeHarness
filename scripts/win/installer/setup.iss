@@ -46,8 +46,13 @@ Filename: "{app}\VibeHarness.exe"; Description: "{cm:LaunchProgram,VibeHarness}"
 
 [Code]
 function DefaultInstallDir(Param: String): String;
+var
+  SourceDirectory: String;
 begin
-  if IsAdminInstallMode then
+  SourceDirectory := GetEnv('VIBEHARNESS_INSTALLER_SOURCE_DIR');
+  if SourceDirectory <> '' then
+    Result := AddBackslash(SourceDirectory) + 'VibeHarness'
+  else if IsAdminInstallMode then
     Result := ExpandConstant('{autopf}\VibeHarness')
   else
     Result := ExpandConstant('{localappdata}\VibeHarness');

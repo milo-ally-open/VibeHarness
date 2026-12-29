@@ -76,6 +76,11 @@ function configureDesktopChromiumPaths(app, options) {
   const layout = resolveVibeHarnessHomeSync(options);
   app.setPath("userData", layout.userDataDir);
   app.setPath("sessionData", layout.userDataDir);
+  // Keep Chromium's network cache bounded even when the home directory is on
+  // the system drive. Respect an explicit launch-time override.
+  if (app.commandLine && !app.commandLine.hasSwitch("disk-cache-size")) {
+    app.commandLine.appendSwitch("disk-cache-size", String(64 * 1024 * 1024));
+  }
   return { previousUserData, layout };
 }
 

@@ -19,31 +19,35 @@ export async function wrapWindowsInstaller(root: string, payload: string, destin
   ], { cwd: root });
   const temporary = destination + ".building";
   await mkdir(join(destination, ".."), { recursive: true });
-  const output = await open(temporary, "w");
-  const hash = createHash("sha256");
-  let length = 0n;
   try {
-    for (const [path, isPayload] of [[stub, false], [payload, true]] as const) {
-      const input = await open(path, "r");
-      try {
-        const buffer = Buffer.allocUnsafe(1024 * 1024);
-        for (;;) {
-          const { bytesRead } = await input.read(buffer);
-          if (!bytesRead) break;
-          const chunk = buffer.subarray(0, bytesRead);
-          await output.writeFile(chunk);
-          if (isPayload) { hash.update(chunk); length += BigInt(bytesRead); }
-        }
-      } finally { await input.close(); }
-    }
-    const footer = Buffer.alloc(48);
-    hash.digest().copy(footer);
-    footer.writeBigInt64LE(length, 32);
-    footer.write("VHBIN001", 40, "ascii");
-    await output.writeFile(footer);
-  } finally { await output.close(); }
-  await rm(destination, { force: true });
-  await rename(temporary, destination);
+    const output = await open(temporary, "w");
+    const hash = createHash("sha256");
+    let length = 0n;
+    try {
+      for (const [path, isPayload] of [[stub, false], [payload, true]] as const) {
+        const input = await open(path, "r");
+        try {
+          const buffer = Buffer.allocUnsafe(1024 * 1024);
+          for (;;) {
+            const { bytesRead } = await input.read(buffer);
+            if (!bytesRead) break;
+            const chunk = buffer.subarray(0, bytesRead);
+            await output.writeFile(chunk);
+            if (isPayload) { hash.update(chunk); length += BigInt(bytesRead); }
+          }
+        } finally { await input.close(); }
+      }
+      const footer = Buffer.alloc(48);
+      hash.digest().copy(footer);
+      footer.writeBigInt64LE(length, 32);
+      footer.write("VHBIN001", 40, "ascii");
+      await output.writeFile(footer);
+    } finally { await output.close(); }
+    await rename(temporary, destination);
+  } finally {
+    // A failed build must not retain a second, potentially large installer.
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
   const signCommand = process.env.VIBEHARNESS_INNO_SIGN_COMMAND;
   if (signCommand) {
     const command = signCommand.replaceAll("$f", `"${destination}"`);

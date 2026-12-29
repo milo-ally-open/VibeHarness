@@ -70,6 +70,11 @@ export async function buildWindowsInstaller(root: string, output: string, arch: 
     ...(signCommand ? ["/DSignedRelease", `/Srelease=${signCommand}`] : []),
     join(root, "scripts", "win", "installer", "setup.iss"),
   ], { cwd: root });
-  await wrapWindowsInstaller(root, join(payloadDir, "VibeHarness-Payload.exe"),
-    join(output, windowsInstallerName(manifest.version, arch)), log);
+  const payload = join(payloadDir, "VibeHarness-Payload.exe");
+  try {
+    await wrapWindowsInstaller(root, payload, join(output, windowsInstallerName(manifest.version, arch)), log);
+  } finally {
+    // The final installer contains this payload. Keep only the reusable 7z archive.
+    await rm(payload, { force: true });
+  }
 }

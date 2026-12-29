@@ -49,7 +49,7 @@ internal static class Bootstrap
         return result.Append('"').ToString();
     }
 
-    private static string CreatePrivateDirectory()
+    private static string CreatePrivateDirectory(bool silent)
     {
         var security = new DirectorySecurity();
         security.SetAccessRuleProtection(true, false);
@@ -62,14 +62,22 @@ internal static class Bootstrap
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
                 PropagationFlags.None, AccessControlType.Allow));
         }
-        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string beside = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-        Exception last = null;
-        foreach (string baseDir in new string[] { local, Path.GetTempPath(), beside })
+        string configured = Environment.GetEnvironmentVariable("VIBEHARNESS_INSTALLER_TEMP_DIR");
+        string baseDir = !String.IsNullOrWhiteSpace(configured) ? configured : beside;
+        string systemRoot = Path.GetPathRoot(Environment.SystemDirectory);
+        bool onSystemDrive = String.Equals(Path.GetPathRoot(baseDir), systemRoot, StringComparison.OrdinalIgnoreCase);
+        if (String.IsNullOrWhiteSpace(configured) && onSystemDrive)
         {
-            if (String.IsNullOrEmpty(baseDir)) continue;
+            if (silent) throw new IOException("Set VIBEHARNESS_INSTALLER_TEMP_DIR to a writable folder with sufficient space.");
+            baseDir = ChooseTemporaryFolder(beside);
+        }
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
             try
             {
+                if (String.IsNullOrEmpty(baseDir) || !Directory.Exists(baseDir)) throw new DirectoryNotFoundException(baseDir);
                 string path = Path.Combine(baseDir, ".VibeHarness-Installer-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(path, security);
                 // Verify actual write access, including for restricted user tokens.
@@ -79,8 +87,21 @@ internal static class Bootstrap
                 return path;
             }
             catch (Exception error) { last = error; }
+            if (silent || attempt != 0) break;
+            baseDir = ChooseTemporaryFolder(beside);
         }
         throw new IOException("No writable private installation temporary directory was found.", last);
+    }
+
+    private static string ChooseTemporaryFolder(string initial)
+    {
+        using (var dialog = new FolderBrowserDialog())
+        {
+            dialog.Description = "Choose a folder with free space for temporary VibeHarness installation files.";
+            dialog.SelectedPath = initial;
+            if (dialog.ShowDialog() != DialogResult.OK) throw new OperationCanceledException("Installation cancelled.");
+            return dialog.SelectedPath;
+        }
     }
 
     private static string CreateLogFile(string directory)
@@ -98,7 +119,10 @@ internal static class Bootstrap
         string directory = null;
         try
         {
-            directory = CreatePrivateDirectory();
+            bool silent = Array.Exists(args, delegate(string arg) {
+                return arg.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase) || arg.Equals("/SILENT", StringComparison.OrdinalIgnoreCase);
+            });
+            directory = CreatePrivateDirectory(silent);
             string setup = Path.Combine(directory, "VibeHarness-Setup.exe");
             using (var input = File.OpenRead(Assembly.GetExecutingAssembly().Location))
             {
@@ -145,6 +169,12 @@ internal static class Bootstrap
             start.Arguments = String.Join(" ", arguments.ConvertAll(Quote).ToArray());
             start.EnvironmentVariables["TEMP"] = directory;
             start.EnvironmentVariables["TMP"] = directory;
+            string sourceDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
+            string systemDrive = Path.GetPathRoot(Environment.SystemDirectory);
+            if (String.Equals(Path.GetPathRoot(sourceDirectory), systemDrive, StringComparison.OrdinalIgnoreCase))
+                sourceDirectory = Path.GetDirectoryName(directory);
+            if (!String.Equals(Path.GetPathRoot(sourceDirectory), systemDrive, StringComparison.OrdinalIgnoreCase))
+                start.EnvironmentVariables["VIBEHARNESS_INSTALLER_SOURCE_DIR"] = sourceDirectory;
             using (var child = Process.Start(start))
             {
                 child.WaitForExit();
@@ -156,6 +186,7 @@ internal static class Bootstrap
                 return code;
             }
         }
+        catch (OperationCanceledException) { return 2; }
         catch (Exception error)
         {
             string diagnostic = Environment.GetEnvironmentVariable("VIBEHARNESS_BOOTSTRAP_LOG");

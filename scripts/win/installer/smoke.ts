@@ -11,9 +11,8 @@ await mkdir(root, { recursive: true });
 const scratch = await mkdtemp(join(root, "i-"));
 const destination = join(scratch, "w");
 const isolated = join(scratch, "s");
-await mkdir(isolated);
+const lockedDir = join(scratch, "l");
 const standalone = join(isolated, "setup.exe");
-await copyFile(installer, standalone);
 async function install(target: string, logName: string) {
   const started = performance.now();
   const child = spawn(standalone, [
@@ -22,6 +21,7 @@ async function install(target: string, logName: string) {
   ], { cwd: isolated, windowsHide: true, env: {
     ...process.env, TEMP: join(scratch, "missing-temp"), TMP: join(scratch, "missing-temp"),
     HTTP_PROXY: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9", ALL_PROXY: "http://127.0.0.1:9",
+    VIBEHARNESS_INSTALLER_TEMP_DIR: scratch,
     VIBEHARNESS_BOOTSTRAP_LOG: join(scratch, "bootstrap-error.log"),
   } });
   const code = await new Promise<number | null>((resolve, reject) => {
@@ -32,6 +32,8 @@ async function install(target: string, logName: string) {
   return code;
 }
 try {
+  await mkdir(isolated);
+  await copyFile(installer, standalone);
   const longTarget = join(scratch, "x".repeat(80));
   const rejected = await install(longTarget, "long-path.log");
   const guardLog = await readFile(join(scratch, "long-path.log"), "utf8").catch(() => "");
@@ -40,7 +42,6 @@ try {
     throw new Error("Installer did not reject an excessively long destination.");
   }
   // Simulate an existing installation whose file cannot be replaced.
-  const lockedDir = join(scratch, "l");
   await mkdir(lockedDir);
   const lockedFile = join(lockedDir, "chrome_100_percent.pak");
   await writeFile(lockedFile, "existing file");
@@ -80,6 +81,9 @@ try {
   if (verified !== 0) throw new Error(`Installed application verification failed (${verified}).`);
   console.log(`Installed payload verified from ${output}.`);
 } catch (error) {
+  // Preserve diagnostic logs without retaining a full installation and installer copy.
+  await Promise.allSettled([destination, isolated, lockedDir].map((path) =>
+    rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })));
   console.error(`Installation diagnostics retained at ${scratch}`);
   throw error;
 }
