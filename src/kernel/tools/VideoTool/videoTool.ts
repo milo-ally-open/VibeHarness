@@ -146,4 +146,3 @@ function isWithin(root: string, target: string): boolean {
   const path = relative(root, target);
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
 }
-

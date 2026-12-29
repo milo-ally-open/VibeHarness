@@ -76,6 +76,7 @@ const readInputSchema = z.object({
   offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. For PDF, used as the first page only when pages is absent."),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows. For PDF without pages, maximum pages, capped at 20."),
   pages: z.string().trim().min(1).max(200).optional().describe("PDF or visual Office page selection, such as 1-5 or 1-3,7. Takes precedence over offset and limit for PDF."),
+  page_text_offset: z.number().int().min(1).optional().describe("Resume long PDF page text at this 1-based UTF-16 character offset. Select exactly one page with pages."),
   sheet: z.string().trim().min(1).max(255).optional().describe("Spreadsheet tab name."),
   modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
   include_images: z.boolean().optional().describe("Legacy auto-mode switch for document images. Prefer modality."),
@@ -255,6 +256,7 @@ export interface WorkspaceReadOptions {
   readonly offset?: number;
   readonly limit?: number;
   readonly pages?: string;
+  readonly pageTextOffset?: number;
   readonly sheet?: string;
   readonly budgetTokens?: number;
   readonly vision?: boolean;
@@ -297,6 +299,9 @@ export async function readWorkspaceFile(
   const wantsText = modality !== "image";
   const wantsImage = modality !== "text";
   const explicitVisual = options.modality === "image" || options.modality === "both" || Boolean(options.pages && wantsImage);
+  if (options.pageTextOffset !== undefined && (extname(target).toLowerCase() !== ".pdf" || !wantsText)) {
+    throw new Error("page_text_offset is only available when reading PDF text.");
+  }
 
   if (AUDIO_EXTENSIONS.has(extname(target).toLowerCase())) {
     if (wantsImage) throw new Error('Audio visual previews are unavailable. Use modality="text" for audio metadata.');
@@ -383,6 +388,7 @@ export async function readWorkspaceFile(
       ? `${offset}-${offset + Math.min(limit, MAX_PDF_PAGES_PER_REQUEST) - 1}` : undefined);
     const pdf = wantsText ? await readPdfTextBytes(bytes, {
       ...(pdfPages === undefined ? {} : { pages: pdfPages }),
+      ...(options.pageTextOffset === undefined ? {} : { pageTextOffset: options.pageTextOffset }),
       ...(options.signal ? { signal: options.signal } : {}),
       maxChars: Math.min(MAX_READ_OUTPUT_CHARS, (options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS) * 3),
     }) : undefined;
@@ -531,6 +537,7 @@ export const read = definePlugin({
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
         + "Use offset/limit for text lines or spreadsheet rows. For PDF use pages like 1-5 or 1-3,7; "
         + "if pages is absent, offset/limit select PDF pages instead. When both are supplied, pages wins. "
+        + "For long PDF pages, resume text with pages and page_text_offset as indicated in the result. "
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
         + "Auto uses inexpensive embedded images for Office files. PDF renders at most 8 pages per request. "
@@ -545,7 +552,7 @@ export const read = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, folder, offset, limit, pages, sheet, modality, include_images }, execution) => {
+    execute: async ({ path, folder, offset, limit, pages, page_text_offset, sheet, modality, include_images }, execution) => {
       const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
       const [skillRoots, outputRoots] = await Promise.all([
         userSkillReadRoots(
@@ -568,6 +575,7 @@ export const read = definePlugin({
         ...(extension === ".pdf" || VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension)
           ? (limit === undefined ? {} : { limit }) : { limit: effectiveLimit }),
         ...(pages === undefined ? {} : { pages }),
+        ...(page_text_offset === undefined ? {} : { pageTextOffset: page_text_offset }),
         ...(sheet === undefined ? {} : { sheet }),
         vision,
         ...(modality === undefined ? {} : { modality }),

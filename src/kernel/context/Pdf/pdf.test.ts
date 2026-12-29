@@ -7,6 +7,7 @@ import {
   MAX_PDF_PAGES_PER_REQUEST,
   parsePdfPageRange,
   readPdfText,
+  readPdfTextBytes,
 } from "./pdf.js";
 
 const temporaryDirectories: string[] = [];
@@ -75,6 +76,21 @@ it("identifies scanned PDFs with no useful text layer", async () => {
 
   expect(result.scanned).toBe(true);
   expect(result.output).toContain("little or no extractable text");
+});
+
+it("resumes dense PDF pages without splitting characters or reusing another cached slice", async () => {
+  const content = `${"a".repeat(4799)}😀${"b".repeat(100)}`;
+  const loader = async () => ({ pageCount: 2, async pageText() { return content; } });
+  const bytes = new Uint8Array([42]);
+  const first = await readPdfTextBytes(bytes, { loader, pages: "2" });
+  expect(first.output).toContain('pages="2", page_text_offset=4800');
+  const second = await readPdfTextBytes(bytes, { loader, pages: "2", pageTextOffset: 4800 });
+  expect(second.output).toContain("😀bbb");
+  expect(second.output).not.toContain("page text continues");
+  expect(second.cached).toBe(false);
+  expect((await readPdfTextBytes(bytes, { loader, pages: "2", pageTextOffset: 4800 })).cached).toBe(true);
+  await expect(readPdfTextBytes(bytes, { loader, pages: "1-2", pageTextOffset: 1 })).rejects.toThrow("one selected PDF page");
+  await expect(readPdfTextBytes(bytes, { loader, pages: "2", pageTextOffset: 4801 })).rejects.toThrow("surrogate pair");
 });
 
 it("reports unreturned selected pages and releases the document when the preview fills", async () => {

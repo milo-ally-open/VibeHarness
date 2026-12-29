@@ -42,6 +42,8 @@ export interface PdfTextResult {
 
 export interface PdfTextOptions {
   readonly pages?: string;
+  /** One-based UTF-16 character offset within a single selected page. */
+  readonly pageTextOffset?: number;
   readonly maxChars?: number;
   readonly cacheRoot?: string;
   readonly cache?: boolean;
@@ -133,7 +135,7 @@ export async function readPdfTextBytes(
     }
     await preparation;
     const rangeHash = createHash("sha256")
-      .update(`v2:${selection}:${maxChars}`)
+      .update(`v3:${selection}:${options.pageTextOffset ?? "default"}:${maxChars}`)
       .digest("hex");
     const cacheFileName = `${dataHash}-${rangeHash}.json`;
     const cachePath = join(cacheDir, cacheFileName);
@@ -165,6 +167,10 @@ export async function extractPdfText(
     );
     const pageCount = Math.max(0, document.pageCount);
     const selectedPages = parsePdfPageRange(options.pages, pageCount).pages;
+    if (options.pageTextOffset !== undefined && (!Number.isSafeInteger(options.pageTextOffset)
+      || options.pageTextOffset < 1 || selectedPages.length !== 1)) {
+      throw new RangeError("page_text_offset requires one selected PDF page and a positive character offset.");
+    }
     const pages: Array<{ page: number; text: string }> = [];
     let characters = 0;
     let usedCharacters = 0;
@@ -177,11 +183,20 @@ export async function extractPdfText(
       if (remaining <= prefix.length + 1) break;
       const text = (await document.pageText(page)).trim();
       characters += text.length;
-      const boundedText = text.slice(0, Math.min(MAX_PDF_PAGE_CHARS, remaining - prefix.length - 1));
-      const truncated = boundedText.length < text.length;
+      const start = (options.pageTextOffset ?? 1) - 1;
+      if (start > text.length) throw new RangeError(`page_text_offset exceeds the text length of PDF page ${page}.`);
+      if (start > 0 && /[\uDC00-\uDFFF]/u.test(text[start] ?? "")) {
+        throw new RangeError("page_text_offset must not split a UTF-16 surrogate pair.");
+      }
+      let end = Math.min(text.length, start + Math.min(MAX_PDF_PAGE_CHARS, remaining - prefix.length - 1));
+      // Never split a UTF-16 surrogate pair at a continuation boundary.
+      if (end < text.length && end > start && /[\uD800-\uDBFF]/u.test(text[end - 1]!)
+        && /[\uDC00-\uDFFF]/u.test(text[end]!)) end -= 1;
+      const boundedText = text.slice(start, end);
+      const truncated = end < text.length;
       const section = text.length === 0
         ? `${prefix} (no extractable text)`
-        : `${prefix}\n${boundedText}${truncated ? "\n... [page truncated]" : ""}`;
+        : `${prefix}\n${boundedText}${truncated ? `\n... [page text continues; call read with pages="${page}", page_text_offset=${end + 1}, modality="text"]` : ""}`;
       pages.push({ page, text: section });
       usedCharacters += section.length + 1;
     }

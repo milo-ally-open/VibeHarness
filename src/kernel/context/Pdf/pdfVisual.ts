@@ -41,7 +41,8 @@ export async function renderPdfBytes(bytes: Uint8Array, pages?: string, signal?:
     return cached;
   }
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs" as string) as typeof import("pdfjs-dist");
-  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), enableXfa: false, useSystemFonts: true, verbosity: 0 });
+  const documentOptions = { data: new Uint8Array(bytes), enableXfa: false, isEvalSupported: false, useSystemFonts: true, verbosity: 0 };
+  const task = pdfjs.getDocument(documentOptions);
   try {
     const document = await task.promise;
     const selected = parsePdfPageRange(pages, document.numPages).pages;
