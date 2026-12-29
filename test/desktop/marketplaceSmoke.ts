@@ -32,6 +32,7 @@ export async function smokeMarketplace(desktop: DesktopEvaluator) {
   });
   try {
     await click(`document.querySelector('.mc-rail button[aria-label="插件"]')`);
+    await click(button(".mc-plugin-sources button", "官方"));
     await click(`document.querySelector('.mc-market-plugin-card[aria-label*="Todo 清单"]')`);
     await click(button(".mc-plugin-detail button", "安装插件"));
     await wait(`Boolean(document.querySelector('.mc-plugin-detail input[type="checkbox"]'))`);

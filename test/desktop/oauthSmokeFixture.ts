@@ -72,9 +72,11 @@ export async function startOAuthSmokeFixture(dataDirectory: string) {
           return Response.json({ error: { code: "invalid_grant" } }, { status: 400 });
         }
         if (body.get("code") !== "smoke-code" || !body.get("code_verifier")) return new Response(null, { status: 400 });
+        const clientId = body.get("client_id");
+        if (!clientId) return new Response(null, { status: 400 });
         seen.exchanges++;
         const unsigned = `${encode({ alg: "RS256", kid: "smoke-key" })}.${encode({
-          iss: profile.issuer, sub: profile.subject, aud: profile.clientId, nonce,
+          iss: profile.issuer, sub: profile.subject, aud: clientId, nonce,
           exp: Math.floor(Date.now() / 1000) + 3600,
         })}`;
         return Response.json({

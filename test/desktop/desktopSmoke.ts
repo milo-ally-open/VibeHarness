@@ -57,6 +57,7 @@ for (const key of ["ELECTRON_RUN_AS_NODE", "OPENAI_API_KEY", "GEMINI_API_KEY", "
 type Desktop = {
   child: ChildProcess;
   socket: WebSocket;
+  output: () => string;
   evaluate: <T>(expression: string) => Promise<T>;
   close: () => Promise<void>;
 };
@@ -87,32 +88,50 @@ async function startDesktop(): Promise<Desktop> {
       socket.addEventListener("error", reject, { once: true });
     });
     let sequence = 0;
-    const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+    const pending = new Map<number, {
+      resolve: (value: unknown) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }>();
     socket.addEventListener("message", (event) => {
       const message = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: { message: string } };
       if (message.id === undefined) return;
       const request = pending.get(message.id);
       if (!request) return;
       pending.delete(message.id);
+      clearTimeout(request.timer);
       if (message.error) request.reject(new Error(message.error.message));
       else request.resolve(message.result);
     });
     socket.addEventListener("close", () => {
-      for (const request of pending.values()) request.reject(new Error("Electron debugger closed."));
+      for (const request of pending.values()) {
+        clearTimeout(request.timer);
+        request.reject(new Error("Electron debugger closed."));
+      }
       pending.clear();
     });
     const evaluate = async <T>(expression: string): Promise<T> => {
       if (socket.readyState !== WebSocket.OPEN) throw new Error("Electron debugger is not open.");
       const id = ++sequence;
       const result = await new Promise<{ result: { value: T }; exceptionDetails?: unknown }>((resolveResult, reject) => {
-        pending.set(id, { resolve: (value) => resolveResult(value as { result: { value: T } }), reject });
-        socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`Electron debugger evaluation timed out after 30 seconds: ${expression.slice(0, 240)}`));
+        }, 30_000);
+        pending.set(id, { resolve: (value) => resolveResult(value as { result: { value: T } }), reject, timer });
+        try {
+          socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
+        } catch (error) {
+          clearTimeout(timer);
+          pending.delete(id);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
       });
       if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
       return result.result.value;
     };
     return {
-      child, socket, evaluate,
+      child, socket, evaluate, output: () => output,
       async close() {
         await Promise.race([
           evaluate(`window.vibeHarness.controlWindow("close")`).catch(() => undefined),
@@ -149,6 +168,18 @@ try {
   const newChat = 'button[aria-label*="新建对话"]';
   if (process.argv.includes("--providers")) {
     oauthFixture = await startOAuthSmokeFixture(join(profile, "data", "data"));
+    await mkdir(join(profile, "data", "desktop"), { recursive: true });
+    await writeFile(join(profile, "data", "desktop", "browser-settings.json"), JSON.stringify({
+      openLinksInEmbeddedBrowser: true,
+      useEmbeddedBrowserForOAuth: false,
+      persistCookiesAndStorage: true,
+      searchEngine: "google",
+      homeUrl: "https://www.google.com",
+      userAgentMode: "default",
+      blockPopups: false,
+      pageZoom: 1,
+      oauthBrowserPreferenceVersion: 1,
+    }));
     env.VIBEHARNESS_SMOKE_OAUTH_URL = oauthFixture.url.origin;
     env.VIBEHARNESS_CREDENTIALS_KEY = oauthFixture.key;
   }
@@ -167,9 +198,23 @@ try {
     await writeFile(join(workspace, "sample.txt"), "working\n");
     await writeFile(join(workspace, "untracked.txt"), "new\n");
   }
+  if (process.argv.includes("--workspace-editor")) {
+    const workspace = join(profile, "workspace");
+    const monacoFile = join(workspace, "monaco-smoke.ts");
+    await writeFile(monacoFile, 'export const monacoSmoke = "before";\n');
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", "-C", workspace, ...args]);
+      if (result.exitCode !== 0) throw new Error(`Monaco fixture Git failed: ${result.stderr.toString()}`);
+    };
+    git("init");
+    git("add", "monaco-smoke.ts");
+    git("-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid", "commit", "-m", "Monaco smoke fixture");
+    await writeFile(monacoFile, 'export const monacoSmoke = "after";\n');
+  }
   desktop = await startDesktop();
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(newChat)}))`, true);
-  if (!oauthFixture && !process.argv.includes("--media") && !process.argv.includes("--marketplace") && !process.argv.includes("--composer")) {
+  if (!oauthFixture && !process.argv.includes("--media") && !process.argv.includes("--marketplace")
+    && !process.argv.includes("--composer") && !process.argv.includes("--workspace-editor")) {
   await waitFor(rowCount, 0);
   await click(newChat);
   await waitFor(rowCount, 1);
@@ -210,7 +255,7 @@ try {
     await click('button[aria-label="展开工作区 workspace"]');
     await waitFor(`Boolean(document.querySelector('button[aria-label="折叠工作区 workspace"]'))`, true);
     await click('button[aria-label="在 other-workspace 新建对话"]');
-    const otherGroup = '.mc-convpanel__group:has(button[title$="other-workspace"])';
+    const otherGroup = '.mc-convpanel__group:has(button[aria-label="在 other-workspace 新建对话"])';
     await waitFor(`Boolean(document.querySelector('${otherGroup} .mc-convpanel__item[data-active="true"]'))`, true);
     await click('button[aria-label="在 workspace 新建对话"]');
     await waitFor(`Boolean(document.querySelector('${otherGroup} .mc-convpanel__item[data-active="false"]'))`, true);
@@ -226,6 +271,36 @@ try {
     await click('.mc-session-delete-dialog .btn-danger');
     await waitFor(`document.querySelectorAll('${otherGroup} .mc-convpanel__item').length`, 0);
     console.log("Electron inactive workspace conversation rename and deletion passed.");
+  }
+  if (process.argv.includes("--workspace-editor")) {
+    const inspectorVisible = await desktop.evaluate<boolean>(`(() => {
+      const panel = document.querySelector('.mc-panel--inspector');
+      return Boolean(panel && getComputedStyle(panel).display !== 'none' && panel.getBoundingClientRect().width > 0);
+    })()`);
+    if (!inspectorVisible) await click('button[title="切换检查器"]');
+    await waitFor(`getComputedStyle(document.querySelector('.mc-panel--inspector')).display !== 'none'`, true);
+    const openedFiles = await desktop.evaluate<boolean>(`(() => {
+      const button = document.querySelector('.inspector-tools__card');
+      if (!button) return false; button.click(); return true;
+    })()`);
+    if (!openedFiles) throw new Error("Workspace file tool was unavailable in Inspector.");
+    await waitFor(`Boolean(document.querySelector('.workspace-panel'))`, true);
+    await waitFor(`Boolean(document.querySelector('.workspace-tree__row[title="monaco-smoke.ts"]'))`, true);
+    const openedTextFile = await desktop.evaluate<boolean>(`(() => {
+      const rows = [...document.querySelectorAll('.workspace-tree__row[title="monaco-smoke.ts"]')];
+      const row = rows.at(-1);
+      if (!row) return false; row.click(); return true;
+    })()`);
+    if (!openedTextFile) throw new Error("Monaco smoke file was missing from the workspace tree.");
+    await waitFor(`Boolean(document.querySelector('.workspace-editor__surface .monaco-editor .view-lines')?.textContent.includes('monacoSmoke'))`, true);
+    const editorState = await desktop.evaluate<{ text: string; failed: boolean }>(`JSON.parse(JSON.stringify({
+      text: document.querySelector('.workspace-editor__surface .monaco-editor .view-lines')?.textContent ?? '',
+      failed: Boolean(document.querySelector('.workspace-editor__crash-fallback')),
+    }))`);
+    if (!editorState.text.includes('after') || editorState.failed) {
+      throw new Error(`Workspace Monaco editor did not render the opened TypeScript file: ${JSON.stringify(editorState)}`);
+    }
+    console.log("Electron workspace Monaco editor and lazy module load passed.");
   }
   if (oauthFixture) {
     await waitFor(`Boolean(document.querySelector('button[aria-label="设置"]'))`, true);
@@ -291,37 +366,33 @@ try {
   if (process.argv.includes("--marketplace")) await smokeMarketplace(desktop);
   if (process.argv.includes("--git")) {
     await click('button[aria-label="Git"]');
-    await waitFor(`document.querySelectorAll('.vh-git-group').length`, 2);
-    await click('.vh-git-group .git-file');
+    await waitFor(`document.querySelectorAll('.git-change-group').length`, 2);
+    await click('.git-change-group .git-change-row__select');
     await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('staged'))`, true);
-    await desktop.evaluate(`document.querySelectorAll('.vh-git-group .git-file')[1].click(); true`);
+    await desktop.evaluate(`document.querySelectorAll('.git-change-group .git-change-row__select')[1].click(); true`);
     await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('working'))`, true);
     await click('.git-tabs button:nth-child(2)');
-    await waitFor(`Boolean(document.querySelector('.git-history__open'))`, true);
-    await click('.git-history__open');
+    await waitFor(`Boolean(document.querySelector('.git-history-entry'))`, true);
+    await click('.git-history-entry');
     await waitFor(`Boolean(document.querySelector('.vh-git-diff__row[data-kind="add"]')?.textContent.includes('original'))`, true);
-    const originalBranch = await desktop.evaluate<string>(`document.querySelector('.git-branch-select select').value`);
+    const originalBranch = await desktop.evaluate<string>(`document.querySelector('.git-branch-select').textContent.trim()`);
     await click('.git-toolbar .btn-quiet');
     await waitFor(`Boolean(document.querySelector('.git-branch-dialog[open]'))`, true);
     await desktop.evaluate(`(() => {
-      const input = document.querySelector('.git-branch-dialog form input');
+      const input = document.querySelector('.git-branch-dialog form input[aria-label]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'smoke-branch');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await click('.git-branch-dialog form button');
+    await click('.git-branch-dialog form button[type="submit"]');
     await waitFor(`!document.querySelector('.git-branch-dialog')`, true);
-    await waitFor(`document.querySelector('.git-branch-select select').value`, "smoke-branch");
+    await waitFor(`document.querySelector('.git-branch-select')?.textContent.includes('smoke-branch')`, true);
     await click('.git-toolbar .btn-quiet');
     await waitFor(`Boolean(document.querySelector('.git-branch-dialog[open]'))`, true);
-    await desktop.evaluate(`(() => {
-      const input = document.querySelector('.git-branch-dialog > input');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(originalBranch)});
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    })()`);
-    await waitFor(`document.querySelectorAll('.git-branch-dialog__list button').length`, 1);
-    await click('.git-branch-dialog__list button');
-    await waitFor(`document.querySelector('.git-branch-select select').value`, originalBranch);
-    console.log("Electron staged, working-tree and commit diffs passed.");
+    const originalBranchOption = `[...document.querySelectorAll('.git-branch-dialog [role="option"]')].find(button => button.textContent.includes(${JSON.stringify(originalBranch)}))`;
+    await waitFor(`Boolean(${originalBranchOption})`, true);
+    await desktop.evaluate(`(${originalBranchOption}).click()`);
+    await waitFor(`document.querySelector('.git-branch-select')?.textContent.includes(${JSON.stringify(originalBranch)})`, true);
+    console.log("Electron staged, working-tree and commit diffs, branch creation and switching passed.");
   }
   if (process.argv.includes("--workflow")) {
     await click('button[aria-label="Agent 架构"]');
@@ -408,7 +479,6 @@ try {
     await desktop.evaluate(`location.reload(); true`).catch(() => undefined);
     await waitFor(`Boolean(document.querySelector('.mc-model-trigger'))`, true);
     await click('.mc-model-trigger');
-    await click('.mc-model-popover__levelbtn');
     await waitFor(`Boolean(document.querySelector('.mc-model-popover__item'))`, true);
     const selected = await desktop.evaluate<boolean>(`(() => { const b = [...document.querySelectorAll('.mc-model-popover__item')].find(x => x.textContent.includes('smoke-model')); if (!b) return false; b.click(); return true; })()`);
     if (!selected) throw new Error("Smoke model missing from selector.");
@@ -418,12 +488,22 @@ try {
       await click('button[aria-label="发送"]');
     };
     if (process.argv.includes("--approvals")) {
-    if (process.argv.includes("--approvals")) {
     await sendPrompt("SMOKE_WRITE_PARENT");
     await waitFor(`Boolean(document.querySelector('[role="alertdialog"]'))`, true);
     await click('.mc-approval-dialog .btn-primary');
     await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
     if (await readFile(join(profile, "workspace", "parent-approval.txt"), "utf8") !== "approved") throw new Error("Parent write was not approved.");
+    await waitFor(`Boolean(document.querySelector('.mc-turncheckpoint__btn--primary'))`, true);
+    await click('.mc-turncheckpoint__btn--primary');
+    await waitFor(`Boolean(document.querySelector('.workspace-editor__surface .monaco-diff-editor'))`, true);
+    const checkpointDiff = await desktop.evaluate<{ text: string; failed: boolean }>(`JSON.parse(JSON.stringify({
+      text: document.querySelector('.workspace-editor__surface .monaco-diff-editor')?.textContent ?? '',
+      failed: Boolean(document.querySelector('.workspace-editor__crash-fallback')),
+    }))`);
+    if (!checkpointDiff.text.includes('approved') || checkpointDiff.failed) {
+      throw new Error(`Workspace Monaco checkpoint diff failed to render the approved file: ${JSON.stringify(checkpointDiff)}`);
+    }
+    console.log("Electron checkpoint changes opened in the workspace Monaco diff editor.");
     await sendPrompt("SMOKE_DELEGATE");
     await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('task'))`, true);
     await click('.mc-approval-dialog .btn-primary');
@@ -450,6 +530,10 @@ try {
     const setParentPermission = async (mode: string) => {
       await click('button.mc-composer__access:not(.subagent-composer *)');
       await click(`[role="menu"][aria-label="权限模式"] [data-mode="${mode}"]`);
+      if (mode === "full") {
+        await waitFor(`Boolean(document.querySelector('[role="alertdialog"] .btn-danger'))`, true);
+        await click('[role="alertdialog"] .btn-danger');
+      }
       await waitFor(`document.querySelector('button.mc-composer__access:not(.subagent-composer *)')?.getAttribute('data-mode')`, mode);
     };
     const setChildPermission = async (label: string) => {
@@ -489,7 +573,6 @@ try {
     await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "ask");
     console.log("Electron child permission inheritance, override and reset passed.");
     }
-    }
     await writeFile(join(profile, "workspace", "media-fixture.json"), JSON.stringify({
       payOrderQrCodeUrl: `${fixture.url.origin}/qr.png`,
     }));
@@ -501,17 +584,60 @@ try {
     }
     console.log("Electron tool media remains unrendered.");
     if (process.argv.includes("--inspector")) {
+      const inspectorVisible = await desktop.evaluate<boolean>(`(() => {
+        const panel = document.querySelector('.mc-panel--inspector');
+        return Boolean(panel && getComputedStyle(panel).display !== 'none' && panel.getBoundingClientRect().width > 0);
+      })()`);
+      if (!inspectorVisible) await click('button[title="切换检查器"]');
+      await waitFor(`getComputedStyle(document.querySelector('.mc-panel--inspector')).display !== 'none'`, true);
       const opened = await desktop.evaluate<boolean>(`(() => {
         const tab = [...document.querySelectorAll('[role="tab"]')].find(e => e.textContent.includes('起始页'));
         if (!tab) return false; tab.click(); return true;
       })()`);
       if (!opened) throw new Error("Inspector home tab is unavailable.");
-      await waitFor(`Boolean(document.querySelector('.inspector-speed__chart[width]:has(circle)'))`, true);
+      await waitFor(`Boolean(document.querySelector('.inspector-home__chart'))`, true);
+      await waitFor(`(document.querySelector('.inspector-speed')?.clientWidth ?? 0) > 0`, true);
     }
     await sendPrompt("SMOKE_MEDIA");
     if (process.argv.includes("--inspector")) {
-      await waitFor(`Boolean(document.querySelector('.inspector-speed__line'))`, true);
-      console.log("Electron generation speed chart updated with multiple calls.");
+      await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
+      await Bun.sleep(500);
+      const usageRoot = join(profile, "data", "data", "VibeHarness", "workspaces");
+      let persistedSpeedSamples = 0;
+      for await (const path of new Bun.Glob("**/*.usage.jsonl").scan({ cwd: usageRoot })) {
+        const content = await Bun.file(join(usageRoot, path)).text();
+        for (const line of content.split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          try {
+            const entry = JSON.parse(line) as { source?: unknown; tokensPerSecond?: unknown };
+            if (entry.source === "chat" && typeof entry.tokensPerSecond === "number") persistedSpeedSamples++;
+          } catch { /* Ignore incomplete trailing records in the smoke profile. */ }
+        }
+      }
+      const inspectorState = await desktop.evaluate<string>(`JSON.stringify({
+        chartVisible: Boolean(document.querySelector('.inspector-home__chart')),
+        svgVisible: Boolean(document.querySelector('.inspector-speed__chart')),
+        pointCount: document.querySelectorAll('.inspector-speed__chart circle').length,
+        chartText: document.querySelector('.inspector-home__chart')?.innerText ?? null,
+        geometry: (() => {
+          const home = document.querySelector('.inspector-home');
+          const card = document.querySelector('.inspector-home__chart');
+          const speed = document.querySelector('.inspector-speed');
+          const rect = (element) => element?.getBoundingClientRect().toJSON() ?? null;
+          return {
+            home: rect(home), card: rect(card), speed: rect(speed),
+            speedClientWidth: speed?.clientWidth ?? null,
+            homeDisplay: home ? getComputedStyle(home).display : null,
+            cardDisplay: card ? getComputedStyle(card).display : null,
+          };
+        })(),
+      })`);
+      const pointCount = (JSON.parse(inspectorState) as { pointCount: number }).pointCount;
+      if (persistedSpeedSamples === 0) throw new Error("Smoke provider did not persist a generation-speed sample.");
+      if (pointCount === 0) {
+        throw new Error(`Inspector omitted persisted generation-speed samples (${persistedSpeedSamples} available): ${inspectorState}`);
+      }
+      console.log("Electron generation speed chart displayed a measured model call.");
     }
     await waitFor(`document.querySelectorAll('.mc-inline-media__image img').length === 1`, true);
     await waitFor(`[...document.querySelectorAll('.mc-inline-media__image img')].every(i => i.complete && i.naturalWidth > 0)`, true);
@@ -568,7 +694,7 @@ try {
     await waitFor(`Boolean(document.querySelector('[role="alertdialog"]')?.textContent.includes('memory_write'))`, true);
     await click('.mc-approval-dialog .btn-primary');
     await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
-    const memoryRoot = join(profile, "home", ".vibeharness", "memory");
+    const memoryRoot = join(profile, "data", ".vibeharness", "memory");
     if (!(await readFile(join(memoryRoot, "smoke-memory.md"), "utf8")).includes("Smoke memory")) {
       throw new Error("User memory was not saved to the isolated home.");
     }
@@ -583,7 +709,55 @@ try {
   passed = true;
 } catch (error) {
   console.error(error);
-  if (desktop && (process.argv.includes("--approvals") || process.argv.includes("--marketplace") || process.argv.includes("--providers") || process.argv.includes("--workflow") || process.argv.includes("--git"))) {
+  if (oauthFixture && desktop) {
+    const openAIState = await desktop.evaluate<string>(`JSON.stringify({
+      sectionPresent: Boolean(document.querySelector('#openai-content')),
+      sectionText: document.querySelector('#openai-content')?.innerText ?? null,
+      visibleButtons: [...(document.querySelector('#openai-content')?.querySelectorAll('button') ?? [])]
+        .map(button => ({ text: button.innerText, disabled: button.disabled })),
+    })`).catch(() => "unavailable");
+    console.error("OAuth fixture counters:", JSON.stringify({ seen: oauthFixture.seen, providers: oauthFixture.providers }));
+    console.error("OpenAI settings state:", openAIState);
+    console.error("Electron process output:", desktop.output());
+    console.error("Renderer URL:", await desktop.evaluate<string>("location.href").catch(() => "unavailable"));
+  }
+  if (process.argv.includes("--sidebar") && desktop) {
+    const sidebarState = await desktop.evaluate<string>(`JSON.stringify({
+      workspaceButtons: [...document.querySelectorAll('button[aria-label*="workspace"]')]
+        .map(button => ({ label: button.getAttribute('aria-label'), title: button.getAttribute('title') })),
+      groups: [...document.querySelectorAll('.mc-convpanel__group')].map(group => ({
+        text: group.innerText,
+        items: [...group.querySelectorAll('.mc-convpanel__item')].map(item => ({
+          title: item.innerText,
+          active: item.getAttribute('data-active'),
+        })),
+      })),
+    })`).catch(() => "unavailable");
+    console.error("Sidebar state:", sidebarState);
+    console.error("Electron process output:", desktop.output());
+  }
+  if (process.argv.includes("--git") && desktop) {
+    const gitState = await desktop.evaluate<string>(`JSON.stringify({
+      gitViewPresent: Boolean(document.querySelector('.git-view')),
+      gitText: document.querySelector('.git-view')?.innerText ?? null,
+      changeGroups: document.querySelectorAll('.git-change-group').length,
+      buttons: [...document.querySelectorAll('.git-view button')].map(button => button.innerText).slice(0, 24),
+    })`).catch((cause) => String(cause));
+    console.error("Git view state:", gitState);
+    console.error("Electron process output:", desktop.output());
+  }
+  if (process.argv.includes("--workspace-editor") && desktop) {
+    const workspaceState = await desktop.evaluate<string>(`JSON.stringify({
+      viewport: window.innerWidth,
+      panel: document.querySelector('.workspace-panel')?.innerText ?? null,
+      treeRows: [...document.querySelectorAll('.workspace-tree__row')].map(row => ({ title: row.title, text: row.textContent })),
+      editor: document.querySelector('.workspace-editor__surface')?.innerText ?? null,
+      errors: [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent),
+    })`).catch(() => "unavailable");
+    console.error("Workspace editor state:", workspaceState);
+    console.error("Electron process output:", desktop.output());
+  }
+  if (desktop && (process.argv.includes("--approvals") || process.argv.includes("--marketplace") || process.argv.includes("--providers") || process.argv.includes("--workflow") || process.argv.includes("--git") || process.argv.includes("--sidebar"))) {
     console.error("Renderer state:", await desktop.evaluate<string>("document.body.innerText.slice(-6000)").catch(() => "unavailable"));
   }
   process.exitCode = 1;
@@ -591,6 +765,9 @@ try {
   await desktop?.close().catch(() => undefined);
   fixture?.stop(true);
   oauthFixture?.stop();
-  if (passed) await rm(profile, { recursive: true, force: true }).catch(() => undefined);
-  else console.error(`Smoke profile retained at ${profile}`);
+  if (passed || process.env.VIBEHARNESS_KEEP_SMOKE_PROFILE !== "1") {
+    await rm(profile, { recursive: true, force: true }).catch(() => undefined);
+  } else {
+    console.error(`Smoke profile retained at ${profile}`);
+  }
 }

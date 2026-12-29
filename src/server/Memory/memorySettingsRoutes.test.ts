@@ -114,3 +114,32 @@ test("unreadable or malformed settings do not re-enable saved context", async ()
   expect(await readMemorySettings(settingsPath)).toEqual({ enabled: false, autoExtract: false });
   expect(await readMemorySettings(root)).toEqual({ enabled: false, autoExtract: false });
 });
+
+test("memory setting changes are visible to every runtime sharing the settings file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-memory-settings-shared-"));
+  temporaryDirectories.push(root);
+  const settingsPath = join(root, "memory.json");
+  const initialSettings = await readMemorySettings(settingsPath);
+  const runtimeA = await createRuntime({
+    plugins: [{ plugin: memorySettings, config: initialSettings }],
+  });
+  const runtimeB = await createRuntime({
+    plugins: [{ plugin: memorySettings, config: initialSettings }],
+  });
+
+  try {
+    const saved = await callRoute({
+      runtime: runtimeB,
+      settingsPath,
+      method: "POST",
+      body: { enabled: false, autoExtract: false },
+    });
+    expect(saved.body).toEqual({ enabled: false, autoExtract: false });
+
+    const readFromOtherRuntime = await callRoute({ runtime: runtimeA, settingsPath, method: "GET" });
+    expect(readFromOtherRuntime.body).toEqual({ enabled: false, autoExtract: false });
+  } finally {
+    await runtimeA.dispose();
+    await runtimeB.dispose();
+  }
+});

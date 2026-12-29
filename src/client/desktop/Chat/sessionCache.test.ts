@@ -44,6 +44,36 @@ describe("sessionCache", () => {
     expect(b.id).toBe("s1");
   });
 
+  test("does not reuse a session detail fetch after invalidation", async () => {
+    const cache = createSessionDetailCache<SessionSnapshotSummary>();
+    const requestKey = `${sessionCacheKey("workspace", "s1")}::tail=40`;
+    let resolveOld!: (value: SessionSnapshotSummary) => void;
+    let fetchCount = 0;
+    cache.set("workspace", "s1", {
+      id: "s1",
+      createdAt: "t",
+      updatedAt: "cached",
+      messages: ["cached pre-run snapshot"],
+    }, 40);
+    const oldRequest = cache.getOrStartFetch(requestKey, () => {
+      fetchCount += 1;
+      return new Promise<SessionSnapshotSummary>((resolve) => { resolveOld = resolve; });
+    });
+
+    cache.invalidate("workspace", "s1");
+    expect(cache.get("workspace", "s1")).toBeUndefined();
+    const refreshedRequest = cache.getOrStartFetch(requestKey, async () => {
+      fetchCount += 1;
+      return { id: "s1", createdAt: "t", updatedAt: "new", messages: ["new turn"] };
+    });
+    resolveOld({ id: "s1", createdAt: "t", updatedAt: "old", messages: ["pre-run snapshot"] });
+
+    const [oldResult, refreshedResult] = await Promise.all([oldRequest, refreshedRequest]);
+    expect(oldResult.updatedAt).toBe("old");
+    expect(refreshedResult.updatedAt).toBe("new");
+    expect(fetchCount).toBe(2);
+  });
+
   test("detects meaningful session detail diffs and creates optimistic placeholders", () => {
     const base: SessionSnapshotSummary = {
       id: "s1",

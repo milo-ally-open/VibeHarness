@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { DiffEditor, loader } from "@monaco-editor/react";
-// @ts-expect-error The ESM API entry has runtime code but no public package type export.
-import * as monaco from "monaco-editor/esm/vs/editor/editor.api.js";
+// The slim Monaco API does not load the icon font used by diff indicators
+// and collapsed-region controls. Vite also bundles the referenced font.
+import "./workspaceMonacoDiffEditor.css";
+import { monaco } from "./workspaceMonacoRuntime.js";
 import {
   defineMonacoThemes,
   fileLanguage,
@@ -39,7 +41,7 @@ export function WorkspaceMonacoDiffEditor({
     revealedPathRef.current = "";
   }, [path, original, modified]);
 
-  return <DiffEditor
+  return <div className="workspace-monaco-diff"><DiffEditor
     height="100%"
     language={fileLanguage(path)}
     original={original}
@@ -67,6 +69,10 @@ export function WorkspaceMonacoDiffEditor({
     options={{
       readOnly: true,
       renderSideBySide: false,
+      renderIndicators: true,
+      renderMarginRevertIcon: false,
+      renderGutterMenu: false,
+      lineDecorationsWidth: 24,
       enableSplitViewResizing: false,
       hideUnchangedRegions: {
         enabled: true,
@@ -84,5 +90,5 @@ export function WorkspaceMonacoDiffEditor({
       renderOverviewRuler: false,
       padding: { top: 8, bottom: 16 },
     }}
-  />;
+  /></div>;
 }

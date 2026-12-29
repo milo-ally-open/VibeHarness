@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -130,6 +130,7 @@ function createHost(
     getWorkspaceRoot: () => workspaceRoot,
     BrowserWindow: FakeBrowserWindow,
     scratchRoot,
+    requireAuth: true,
     ...(openExternal ? { openExternal } : {}),
   });
   hosts.push(host);
@@ -195,7 +196,61 @@ test("browser host opens OAuth URLs in the embedded browser when enabled", async
   expect(external).toEqual([]);
 });
 
-test("browser host authenticates commands and serves only canonical files inside the workspace", async () => {
+test("desktop requires a private token for browser host control routes", async () => {
+  const mainSource = await readFile(new URL("../main.cjs", import.meta.url), "utf8");
+  const browserHostOptions = mainSource.match(
+    /const browserHost = createBrowserHostController\(\{([\s\S]*?)\n\}\);/,
+  )?.[1];
+
+  expect(browserHostOptions).toBeDefined();
+  expect(browserHostOptions).toMatch(/\brequireAuth\s*:\s*true\b/);
+});
+
+test("authenticated browser host rejects missing tokens before browser or computer actions", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-auth-test-"));
+  temporaryDirectories.push(directory);
+  let computerCalls = 0;
+  const host = browserHost.createBrowserHostController({
+    getWorkspaceRoot: () => directory,
+    BrowserWindow: FakeBrowserWindow,
+    scratchRoot: join(directory, "previews"),
+    requireAuth: true,
+    onComputerCommand: () => {
+      computerCalls += 1;
+      return { ok: true };
+    },
+  });
+  hosts.push(host);
+  const { baseUrl, token } = await host.start();
+
+  const unauthenticatedBrowser = await fetch(new URL("/browser/command", baseUrl), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ op: "reload" }),
+  });
+  const unauthenticatedComputer = await fetch(new URL("/computer/command", baseUrl), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ op: "click", x: 10, y: 20 }),
+  });
+
+  expect(unauthenticatedBrowser.status).toBe(401);
+  expect(unauthenticatedComputer.status).toBe(401);
+  expect(computerCalls).toBe(0);
+
+  const authorizedComputer = await fetch(new URL("/computer/command", baseUrl), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-vibeharness-browser-token": token,
+    },
+    body: JSON.stringify({ op: "click", x: 10, y: 20 }),
+  });
+  expect(authorizedComputer.status).toBe(200);
+  expect(computerCalls).toBe(1);
+});
+
+test("browser host serves only canonical files inside the workspace", async () => {
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-browser-test-"));
   temporaryDirectories.push(directory);
   const workspace = join(directory, "workspace");
@@ -213,7 +268,7 @@ test("browser host authenticates commands and serves only canonical files inside
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ op: "reload" }),
   });
-  expect(loopbackNoToken.status).toBe(200);
+  expect(loopbackNoToken.status).toBe(401);
 
   const authorized = await fetch(new URL("/browser/command", baseUrl), {
     method: "POST",
