@@ -56,6 +56,40 @@ test("Git routes cannot operate on a parent repository through a registered subf
   }
 }, 30_000);
 
+test("Git routes support a registered linked worktree without changing the main checkout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-linked-worktree-"));
+  roots.push(root);
+  const repo = join(root, "repo");
+  const worktree = join(root, "worktree");
+  await mkdir(repo);
+  await execFileAsync("git", ["init", "-b", "main", repo]);
+  await writeFile(join(repo, "tracked.txt"), "initial");
+  await execFileAsync("git", ["-C", repo, "add", "tracked.txt"]);
+  await execFileAsync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Initial"]);
+  await execFileAsync("git", ["-C", repo, "worktree", "add", "-b", "feature", worktree]);
+  await writeFile(join(worktree, "tracked.txt"), "worktree change");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = worktree;
+  delete process.env.VIBEHARNESS_WORKSPACE_FOLDERS;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  const server = await startServer({ port: 0 });
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    const status = await fetch(`${base}/api/git/status`);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ branch: "feature", files: [{ path: "tracked.txt" }] });
+    const stage = await fetch(`${base}/api/git/stage`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ paths: ["tracked.txt"] }),
+    });
+    expect(stage.status).toBe(200);
+    expect((await execFileAsync("git", ["-C", worktree, "diff", "--cached", "--name-only"])).stdout.trim()).toBe("tracked.txt");
+    expect((await execFileAsync("git", ["-C", repo, "status", "--porcelain"])).stdout.trim()).toBe("");
+  } finally {
+    await server.close();
+  }
+}, 30_000);
+
 test("Git management deletes merged local branches through the HTTP route", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-delete-branch-"));
   roots.push(root);
