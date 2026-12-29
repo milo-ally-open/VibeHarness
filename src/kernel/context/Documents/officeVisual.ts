@@ -25,7 +25,8 @@ export async function readOfficeImages(file: string, signal?: AbortSignal, maxIm
   return readOfficeImagesBytes(bytes, signal, maxImages);
 }
 
-export async function readOfficeImagesBytes(bytes: Uint8Array, signal?: AbortSignal, maxImages = MAX_IMAGES): Promise<{
+export async function readOfficeImagesBytes(bytes: Uint8Array, signal?: AbortSignal, maxImages = MAX_IMAGES,
+  imageNames?: ReadonlySet<string>): Promise<{
   readonly images: readonly ImageAttachment[];
   readonly skipped: number;
 }> {
@@ -34,7 +35,7 @@ export async function readOfficeImagesBytes(bytes: Uint8Array, signal?: AbortSig
   validateZipSize(bytes);
   const entries: string[] = [];
   unzipSync(bytes, { filter(entry) {
-    if (/^(word|ppt|xl)\/media\/[^/]+$/i.test(entry.name)) entries.push(entry.name);
+    if (/^(word|ppt|xl)\/media\/[^/]+$/i.test(entry.name) && (!imageNames || imageNames.has(entry.name))) entries.push(entry.name);
     return false;
   } });
   const supported = entries.filter((name) => MIME[extname(name).slice(1).toLowerCase()])

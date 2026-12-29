@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import {
   definePlugin,
@@ -482,6 +482,31 @@ test("read attaches embedded Word images for vision models", async () => {
       sessionId: "session-visual", runId: "run-word-selected", model: "test-model",
     });
     expect(selected.images?.[0]?.label).toBe("Office page 1");
+  } finally { await runtime.dispose(); }
+});
+
+test("read returns the selected spreadsheet's images without mixing sheets", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  const xlsx = await import("@e965/xlsx");
+  const book = xlsx.utils.book_new();
+  xlsx.utils.book_append_sheet(book, xlsx.utils.aoa_to_sheet([["first"]]), "First");
+  xlsx.utils.book_append_sheet(book, xlsx.utils.aoa_to_sheet([["second"]]), "Second");
+  const parts = unzipSync(new Uint8Array(xlsx.write(book, { type: "buffer", bookType: "xlsx" })));
+  const rel = (type: string, target: string) => `<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`;
+  for (const index of [1, 2]) {
+    parts[`xl/worksheets/_rels/sheet${index}.xml.rels`] = strToU8(rel("drawing", `../drawings/drawing${index}.xml`));
+    parts[`xl/drawings/_rels/drawing${index}.xml.rels`] = strToU8(rel("image", `../media/image${index}.png`));
+    parts[`xl/media/image${index}.png`] = ONE_PIXEL_PNG;
+  }
+  await writeFile(join(workspaceRoot, "book.xlsx"), zipSync(parts));
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", {
+      path: "book.xlsx", sheet: "Second", modality: "both",
+    }, { sessionId: "session-visual", runId: "run-sheet", model: "test-model" });
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain("second");
+    expect(result.images?.map((image) => image.label)).toContain("xl/media/image2.png");
+    expect(result.images?.map((image) => image.label)).not.toContain("xl/media/image1.png");
   } finally { await runtime.dispose(); }
 });
 

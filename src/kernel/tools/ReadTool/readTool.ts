@@ -415,7 +415,8 @@ export async function readWorkspaceFile(
     const sourceHash = createHash("sha256").update(bytes).digest("hex");
     const extension = extname(target).toLowerCase();
     const isDelimited = extension === ".csv" || extension === ".tsv";
-    const selectedSheet = Boolean(options.sheet && [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension));
+    const selectedSheet = [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension)
+      && (Boolean(options.sheet) || !options.pages);
     let layoutFailure: string | undefined;
     if (wantsImage && explicitVisual && !isDelimited && !selectedSheet) {
       try {
@@ -445,7 +446,19 @@ export async function readWorkspaceFile(
     await recordRead(target, sourceHash);
     if (wantsImage && selectedSheet) {
       const { renderTextPreview } = await import("./textVisual.js");
-      return { content: (wantsText ? content : "Selected sheet preview.") + "\nGenerated preview of the selected sheet's extracted rows.", images: [renderTextPreview(target, content)] };
+      const { spreadsheetImageNames } = await import("../../context/Documents/spreadsheetVisual.js");
+      const { readOfficeImagesBytes } = await import("../../context/Documents/officeVisual.js");
+      const names = spreadsheetImageNames(bytes, options.sheet);
+      const maxImages = Math.max(1, options.maxImages ?? 8);
+      const embedded = names?.size
+        ? await readOfficeImagesBytes(bytes, options.signal, maxImages, names)
+        : { images: [], skipped: 0 };
+      const images = embedded.images.length >= maxImages
+        ? embedded.images
+        : [renderTextPreview(target, content), ...embedded.images];
+      return { content: (wantsText ? content : "Selected sheet preview.")
+        + "\nVisuals include extracted sheet rows and any available embedded images."
+        + (embedded.skipped ? ` ${embedded.skipped} embedded image(s) exceeded the limit or could not be decoded.` : ""), images };
     }
     if (wantsImage && [".docx", ".pptx", ".xlsx", ".xlsm", ".xlsb", ".ods"].includes(extension)) {
       try {
