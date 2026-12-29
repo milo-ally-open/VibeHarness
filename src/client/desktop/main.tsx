@@ -36,7 +36,6 @@ import {
   LuGitBranch,
   LuGlobe,
   LuHouse,
-  LuImagePlus,
   LuPaperclip,
   LuListChecks,
   LuTarget,
@@ -101,6 +100,10 @@ import {
 } from "./Chat/module.js";
 import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
+import { attachmentReferences, MAX_ATTACHMENT_BYTES, readAttachmentData, type ComposerAttachment } from "./Chat/composerAttachments.js";
+import { useComposerFiles } from "./Chat/useComposerFiles.js";
+import { mentionHighlight, type WorkspaceMention } from "./Chat/workspaceMention.js";
+import { WorkspaceFileIcon } from "./Workspace/workspaceFileIcon.js";
 import { ApprovalDialog, type ApprovalPrompt } from "./Chat/approvalDialog.js";
 import { FullAccessConfirmDialog, type FullAccessTarget } from "./Chat/fullAccessConfirmDialog.js";
 import { pendingChildApprovalSessionId, selectVisibleApproval } from "./Chat/approvalSelection.js";
@@ -223,7 +226,6 @@ import type {
   ApprovalRule,
   CommandRisk,
   SubagentProgressEvent,
-  WorkspaceEntry,
 } from "@vibeharness/agent";
 import "./styles.css";
 import "./Renderer/renderer.css";
@@ -751,7 +753,11 @@ function App() {
     prevDraftScopeKeyRef.current = scopeKey;
     setDraftState(readComposerDraft(workspace, session?.id ?? null));
   }, [workspace, session?.id]);
-  const [composerImages, setComposerImages] = useState<ComposerImage[]>([]);
+  const { images: composerImages, attachments: composerAttachments, setImages: setComposerImages,
+    setAttachments: setComposerAttachments } = useComposerFiles(`${normalizeWorkspacePathKey(workspace)}::${session?.id ?? ""}`);
+  const [insertedMentions, setInsertedMentions] = useState<string[]>([]);
+  const [attachmentUploads, setAttachmentUploads] = useState(0);
+  const uploadingAttachments = attachmentUploads > 0;
   const [draftQueueId, setDraftQueueId] = useState<string | null>(null);
   const [reviewedPlanDraft, setReviewedPlanDraft] = useState<{
     readonly sessionId: string;
@@ -764,7 +770,7 @@ function App() {
     useState<InputHistoryState>(INITIAL_INPUT_HISTORY_STATE);
   const [draftCaret, setDraftCaret] = useState<number | null>(null);
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null);
-  const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
+  const [mentionEntries, setMentionEntries] = useState<WorkspaceMention[]>([]);
   const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandSuggestion[]>([]);
   const [slashSkills, setSlashSkills] = useState<SlashSkillSuggestion[]>([]);
@@ -983,6 +989,33 @@ function App() {
   const [contentTab, setContentTab] = useState<"chat" | "trajectory">(() => initialUiState.contentTab);
   const [view, setView] = useState<string>(() => initialUiState.view);
   const [pluginCategory, setPluginCategory] = useState<PluginCategory>(() => initialUiState.pluginCategory);
+  const [pluginDetailId, setPluginDetailId] = useState("");
+  const [installedPlugins, setInstalledPlugins] = useState<readonly { id: string; name: string; enabled: boolean }[]>([]);
+  useEffect(() => {
+    setInstalledPlugins([]);
+    if (!workspace || plusFlyout !== "plugins") return;
+    let active = true;
+    let requestId = 0;
+    const refresh = (scan = false) => {
+      const current = ++requestId;
+      void api<{ extensions: { id: string; name: string; enabled: boolean }[] }>(
+        scan ? "/api/extensions/refresh" : "/api/extensions",
+        scan ? { method: "POST" } : {},
+        workspace,
+      ).then(({ extensions }) => {
+        if (active && current === requestId) setInstalledPlugins(extensions ?? []);
+      }).catch(() => undefined);
+    };
+    const onChange = () => refresh();
+    refresh(true);
+    window.addEventListener("vibe-harness:extension-discovery-changed", onChange);
+    window.addEventListener("vibe-harness:extensions-changed", onChange);
+    return () => {
+      active = false;
+      window.removeEventListener("vibe-harness:extension-discovery-changed", onChange);
+      window.removeEventListener("vibe-harness:extensions-changed", onChange);
+    };
+  }, [workspace, plusFlyout]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>(() => initialUiState.settingsSection);
   const [openAI, setOpenAI] = useState(false);
   const [openAIReasoningEffort, setOpenAIReasoningEffort] = useState("");
@@ -1748,7 +1781,6 @@ function App() {
     };
   }, [workspace]);
 
-  const mentionDirectoryCacheRef = useRef(new Map<string, WorkspaceEntry[]>());
   const lastSlashRefreshAtRef = useRef(0);
   const slashMenuVisible = slashQuery !== null || plusMenuOpen;
   useEffect(() => {
@@ -1813,82 +1845,26 @@ function App() {
   }, [session?.id]);
 
   useEffect(() => {
-    mentionDirectoryCacheRef.current.clear();
-    const invalidateMentionCache = () => mentionDirectoryCacheRef.current.clear();
-    window.addEventListener("vibe-workspace-changed", invalidateMentionCache);
-    return () => window.removeEventListener("vibe-workspace-changed", invalidateMentionCache);
-  }, [workspace, workspaceDefinitions]);
-
-  useEffect(() => {
     if (!mentionQuery || !workspace) {
       setMentionEntries([]);
       return;
     }
     let current = true;
-    const folders = workspaceDefinitions[workspace]?.folders ?? [];
-    const queryText = mentionQuery.query;
-    const separator = queryText.lastIndexOf("/");
-    const matchedFolder = folders.length > 1
-      ? folders.find((item) => queryText === item.alias || queryText.startsWith(`${item.alias}/`))
-      : undefined;
-    const relQuery = matchedFolder
-      ? queryText.slice(matchedFolder.alias.length + 1)
-      : queryText;
-    const relSep = relQuery.lastIndexOf("/");
-    const directory = relSep >= 0 ? relQuery.slice(0, relSep) : "";
-    const prefix = relSep >= 0 ? relQuery.slice(relSep + 1) : relQuery;
-    const targetFolder = matchedFolder ?? folders[0];
-    const folderQuery = targetFolder ? `folder=${encodeURIComponent(targetFolder.id)}&` : "";
-    const cacheKey = `${workspace}::${targetFolder?.id ?? ""}::${directory}`;
-
-    const applyEntries = (entries: WorkspaceEntry[]) => {
-      if (!current) return;
-      const lowerPrefix = prefix.toLocaleLowerCase();
-      const mapped = matchedFolder
-        ? entries
-            .filter((entry) => entry.name.toLocaleLowerCase().startsWith(lowerPrefix))
-            .map((entry) => ({
-              ...entry,
-              name: `${matchedFolder.alias}/${entry.name}`,
-              path: `${matchedFolder.alias}/${entry.path}`,
-            }))
-        : [
-            ...(folders.length > 1 && separator < 0
-              ? folders
-                  .filter((item) => item.alias.toLocaleLowerCase().startsWith(lowerPrefix))
-                  .map((item): WorkspaceEntry => ({
-                    name: item.alias,
-                    path: item.alias,
-                    type: "directory",
-                  }))
-              : []),
-            ...entries.filter((entry) => entry.name.toLocaleLowerCase().startsWith(lowerPrefix)),
-          ];
-      setMentionEntries(mapped.slice(0, 12));
-      setMentionActiveIndex(0);
+    setMentionActiveIndex(0);
+    let timer: number;
+    const refresh = () => {
+      void api<{ entries: WorkspaceMention[]; indexing?: boolean }>(
+        `/api/workspace/search?query=${encodeURIComponent(mentionQuery.query)}`, {}, workspace,
+      ).then(({ entries, indexing }) => {
+        if (!current) return;
+        setMentionEntries(entries.slice(0, 24));
+        setMentionActiveIndex((index) => Math.min(index, Math.max(0, entries.length - 1)));
+        if (indexing) timer = window.setTimeout(refresh, 600);
+      }).catch(() => { if (current) setMentionEntries([]); });
     };
-
-    const cached = mentionDirectoryCacheRef.current.get(cacheKey);
-    if (cached) {
-      applyEntries(cached);
-      return () => { current = false; };
-    }
-
-    const timer = window.setTimeout(() => {
-      void api<{ entries: WorkspaceEntry[] }>(
-        `/api/workspace/files?${folderQuery}path=${encodeURIComponent(directory)}`,
-      ).then(({ entries }) => {
-        mentionDirectoryCacheRef.current.set(cacheKey, entries);
-        applyEntries(entries);
-      }).catch(() => {
-        if (current) setMentionEntries([]);
-      });
-    }, 65);
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [mentionQuery?.query, workspace, workspaceDefinitions]);
+    timer = window.setTimeout(refresh, 100);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [mentionQuery?.query, workspace]);
 
   useEffect(() => {
     let current = true;
@@ -3864,10 +3840,10 @@ function App() {
     void playNotificationSound({ ...notificationSoundRef.current, enabled: true }, "preview");
   }
 
-  function insertMention(entry: WorkspaceEntry) {
+  function insertMention(entry: WorkspaceMention) {
     if (!mentionQuery) return;
     const isDirectory = entry.type === "directory";
-    const pathText = `${entry.path}${isDirectory ? "/" : ""}`;
+    const pathText = `${entry.displayPath}${isDirectory ? "/" : ""}`;
     const quoted = mentionQuery.quoted || pathText.includes(" ");
     const inserted = quoted
       ? `@"${pathText}${isDirectory ? "" : '" '}`
@@ -3878,6 +3854,7 @@ function App() {
     const caret = mentionQuery.start + inserted.length;
 
     setDraft(nextDraft);
+    setDraftCaret(caret);
     if (isDirectory) {
       setMentionQuery({
         start: mentionQuery.start,
@@ -3886,6 +3863,8 @@ function App() {
         quoted,
       });
     } else {
+      const reference = inserted.trimEnd();
+      setInsertedMentions((items) => items.includes(reference) ? items : [...items, reference]);
       setMentionQuery(null);
     }
     requestAnimationFrame(() => textareaRef.current?.setSelectionRange(caret, caret));
@@ -4033,6 +4012,7 @@ function App() {
     readonly queuedPromptId?: string;
     readonly planHandoff?: boolean;
   }) {
+    if (!override && uploadingAttachments) return;
     if (override) {
       composerModeRef.current = override.mode;
       setComposerMode(override.mode);
@@ -4125,7 +4105,9 @@ function App() {
         hasImages: sentImages.length > 0,
         hasStructuredSelection: Boolean(selectedSlashCommand || selectedSlashSkills.length > 0),
       });
-    const text = content;
+    const submittedAttachments = override ? [] : composerAttachments;
+    const references = attachmentReferences(submittedAttachments);
+    const text = [content, references].filter(Boolean).join("\n\n");
     const submittedDraft = draft;
     const submittedDraftRevision = composerDraftRevisionRef.current;
     const submittedSlashCommand = selectedSlashCommand;
@@ -4146,7 +4128,7 @@ function App() {
     const activeSession = targetSession;
     if (busy) {
       // Images cannot be injected into the current model turn by /steer; keep those as a normal follow-up turn.
-      if (sentImages.length > 0) {
+      if (sentImages.length > 0 || submittedAttachments.length > 0) {
         setPendingComposerMessages((items) => [...items, {
           id: crypto.randomUUID(),
           sessionId: activeSession.id,
@@ -4157,6 +4139,7 @@ function App() {
         }]);
         setDraft("");
         setComposerImages([]);
+        setComposerAttachments([]);
         setSelectedSlashCommand(null);
         setSelectedSlashSkills([]);
         setDraftQueueId(null);
@@ -4177,6 +4160,7 @@ function App() {
         setDraft((current) => current === submittedDraft ? "" : current);
       }
       setComposerImages([]);
+      setComposerAttachments([]);
       setSelectedSlashCommand(null);
       setSelectedSlashSkills([]);
       setDraftQueueId(null);
@@ -4214,6 +4198,7 @@ function App() {
         if (composerDraftRevisionRef.current === submittedDraftRevision) {
           setDraft(submittedDraft);
           setComposerImages(submittedImages);
+          setComposerAttachments(submittedAttachments);
           setSelectedSlashCommand(submittedSlashCommand);
           setSelectedSlashSkills(submittedSlashSkills);
           setDraftQueueId(queuedPromptId ?? null);
@@ -4268,6 +4253,7 @@ function App() {
       }
       writeComposerDraft(sentWorkspace, null, "");
       setComposerImages((current) => current === submittedImages ? [] : current);
+      setComposerAttachments((current) => current === submittedAttachments ? [] : current);
       setSelectedSlashCommand((current) => current === submittedSlashCommand ? null : current);
       setSelectedSlashSkills((current) => current === submittedSlashSkills ? [] : current);
       setDraftQueueId((current) => current === queuedPromptId ? null : current);
@@ -5096,27 +5082,32 @@ function App() {
     }, 280);
   }
 
-  async function chooseComposerAttachments(kind: "files" | "folder") {
-    const result = await window.vibeHarness?.selectComposerAttachments(kind);
-    if (!result || result.cancelled || result.paths.length === 0) return;
-    const root = workspace.replace(/[\\/]+$/, "").replaceAll("\\", "/");
-    const references: string[] = [];
-    const rejected: string[] = [];
-    for (const absolute of result.paths) {
-      const normalized = absolute.replaceAll("\\", "/");
-      const prefix = `${root}/`;
-      if (!normalized.toLowerCase().startsWith(prefix.toLowerCase())) {
-        rejected.push(absolute);
-        continue;
+  async function addComposerFiles(files: readonly File[]) {
+    const selectedWorkspace = workspace;
+    const oversized = files.find((file) => file.size > MAX_ATTACHMENT_BYTES);
+    if (oversized) setStatus(translate("composerAttachments.tooLarge", { name: oversized.name }));
+    const accepted = files.filter((file) => file.size <= MAX_ATTACHMENT_BYTES);
+    const images = accepted.filter((file) => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type));
+    const documents = accepted.filter((file) => !images.includes(file));
+    if (images.length) await addComposerImages(images);
+    if (!documents.length) return;
+    setAttachmentUploads((count) => count + 1);
+    try {
+      for (const file of documents) {
+        const data = await readAttachmentData(file);
+        const attachment = await api<ComposerAttachment>("/api/attachments", {
+          method: "POST",
+          body: JSON.stringify({ name: file.name, mimeType: file.type || "application/octet-stream", data,
+            ...(composerFolder?.id ? { folderId: composerFolder.id } : {}) }),
+        }, selectedWorkspace);
+        setComposerAttachments((current) => [...current, attachment]);
       }
-      const relative = normalized.slice(prefix.length);
-      references.push(/\s/.test(relative) ? `@"${relative}"` : `@${relative}`);
-    }
-    if (references.length) {
-      setDraft((current) => `${current}${current && !/\s$/.test(current) ? " " : ""}${references.join(" ")} `);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      setAttachmentUploads((count) => Math.max(0, count - 1));
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
-    if (rejected.length) setStatus(translate("mainRuntime.outsideWorkspacePaths", { count: rejected.length }));
   }
 
   async function polishDraft() {
@@ -6153,7 +6144,7 @@ function App() {
             onSection={setSettingsSection}
           /> : view === "plugins" ? <PluginNavigation
             category={pluginCategory}
-            onSelect={setPluginCategory}
+            onSelect={(category) => { setPluginDetailId(""); setPluginCategory(category); }}
           /> : view === "automation" ? <AutomationNavigation /> : view === "git" ? <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__scroll">
               <div className="mc-convpanel__sectionbar">
@@ -6658,28 +6649,26 @@ function App() {
                 <ComposerFrame
                 ask={hasAskRequest}
                 onDragOver={(event) => {
-                  if ([...event.dataTransfer.items].some((item) => item.type.startsWith("image/"))) {
+                  if ([...event.dataTransfer.items].some((item) => item.kind === "file")) {
                     event.preventDefault();
                     event.dataTransfer.dropEffect = "copy";
                   }
                 }}
                 onDrop={(event) => {
-                  const files = [...event.dataTransfer.files]
-                    .filter((file) => file.type.startsWith("image/"));
+                  const files = [...event.dataTransfer.files];
                   if (!files.length) return;
                   event.preventDefault();
-                  void addComposerImages(files);
+                  if (!busy && !uploadingAttachments) void addComposerFiles(files);
                 }}
               >
                 <input
                   ref={imageInputRef}
                   className="mc-image-input"
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
                   multiple
                   onChange={(event) => {
                     if (event.target.files?.length) {
-                      void addComposerImages([...event.target.files]);
+                      void addComposerFiles([...event.target.files]);
                     }
                     event.target.value = "";
                   }}
@@ -6699,6 +6688,23 @@ function App() {
                     ><LuX size={13} /></button>
                   </div>)}
                 </div> : null}
+                {composerAttachments.length > 0 && <div className="mc-file-attachments">
+                  {composerAttachments.map((attachment, index) => <div className="mc-file-attachment" key={`${attachment.path}:${index}`} title={attachment.path}>
+                    <WorkspaceFileIcon path={attachment.name} /><span>{attachment.name}</span>
+                    <button type="button" aria-label={translate("main.removeAttachment", { name: attachment.name })}
+                      onClick={() => setComposerAttachments((items) => items.filter((_, i) => i !== index))}><LuX size={13} /></button>
+                  </div>)}
+                </div>}
+                {insertedMentions.some((reference) => draft.includes(reference)) && <div className="mc-file-attachments">
+                  {insertedMentions.filter((reference) => draft.includes(reference)).map((reference) => <div
+                    className="mc-file-attachment mc-file-attachment--mention" key={reference} title={reference}
+                  ><WorkspaceFileIcon path={reference.slice(1).replace(/^"|"$/g, "")} /><span>{reference.slice(1).replace(/^"|"$/g, "")}</span>
+                    <button type="button" aria-label={translate("main.removeAttachment", { name: reference })} onClick={() => {
+                      setDraft((current) => current.replace(reference, "").replace(/  +/g, " "));
+                      setInsertedMentions((items) => items.filter((item) => item !== reference));
+                    }}><LuX size={13} /></button>
+                  </div>)}
+                </div>}
                 {askRequests
                   .filter((ask) => ask.sessionId === session?.id)
                   .map((ask) => <AskUserCard
@@ -6738,8 +6744,7 @@ function App() {
                   </div>
                   {mentionEntries.length > 0 ? <ul className="mc-mention__list">
                     {mentionEntries.map((entry, index) => {
-                      const Icon = entry.type === "directory" ? LuFolder : LuFileText;
-                      return <li key={entry.path}>
+                      return <li key={`${entry.folderId}:${entry.path}`}>
                         <button
                           id={`mention-entry-${index}`}
                           className="mc-mention__item"
@@ -6747,12 +6752,16 @@ function App() {
                           role="option"
                           aria-selected={mentionActiveIndex === index}
                           data-active={mentionActiveIndex === index}
-                          title={entry.path}
+                          title={entry.displayPath}
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={() => insertMention(entry)}
                         >
-                          <Icon className="mc-mention__icon" size={14} />
-                          <span className="mc-mention__name">{entry.name}</span>
+                          {entry.type === "directory" ? <LuFolder className="mc-mention__icon" size={14} />
+                            : <WorkspaceFileIcon path={entry.path} />}
+                          <span className="mc-mention__name">{mentionHighlight(entry.displayPath, mentionQuery.query)
+                            .map((part, partIndex) => part.matched
+                              ? <mark className="mc-mention__match" key={partIndex}>{part.text}</mark>
+                              : <span key={partIndex}>{part.text}</span>)}</span>
                           {entry.type === "directory" && <LuChevronRight className="mc-mention__chevron" size={13} />}
                         </button>
                       </li>;
@@ -7088,18 +7097,9 @@ function App() {
                         <LuPlus size={18} />
                       </button>
                       {plusMenuOpen && <div className="mc-plusmenu" role="menu" aria-label={translate("main.plusMenuDialogAria")}>
-                        <button className="mc-plusmenu__item" type="button" role="menuitem"
-                          disabled={busy || composerImages.length >= MAX_COMPOSER_IMAGES}
+                        <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy || uploadingAttachments}
                           onClick={() => { setPlusMenuOpen(false); imageInputRef.current?.click(); }}>
-                          <LuImagePlus size={15} /><span>{translate("main.addImage")}</span>
-                        </button>
-                        <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy}
-                          onClick={() => { setPlusMenuOpen(false); void chooseComposerAttachments("files"); }}>
-                          <LuPaperclip size={15} /><span>{translate("main.uploadAttachment")}</span>
-                        </button>
-                        <button className="mc-plusmenu__item" type="button" role="menuitem" disabled={busy}
-                          onClick={() => { setPlusMenuOpen(false); void chooseComposerAttachments("folder"); }}>
-                          <LuFolder size={15} /><span>{translate("chat.addFolder")}</span>
+                          <LuPaperclip size={15} /><span>{translate("main.addFile")}</span>
                         </button>
                         <div className="mc-plusmenu__divider" />
                         {(["plan", "goal", "learn"] as const).map((mode) => <button key={mode}
@@ -7128,14 +7128,17 @@ function App() {
                             <LuPuzzle size={15} /><span>{translate("main.plugins")}</span><LuChevronRight size={14} />
                           </button>
                           {plusFlyout === "plugins" && <div className="mc-plusmenu__flyout" role="menu" aria-label={translate("main.selectPluginCmdAria")}>
-                            <div className="mc-plusmenu__group">{translate("main.pluginCommands", { count: slashCommands.filter(isPluginCommand).length })}</div>
-                            {slashCommands.filter(isPluginCommand).slice(0, 12).map((command) => <button
-                              className="mc-plusmenu__item" type="button" role="menuitem" key={`${command.source}:${command.name}`}
-                              onClick={() => { insertSlashSuggestion(command); setPlusMenuOpen(false); setPlusFlyout(null); }}>
-                              <LuPuzzle size={14} /><span>{command.pluginName ?? command.source.slice(7)} · /{command.name}</span>
+                            <div className="mc-plusmenu__group">{translate("plugins.installed")} · {installedPlugins.length}</div>
+                            {installedPlugins.map((plugin) => <button
+                              className="mc-plusmenu__item" type="button" role="menuitem" key={plugin.id}
+                              onClick={() => {
+                                setPluginDetailId(plugin.id); setPluginCategory("plugins"); setView("plugins");
+                                setPlusMenuOpen(false); setPlusFlyout(null);
+                              }}>
+                              <LuPuzzle size={14} /><span>{plugin.name || plugin.id}</span>
                             </button>)}
-                            {slashCommands.filter(isPluginCommand).length === 0 && <button className="mc-plusmenu__item" type="button"
-                              onClick={() => { setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); }}>{translate("main.browsePlugins")}</button>}
+                            <button className="mc-plusmenu__item" type="button"
+                              onClick={() => { setPluginDetailId(""); setPluginCategory("plugins"); setView("plugins"); setPlusMenuOpen(false); setPlusFlyout(null); }}>{translate("main.browsePlugins")}</button>
                           </div>}
                         </div>
                         <div className="mc-plusmenu__row" onMouseEnter={() => setPlusFlyout("skills")}>
@@ -7317,7 +7320,7 @@ function App() {
                     </button>}
                     <button
                       className="mc-sendbtn"
-                      disabled={visibleComposerMode(composerMode, draft) !== "learn" && !draft.trim() && composerImages.length === 0}
+                      disabled={uploadingAttachments || (visibleComposerMode(composerMode, draft) !== "learn" && !draft.trim() && composerImages.length === 0 && composerAttachments.length === 0)}
                       onClick={() => void send()}
                       title={translate(busy ? "main.sendAfterTurn" : "chat.send")}
                       aria-label={translate(busy ? "main.sendAfterTurn" : "chat.send")}
@@ -7600,7 +7603,8 @@ function App() {
               setView("chat");
               void createSession();
             }}
-          /> : view === "plugins" ? <PluginView category={pluginCategory} /> : view === "automation" ? <AutomationView
+          /> : view === "plugins" ? <PluginView category={pluginCategory} workspacePath={workspace}
+            initialPluginId={pluginDetailId || undefined} onPluginDetailClosed={() => setPluginDetailId("")} /> : view === "automation" ? <AutomationView
             models={models}
             workspaces={workspaces.map((id) => ({ id, name: workspaceDefinitions[id]?.name ?? workspaceNames[id] ?? workspaceName(id) }))}
             currentWorkspaceId={workspace}

@@ -232,7 +232,7 @@ async function probe(
     };
   }
   const result = await runner(ffprobePath(), [
-    "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file,
+    "-v", "error", "-protocol_whitelist", "file,crypto,data", "-print_format", "json", "-show_format", "-show_streams", file,
   ], signal);
   const meta = result.status === 0 ? parseFfprobeJson(result.stdout, metadata.size) : undefined;
   if (!meta) {
@@ -272,7 +272,7 @@ async function renderStoryboard(
   return withTempDir(async (directory) => {
     const output = join(directory, "storyboard.jpg");
     const result = await runner(ffmpegPath(), [
-      "-v", "error", "-y", "-ss", String(start), "-t", String(span), "-i", file,
+      "-v", "error", "-y", "-ss", String(start), "-t", String(span), "-protocol_whitelist", "file,crypto,data", "-i", file,
       "-an", "-vf", filter, "-frames:v", "1", "-q:v", "3", output,
     ], signal);
     const image = result.status === 0 ? await readJpeg(output) : undefined;
@@ -323,7 +323,7 @@ async function renderFrames(
       if (signal?.aborted) return { ok: false as const, output: "Video inspection was cancelled." };
       const output = join(directory, `frame-${index + 1}.jpg`);
       const result = await runner(ffmpegPath(), [
-        "-v", "error", "-y", "-ss", String(timestamp), "-i", file, "-an",
+        "-v", "error", "-y", "-ss", String(timestamp), "-protocol_whitelist", "file,crypto,data", "-i", file, "-an",
         "-vf", `scale=${FRAME_EDGE}:${FRAME_EDGE}:force_original_aspect_ratio=decrease`,
         "-frames:v", "1", "-q:v", "2", output,
       ], signal);

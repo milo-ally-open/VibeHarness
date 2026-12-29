@@ -13,11 +13,14 @@
     "build": "bun ../../node_modules/typescript/bin/tsc -b"
   },
   "dependencies": {
+    "@e965/xlsx": "^0.20.3",
     "@joplin/turndown-plugin-gfm": "^1.0.71",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@vibeharness/sdk": "workspace:*",
     "@vscode/ripgrep": "^1.18.0",
+    "fflate": "^0.8.2",
     "pdfjs-dist": "^6.4.299",
+    "reamkit": "^1.38.0",
     "turndown": "^7.2.5",
     "zod": "^4.1.0"
   },

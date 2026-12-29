@@ -4,6 +4,14 @@
 
 ## 入口与组成
 
+### 文件读取与附件
+
+- `read` 支持文本、PDF、PNG/JPEG/GIF/WebP、DOC/DOCX、PPT/PPTX、XLS/XLSX/XLSM/XLSB/ODS、CSV/TSV。表格可用 `sheet` 选择工作表，用 `offset` 和 `limit` 读取行。Office 文件上限为 32 MiB，压缩包解压体积和条目数也有上限。
+- 视频通过现有 `ffmpeg`/`ffprobe` 检查，视觉模型可读取九帧概览。精确时间点使用 `read_video`。音频通过 `ffprobe` 返回元数据，语音转写需要单独的工具。
+- 桌面端的 Add file 保存文件到所选工作区的 `.vibeharness/attachments/`，目录内的 Git 忽略规则防止误提交。模型收到带引号的路径引用，文本和 Office 内容按预算预览，图片由支持视觉的模型直接接收。工作区路径搜索支持模糊匹配。
+
+### 运行时结构
+
 - `harness.ts` 从 `vibeharness.agent.json` 组装插件 bundle，并提供宿主审批策略。
 - `loop/module.ts` 暴露 ReAct loop，实现放在 `loop/ReAct/`；`loop/PlanExecute/` 留作后续实现。Steering 队列由 `ReAct/react.ts` 持有并随 ReAct 一起提供，不单独注册 loop 插件。
 - `context/` 按职责拆分上下文能力；`vibeharness.agent.json` 直接指向各插件的实现文件，公开 API 由 `index.ts` 汇总。
@@ -17,7 +25,7 @@
   `write`、`edit`、`multi_edit`、`patch`、`delete_file`、`move_file` 和通过宿主 OS 强制沙箱运行的 `exec` 会按会话及运行轮次记录文件前像与结果；会话检查器提供冲突检测后的恢复入口。`multi_edit` 按序计划并验证多文件替换；`patch` 支持 Codex 风格的新增、更新和删除 hunk，全部预校验通过后才写入；`delete_file` 和 `move_file` 也支持 checkpoint 恢复，包含符号链接本身而不跟随操作链接目标。变更工具都需要宿主审批，且 workflow 模式下须先 `admit`。`exec` 快照扫描跳过 `.git` 和 `node_modules`，单文件超过 4 MiB 会标记为不可恢复，整个工作区扫描上限为 25,000 个文件和 512 MiB。
 - `workspace/module.ts` 与 `git/module.ts` 分别暴露工作区和 Git 能力，实现放在 `workspace/Files/`、`workspace/Folders/` 与 `git/Git/`。其中 `WorkspaceFolderRegistryToken` 管理工作区容器内平等的 `1..N` 个文件夹（支持 `<alias>/path` 与 `folder` 参数、唯一匹配解析、歧义拦截、只读标记及多根 checkpoint / Windows 沙箱 `--writable` 授权）。
 - `providers/module.ts` 暴露模型插件；`providers/DeepSeek/`、`providers/OpenAI/` 分别维护 provider 实现，跨 provider 选择逻辑直接放在 `providers/router.ts`。
-- `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。`multi_edit` 支持单次审批下按顺序修改多个文件，所有匹配先在内存校验，写入失败会回滚已写文件；成功时保留原文件 BOM 与 CRLF，并创建可恢复 checkpoint。`ask_user` 在问题含糊且会影响结果时向宿主发出多题澄清请求；Agent 回合挂起等待选择或自定义文本，收到答案后按原 tool call id 作为工具结果恢复。用户中止和转向新指令会结算未回答项；宿主可选配置等待超时，默认持续等待。`read` 采用流式 UTF-8 行读取，默认最多返回 400 行、24,000 字符，支持 `offset` / `limit` 续读，并拒绝二进制内容与 Agent 实现路径。
+- `tools/module.ts` 同时组装工具 catalog 并导出工具插件，避免为每个工具增加重复的根级转发文件。工具实现按职责放在 `tools/<ToolName>/`，内部文件用小驼峰 `*Tool.ts` 命名，例如 `tools/ReadTool/readTool.ts`；注册名保持小写 `read`、`edit`。`multi_edit` 支持单次审批下按顺序修改多个文件，所有匹配先在内存校验，写入失败会回滚已写文件；成功时保留原文件 BOM 与 CRLF，并创建可恢复 checkpoint。`ask_user` 在问题含糊且会影响结果时向宿主发出多题澄清请求；Agent 回合挂起等待选择或自定义文本，收到答案后按原 tool call id 作为工具结果恢复。用户中止和转向新指令会结算未回答项；宿主可选配置等待超时，默认持续等待。`read` 对文本采用流式 UTF-8 行读取，支持 `offset` / `limit` 续读。受支持的文档和媒体按上文方式读取，Agent 实现路径仍受保护。
 - `platform/module.ts` 按当前操作系统选择 `platform/Windows/`、`platform/MacOS/` 或 `platform/Linux/` 的命令实现，并统一启动外部程序。
 - `vibeharness.agent.json` 按 `model`、`tool`、`context`、`loop` 四个维度声明插件及配置；harness 在 Agent 包内转换为 kernel bundle loader 所需的运行清单，不改变 kernel 契约。
 

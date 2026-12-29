@@ -53,6 +53,30 @@ test("workspace routes browse and read files inside the configured workspace", a
     expect(quickOpenResponse.status).toBe(200);
     expect(await quickOpenResponse.json()).toEqual({ files: ["src/agent.ts", "src/book.xlsx"] });
 
+    let searchResult: { entries: Array<{ path: string; type: string }>; indexing: boolean } | undefined;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const search = await fetch(`${baseUrl}/api/workspace/search?query=bk.xlsx`);
+      expect(search.status).toBe(200);
+      searchResult = await search.json() as typeof searchResult;
+      if (!searchResult?.indexing) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(searchResult).toMatchObject({ entries: [{ path: "src/book.xlsx", type: "file" }], indexing: false });
+
+    const attachmentResponse = await fetch(`${baseUrl}/api/attachments`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "notes.txt", data: Buffer.from("attached notes").toString("base64") }),
+    });
+    expect(attachmentResponse.status).toBe(201);
+    const attachment = await attachmentResponse.json() as { path: string; name: string };
+    expect(attachment.name).toBe("notes.txt");
+    expect(await readFile(join(workspace, attachment.path), "utf8")).toBe("attached notes");
+    const invalidAttachment = await fetch(`${baseUrl}/api/attachments`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "../outside.txt", data: "YQ==" }),
+    });
+    expect(invalidAttachment.status).toBe(400);
+
     const fileResponse = await fetch(`${baseUrl}/api/workspace/file?path=src/agent.ts`);
     expect(fileResponse.status).toBe(200);
     expect(await fileResponse.json()).toMatchObject({

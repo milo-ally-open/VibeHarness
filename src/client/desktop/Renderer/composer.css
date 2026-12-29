@@ -905,6 +905,12 @@
 .mc-image-input {
   display: none;
 }
+.mc-file-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 0; }
+.mc-file-attachment { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 240px; padding: 4px 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font-size: var(--fs-xs); }
+.mc-file-attachment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-file-attachment button { display: inline-flex; padding: 2px; border: 0; background: transparent; color: var(--fg-muted); cursor: pointer; }
+.mc-file-attachment--mention { border-color: var(--accent, var(--border)); color: var(--accent, var(--fg)); }
+.mc-mention__match { color: var(--accent, var(--fg)); background: transparent; font-weight: 700; }
 .mc-image-attachments {
   display: flex;
   flex-wrap: wrap;

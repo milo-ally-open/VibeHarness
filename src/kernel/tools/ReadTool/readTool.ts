@@ -16,6 +16,9 @@ import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import { recordRead } from "../../context/ReadState/readState.js";
 import { readPdfText } from "../../context/Pdf/pdf.js";
+import { isOfficeDocument, readOfficeDocument } from "../../context/Documents/officeDocument.js";
+import { inspectVideo } from "../VideoTool/video.js";
+import { readAudioMetadata } from "./audioMetadata.js";
 import { estimateTextTokens } from "../../context/Window/tokenBudget.js";
 import { sliceLinesForModel, type SourceLine } from "../../workspace/Files/lineSlice.js";
 import {
@@ -57,6 +60,13 @@ const IMAGE_MIME_BY_EXT: Readonly<Record<string, ImageAttachment["mimeType"]>> =
   ".gif": "image/gif",
   ".webp": "image/webp",
 };
+const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"]);
+const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"]);
+
+export function isMediaFile(path: string): boolean {
+  const extension = extname(path).toLowerCase();
+  return VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension);
+}
 
 const readInputSchema = z.object({
   path: z.string().min(1),
@@ -64,6 +74,7 @@ const readInputSchema = z.object({
   offset: z.number().int().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
   pages: z.string().trim().min(1).max(200).optional(),
+  sheet: z.string().trim().min(1).max(255).optional(),
 });
 
 type ReadSlice = {
@@ -240,6 +251,7 @@ export interface WorkspaceReadOptions {
   readonly offset?: number;
   readonly limit?: number;
   readonly pages?: string;
+  readonly sheet?: string;
   readonly budgetTokens?: number;
   readonly vision?: boolean;
   readonly shrinkImage?: NonNullable<BrowserHostClient["shrinkImage"]>;
@@ -273,6 +285,24 @@ export async function readWorkspaceFile(
   );
   const metadata = await stat(target);
   if (!metadata.isFile()) throw new Error("The requested workspace path is not a file.");
+
+  if (AUDIO_EXTENSIONS.has(extname(target).toLowerCase())) {
+    if (options.pages || options.sheet || options.offset || options.limit) {
+      throw new Error("Audio metadata reads do not use pages, sheet, offset, or limit.");
+    }
+    return { content: await readAudioMetadata(target, options.signal) };
+  }
+
+  if (VIDEO_EXTENSIONS.has(extname(target).toLowerCase())) {
+    if (options.pages || options.sheet || options.offset || options.limit) {
+      throw new Error("Video reads do not use pages, sheet, offset, or limit. Use read_video for exact timestamps.");
+    }
+    const video = await inspectVideo(target, options.vision ? "storyboard" : "meta", {
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    if (!video.ok) throw new Error(video.output);
+    return { content: video.output, ...(video.images ? { images: video.images } : {}) };
+  }
 
   const imageMime = IMAGE_MIME_BY_EXT[extname(target).toLowerCase()];
   if (imageMime) {
@@ -337,6 +367,18 @@ export async function readWorkspaceFile(
     await recordRead(target);
     return { content: pdf.output };
   }
+  if (isOfficeDocument(target)) {
+    if (options.pages) throw new Error("Office documents use offset and limit, or sheet for spreadsheets.");
+    const content = await readOfficeDocument(target, {
+      offset, limit, budgetTokens: options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS,
+      maxChars: MAX_READ_OUTPUT_CHARS,
+      ...(options.sheet ? { sheet: options.sheet } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    await recordRead(target);
+    return { content };
+  }
+  if (options.sheet) throw new Error("The sheet parameter is only available for spreadsheets.");
   const slice = await readSlice(target, offset, limit, options.budgetTokens, options.signal);
   await recordRead(target, slice.contentHash);
   return {
@@ -382,6 +424,10 @@ export const read = definePlugin({
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
         + "Use offset to continue text files; use pages like 1-5 or 1-3,7 for PDFs. "
+        + "Read DOCX, DOC, PPTX, PPT, XLSX, XLS, XLSM, XLSB, ODS, CSV, TSV and video directly. "
+        + "Video previews require ffmpeg and a vision-capable model; use read_video for exact timestamps. "
+        + "Audio reads return metadata using ffprobe; transcription requires a separate tool. "
+        + "For spreadsheets use sheet to select a tab and offset/limit for rows. "
         + "Image reading requires a vision-capable selected model. Agent implementation files are excluded.",
       inputSchema: readInputSchema,
       permissions: ["workspace:read"],
@@ -389,7 +435,7 @@ export const read = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, folder, offset, limit, pages }, execution) => {
+    execute: async ({ path, folder, offset, limit, pages, sheet }, execution) => {
       const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
       const [skillRoots, outputRoots] = await Promise.all([
         userSkillReadRoots(
@@ -403,15 +449,18 @@ export const read = definePlugin({
       const effectiveLimit = extname(path).toLowerCase() === ".pdf"
         ? limit ?? DEFAULT_READ_LINES
         : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());
-      const couldBeImage = IMAGE_MIME_BY_EXT[extname(path).toLowerCase()] !== undefined;
+      const extension = extname(path).toLowerCase();
+      const couldBeImage = IMAGE_MIME_BY_EXT[extension] !== undefined || VIDEO_EXTENSIONS.has(extension);
       const vision = couldBeImage && provider
         ? await selectedModelSupportsVision(provider, execution.model, visionCache)
         : false;
       const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
       const result = await readWorkspaceFile(root, protectedRoot, path, {
         ...(offset === undefined ? {} : { offset }),
-        limit: effectiveLimit,
+        ...(VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension)
+          ? (limit === undefined ? {} : { limit }) : { limit: effectiveLimit }),
         ...(pages === undefined ? {} : { pages }),
+        ...(sheet === undefined ? {} : { sheet }),
         vision,
         ...(browserHost?.shrinkImage === undefined
           ? {}

@@ -11,6 +11,8 @@ import {
   type WorkspaceFolderEntry,
 } from "@vibeharness/agent";
 import { coalesceServerWork, readJson, sendJson } from "../Http/module.js";
+import { searchWorkspaceSnapshot } from "./workspaceSearch.js";
+import { MAX_ATTACHMENT_REQUEST_BYTES, saveWorkspaceAttachment } from "./workspaceAttachments.js";
 
 const MAX_EDITABLE_FILE_BYTES = 1_048_576;
 const MAX_WORKSPACE_WRITE_REQUEST_BYTES = 5 * 1_048_576;
@@ -100,6 +102,39 @@ export async function handleWorkspaceRoutes(input: {
       ...(workspaceName ? { name: workspaceName } : {}),
       folders: activeFolders,
     });
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/workspace/search") {
+    const folderParam = searchParams.get("folder");
+    const selected = folderParam ? selectFolder(folderParam) : undefined;
+    if (folderParam && !selected) {
+      sendJson(response, 404, { error: "Unknown workspace folder." });
+      return true;
+    }
+    const query = (searchParams.get("query") ?? "").slice(0, 200);
+    const result = await searchWorkspaceSnapshot(selected ? [selected] : activeFolders, query);
+    sendJson(response, 200, result);
+    return true;
+  }
+  if (method === "POST" && pathname === "/api/attachments") {
+    const body = await readJson(request, MAX_ATTACHMENT_REQUEST_BYTES);
+    const targetFolder = selectFolder(typeof body.folderId === "string" ? body.folderId : undefined);
+    if (!targetFolder) {
+      sendJson(response, 404, { error: "Unknown workspace folder." });
+      return true;
+    }
+    if (typeof body.name !== "string" || typeof body.data !== "string") {
+      sendJson(response, 400, { error: "Attachment name and base64 data are required." });
+      return true;
+    }
+    try {
+      const attachment = await saveWorkspaceAttachment(targetFolder.path, body.name, body.data);
+      const path = activeFolders.length > 1 ? `${targetFolder.alias}/${attachment.path}` : attachment.path;
+      sendJson(response, 201, { path, name: attachment.name });
+    } catch (error) {
+      if (!(error instanceof TypeError || error instanceof RangeError)) throw error;
+      sendJson(response, error instanceof RangeError ? 413 : 400, { error: error.message });
+    }
     return true;
   }
   if (method === "GET" && pathname === "/api/workspace/files") {

@@ -8,7 +8,7 @@ import {
 import { extname, relative, resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
-import { readWorkspaceFile } from "../ReadTool/readTool.js";
+import { isMediaFile, readWorkspaceFile } from "../ReadTool/readTool.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
 import { toolOutputReadRoots } from "../../context/ToolOutput/toolOutput.js";
 import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
@@ -120,9 +120,9 @@ export const readMany = definePlugin({
         let content: string;
         try {
           const result = await readWorkspaceFile(root, protectedRoot, path, {
-            limit: extname(path).toLowerCase() === ".pdf"
+            ...(isMediaFile(path) ? {} : { limit: extname(path).toLowerCase() === ".pdf"
               ? limit ?? DEFAULT_READ_LINES
-              : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value()),
+              : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value()) }),
             budgetTokens: budgetPerFile,
             workspaceFolders,
             ...(folder ? { folder } : {}),

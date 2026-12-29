@@ -1,6 +1,7 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readPdfText } from "../Pdf/pdf.js";
+import { isOfficeDocument, readOfficeDocument } from "../Documents/officeDocument.js";
 import { estimateTextTokens, fitTextToTokenBudget } from "../Window/tokenBudget.js";
 import { sliceLinesForModel } from "../../workspace/Files/lineSlice.js";
 import {
@@ -155,6 +156,17 @@ async function renderFile(
   size: number,
   tokenBudget: number,
 ): Promise<string> {
+  if (isOfficeDocument(target)) {
+    try {
+      const text = await readOfficeDocument(target, {
+        offset: 1, limit: MAX_LINES_PER_FILE, budgetTokens: Math.max(100, tokenBudget - 80),
+        maxChars: tokenBudget * 4,
+      });
+      return fitTextToTokenBudget(`@${mention}\n${text}`, tokenBudget);
+    } catch {
+      return `@${mention}\nOffice document extraction failed or exceeded the supported limits. Use read for details.`;
+    }
+  }
   if (extname(target).toLowerCase() === ".pdf") {
     try {
       const pdf = await readPdfText(target, {
@@ -164,6 +176,13 @@ async function renderFile(
     } catch {
       return `@${mention}\nPDF text extraction failed or exceeded the supported size limit.`;
     }
+  }
+
+  if ([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"].includes(extname(target).toLowerCase())) {
+    return `@${mention}\nVideo file (${size} bytes). Use read for a storyboard or read_video for exact timestamps.`;
+  }
+  if ([".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"].includes(extname(target).toLowerCase())) {
+    return `@${mention}\nAudio file (${size} bytes). Use read for local audio metadata; transcription requires a separate tool.`;
   }
 
   if (size > MAX_FILE_BYTES || binaryExtensions.has(extname(target).toLowerCase())) {

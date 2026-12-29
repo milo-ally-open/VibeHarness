@@ -28,6 +28,7 @@ import {
   type WorkspaceTreeFolder,
 } from "./workspaceTree.js";
 import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
+import { WorkspaceImagePreview } from "./workspaceImagePreview.js";
 import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
 import "./workspacePanel.css";
 
@@ -184,7 +185,7 @@ function WorkspaceBinaryPreview({ bytes, path, mime }: { readonly bytes: Uint8Ar
   }, [bytes, mime]);
   if (!url) return null;
   const kind = workspaceFileKind(path);
-  if (kind === "image") return <div className="workspace-media"><img src={url} alt={path} /></div>;
+  if (kind === "image") return <WorkspaceImagePreview key={url} url={url} path={path} />;
   if (kind === "video") return <div className="workspace-media"><video src={url} controls /></div>;
   if (kind === "audio") return <div className="workspace-media"><audio src={url} controls /></div>;
   return null;

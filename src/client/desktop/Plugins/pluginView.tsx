@@ -90,18 +90,33 @@ export function PluginNavigation({
   </section>;
 }
 
-export function PluginView({ category }: { readonly category: PluginCategory }) {
-  if (category === "plugins") return <PluginExtensionView />;
+export function PluginView({ category, workspacePath, initialPluginId, onPluginDetailClosed }: {
+  readonly category: PluginCategory;
+  readonly workspacePath: string;
+  readonly initialPluginId?: string;
+  readonly onPluginDetailClosed?: () => void;
+}) {
+  if (category === "plugins") return <PluginExtensionView key={initialPluginId ?? ""} workspacePath={workspacePath}
+    initialPluginId={initialPluginId} onPluginDetailClosed={onPluginDetailClosed} />;
   return <MarketplaceCatalog type={category === "skills" ? "skill" : "mcp"} />;
 }
 
-function PluginExtensionView() {
+function PluginExtensionView({ workspacePath, initialPluginId, onPluginDetailClosed }: {
+  readonly workspacePath: string;
+  readonly initialPluginId?: string;
+  readonly onPluginDetailClosed?: () => void;
+}) {
+  const workspaceFetch = useCallback((path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    if (workspacePath) headers.set("x-vibeharness-workspace", workspacePath);
+    return fetch(path, { ...init, headers });
+  }, [workspacePath]);
   const [extensions, setExtensions] = useState<Extension[]>([]);
   const [marketplacePlugins, setMarketplacePlugins] = useState<MarketplacePlugin[]>([]);
   const [communityPlugins, setCommunityPlugins] = useState<MarketplacePlugin[]>([]);
   const [marketplaceIcons, setMarketplaceIcons] = useState<Record<string, string>>({});
   const [extensionErrors, setExtensionErrors] = useState<string[]>([]);
-  const [source, setSource] = useState<Source>("official");
+  const [source, setSource] = useState<Source>("mine");
   const [search, setSearch] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -110,36 +125,30 @@ function PluginExtensionView() {
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState("");
   const [importMenuOpen, setImportMenuOpen] = useState(false);
-  const [selectedPluginId, setSelectedPluginId] = useState("");
+  const [selectedPluginId, setSelectedPluginId] = useState(initialPluginId ?? "");
 
   const refresh = useCallback(async (force = false) => {
     setLoading(true);
-    try {
-      const catalogParams = new URLSearchParams();
-      if (source === "community") catalogParams.set("channel", "community");
-      if (force && source === "community") catalogParams.set("refresh", "1");
-      const catalogQuery = catalogParams.size > 0 ? "?" + catalogParams : "";
-      const [response, catalogResponse] = await Promise.all([
-        fetch("/api/extensions/refresh", { method: "POST" }),
-        fetch("/api/marketplace" + catalogQuery),
-      ]);
-      const result = await response.json() as {
-        extensions?: Extension[];
-        errors?: string[];
-        error?: string;
-      };
-      const catalog = await catalogResponse.json() as {
-        entries?: MarketplacePlugin[];
-        icons?: Record<string, string>;
-      };
-      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
-      setExtensions(result.extensions ?? []);
-      window.dispatchEvent(new Event("vibe-harness:extensions-changed"));
+    const catalogParams = new URLSearchParams();
+    if (source === "community") catalogParams.set("channel", "community");
+    if (force && source === "community") catalogParams.set("refresh", "1");
+    const catalogQuery = catalogParams.size > 0 ? "?" + catalogParams : "";
+    // Installed extensions remain available when the marketplace cannot be reached.
+    if (source !== "mine") void workspaceFetch("/api/marketplace" + catalogQuery).then(async (response) => {
+      if (!response.ok) return;
+      const catalog = await response.json() as { entries?: MarketplacePlugin[]; icons?: Record<string, string> };
       const plugins = (catalog.entries ?? []).filter((entry) => entry.type === "plugin");
       if (source === "community") setCommunityPlugins(plugins);
       else setMarketplacePlugins(plugins);
       setMarketplaceIcons(catalog.icons ?? {});
+    }).catch(() => undefined);
+    try {
+      const response = await workspaceFetch("/api/extensions/refresh", { method: "POST" });
+      const result = await response.json() as { extensions?: Extension[]; errors?: string[]; error?: string };
+      if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+      setExtensions(result.extensions ?? []);
       setExtensionErrors(result.errors ?? []);
+      window.dispatchEvent(new Event("vibe-harness:extensions-changed"));
       setError("");
       setLoaded(true);
     } catch (cause) {
@@ -147,12 +156,12 @@ function PluginExtensionView() {
     } finally {
       setLoading(false);
     }
-  }, [source]);
+  }, [source, workspaceFetch]);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
     const update = () => {
-      void fetch("/api/extensions").then(async (response) => {
+      void workspaceFetch("/api/extensions").then(async (response) => {
         if (!response.ok) return;
         const result = await response.json() as { extensions?: Extension[]; errors?: string[] };
         setExtensions(result.extensions ?? []);
@@ -161,7 +170,7 @@ function PluginExtensionView() {
     };
     window.addEventListener("vibe-harness:extension-discovery-changed", update);
     return () => window.removeEventListener("vibe-harness:extension-discovery-changed", update);
-  }, []);
+  }, [workspaceFetch]);
 
   const visibleExtensions = useMemo(() => {
     return filterExtensionRows(extensions, source, search);
@@ -184,7 +193,7 @@ function PluginExtensionView() {
     const enabled = !extension.enabled;
     setBusyId(extension.id);
     try {
-      const response = await fetch(
+      const response = await workspaceFetch(
         `/api/extensions/${encodeURIComponent(extension.id)}/enabled`,
         {
           method: "POST",
@@ -233,7 +242,7 @@ function PluginExtensionView() {
     try {
       const selection = await window.vibeHarness.selectExtensionSource(kind);
       if (selection.cancelled || !selection.sourcePath) return;
-      const response = await fetch("/api/extensions/import", {
+      const response = await workspaceFetch("/api/extensions/import", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ sourcePath: selection.sourcePath }),
@@ -253,7 +262,7 @@ function PluginExtensionView() {
     setBusyId(entry.id);
     setNotice("");
     try {
-      const response = await fetch("/api/marketplace/install", {
+      const response = await workspaceFetch("/api/marketplace/install", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -278,7 +287,7 @@ function PluginExtensionView() {
   const performUninstallExtension = async (extension: Extension) => {
     setBusyId(extension.id);
     try {
-      const response = await fetch(`/api/extensions/${encodeURIComponent(extension.id)}`, {
+      const response = await workspaceFetch(`/api/extensions/${encodeURIComponent(extension.id)}`, {
         method: "DELETE",
       });
       const result = await response.json() as { error?: string };
@@ -314,7 +323,7 @@ function PluginExtensionView() {
         channel={source === "community" ? "community" : "official"}
         errorMessage={error}
         noticeMessage={notice}
-        onBack={() => { setNotice(""); setSelectedPluginId(""); }}
+        onBack={() => { setNotice(""); setSelectedPluginId(""); onPluginDetailClosed?.(); }}
         onInstall={(entry) => void installCatalogPlugin(entry)}
         onToggle={(extension) => {
           const current = extensions.find((item) => item.id === extension.id);
