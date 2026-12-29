@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createBuildLog } from "./buildLogging.js";
+import { hasValidGuiBuildCache, invalidateGuiBuildCache, writeGuiBuildCache } from "./guiBuildCache.js";
 
 const root = resolve(import.meta.dir, "..");
 const log = createBuildLog(root, "build");
@@ -20,7 +21,7 @@ async function fingerprint() {
   }
   await walk(join(root, "src"), "src");
   for (const name of ["package.json", "bun.lock", "tsconfig.json", "tsconfig.base.json", "tsconfig.gui.json",
-    "tsconfig.tests.json", "scripts/productionBuild.ts"]) paths.push(name);
+    "tsconfig.tests.json", "scripts/productionBuild.ts", "scripts/guiBuildCache.ts"]) paths.push(name);
   paths.sort();
   const hash = createHash("sha256");
   for (let index = 0; index < paths.length; index += 32) {
@@ -34,10 +35,12 @@ async function fingerprint() {
 
 try {
   const hash = await fingerprint();
-  const stamp = join(root, "build", "gui-build.sha256");
-  const previous = await readFile(stamp, "utf8").catch(() => "");
-  const cached = previous === hash && existsSync(join(root, "build", "gui", "index.html"));
+  const stamp = join(root, "build", "gui-build-cache.json");
+  const output = join(root, "build", "gui");
+  const cached = await hasValidGuiBuildCache(stamp, output, hash);
   log.log(`GUI and source fingerprint ${hash}; cache ${cached ? "hit" : "miss"}`);
+  // A failed or interrupted bundle must not leave a stamp for old output.
+  if (!cached) await invalidateGuiBuildCache(stamp);
   const tasks = [
     log.run("TypeScript projects", process.execPath, ["./node_modules/typescript/bin/tsc", "-b"], { cwd: root }),
   ];
@@ -51,8 +54,11 @@ try {
   if (failure?.status === "rejected") throw failure.reason;
   if (!existsSync(join(root, "build", "gui", "index.html"))) throw new Error("GUI output is missing.");
   await log.run("Source tree validation", process.execPath, ["./scripts/assertSourceTreeClean.ts"], { cwd: root });
-  await mkdir(join(root, "build"), { recursive: true });
-  await writeFile(stamp, hash);
+  if (await fingerprint() !== hash) {
+    await invalidateGuiBuildCache(stamp);
+    throw new Error("Build inputs changed during the build. Run the build again.");
+  }
+  if (!cached) await writeGuiBuildCache(stamp, output, hash);
   log.log("Build completed.");
 } catch (error) {
   log.log(String(error));
