@@ -27,6 +27,7 @@ function safeWatch(
   target: string,
   recursive: boolean,
   listener: (filename: string | null) => void,
+  onError: () => void,
 ): FSWatcher | undefined {
   if (!existsSync(target)) return undefined;
   const start = (useRecursive: boolean): FSWatcher | undefined => {
@@ -36,6 +37,7 @@ function safeWatch(
       });
       watcher.on("error", () => {
         try { watcher.close(); } catch {}
+        onError();
       });
       return watcher;
     } catch {
@@ -61,7 +63,10 @@ function agentChanges(filename: string | null) {
  * Watches global and workspace `.vibeharness` MCP, plugin, skill, and command
  * locations so manual or Agent edits become active without restarting.
  */
-export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): ConfigWatcher {
+export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, dependencies: {
+  readonly watchDirectory?: typeof safeWatch;
+  readonly pollingIntervalMs?: number;
+} = {}): ConfigWatcher {
   const workspaceRoot = resolve(options.workspaceRoot);
   const homeDirectory = resolve(options.homeDirectory);
   const configDirectory = resolve(options.configDirectory);
@@ -111,19 +116,21 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
       queue = queue.then(async () => {
         if (closed) return;
         syncDirectoryWatchers();
+        let extensionsReloaded = false;
         if (runExtensions) {
-          await options.onExtensionsChange().catch(() => undefined);
+          extensionsReloaded = await Promise.resolve().then(() => options.onExtensionsChange()).then(() => true, () => false);
           syncDirectoryWatchers();
-        } else if (runMcp) {
-          await options.onMcpChange().catch(() => undefined);
+        }
+        if ((runMcp || runExtensions) && !extensionsReloaded) {
+          await Promise.resolve().then(() => options.onMcpChange()).catch(() => undefined);
         }
         if (runSkills || runExtensions) {
-          await Promise.resolve(options.onSkillsChange?.()).catch(() => undefined);
+          await Promise.resolve().then(() => options.onSkillsChange?.()).catch(() => undefined);
         }
         if (runCommands || runExtensions) {
-          await Promise.resolve(options.onCommandsChange?.()).catch(() => undefined);
+          await Promise.resolve().then(() => options.onCommandsChange?.()).catch(() => undefined);
         }
-      });
+      }).catch(() => undefined);
     }, debounceMs);
     timer.unref?.();
   };
@@ -144,7 +151,9 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
       return;
     }
     if (watchers.has(key)) return;
-    const w = safeWatch(dir, recursive, listener);
+    const w: FSWatcher | undefined = (dependencies.watchDirectory ?? safeWatch)(dir, recursive, listener, () => {
+      if (watchers.get(key) === w) watchers.delete(key);
+    });
     if (w) watchers.set(key, w);
   };
 
@@ -346,7 +355,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
       add(root, ".agents/skills", "skills");
       add(root, ".agents/plugins", "extensions");
       add(root, ".agents/mcp.json", "mcp");
-      add(root, ".codex", "mcp");
+      add(root, ".codex/config.toml", "mcp");
       add(root, ".mcp.json", "mcp");
       add(root, ".vibeharness/mcp.json", "mcp");
       add(root, ".vibeharness/skills", "skills");
@@ -361,10 +370,11 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
     for (const path of options.pluginDirectories?.() ?? []) sources.push({ path: resolve(path), kind: "extensions" });
     return sources;
   };
-  // Reconcile macOS notifications with a bounded scan of configuration sources.
-  const polling = process.platform === "darwin" ? createPollingWatcher({
+  // Native notifications may be lost on any platform, including after directory replacement.
+  const polling = createPollingWatcher({
     roots: () => pollingSources().map((source) => source.path),
     ignoredNames: IGNORED_ENTRY_NAMES,
+    intervalMs: dependencies.pollingIntervalMs ?? 3_000,
     onChange: (paths) => {
       const changes = new Set<"mcp" | "extensions" | "skills" | "commands">();
       for (const source of pollingSources()) {
@@ -379,7 +389,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions): Confi
         skills: changes.has("skills"), commands: changes.has("commands"),
       });
     },
-  }) : undefined;
+  });
 
   return {
     setFolders(nextFolders) {

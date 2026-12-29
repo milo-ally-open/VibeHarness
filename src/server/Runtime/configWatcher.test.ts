@@ -19,6 +19,41 @@ async function waitFor(predicate: () => boolean, timeoutMs = 4_000): Promise<voi
   throw new Error(`Timed out after ${timeoutMs}ms waiting for file watcher callback`);
 }
 
+test("polling reloads configuration without native watches and recovers after callback errors", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-config-polling-"));
+  tempDirs.push(root);
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  const config = join(root, "config");
+  await Promise.all([workspace, home, config].map((dir) => mkdir(dir, { recursive: true })));
+  let skills = 0, extensions = 0, mcp = 0, commands = 0;
+  const watcher = createRuntimeConfigWatcher({
+    workspaceRoot: workspace, homeDirectory: home, configDirectory: config,
+    userExtensionRoot: join(root, "extensions"), debounceMs: 10,
+    onMcpChange: async () => { mcp++; },
+    onExtensionsChange: () => { extensions++; throw new Error("Extension reload failed"); },
+    onSkillsChange: () => { skills++; if (skills === 1) throw new Error("Skill reload failed"); },
+    onCommandsChange: () => { commands++; },
+  }, { watchDirectory: () => undefined, pollingIntervalMs: 25 });
+  try {
+    const skill = join(workspace, ".agents", "skills", "review", "SKILL.md");
+    await mkdir(join(workspace, ".agents", "skills", "review"), { recursive: true });
+    await writeFile(skill, "first");
+    await waitFor(() => skills >= 1);
+    const beforeUpdate = skills;
+    await writeFile(skill, "updated skill");
+    await waitFor(() => skills > beforeUpdate);
+    await mkdir(join(workspace, ".agents", "plugins", "example"), { recursive: true });
+    await writeFile(join(workspace, ".agents", "plugins", "example", "mcp.json"), "{}");
+    await waitFor(() => extensions > 0 && mcp > 0);
+    await mkdir(join(workspace, ".vibeharness", "commands"), { recursive: true });
+    await writeFile(join(workspace, ".vibeharness", "commands", "test.md"), "command");
+    await waitFor(() => commands > 0);
+  } finally {
+    watcher.close();
+  }
+}, 15_000);
+
 test("runtime config watcher hot-reloads workspace skills, distilled learning skills, user skills, and commands", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-config-watcher-"));
   tempDirs.push(root);
