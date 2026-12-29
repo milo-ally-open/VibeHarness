@@ -133,6 +133,94 @@ function createPdf(pages: readonly string[], includeImage = false): Buffer {
   return Buffer.from(document, "ascii");
 }
 
+function createBmp(width = 1, height = 1): Buffer {
+  const rowBytes = Math.ceil(width * 3 / 4) * 4;
+  const bytes = Buffer.alloc(54 + rowBytes * height);
+  bytes.write("BM", 0, "ascii");
+  bytes.writeUInt32LE(bytes.length, 2);
+  bytes.writeUInt32LE(54, 10);
+  bytes.writeUInt32LE(40, 14);
+  bytes.writeInt32LE(width, 18);
+  bytes.writeInt32LE(height, 22);
+  bytes.writeUInt16LE(1, 26);
+  bytes.writeUInt16LE(24, 28);
+  bytes.writeUInt32LE(rowBytes * height, 34);
+  for (let offset = 54; offset < bytes.length; offset += 3) {
+    bytes[offset] = 0x40;
+    bytes[offset + 1] = 0x80;
+    bytes[offset + 2] = 0xc0;
+  }
+  return bytes;
+}
+
+function createAvifHeader(width = 2000, height = 1000): Buffer {
+  const bytes = Buffer.alloc(44);
+  bytes.writeUInt32BE(24, 0);
+  bytes.write("ftyp", 4, "ascii");
+  bytes.write("mif1", 8, "ascii");
+  bytes.writeUInt32BE(0, 12);
+  bytes.write("avif", 16, "ascii");
+  bytes.write("mif1", 20, "ascii");
+  bytes.writeUInt32BE(20, 24);
+  bytes.write("ispe", 28, "ascii");
+  bytes.writeUInt32BE(width, 36);
+  bytes.writeUInt32BE(height, 40);
+  return bytes;
+}
+
+function createTiffHeader(width = 2000, height = 1000): Buffer {
+  const bytes = Buffer.alloc(38);
+  bytes.write("II", 0, "ascii");
+  bytes.writeUInt16LE(42, 2);
+  bytes.writeUInt32LE(8, 4);
+  bytes.writeUInt16LE(2, 8);
+  bytes.writeUInt16LE(256, 10);
+  bytes.writeUInt16LE(4, 12);
+  bytes.writeUInt32LE(1, 14);
+  bytes.writeUInt32LE(width, 18);
+  bytes.writeUInt16LE(257, 22);
+  bytes.writeUInt16LE(4, 24);
+  bytes.writeUInt32LE(1, 26);
+  bytes.writeUInt32LE(height, 30);
+  return bytes;
+}
+
+function createUncompressedTiff(): Buffer {
+  const entryCount = 10;
+  const ifdOffset = 8;
+  const bitsOffset = ifdOffset + 2 + entryCount * 12 + 4;
+  const pixelsOffset = bitsOffset + 6;
+  const bytes = Buffer.alloc(pixelsOffset + 3);
+  bytes.write("II", 0, "ascii");
+  bytes.writeUInt16LE(42, 2);
+  bytes.writeUInt32LE(ifdOffset, 4);
+  bytes.writeUInt16LE(entryCount, ifdOffset);
+  const writeEntry = (index: number, tag: number, type: number, count: number, value: number) => {
+    const offset = ifdOffset + 2 + index * 12;
+    bytes.writeUInt16LE(tag, offset);
+    bytes.writeUInt16LE(type, offset + 2);
+    bytes.writeUInt32LE(count, offset + 4);
+    if (type === 3) bytes.writeUInt16LE(value, offset + 8);
+    else bytes.writeUInt32LE(value, offset + 8);
+  };
+  writeEntry(0, 256, 3, 1, 1);
+  writeEntry(1, 257, 3, 1, 1);
+  writeEntry(2, 258, 3, 3, bitsOffset);
+  writeEntry(3, 259, 3, 1, 1);
+  writeEntry(4, 262, 3, 1, 2);
+  writeEntry(5, 273, 4, 1, pixelsOffset);
+  writeEntry(6, 277, 3, 1, 3);
+  writeEntry(7, 278, 4, 1, 1);
+  writeEntry(8, 279, 4, 1, 3);
+  writeEntry(9, 284, 3, 1, 1);
+  bytes.writeUInt32LE(0, ifdOffset + 2 + entryCount * 12);
+  bytes.writeUInt16LE(8, bitsOffset);
+  bytes.writeUInt16LE(8, bitsOffset + 2);
+  bytes.writeUInt16LE(8, bitsOffset + 4);
+  bytes.set([0x21, 0xa4, 0xff], pixelsOffset);
+  return bytes;
+}
+
 test("read tool returns a bounded, line-numbered slice with a continuation offset", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   const file = join(workspaceRoot, "large.txt");
@@ -682,6 +770,118 @@ test("read tool asks the desktop host to downscale high-resolution images", asyn
   } finally {
     await runtime.dispose();
   }
+});
+
+test("read converts BMP locally to a model-friendly image", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "diagram.bmp"), createBmp());
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "diagram.bmp" }, {
+      sessionId: "session-bmp", runId: "run-bmp", model: "test-model",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("Image BMP");
+    expect(result.content).toContain("converted from BMP to JPEG");
+    expect(result.images?.[0]?.mimeType).toBe("image/jpeg");
+    expect([...Buffer.from(result.images?.[0]?.data ?? "", "base64").subarray(0, 2)]).toEqual([0xff, 0xd8]);
+  } finally { await runtime.dispose(); }
+});
+
+test("read decodes AVIF locally when the desktop host is unavailable", async () => {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const canvas = createCanvas(2, 2);
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#45a8ff";
+  context.fillRect(0, 0, 2, 2);
+  const avif = await canvas.encode("avif");
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "photo.avif"), avif);
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "photo.avif" }, {
+      sessionId: "session-avif-local", runId: "run-avif-local", model: "test-model",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("Image AVIF");
+    expect(result.content).toContain("converted from AVIF to JPEG");
+    expect(result.images?.[0]?.mimeType).toBe("image/jpeg");
+  } finally { await runtime.dispose(); }
+});
+
+test("read recognizes AVIF and TIFF and normalizes them through the desktop image host", async () => {
+  const requests: string[] = [];
+  const browserHost: BrowserHostClient = {
+    async execute() { return { ok: false, error: "unused" }; },
+    async shrinkImage(request) {
+      requests.push(request.path);
+      return {
+        ok: true,
+        data: ONE_PIXEL_PNG.toString("base64"),
+        mimeType: "image/png",
+        width: 1568,
+        height: 784,
+        bytes: ONE_PIXEL_PNG.length,
+        originalWidth: 2000,
+        originalHeight: 1000,
+      };
+    },
+  };
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true, browserHost });
+  await writeFile(join(workspaceRoot, "diagram.avif"), createAvifHeader());
+  await writeFile(join(workspaceRoot, "diagram.tiff"), createTiffHeader());
+  try {
+    for (const path of ["diagram.avif", "diagram.tiff"]) {
+      const result = await runtime.get(ToolCatalogToken).execute("read", { path }, {
+        sessionId: "session-raster", runId: `run-${path}`, model: "test-model",
+      });
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toContain(`converted from ${path.endsWith("avif") ? "AVIF" : "TIFF"} to PNG`);
+      expect(result.images?.[0]?.mimeType).toBe("image/png");
+    }
+    expect(requests).toEqual([join(workspaceRoot, "diagram.avif"), join(workspaceRoot, "diagram.tiff")]);
+  } finally { await runtime.dispose(); }
+});
+
+test("read decodes a TIFF image locally when the desktop host is unavailable", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "photo.tif"), createUncompressedTiff());
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "photo.tif" }, {
+      sessionId: "session-tiff-local", runId: "run-tiff-local", model: "test-model",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("Image TIF");
+    expect(result.content).toContain("converted from TIF to JPEG");
+    expect(result.images?.[0]?.mimeType).toBe("image/jpeg");
+  } finally { await runtime.dispose(); }
+});
+
+test("read validates a large AVIF using compatible brands in the bounded file prefix", async () => {
+  const requests: string[] = [];
+  const browserHost: BrowserHostClient = {
+    async execute() { return { ok: false, error: "unused" }; },
+    async shrinkImage(request) {
+      requests.push(request.path);
+      return {
+        ok: true,
+        data: ONE_PIXEL_PNG.toString("base64"),
+        mimeType: "image/png",
+        bytes: ONE_PIXEL_PNG.length,
+      };
+    },
+  };
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true, browserHost });
+  const avif = Buffer.alloc(4 * 1024 * 1024 + 1);
+  createAvifHeader().copy(avif);
+  await writeFile(join(workspaceRoot, "large.avif"), avif);
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "large.avif" }, {
+      sessionId: "session-large-avif", runId: "run-large-avif", model: "test-model",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(result.content).toContain("Image AVIF");
+    expect(result.images?.[0]?.mimeType).toBe("image/png");
+    expect(requests).toEqual([join(workspaceRoot, "large.avif")]);
+  } finally { await runtime.dispose(); }
 });
 
 test("read downscales large images locally without a desktop host", async () => {

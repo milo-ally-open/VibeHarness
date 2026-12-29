@@ -56,12 +56,18 @@ const TRUNCATED_LINE_MARKER = " ... [line truncated]";
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_IMAGE_EDGE = 1_568;
 const IMAGE_MIME_BY_EXT: Readonly<Record<string, ImageAttachment["mimeType"]>> = {
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff",
 };
+const NORMALIZE_IMAGE_EXTENSIONS = new Set([".avif", ".bmp", ".ico", ".tif", ".tiff"]);
 const VIDEO_EXTENSIONS = new Set([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"]);
 const AUDIO_EXTENSIONS = new Set([".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"]);
 
@@ -339,7 +345,8 @@ export async function readWorkspaceFile(
       throw new Error("Image content does not match its file extension or is malformed.");
     }
     const dimensions = originalBytes ? imageDimensions(originalBytes, imageMime) : undefined;
-    const needsResize = !originalBytes || !dimensions || Math.max(dimensions.width, dimensions.height) > MAX_IMAGE_EDGE;
+    const needsResize = NORMALIZE_IMAGE_EXTENSIONS.has(extname(target).toLowerCase())
+      || !originalBytes || !dimensions || Math.max(dimensions.width, dimensions.height) > MAX_IMAGE_EDGE;
     let shrunk = needsResize && options.shrinkImage
       ? await options.shrinkImage({
           path: target,
@@ -363,12 +370,33 @@ export async function readWorkspaceFile(
     const attachResized = Boolean(resized && needsResize);
     const bytes = attachResized ? resized!.bytes : originalBytes!;
     const attachedMime = attachResized ? resized!.mimeType : imageMime;
+    const width = shrunk?.width;
+    const height = shrunk?.height;
+    const originalWidth = shrunk?.originalWidth;
+    const originalHeight = shrunk?.originalHeight;
+    const downsized = typeof width === "number"
+      && typeof height === "number"
+      && typeof originalWidth === "number"
+      && typeof originalHeight === "number"
+      && (width < originalWidth || height < originalHeight)
+      ? {
+          width,
+          height,
+          originalWidth,
+          originalHeight,
+        }
+      : undefined;
     const sourceHash = originalBytes
       ? createHash("sha256").update(originalBytes).digest("hex")
       : await hashFile(target);
     const resizeNotice = attachResized
-      ? ` Image was automatically downscaled from ${shrunk?.originalWidth ?? "?"}x${shrunk?.originalHeight ?? "?"}`
-        + ` to ${shrunk?.width ?? "?"}x${shrunk?.height ?? "?"}; this is a reduced copy.`
+      ? (NORMALIZE_IMAGE_EXTENSIONS.has(extname(target).toLowerCase())
+        ? ` Image was converted from ${extname(target).slice(1).toUpperCase()} to ${attachedMime.slice("image/".length).toUpperCase()} for model compatibility.`
+        : "")
+        + (downsized
+          ? ` Image was automatically downscaled from ${downsized.originalWidth}x${downsized.originalHeight}`
+            + ` to ${downsized.width}x${downsized.height}; this is a reduced copy.`
+          : "")
       : "";
     await recordRead(target, sourceHash);
     return {
@@ -625,6 +653,25 @@ function matchesImageSignature(
       return bytes.length >= 12
         && bytes.subarray(0, 4).toString("ascii") === "RIFF"
         && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+    case "image/bmp":
+      return bytes.length >= 26 && bytes.subarray(0, 2).toString("ascii") === "BM";
+    case "image/x-icon":
+      return bytes.length >= 22 && bytes[0] === 0 && bytes[1] === 0
+        && bytes[2] === 1 && bytes[3] === 0;
+    case "image/tiff":
+      return bytes.length >= 8 && (
+        (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0)
+        || (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0 && bytes[3] === 0x2a)
+      );
+    case "image/avif": {
+      if (bytes.length < 16 || bytes.subarray(4, 8).toString("ascii") !== "ftyp") return false;
+      const boxLength = Math.min(bytes.readUInt32BE(0), bytes.length);
+      for (let offset = 8; offset + 4 <= boxLength; offset += 4) {
+        const brand = bytes.subarray(offset, offset + 4).toString("ascii");
+        if (brand === "avif" || brand === "avis") return true;
+      }
+      return false;
+    }
   }
   return false;
 }
@@ -632,7 +679,9 @@ function matchesImageSignature(
 async function readImagePrefix(file: string): Promise<Buffer> {
   const handle = await open(file, "r");
   try {
-    const prefix = Buffer.alloc(12);
+    // AVIF ftyp boxes may list the AVIF brand among compatible brands after
+    // the major brand and minor version, so keep a small bounded header window.
+    const prefix = Buffer.alloc(64);
     const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
     return prefix.subarray(0, bytesRead);
   } finally {

@@ -102,6 +102,16 @@ test("workspace routes browse and read files inside the configured workspace", a
     expect(rawFile.mime).toBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     expect(Buffer.from(rawFile.contentBase64, "base64")).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 1, 2]));
 
+    for (const [name, mime] of [
+      ["diagram.avif", "image/avif"], ["diagram.bmp", "image/bmp"],
+      ["diagram.tif", "image/tiff"], ["diagram.tiff", "image/tiff"], ["icon.ico", "image/x-icon"],
+    ] as const) {
+      await writeFile(join(workspace, "src", name), Buffer.from([0]));
+      const response = await fetch(`${baseUrl}/api/workspace/raw?path=${encodeURIComponent(`src/${name}`)}`);
+      expect(response.status).toBe(200);
+      expect((await response.json() as { mime: string }).mime).toBe(mime);
+    }
+
     const rawSaveResponse = await fetch(`${baseUrl}/api/workspace/raw`, {
       method: "PUT",
       headers: { "content-type": "application/json" },

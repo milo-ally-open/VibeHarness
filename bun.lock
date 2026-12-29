@@ -48,6 +48,7 @@
         "react-icons": "^5.7.0",
         "reamkit": "^1.38.0",
         "turndown": "^7.2.5",
+        "utif": "3.1.0",
         "zod": "^4.1.0",
       },
       "devDependencies": {

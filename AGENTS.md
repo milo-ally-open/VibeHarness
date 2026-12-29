@@ -68,4 +68,6 @@ YOU NEED TO THIS AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BU
 
 - `.codex/` 是本地工作区记录目录，保持 Git 忽略状态。禁止强制添加、提交或上传 `.codex/decisions/` 中的内容到 GitHub。
 - 只做测试任务时不得修改产品实现。发现缺陷后，在本文件追加简明复现步骤、期望行为、实际行为和测试证据，供实现代理处理。
-- 2026-12-29 全量构建观察：`bun run test` 的构建、类型检查和测试通过；Vite 报告多个压缩 chunk 超过 500 kB，`workspaceExtendedOfficeEditor` chunk 约 4.08 MB。该告警不阻塞构建，但编辑器加载体积需要后续性能排查。
+- 2026-12-29 本地验收：`bun run test` 完成 13 批、1,409 项测试，0 失败，构建与类型检查通过。脚本测试 19 项通过，项目文档链接检查覆盖 10 个文档文件且通过。
+- 同次构建的 Vite 告警指出多个压缩 chunk 超过 500 kB。产物探针测得 `ts.worker` 为 6.96 MB，`workspaceExtendedOfficeEditor` 为 4.08 MB。快速压缩估算中，gzip level 1 分别为 2.18 MB 与 2.02 MB，Brotli quality 3 分别为 1.43 MB 与 1.46 MB。这些结果不是构建失败，但暴露了编辑器加载体积风险。
+- 2026-12-29 Read 图像格式缺口：工作区文件类型已识别 AVIF、BMP、ICO、TIFF，但 Read 的视觉路由未覆盖它们；Electron `nativeImage` 跨平台保证范围仅 PNG/JPEG，原 TIFF 在本地 canvas 路径会报 Unsupported image type。期望这些格式进入视觉读取并在宿主不支持时可控转换，实际之前会被当作二进制文本或 TIFF 读取失败。已补扩展名路由、签名验证和模型兼容转换，并以按需 UTIF 解码器覆盖 TIFF 本地回退。当前 TIFF 读取首个 IFD，源文件上限 16 MiB、图像像素上限 40 MP。定向 Read 测试 68 项通过，完整 `bun run test` 的 13 批全部通过；构建和类型检查通过，Vite 仍报告既有大 chunk 警告。

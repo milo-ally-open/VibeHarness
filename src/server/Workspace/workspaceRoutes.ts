@@ -26,8 +26,9 @@ function revisionOf(bytes: Uint8Array): string {
 function mimeForPath(path: string): string {
   const extension = path.split(".").at(-1)?.toLowerCase();
   const known: Record<string, string> = {
-    avif: "image/avif", bmp: "image/bmp", csv: "text/csv", gif: "image/gif", jpeg: "image/jpeg",
+    avif: "image/avif", bmp: "image/bmp", csv: "text/csv", gif: "image/gif", ico: "image/x-icon", jpeg: "image/jpeg",
     jpg: "image/jpeg", md: "text/markdown", pdf: "application/pdf", png: "image/png", svg: "image/svg+xml",
+    tif: "image/tiff", tiff: "image/tiff",
     ods: "application/vnd.oasis.opendocument.spreadsheet", fods: "application/vnd.oasis.opendocument.spreadsheet-flat-xml",
     webp: "image/webp", xls: "application/vnd.ms-excel", xlsb: "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
     xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
