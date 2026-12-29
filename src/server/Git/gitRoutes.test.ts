@@ -16,6 +16,46 @@ const keys = [
 ] as const;
 const previous = new Map(keys.map((key) => [key, process.env[key]]));
 
+test("Git routes cannot operate on a parent repository through a registered subfolder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-parent-git-"));
+  roots.push(root);
+  const repo = join(root, "repo");
+  const nested = join(repo, "nested");
+  await mkdir(nested, { recursive: true });
+  await execFileAsync("git", ["init", "-b", "main", repo]);
+  await writeFile(join(repo, "outside.txt"), "original");
+  await execFileAsync("git", ["-C", repo, "add", "outside.txt"]);
+  await execFileAsync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "Initial"]);
+  await writeFile(join(repo, "outside.txt"), "modified");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = nested;
+  delete process.env.VIBEHARNESS_WORKSPACE_FOLDERS;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  const server = await startServer({ port: 0 });
+  try {
+    const base = `http://127.0.0.1:${server.port}`;
+    for (const route of ["status", "log", "branches", "diff?path=outside.txt", "stashes"]) {
+      const response = await fetch(`${base}/api/git/${route}`);
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "git_root_required" });
+    }
+    for (const [route, body] of [
+      ["stage-all", {}], ["discard", { paths: ["outside.txt"] }],
+      ["commit", { message: "Unexpected" }], ["branch", { action: "create", name: "unexpected" }],
+      ["push", {}],
+    ] as const) {
+      const response = await fetch(`${base}/api/git/${route}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(409);
+    }
+    expect((await execFileAsync("git", ["-C", repo, "status", "--porcelain"])).stdout.trim()).toBe("M outside.txt");
+    expect((await execFileAsync("git", ["-C", repo, "branch", "--show-current"])).stdout.trim()).toBe("main");
+  } finally {
+    await server.close();
+  }
+}, 30_000);
+
 test("Git management deletes merged local branches through the HTTP route", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-delete-branch-"));
   roots.push(root);

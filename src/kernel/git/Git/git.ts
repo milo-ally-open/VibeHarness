@@ -431,7 +431,8 @@ async function validatePaths(workspace: string, value: unknown): Promise<string[
   return validated;
 }
 
-async function resolveGitRoot(workspace: string): Promise<string> {
+/** Resolve the repository root using the same Git runtime and environment as other operations. */
+export async function resolveGitRoot(workspace: string): Promise<string> {
   return resolve((await runGit(workspace, ["rev-parse", "--show-toplevel"])).stdout.trim());
 }
 

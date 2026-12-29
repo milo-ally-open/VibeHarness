@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { realpath } from "node:fs/promises";
 import type { ModelProvider } from "@vibeharness/model";
 import {
   buildWorkspaceFolderEntries,
@@ -29,12 +30,26 @@ import {
   listGitCommits,
   pullGitChanges,
   pushGitChanges,
+  resolveGitRoot,
   stageAllGitChanges,
   stageGitPaths,
   switchGitBranch,
   unstageGitPaths,
 } from "@vibeharness/agent";
 import { coalesceServerWork, readJson, sendJson } from "../Http/module.js";
+
+const repositoryReads = new Set(["stashes", "status", "log", "branches", "diff", "commit-detail"]);
+const repositoryWrites = new Set(["manage", "stage", "unstage", "stage-all", "discard", "pull", "push", "commit", "commit-message", "branch"]);
+
+async function isRepositoryRoot(folder: WorkspaceFolderEntry): Promise<boolean> {
+  try {
+    const [root, selected] = await Promise.all([resolveGitRoot(folder.path), realpath(folder.path)]);
+    return sameWorkspacePath(await realpath(root), selected);
+  } catch (error) {
+    if (error instanceof GitUnavailableError || (error instanceof Error && "code" in error)) return false;
+    throw error;
+  }
+}
 
 export async function handleGitRoutes(input: {
   readonly request: IncomingMessage;
@@ -65,24 +80,34 @@ export async function handleGitRoutes(input: {
     if (!trimmed) return activeFolders[0];
     return findWorkspaceFolder(activeFolders, trimmed);
   };
+  let bodyPromise: Promise<Record<string, unknown>> | undefined;
+  const readBody = () => bodyPromise ??= readJson(request);
+
+  // Every repository operation must target the selected root. Git otherwise walks
+  // up to a parent repository and can modify files outside the selected folder.
+  const route = pathname.startsWith("/api/git/") ? pathname.slice("/api/git/".length) : "";
+  if ((request.method === "GET" && repositoryReads.has(route))
+    || (request.method === "POST" && repositoryWrites.has(route))) {
+    const body = request.method === "POST" ? await readBody() : undefined;
+    const folder = resolveRepoFolder(typeof body?.folder === "string" ? body.folder : searchParams.get("folder"));
+    if (!folder) { sendJson(response, 404, { error: "Unknown workspace folder." }); return true; }
+    if (!await isRepositoryRoot(folder)) {
+      sendJson(response, 409, { code: "git_root_required", error: "The selected folder is not a Git repository root." });
+      return true;
+    }
+  }
 
   if (request.method === "GET" && pathname === "/api/git/stashes") {
     const folder = resolveRepoFolder(searchParams.get("folder"));
     if (!folder) { sendJson(response, 404, { error: "Unknown workspace folder." }); return true; }
-    if (!sameWorkspacePath((await getGitStatus(folder.path)).root, folder.path)) {
-      sendJson(response, 409, { error: "The selected folder is not a repository root." }); return true;
-    }
     sendJson(response, 200, { stashes: await listGitStashes(folder.path) });
     return true;
   }
 
   if (request.method === "POST" && pathname === "/api/git/manage") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = typeof body.folder === "string" && body.folder.trim() ? resolveRepoFolder(body.folder) : undefined;
     if (!folder) { sendJson(response, 404, { error: "Unknown workspace folder." }); return true; }
-    if (!sameWorkspacePath((await getGitStatus(folder.path)).root, folder.path)) {
-      sendJson(response, 409, { error: "The selected folder is not a repository root." }); return true;
-    }
     switch (body.action) {
       case "fetch": await fetchGitChanges(folder.path); break;
       case "amend":
@@ -119,7 +144,7 @@ export async function handleGitRoutes(input: {
     const repos = await coalesceServerWork(request, key, () => Promise.all(activeFolders.map(async (folder) => {
       try {
         const status = await getGitStatus(folder.path);
-        if (!sameWorkspacePath(status.root, folder.path)) throw new Error("Folder is inside another repository.");
+        if (!sameWorkspacePath(await realpath(status.root), await realpath(folder.path))) throw new Error("Folder is inside another repository.");
         return {
           folderId: folder.id,
           alias: folder.alias,
@@ -223,7 +248,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/stage") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -234,7 +259,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/unstage") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -245,7 +270,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/stage-all") {
-    const body = await readJson(request).catch(() => ({} as Record<string, unknown>));
+    const body = await readBody().catch(() => ({} as Record<string, unknown>));
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -256,7 +281,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/discard") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -267,7 +292,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/pull") {
-    const body = await readJson(request).catch(() => ({} as Record<string, unknown>));
+    const body = await readBody().catch(() => ({} as Record<string, unknown>));
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -278,7 +303,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/push") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -291,7 +316,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/commit") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -306,7 +331,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/commit-message") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
@@ -352,7 +377,7 @@ export async function handleGitRoutes(input: {
     return true;
   }
   if (request.method === "POST" && pathname === "/api/git/branch") {
-    const body = await readJson(request);
+    const body = await readBody();
     const folder = resolveRepoFolder(typeof body.folder === "string" ? body.folder : searchParams.get("folder"));
     if (!folder) {
       sendJson(response, 404, { error: "Unknown workspace folder." });
