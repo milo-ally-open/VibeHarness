@@ -40,12 +40,18 @@ function localFont(cjk: boolean): Promise<Uint8Array> {
 function size(pages: Pages): number { return pages.images.reduce((sum, image) => sum + image.data.length, 0); }
 
 /** Convert locally on demand. No font or document is sent to a network service. */
-export async function renderOfficePages(file: string, pages?: string, signal?: AbortSignal): Promise<Pages> {
+export async function renderOfficePages(file: string, pages?: string, signal?: AbortSignal, maxImages = 8): Promise<Pages> {
   const info = await stat(file);
   if (!info.isFile() || info.size > MAX_SOURCE_BYTES) throw new RangeError("Office page preview is limited to 16 MiB files.");
   const bytes = await readFile(file, signal ? { signal } : undefined);
+  return renderOfficePagesBytes(bytes, pages, signal, maxImages);
+}
+
+export async function renderOfficePagesBytes(bytes: Uint8Array, pages?: string, signal?: AbortSignal, maxImages = 8): Promise<Pages> {
+  if (bytes.byteLength > MAX_SOURCE_BYTES) throw new RangeError("Office page preview is limited to 16 MiB files.");
+  signal?.throwIfAborted();
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes);
-  const key = createHash("sha256").update(bytes).update(`\0${pages ?? ""}`).digest("hex");
+  const key = createHash("sha256").update(bytes).update(`\0${pages ?? ""}\0${maxImages}`).digest("hex");
   const cached = cache.get(key);
   if (cached) { cache.delete(key); cache.set(key, cached); return cached; }
   const { Ream } = await import("reamkit");
@@ -58,7 +64,7 @@ export async function renderOfficePages(file: string, pages?: string, signal?: A
     fontFetch: async () => { throw new Error("Network font fetching is disabled for previews."); },
   });
   signal?.throwIfAborted();
-  const rendered = await renderPdfBytes(pdf, pages, signal);
+  const rendered = await renderPdfBytes(pdf, pages, signal, maxImages);
   const result: Pages = { images: rendered.images.map((image) => ({ ...image, label: image.label?.replace("PDF page", "Office page") ?? "Office page" })), omitted: rendered.omitted };
   const bytesUsed = size(result);
   if (bytesUsed <= MAX_CACHE_BYTES) {

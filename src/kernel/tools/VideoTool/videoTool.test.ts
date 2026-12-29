@@ -191,6 +191,19 @@ test("samples return individually labeled frames with a single decode", async ()
   expect(runner.calls.filter((call) => call.args.includes("-vf"))).toHaveLength(1);
 });
 
+test("sample extraction respects the remaining visual budget", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-video-file-"));
+  roots.push(root);
+  const file = join(root, "clip.mp4");
+  await writeFile(file, Buffer.alloc(2048));
+  const runner = fakeRunner({ duration: 12 });
+  const result = await inspectVideo(file, "samples", { runner, maxFrames: 2 });
+  expect(result.ok).toBe(true);
+  if (result.ok) expect(result.images).toHaveLength(2);
+  const args = runner.calls.find((call) => call.args.includes("-vf"))?.args ?? [];
+  expect(args[args.indexOf("-frames:v") + 1]).toBe("2");
+});
+
 test("exact timestamp frames are bounded, attached, and leave no temporary output", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-video-file-"));
   roots.push(root);

@@ -1,9 +1,8 @@
 import { spawn } from "node:child_process";
 import { childProcessEnvironment } from "../../platform/childEnvironment.js";
-import { randomUUID } from "node:crypto";
-import { readFile, rm, mkdir, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, mkdir, mkdtemp, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { resolveGlobalAppTempRoot } from "../../platform/storagePaths.js";
 
 export const STORYBOARD_FRAMES = 9;
 export const MAX_VIDEO_FRAMES = 4;
@@ -206,7 +205,7 @@ export async function inspectVideo(
   if (mode === "storyboard") {
     return renderStoryboard(file, meta, options.start, options.end, runner, options.signal);
   }
-  if (mode === "samples") return renderSamples(file, meta, runner, options.signal);
+  if (mode === "samples") return renderSamples(file, meta, runner, options.signal, maxFrames);
   return renderFrames(
     file,
     meta,
@@ -218,8 +217,7 @@ export async function inspectVideo(
 }
 
 /** Decode a short overview in one ffmpeg process. */
-async function renderSamples(file: string, meta: VideoMeta, runner: ProcessRunner, signal?: AbortSignal): Promise<VideoResult> {
-  const count = MAX_VIDEO_FRAMES;
+async function renderSamples(file: string, meta: VideoMeta, runner: ProcessRunner, signal: AbortSignal | undefined, count: number): Promise<VideoResult> {
   const duration = Math.max(0.1, meta.durationSeconds);
   // Seeking avoids decoding an entire long video just to obtain a few samples.
   if (duration > 30) {
@@ -385,12 +383,13 @@ async function readJpeg(file: string): Promise<VideoImage | undefined> {
 }
 
 async function withTempDir<T>(task: (directory: string) => Promise<T>): Promise<T> {
-  const directory = join(tmpdir(), `vibeharness-video-${randomUUID()}`);
-  await mkdir(directory, { recursive: false });
+  const root = resolveGlobalAppTempRoot();
+  await mkdir(root, { recursive: true });
+  const directory = await mkdtemp(join(root, "video-"));
   try {
     return await task(directory);
   } finally {
-    await rm(directory, { recursive: true, force: true }).catch(() => undefined);
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
   }
 }
 

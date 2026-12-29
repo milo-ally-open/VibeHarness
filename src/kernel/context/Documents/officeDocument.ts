@@ -4,7 +4,7 @@ import { unzipSync } from "fflate";
 import { sliceLinesForModel } from "../../workspace/Files/lineSlice.js";
 import { estimateTextTokens } from "../Window/tokenBudget.js";
 
-const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
+export const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 128 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 4096;
 const MAX_SHEET_ROWS = 100_000;
@@ -17,20 +17,28 @@ export function isOfficeDocument(path: string): boolean {
   return SPREADSHEETS.has(extension) || DOCUMENTS.has(extension);
 }
 
-export async function readOfficeDocument(file: string, options: {
+export type OfficeReadOptions = {
   readonly offset: number;
   readonly limit: number;
   readonly sheet?: string;
   readonly budgetTokens: number;
   readonly maxChars: number;
   readonly signal?: AbortSignal;
-}): Promise<string> {
+};
+
+export async function readOfficeDocument(file: string, options: OfficeReadOptions): Promise<string> {
   const info = await stat(file);
   if (info.size > MAX_DOCUMENT_BYTES) throw new RangeError("Office document exceeds the 32 MiB extraction limit.");
   options.signal?.throwIfAborted();
   const bytes = await readFile(file, options.signal ? { signal: options.signal } : undefined);
+  return readOfficeDocumentBytes(bytes, extname(file).toLowerCase(), options);
+}
+
+/** Share the source buffer with visual extraction and avoid rereading the document. */
+export async function readOfficeDocumentBytes(bytes: Uint8Array, extension: string, options: OfficeReadOptions): Promise<string> {
+  if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new RangeError("Office document exceeds the 32 MiB extraction limit.");
+  options.signal?.throwIfAborted();
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes);
-  const extension = extname(file).toLowerCase();
   if (SPREADSHEETS.has(extension)) return readSpreadsheet(bytes, extension, options);
   if (options.sheet) throw new Error("The sheet parameter is only available for spreadsheets.");
   const { Ream } = await import("reamkit");

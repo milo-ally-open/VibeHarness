@@ -518,6 +518,25 @@ test("read_many selects visual output per file in auto mode and honors text mode
   } finally { await runtime.dispose(); }
 });
 
+test("read_many preserves document text when earlier files exhaust the visual budget", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  const paths = Array.from({ length: 8 }, (_, index) => `image-${index}.png`);
+  await Promise.all(paths.map((path) => writeFile(join(workspaceRoot, path), ONE_PIXEL_PNG)));
+  await writeFile(join(workspaceRoot, "notes.docx"), zipSync({
+    "[Content_Types].xml": strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    "_rels/.rels": strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    "word/document.xml": strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Remaining document text</w:t></w:r></w:p><w:sectPr/></w:body></w:document>'),
+  }));
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read_many", {
+      paths: [...paths, "notes.docx"],
+    }, { sessionId: "batch-budget", runId: "batch-budget", model: "test-model" });
+    expect(result.images).toHaveLength(8);
+    expect(result.content).toContain("Remaining document text");
+    expect(result.content).toContain("Visual batch limit reached");
+  } finally { await runtime.dispose(); }
+});
+
 test("read tool attaches a workspace image for a vision-capable selected model", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
   await writeFile(join(workspaceRoot, "diagram.png"), ONE_PIXEL_PNG);

@@ -17,7 +17,11 @@ export const MAX_PDF_BYTES = 64 * 1024 * 1024;
 export const MAX_PDF_PAGES_PER_REQUEST = 20;
 export const MAX_PDF_PREVIEW_CHARS = 16_000;
 export const MAX_PDF_PAGE_CHARS = 4_800;
-const MAX_PDF_CACHE_ENTRIES = 500;
+const MAX_PDF_CACHE_ENTRIES = 128;
+const MAX_PDF_CACHE_BYTES = 16 * 1024 * 1024;
+const MAX_PDF_CACHE_FILE_BYTES = 256 * 1024;
+const preparedCacheDirectories = new Map<string, Promise<void>>();
+const cacheWrites = new Map<string, Promise<void>>();
 
 export interface PdfDocument {
   readonly pageCount: number;
@@ -116,10 +120,18 @@ export async function readPdfTextBytes(
   const dataHash = createHash("sha256").update(data).digest("hex");
   const maxChars = options.maxChars ?? MAX_PDF_PREVIEW_CHARS;
   const selection = options.pages?.trim() ?? "default";
-  const cacheDir = options.cache === false
+  // Without an explicit application home, avoid writing derived data to the system drive.
+  const cacheDir = options.cache === false || (!options.cacheRoot && !process.env.VIBEHARNESS_HOME?.trim())
     ? undefined
     : await ensurePdfCacheDirectory(options.cacheRoot).catch(() => undefined);
   if (cacheDir) {
+    let preparation = preparedCacheDirectories.get(cacheDir);
+    if (!preparation) {
+      preparation = prunePdfCache(cacheDir).catch(() => undefined);
+      preparedCacheDirectories.set(cacheDir, preparation);
+      if (preparedCacheDirectories.size > 32) preparedCacheDirectories.delete(preparedCacheDirectories.keys().next().value!);
+    }
+    await preparation;
     const rangeHash = createHash("sha256")
       .update(`v2:${selection}:${maxChars}`)
       .digest("hex");
@@ -239,7 +251,8 @@ async function readCachedResult(
   dataHash: string,
 ): Promise<Omit<PdfTextResult, "cached"> | undefined> {
   try {
-    if ((await lstat(cachePath)).isSymbolicLink()) return undefined;
+    const info = await lstat(cachePath);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_PDF_CACHE_FILE_BYTES) return undefined;
     const cache = JSON.parse(await readFile(cachePath, "utf8")) as {
       version?: unknown;
       dataHash?: unknown;
@@ -272,29 +285,42 @@ async function writeCachedResult(
   dataHash: string,
   result: PdfTextResult,
 ): Promise<void> {
-  const temporaryPath = join(cacheDir, `.pdf-${randomUUID()}.tmp`);
-  try {
-    await writeFile(temporaryPath, JSON.stringify({ version: 1, dataHash, result }), {
-      encoding: "utf8",
-      flag: "wx",
-    });
-    await rename(temporaryPath, cachePath);
-    await prunePdfCache(cacheDir);
-  } catch {
-    await unlink(temporaryPath).catch(() => undefined);
-  }
+  const serialized = JSON.stringify({ version: 1, dataHash, result });
+  if (Buffer.byteLength(serialized) > MAX_PDF_CACHE_FILE_BYTES) return;
+  const previous = cacheWrites.get(cacheDir) ?? Promise.resolve();
+  const write = previous.then(async () => {
+    const temporaryPath = join(cacheDir, `.pdf-${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporaryPath, serialized, {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      await rename(temporaryPath, cachePath);
+      await prunePdfCache(cacheDir);
+    } catch {
+      await unlink(temporaryPath).catch(() => undefined);
+    }
+  });
+  cacheWrites.set(cacheDir, write);
+  try { await write; }
+  finally { if (cacheWrites.get(cacheDir) === write) cacheWrites.delete(cacheDir); }
 }
 
 async function prunePdfCache(cacheDir: string): Promise<void> {
   const cacheFiles = (await readdir(cacheDir))
     .filter((name) => /^[a-f0-9]{64}-[a-f0-9]{64}\.json$/.test(name));
-  if (cacheFiles.length <= MAX_PDF_CACHE_ENTRIES) return;
-  const ages = await Promise.all(cacheFiles.map(async (name) => ({
-    path: join(cacheDir, name),
-    modified: (await stat(join(cacheDir, name))).mtimeMs,
-  })));
+  const ages = (await Promise.all(cacheFiles.map(async (name) => {
+    const path = join(cacheDir, name);
+    const info = await lstat(path).catch(() => undefined);
+    return info?.isFile() && !info.isSymbolicLink() ? { path, modified: info.mtimeMs, bytes: info.size } : undefined;
+  }))).filter((entry): entry is NonNullable<typeof entry> => entry !== undefined);
   ages.sort((left, right) => right.modified - left.modified);
-  const expired = ages.slice(MAX_PDF_CACHE_ENTRIES);
+  let bytes = 0;
+  const expired = ages.filter((entry, index) => {
+    if (index >= MAX_PDF_CACHE_ENTRIES || entry.bytes > MAX_PDF_CACHE_FILE_BYTES || bytes + entry.bytes > MAX_PDF_CACHE_BYTES) return true;
+    bytes += entry.bytes;
+    return false;
+  });
   await Promise.all(expired.map(({ path }) => unlink(path).catch(() => undefined)));
 }
 

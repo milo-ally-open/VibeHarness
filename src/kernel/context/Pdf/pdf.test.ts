@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "bun:test";
-import { mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -168,6 +168,27 @@ it("caches parsed output by content and page selection", async () => {
   expect(changed.cached).toBe(false);
   expect(parseCount).toBe(3);
   await expect(readdir(join(root, ".vibeharness-cache", "pdf"))).resolves.toHaveLength(3);
+});
+
+it("bounds legacy PDF cache size and leaves unrelated files alone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-pdf-cache-limit-"));
+  temporaryDirectories.push(root);
+  const cache = join(root, ".vibeharness-cache", "pdf");
+  await mkdir(cache, { recursive: true });
+  const hash = "a".repeat(64);
+  await Promise.all(Array.from({ length: 130 }, (_, index) =>
+    writeFile(join(cache, `${hash}-${index.toString(16).padStart(64, "0")}.json`), "{}")));
+  await writeFile(join(cache, `${hash}-${"f".repeat(64)}.json`), Buffer.alloc(256 * 1024 + 1));
+  await writeFile(join(cache, "keep.txt"), "unrelated");
+  const file = join(root, "report.pdf");
+  await writeFile(file, "%PDF-test");
+  await readPdfText(file, { cacheRoot: root, loader: async () => ({
+    pageCount: 1, async pageText() { return "A sufficiently long document text for extraction."; },
+  }) });
+  const entries = await readdir(cache);
+  expect(entries.filter((name) => name.endsWith(".json")).length).toBeLessThanOrEqual(128);
+  expect(entries).toContain("keep.txt");
+  expect(entries).not.toContain(`${hash}-${"f".repeat(64)}.json`);
 });
 
 it("ignores a cache directory symlink and still returns the parsed PDF", async () => {

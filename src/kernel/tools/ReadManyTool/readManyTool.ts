@@ -129,7 +129,7 @@ export const readMany = definePlugin({
       const readOne = async (path: string) => {
         let content: string;
         try {
-          if (vision && mayReadVisuals(path, modality) && images.length >= 8) return `=== ${displayPath(path)} ===\nVisual batch limit reached. Read this file separately.`;
+          const visualLimitReached = Boolean(vision && mayReadVisuals(path, modality) && images.length >= 8);
           const result = await readWorkspaceFile(root, protectedRoot, path, {
             ...(isMediaFile(path) || extname(path).toLowerCase() === ".pdf"
               ? (limit === undefined ? {} : { limit })
@@ -138,12 +138,14 @@ export const readMany = definePlugin({
             workspaceFolders,
             ...(folder ? { folder } : {}),
             additionalReadRoots,
-            modality: modality ?? "auto",
+            modality: visualLimitReached ? "text" : modality ?? "auto",
             vision: Boolean(vision),
+            ...(!visualLimitReached && vision ? { maxImages: 8 - images.length } : {}),
             ...(execution.signal ? { signal: execution.signal } : {}),
             ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
           });
           content = result.content;
+          if (visualLimitReached) content += "\nVisual batch limit reached. Read this file separately for images.";
           for (const image of result.images ?? []) {
             if (images.length >= 8) { content += "\nAdditional images omitted by the batch limit."; break; }
             images.push({ ...image, label: `${displayPath(path)} · ${image.label ?? "Image"}` });
@@ -154,8 +156,19 @@ export const readMany = definePlugin({
         return `=== ${displayPath(path)} ===\n${content}`;
       };
       // Rendering is expensive. Keep visual work bounded and preserve file ordering.
-      const sections = vision ? [] as string[] : await Promise.all(unique.map(readOne));
-      if (vision) for (const path of unique) sections.push(await readOne(path));
+      const sections = new Array<string>(unique.length);
+      if (vision) {
+        for (const [index, path] of unique.entries()) sections[index] = await readOne(path);
+      } else {
+        // Bound simultaneous file and document parsers even for text-only batches.
+        let next = 0;
+        await Promise.all(Array.from({ length: Math.min(4, unique.length) }, async () => {
+          while (next < unique.length) {
+            const index = next++;
+            sections[index] = await readOne(unique[index]!);
+          }
+        }));
+      }
 
       return {
         content: `Read ${unique.length} files:\n\n${sections.join("\n\n")}`,

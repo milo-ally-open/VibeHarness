@@ -29,10 +29,11 @@ export async function renderPdfPages(file: string, pages?: string, signal?: Abor
 }
 
 /** Render a PDF already in memory, including locally converted Office documents. */
-export async function renderPdfBytes(bytes: Uint8Array, pages?: string, signal?: AbortSignal): Promise<RenderedPages> {
+export async function renderPdfBytes(bytes: Uint8Array, pages?: string, signal?: AbortSignal, maxImages = MAX_VISUAL_PAGES): Promise<RenderedPages> {
   if (bytes.byteLength > MAX_PDF_BYTES) throw new RangeError("PDF exceeds the visual rendering size limit.");
   signal?.throwIfAborted();
-  const key = createHash("sha256").update(bytes).update(`\0${pages ?? ""}`).digest("hex");
+  const limit = Math.max(1, Math.min(MAX_VISUAL_PAGES, Math.floor(maxImages)));
+  const key = createHash("sha256").update(bytes).update(`\0${pages ?? ""}\0${limit}`).digest("hex");
   const cached = cache.get(key);
   if (cached) {
     cache.delete(key);
@@ -44,7 +45,7 @@ export async function renderPdfBytes(bytes: Uint8Array, pages?: string, signal?:
   try {
     const document = await task.promise;
     const selected = parsePdfPageRange(pages, document.numPages).pages;
-    const shown = selected.slice(0, pages ? MAX_VISUAL_PAGES : DEFAULT_VISUAL_PAGES);
+    const shown = selected.slice(0, Math.min(limit, pages ? MAX_VISUAL_PAGES : DEFAULT_VISUAL_PAGES));
     const omitted = selected.slice(shown.length);
     const images: ImageAttachment[] = [];
     for (const number of shown) {
