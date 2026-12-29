@@ -108,7 +108,10 @@ function createPdf(pages: readonly string[], includeImage = false): Buffer {
   for (const [index, text] of pages.entries()) {
     const pageObject = 4 + index * 2;
     const contentObject = pageObject + 1;
-    const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`
+    const textStream = text.includes("\n")
+      ? `BT /F1 8 Tf 10 TL 72 740 Td ${text.split("\n").map((line) => `(${line}) Tj`).join(" T* ")} ET`
+      : `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+    const stream = textStream
       + (includeImage ? "\nq 200 0 0 200 100 100 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FF0000> EI Q" : "");
     bodies.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObject} 0 R >>`,
@@ -409,6 +412,29 @@ test("PDF pages take precedence over text pagination without dropping selected c
     }, { sessionId: "session-1", runId: "run-pdf-many" });
     expect(many.isError).not.toBe(true);
     expect(many.content).toContain("[page 1]");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("read resumes text from a dense PDF page through the tool contract", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime();
+  const lines = [...Array.from({ length: 65 }, () => "A".repeat(78)), "ENDMARKER"];
+  await writeFile(join(workspaceRoot, "dense.pdf"), createPdf([lines.join("\n")]));
+  await writeFile(join(workspaceRoot, "notes.txt"), "ordinary text");
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { sessionId: "session-1", runId: "run-pdf-continuation" };
+    const first = await catalog.execute("read", { path: "dense.pdf", pages: "1", modality: "text" }, context);
+    const offset = /page_text_offset=(\d+)/.exec(first.content)?.[1];
+    expect(offset).toBeDefined();
+    const next = await catalog.execute("read", {
+      path: "dense.pdf", pages: "1", page_text_offset: Number(offset), modality: "text",
+    }, context);
+    expect(next.isError).not.toBe(true);
+    expect(next.content).toContain("ENDMARKER");
+    const invalid = await catalog.execute("read", { path: "notes.txt", page_text_offset: 1 }, context);
+    expect(invalid.isError).toBe(true);
   } finally {
     await runtime.dispose();
   }
