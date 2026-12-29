@@ -19,6 +19,15 @@ for (const arg of process.argv.slice(1)) {
     process.env.VIBEHARNESS_HOME = arg.slice("--vh-home=".length);
   }
 }
+const { configureDesktopChromiumPaths } = require("./Workspace/vibeharnessHome.cjs");
+
+// Set Chromium paths before loading host controllers or waiting for app readiness.
+// Keep the original path for the one-time user data migration.
+const { previousUserData: previousDesktopUserData, layout: vibeHarnessHomeLayout } = configureDesktopChromiumPaths(app, {
+  env: process.env,
+  homeDir: homedir(),
+  installRoot: app.isPackaged ? path.dirname(process.execPath) : process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath(),
+});
 const { createBrowserHostController } = require("./Browser/browserHost.cjs");
 const { createComputerHostController } = require("./Computer/computerHost.cjs");
 const { createSessionBrowsers } = require("./Browser/sessionBrowsers.cjs");
@@ -65,7 +74,6 @@ const {
   renameWorkspaceEntry,
   workspaceContainsPath,
 } = require("./Workspace/workspaceRegistry.cjs");
-const { resolveVibeHarnessHome } = require("./Workspace/vibeharnessHome.cjs");
 
 protocol.registerSchemesAsPrivileged([{
   scheme: "vibe-media",
@@ -89,7 +97,6 @@ let terminalSessions;
 let workspaceRegistryPath;
 let workspaceNamesPath;
 let applicationDataRoot;
-let vibeHarnessHomeLayout;
 let userDataFallbackActive = false;
 let registeredWorkspaces = [];
 let registeredWorkspaceDefs = [];
@@ -181,26 +188,9 @@ const browserHost = createBrowserHostController({
   },
 });
 
-async function probeWritableDirectory(directory) {
-  await mkdir(directory, { recursive: true });
-  const probe = path.join(directory, `.vibeharness-write-${process.pid}-${randomUUID()}.tmp`);
-  try {
-    await writeFile(probe, "ok", { flag: "wx" });
-  } finally {
-    await unlink(probe).catch(() => undefined);
-  }
-}
-
 async function prepareWritableDataDirectories() {
   const root = process.env.VIBEHARNESS_PROJECT_ROOT || app.getAppPath();
-  const installRoot = app.isPackaged ? path.dirname(process.execPath) : root;
-  const previousUserData = app.getPath("userData");
-  vibeHarnessHomeLayout = await resolveVibeHarnessHome({
-    env: process.env,
-    homeDir: homedir(),
-    installRoot,
-    probeWritable: probeWritableDirectory,
-  });
+  const previousUserData = previousDesktopUserData;
   process.env.VIBEHARNESS_HOME = vibeHarnessHomeLayout.home;
   applicationDataRoot = vibeHarnessHomeLayout.dataRoot;
 
@@ -255,7 +245,6 @@ async function prepareWritableDataDirectories() {
       if (error?.code !== "EEXIST") throw error;
     });
   }
-  app.setPath("userData", vibeHarnessHomeLayout.userDataDir);
   userDataFallbackActive = vibeHarnessHomeLayout.source !== "install-dir" && vibeHarnessHomeLayout.source !== "env";
   const userDataMigrationMarker = path.join(
     vibeHarnessHomeLayout.userDataDir,
