@@ -38,7 +38,7 @@ import {
 const inputSchema = z.object({
   path: z.string().trim().min(1),
   folder: z.string().trim().min(1).optional(),
-  mode: z.enum(["meta", "storyboard", "frames"]).default("meta"),
+  mode: z.enum(["meta", "samples", "storyboard", "frames"]).default("meta"),
   start: z.string().optional(),
   end: z.string().optional(),
   timestamps: z.array(z.string().trim().min(1)).max(MAX_VIDEO_FRAMES).optional(),
@@ -79,7 +79,7 @@ export const videoTool = definePlugin({
       name: "read_video",
       description: [
         "Inspect a workspace video with ffmpeg. mode=meta reports duration, resolution, frame rate, and audio without images.",
-        "mode=storyboard returns 9 evenly spaced frames as one 3x3 image; mode=frames extracts up to 4 exact timestamps.",
+        "mode=samples returns up to 4 labeled images in one pass; mode=storyboard returns 9 frames as one 3x3 image; mode=frames extracts up to 4 exact timestamps.",
         "Frame modes require a vision-capable selected model and a system ffmpeg installation.",
       ].join(" "),
       inputSchema,

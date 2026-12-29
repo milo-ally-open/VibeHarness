@@ -3,6 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { automaticActivityOpenState, ToolActivityGroup } from "./toolActivityGroup.js";
 import { ReasoningEventCard, ToolEventCard } from "./toolEventCard.js";
 
+test("read results keep document thumbnails folded by default", () => {
+  const markup = renderToStaticMarkup(<ToolEventCard event={{
+    type: "tool_result", tool: "read", input: { path: "report.pdf" }, result: "Page 2",
+    images: [{ mimeType: "image/jpeg", data: "aW1hZ2U=", label: "PDF page 2" }],
+  }} />);
+  expect(markup).not.toContain("data:image/jpeg;base64,aW1hZ2U=");
+  expect(markup).toContain('aria-expanded="false"');
+});
+
 test("starts completed activity folded with a compact turn summary", () => {
   const markup = renderToStaticMarkup(<ToolActivityGroup
     events={[

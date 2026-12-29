@@ -405,7 +405,7 @@ button:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2p
 .mc-plugin-view__header .btn-quiet { display: inline-flex; align-items: center; gap: 7px; }
 .mc-plugin-view__actions { display: flex; align-items: center; gap: 8px; }
 .mc-plugin-import { position: relative; }
-.mc-plugin-import__menu { position: absolute; z-index: 20; top: calc(100% + 7px); right: 0; display: grid; min-width: 176px; padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--panel, var(--surface)); box-shadow: 0 10px 30px #0005; }
+.mc-plugin-import__menu { position: absolute; z-index: 20; top: calc(100% + 7px); right: 0; display: grid; min-width: 176px; padding: 5px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elevated); box-shadow: 0 10px 30px #0005; }
 .mc-plugin-import__menu button { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border: 0; border-radius: var(--radius-sm); color: var(--fg); background: transparent; text-align: left; cursor: pointer; }
 .mc-plugin-import__menu button:hover { background: var(--surface-hover, var(--surface)); }
 .mc-plugin-view__list { display: grid; gap: 8px; }
@@ -1452,7 +1452,7 @@ button.git-branch-select:hover { background: var(--surface-hover); }
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  background: var(--bg-elevated);
   box-shadow: -12px 0 32px rgb(0 0 0 / 22%);
   backdrop-filter: blur(10px);
 }
@@ -1468,7 +1468,7 @@ button.git-branch-select:hover { background: var(--surface-hover); }
   margin: 0 -14px;
   padding: 14px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  background: var(--bg-elevated);
 }
 
 .mc-workflow-inspector__header > div {

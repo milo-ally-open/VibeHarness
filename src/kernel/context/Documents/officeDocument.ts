@@ -41,7 +41,7 @@ export async function readOfficeDocument(file: string, options: {
   return sliceText(markdown, options);
 }
 
-function validateZipSize(bytes: Uint8Array): void {
+export function validateZipSize(bytes: Uint8Array): void {
   let total = 0;
   let entries = 0;
   unzipSync(bytes, { filter: (entry) => {

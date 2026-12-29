@@ -14,6 +14,8 @@ export interface ImageAttachment {
   readonly mimeType: string;
   /** Base64 without a data-URI prefix. */
   readonly data: string;
+  /** Optional display caption for a tool-produced image. */
+  readonly label?: string;
 }
 
 export interface ConversationMessage {

@@ -152,6 +152,16 @@ test("rebuilds user, reasoning, assistant, and tool rows from saved conversation
   expect(rows[2]?.turnDurationMs).toBe(4250);
 });
 
+test("restores labeled document previews from saved read results", () => {
+  const images = [{ mimeType: "image/jpeg", data: "aW1hZ2U=", label: "PDF page 3" }];
+  const rows = buildPersistedTrajectoryRows([
+    { role: "user", content: "Read the diagram" },
+    { role: "assistant", content: "", toolCalls: [{ id: "read-1", name: "read", arguments: { path: "diagram.pdf" } }] },
+    { role: "tool", name: "read", toolCallId: "read-1", content: "Page 3", images },
+  ]);
+  expect(rows.find((row) => row.lane === "tool")?.event.images).toEqual(images);
+});
+
 test("keeps later user rounds separate when an older session has no complete turn journal", () => {
   const rows = buildPersistedTrajectoryRows([
     { role: "user", content: "First request" },

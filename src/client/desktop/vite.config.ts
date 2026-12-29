@@ -22,6 +22,9 @@ export default defineConfig({
   // the prebundle cache.
   optimizeDeps: {
     exclude: ["monaco-editor"],
+    // The Markdown editor is loaded on demand. Pre-bundle its editor dependency
+    // before the first file is opened to avoid a late optimizer reload.
+    include: ["@milkdown/crepe"],
   },
   server: process.env.VIBEHARNESS_BACKEND_URL
     ? {

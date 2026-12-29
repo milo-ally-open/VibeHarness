@@ -1,5 +1,20 @@
 export type ComposerAttachment = { readonly name: string; readonly path: string };
 
+export type PendingComposerFile = {
+  readonly id: string;
+  readonly file: File;
+  readonly status: "loading" | "error";
+  readonly error?: string;
+};
+
+export function createPendingComposerFiles(files: readonly File[]): PendingComposerFile[] {
+  return files.map((file) => ({ id: crypto.randomUUID(), file, status: "loading" }));
+}
+
+export function isComposerImage(file: File): boolean {
+  return ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type);
+}
+
 export const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 
 export function attachmentReferences(attachments: readonly ComposerAttachment[]): string {

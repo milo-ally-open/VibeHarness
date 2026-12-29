@@ -1,6 +1,7 @@
 import { toolDisplayName } from "./toolDisplayName.js";
 import { displayBrowserAddress } from "../Browser/browserAddress.js";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   LuCircle,
   LuCircleCheck,
@@ -42,6 +43,7 @@ import { LiveText } from "./liveText.js";
 type ToolEventImage = {
   readonly data: string;
   readonly mimeType: string;
+  readonly label?: string;
 };
 
 type ToolEvent = Record<string, unknown> & {
@@ -60,21 +62,46 @@ function parseToolEventImages(value: unknown): ToolEventImage[] {
     const item = record(entry);
     const data = stringValue(item.data);
     const mimeType = stringValue(item.mimeType) || "image/png";
-    return data && mimeType.startsWith("image/") ? [{ data, mimeType }] : [];
+    const label = stringValue(item.label);
+    return data && mimeType.startsWith("image/") ? [{ data, mimeType, ...(label ? { label } : {}) }] : [];
   });
 }
 
-function renderToolEventImages(images: readonly ToolEventImage[]) {
-  if (images.length === 0) return null;
-  return <div className="tool-card__images">
-    {images.map((image, index) => <img
-      key={`${image.mimeType}-${index}`}
-      className="tool-card__image"
-      src={`data:${image.mimeType};base64,${image.data}`}
-      alt={translate("toolCard.imagePreview", { index: index + 1 })}
-      loading="lazy"
-    />)}
-  </div>;
+function ToolEventImages({ images }: { readonly images: readonly ToolEventImage[] }) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected === null) return;
+    closeButton.current?.focus();
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => { window.removeEventListener("keydown", handleKey); trigger.current?.focus(); };
+  }, [selected]);
+  const active = selected === null ? undefined : images[selected];
+  const caption = (image: ToolEventImage, index: number) => image.label || translate("toolCard.imagePreview", { index: index + 1 });
+  return <>
+    <div className="tool-card__image-gallery">
+      {images.map((image, index) => <button
+        key={`${image.mimeType}-${index}`}
+        className="tool-card__image-button"
+        type="button"
+        onClick={(event) => { trigger.current = event.currentTarget; setSelected(index); }}
+      >
+        <img src={`data:${image.mimeType};base64,${image.data}`} alt={caption(image, index)} loading="lazy" />
+        <small>{caption(image, index)}</small>
+      </button>)}
+    </div>
+    {active && createPortal(<div className="tool-card__image-zoom" role="dialog" aria-modal="true"
+      aria-label={caption(active, selected!)} onClick={() => setSelected(null)}>
+      <button ref={closeButton} type="button" className="tool-card__image-zoom-close"
+        aria-label={translate("workspace.close")} onClick={() => setSelected(null)}>×</button>
+      <img src={`data:${active.mimeType};base64,${active.data}`} alt={caption(active, selected!)}
+        onClick={(event) => event.stopPropagation()} />
+    </div>, document.body)}
+  </>;
 }
 
 
@@ -642,7 +669,7 @@ function renderStructuredBody(
     return <div className="tool-card__video">
       <div className="tool-card__video-meta">
         <strong>{stringValue(input.path) || translate("toolCard.videoFile")}</strong>
-        <span>{translate(mode === "meta" ? "toolCard.mediaInfo" : mode === "storyboard" ? "toolCard.storyboard" : "toolCard.frameAt")}</span>
+        <span>{translate(mode === "meta" ? "toolCard.mediaInfo" : mode === "storyboard" ? "toolCard.storyboard" : mode === "samples" ? "toolCard.samples" : "toolCard.frameAt")}</span>
       </div>
       {timestamps.length > 0 ? <p className="tool-card__note">{translate("toolCard.timestamp", { value: timestamps.join(" · ") })}</p> : null}
       <pre className="tool-card__output">{result || translate(running ? "toolCard.analyzingVideo" : "toolCard.noVideoResult")}</pre>
@@ -875,7 +902,7 @@ export function ToolEventCard({ event, compact = false }: {
           </>
           : <>
             {renderStructuredBody(tool, input, result, running)}
-            {renderToolEventImages(images)}
+            {images.length > 0 && <ToolEventImages images={images} />}
           </>}
         </div> : null}
         </div>

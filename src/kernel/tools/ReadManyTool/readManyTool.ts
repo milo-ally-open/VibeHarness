@@ -2,13 +2,15 @@ import {
   createNumericToolProgram,
   definePlugin,
   ToolCatalogToken,
+  ModelProviderToken,
   defineTool,
   type ToolCatalog,
 } from "@vibeharness/sdk";
 import { extname, relative, resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
-import { isMediaFile, readWorkspaceFile } from "../ReadTool/readTool.js";
+import { isMediaFile, readWorkspaceFile, selectedModelSupportsVision } from "../ReadTool/readTool.js";
+import { READ_MODALITIES } from "../ReadTool/readModality.js";
 import { userSkillReadRoots } from "../../context/Skills/skills.js";
 import { toolOutputReadRoots } from "../../context/ToolOutput/toolOutput.js";
 import { ExtensionSkillRootsToken } from "../../extensions/Runtime/extensionHost.js";
@@ -20,7 +22,6 @@ import {
 } from "../../workspace/Folders/workspaceFolders.js";
 
 const MAX_READ_MANY_PATHS = 12;
-const DEFAULT_READ_LINES = 400;
 const MAX_READ_LINES = 800;
 const TOTAL_READ_BUDGET_TOKENS = 3_500;
 
@@ -35,6 +36,7 @@ const inputSchema = z.object({
   paths: z.array(z.string().trim().min(1)).min(1).max(MAX_READ_MANY_PATHS),
   folder: z.string().trim().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
+  modality: z.enum(READ_MODALITIES).optional().describe("Batch auto defaults to text. image and both require a vision model and share an eight-image limit."),
 });
 
 function dedupeKey(root: string, path: string, folder?: string): string {
@@ -60,7 +62,7 @@ export const readMany = definePlugin({
   version: "0.1.0",
   configSchema,
   inject: [ToolCatalogToken],
-  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken, ExtensionSkillRootsToken],
+  optionalInject: [WorkspaceFolderRegistryToken, SessionAccessPolicyToken, ExtensionSkillRootsToken, ModelProviderToken],
 }, async (context) => {
   const root = await realpath(resolve(context.config.workspaceRoot));
   const protectedRoot = await realpath(resolve(context.config.protectedRoot));
@@ -68,6 +70,8 @@ export const readMany = definePlugin({
     ? context.get(ExtensionSkillRootsToken)
     : undefined;
   const catalog: ToolCatalog = context.get(ToolCatalogToken);
+  const provider = context.has(ModelProviderToken) ? context.get(ModelProviderToken) : undefined;
+  const visionCache = new Map<string, boolean>();
   const lineLimitProgram = createNumericToolProgram({
     toolId: "read_many",
     operation: "set_line_limit",
@@ -84,14 +88,15 @@ export const readMany = definePlugin({
     definition: {
       name: "read_many",
       description: "Read several workspace files in one call. The token budget is shared fairly. "
-        + "Each section uses read's line-number format; use read for images or focused continuation.",
+        + "Auto uses text for speed. Choose modality=image or both for visual previews on vision models. "
+        + "The batch shares an eight-image limit. Use read for focused continuation.",
       inputSchema,
       permissions: ["workspace:read"],
       readOnly: true,
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ paths, folder, limit }, execution) => {
+    execute: async ({ paths, folder, limit, modality }, execution) => {
       const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
       const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
       const [skillRoots, outputRoots] = await Promise.all([
@@ -116,28 +121,44 @@ export const readMany = definePlugin({
         128,
         Math.floor(TOTAL_READ_BUDGET_TOKENS / unique.length),
       );
-      const sections = await Promise.all(unique.map(async (path) => {
+      const visual = modality === "image" || modality === "both";
+      const vision = visual && await selectedModelSupportsVision(provider, execution.model, visionCache);
+      if (visual && !vision) return { content: 'Image output requires a vision-capable model. Use modality="text".', isError: true };
+      const images: import("@vibeharness/sdk").ImageAttachment[] = [];
+      const readOne = async (path: string) => {
         let content: string;
         try {
+          if (visual && images.length >= 8) return `=== ${displayPath(path)} ===\nVisual batch limit reached. Read this file separately.`;
           const result = await readWorkspaceFile(root, protectedRoot, path, {
-            ...(isMediaFile(path) ? {} : { limit: extname(path).toLowerCase() === ".pdf"
-              ? limit ?? DEFAULT_READ_LINES
-              : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value()) }),
+            ...(isMediaFile(path) || extname(path).toLowerCase() === ".pdf"
+              ? (limit === undefined ? {} : { limit })
+              : { limit: Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value()) }),
             budgetTokens: budgetPerFile,
             workspaceFolders,
             ...(folder ? { folder } : {}),
             additionalReadRoots,
+            modality: modality === "image" || modality === "both" ? modality : "text",
+            vision: Boolean(vision),
+            ...(execution.signal ? { signal: execution.signal } : {}),
             ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
           });
           content = result.content;
+          for (const image of result.images ?? []) {
+            if (images.length >= 8) { content += "\nAdditional images omitted by the batch limit."; break; }
+            images.push({ ...image, label: `${displayPath(path)} · ${image.label ?? "Image"}` });
+          }
         } catch (error) {
           content = readError(path, error);
         }
         return `=== ${displayPath(path)} ===\n${content}`;
-      }));
+      };
+      // Rendering is expensive. Keep visual work bounded and preserve file ordering.
+      const sections = visual ? [] as string[] : await Promise.all(unique.map(readOne));
+      if (visual) for (const path of unique) sections.push(await readOne(path));
 
       return {
         content: `Read ${unique.length} files:\n\n${sections.join("\n\n")}`,
+        ...(images.length ? { images } : {}),
       };
     },
     program: lineLimitProgram.program,

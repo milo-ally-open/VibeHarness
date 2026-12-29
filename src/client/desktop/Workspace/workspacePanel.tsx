@@ -1,5 +1,5 @@
 import { requestConfirmation } from "../Dialogs/confirmation.js";
-import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import {
   LuChevronDown,
   LuChevronRight,
@@ -32,34 +32,37 @@ import { WorkspaceImagePreview } from "./workspaceImagePreview.js";
 import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
 import "./workspacePanel.css";
 
-const WorkspaceMonacoEditor = lazy(async () => {
-  const module = await import("./workspaceMonacoEditor.js");
-  return { default: module.WorkspaceMonacoEditor };
-});
-const SpreadsheetEditor = lazy(async () => {
-  const module = await import("./workspaceSpreadsheetEditor.js");
-  return { default: module.WorkspaceSpreadsheetEditor };
-});
-const WordEditor = lazy(async () => {
-  const module = await import("./workspaceWordEditor.js");
-  return { default: module.WorkspaceWordEditor };
-});
-const SlidesEditor = lazy(async () => {
-  const module = await import("./workspaceSlidesEditor.js");
-  return { default: module.WorkspaceSlidesEditor };
-});
+function createWorkspaceEditors() {
+  const WorkspaceMonacoEditor = lazy(async () => {
+    const module = await import("./workspaceMonacoEditor.js");
+    return { default: module.WorkspaceMonacoEditor };
+  });
+  const SpreadsheetEditor = lazy(async () => {
+    const module = await import("./workspaceSpreadsheetEditor.js");
+    return { default: module.WorkspaceSpreadsheetEditor };
+  });
+  const WordEditor = lazy(async () => {
+    const module = await import("./workspaceWordEditor.js");
+    return { default: module.WorkspaceWordEditor };
+  });
+  const SlidesEditor = lazy(async () => {
+    const module = await import("./workspaceSlidesEditor.js");
+    return { default: module.WorkspaceSlidesEditor };
+  });
   const LegacyWordEditor = lazy(async () => {
     const module = await import("./workspaceLegacyWordEditor.js");
     return { default: module.WorkspaceLegacyWordEditor };
   });
-const ExtendedOfficeEditor = lazy(async () => {
-  const module = await import("./workspaceExtendedOfficeEditor.js");
-  return { default: module.WorkspaceExtendedOfficeEditor };
-});
-const WorkspaceMarkdown = lazy(async () => {
-  const module = await import("./workspaceMarkdownEditor.js");
-  return { default: module.WorkspaceMarkdownEditor };
-});
+  const ExtendedOfficeEditor = lazy(async () => {
+    const module = await import("./workspaceExtendedOfficeEditor.js");
+    return { default: module.WorkspaceExtendedOfficeEditor };
+  });
+  const WorkspaceMarkdown = lazy(async () => {
+    const module = await import("./workspaceMarkdownEditor.js");
+    return { default: module.WorkspaceMarkdownEditor };
+  });
+  return { WorkspaceMonacoEditor, SpreadsheetEditor, WordEditor, SlidesEditor, LegacyWordEditor, ExtendedOfficeEditor, WorkspaceMarkdown };
+}
 
 type WorkspaceEditorBoundaryProps = {
   readonly children: ReactNode;
@@ -79,7 +82,7 @@ class WorkspaceEditorBoundary extends Component<WorkspaceEditorBoundaryProps, Wo
   }
 
   componentDidCatch(error: Error, _info: ErrorInfo) {
-    console.error("Workspace code editor failed to render", error);
+    console.error("Workspace text editor failed to render", error);
   }
 
   render() {
@@ -242,6 +245,9 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   const [activePath, setActivePath] = useState<string | null>(null);
   const [editorError, setEditorError] = useState("");
   const [editorRetry, setEditorRetry] = useState(0);
+  // React.lazy caches rejected promises. Recreate the loaders on an explicit retry.
+  const { WorkspaceMonacoEditor, SpreadsheetEditor, WordEditor, SlidesEditor,
+    LegacyWordEditor, ExtendedOfficeEditor, WorkspaceMarkdown } = useMemo(createWorkspaceEditors, [editorRetry]);
   const [treeFilter, setTreeFilter] = useState("");
   const [treeWidth, setTreeWidth] = useState(190);
   const treeResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
@@ -1166,7 +1172,13 @@ export const WorkspacePanel = memo(function WorkspacePanel({
               onSave={(bytes) => editBinaryFile(activeTab.path, bytes, activeTab.binaryRevision)}
               onPendingChange={(pending) => setBinaryEditorPending(activeTab.path, pending)}
             />
-          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeMeta.relPath} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingMarkdown")}</div>}>
+          </Suspense> : activeKind === "image" || activeKind === "video" || activeKind === "audio" ? activeTab.binaryContent ? <WorkspaceBinaryPreview bytes={activeTab.binaryContent} path={activeMeta.relPath} mime={activeTab.mime ?? "application/octet-stream"} /> : null : activeKind === "markdown" ? <WorkspaceEditorBoundary
+            key={`${activeTab.path}:${editorRetry}`}
+            value={activeTab.content}
+            onChange={(value) => editFile(activeTab.path, value)}
+            onSave={() => void saveFile(activeTab.path)}
+            onRetry={() => setEditorRetry((current) => current + 1)}
+          ><Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingMarkdown")}</div>}>
             <WorkspaceMarkdown key={`${workspacePath}::${activeTab.path}`} folderId={activeFolderId} visible={visible} initialScrollTop={readWorkspaceFileViewPosition(panelScope, activeTab.path)?.scrollTop ?? 0} onScrollPositionChange={(scrollTop) => scheduleViewPositionSave(activeTab.path, { scrollTop })}
               path={activeMeta.relPath}
               workspacePath={workspacePath}
@@ -1174,7 +1186,7 @@ export const WorkspacePanel = memo(function WorkspacePanel({
               onChange={(value) => editFile(activeTab.path, value)}
               onSave={() => void saveFile(activeTab.path)}
             />
-          </Suspense> : <WorkspaceEditorBoundary
+          </Suspense></WorkspaceEditorBoundary> : <WorkspaceEditorBoundary
             key={`${activeTab.path}:${editorRetry}`}
             value={activeTab.content}
             onChange={(value) => editFile(activeTab.path, value)}

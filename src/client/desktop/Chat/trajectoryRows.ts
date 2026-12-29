@@ -97,6 +97,7 @@ export type TrajectoryMessage = {
   readonly images?: readonly {
     readonly mimeType: string;
     readonly data: string;
+    readonly label?: string;
   }[];
   readonly name?: string;
   readonly toolCallId?: string;
@@ -343,6 +344,7 @@ export function buildPersistedTrajectoryRows(
         tool: message.name ?? call?.name,
         input: call?.input,
         result: message.content,
+        ...(message.images?.length ? { images: message.images } : {}),
         isError: message.isError,
         ...(timestamp === undefined ? {} : { receivedAt: timestamp }),
       });

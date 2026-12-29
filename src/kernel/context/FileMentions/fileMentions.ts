@@ -96,7 +96,7 @@ export async function buildFileMentionContext(
   if (!sections.length) return undefined;
   return [
     "The user referenced these workspace files with @mentions. Their bounded contents are preloaded below.",
-    "Use the read tool with an offset to continue when a file preview says it has more lines.",
+    'Use read with offset to continue text previews. For diagrams, scans, slides or other visual content, use read with modality="image" or "both" and pages when appropriate. Visual previews are not included in the text below.',
     ...sections,
   ].join("\n\n");
 }

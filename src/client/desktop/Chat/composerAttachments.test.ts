@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { attachmentReferences, MAX_ATTACHMENT_BYTES, readAttachmentData } from "./composerAttachments.js";
-import { mentionHighlight } from "./workspaceMention.js";
+import { attachmentReferences, createPendingComposerFiles, isComposerImage, MAX_ATTACHMENT_BYTES, readAttachmentData } from "./composerAttachments.js";
+import { deleteComposerMention, mentionHighlight, splitComposerMentions } from "./workspaceMention.js";
 
 test("file attachments retain workspace paths with spaces and multiple folders", async () => {
   expect(attachmentReferences([{ name: "a", path: "docs/a b.pdf" }, { name: "b", path: "other/b.txt" }]))
@@ -22,4 +22,29 @@ test("oversized attachments are rejected before reading their contents", async (
   } as File;
   await expect(readAttachmentData(file)).rejects.toThrow("16 MiB");
   expect(read).toBe(false);
+});
+
+test("selected files have immediate independent pending entries", () => {
+  const files = [new File(["data"], "sheet.xlsx"), new File(["image"], "photo.png", { type: "image/png" })];
+  const pending = createPendingComposerFiles(files);
+  expect(pending.map(({ file, status }) => [file.name, status])).toEqual([
+    ["sheet.xlsx", "loading"], ["photo.png", "loading"],
+  ]);
+  expect(pending[0]!.id).not.toBe(pending[1]!.id);
+  expect(isComposerImage(files[0]!)).toBe(false);
+  expect(isComposerImage(files[1]!)).toBe(true);
+});
+
+test("selected mentions render as separate parts and delete atomically", () => {
+  const text = 'Compare @src/a.py and @"docs/a b.xlsx" next';
+  const references = ["@src/a.py", '@"docs/a b.xlsx"'];
+  const parts = splitComposerMentions(text, references);
+  expect(parts.map((part) => part.text).join("")).toBe(text);
+  expect(parts.filter((part) => part.reference).map((part) => part.text)).toEqual(references);
+  const caret = text.indexOf(" and");
+  expect(deleteComposerMention(text, references, caret + 1, "Backspace")).toEqual({
+    text: 'Compare and @"docs/a b.xlsx" next', caret: 8,
+  });
+  expect(deleteComposerMention(text, references, text.indexOf('@"'), "Delete")?.text).toBe("Compare @src/a.py and next");
+  expect(splitComposerMentions("@src/a.pyx", references).some((part) => part.reference)).toBe(false);
 });

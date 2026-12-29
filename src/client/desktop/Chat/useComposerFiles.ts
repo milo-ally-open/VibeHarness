@@ -1,9 +1,9 @@
 import { useCallback, useState, type Dispatch, type SetStateAction } from "react";
 import type { ComposerImage } from "./composerImages.js";
-import type { ComposerAttachment } from "./composerAttachments.js";
+import type { ComposerAttachment, PendingComposerFile } from "./composerAttachments.js";
 
-type ComposerFiles = { images: ComposerImage[]; attachments: ComposerAttachment[] };
-const EMPTY: ComposerFiles = { images: [], attachments: [] };
+type ComposerFiles = { images: ComposerImage[]; attachments: ComposerAttachment[]; pending: PendingComposerFile[] };
+const EMPTY: ComposerFiles = { images: [], attachments: [], pending: [] };
 
 /** Keep unsent files with their conversation, including while an upload is in flight. */
 export function useComposerFiles(scope: string) {
@@ -23,5 +23,23 @@ export function useComposerFiles(scope: string) {
       return { ...all, [scope]: { ...current, attachments } };
     });
   }, [scope]);
-  return { images: files.images, attachments: files.attachments, setImages, setAttachments };
+  const updatePending = useCallback((update: (pending: PendingComposerFile[]) => PendingComposerFile[]) => {
+    setFilesByScope((all) => {
+      const current = all[scope] ?? EMPTY;
+      return { ...all, [scope]: { ...current, pending: update(current.pending) } };
+    });
+  }, [scope]);
+  const finishFile = useCallback((id: string, result: { image: ComposerImage } | { attachment: ComposerAttachment }) => {
+    setFilesByScope((all) => {
+      const current = all[scope] ?? EMPTY;
+      if (!current.pending.some((file) => file.id === id)) return all;
+      return { ...all, [scope]: {
+        pending: current.pending.filter((file) => file.id !== id),
+        images: "image" in result ? [...current.images, result.image] : current.images,
+        attachments: "attachment" in result ? [...current.attachments, result.attachment] : current.attachments,
+      } };
+    });
+  }, [scope]);
+  return { images: files.images, attachments: files.attachments, pending: files.pending,
+    setImages, setAttachments, updatePending, finishFile };
 }

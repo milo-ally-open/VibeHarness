@@ -19,6 +19,8 @@ import { readPdfText } from "../../context/Pdf/pdf.js";
 import { isOfficeDocument, readOfficeDocument } from "../../context/Documents/officeDocument.js";
 import { inspectVideo } from "../VideoTool/video.js";
 import { readAudioMetadata } from "./audioMetadata.js";
+import { READ_MODALITIES, resolveReadModality, type ReadModality } from "./readModality.js";
+import { imageDimensions } from "./imageDimensions.js";
 import { estimateTextTokens } from "../../context/Window/tokenBudget.js";
 import { sliceLinesForModel, type SourceLine } from "../../workspace/Files/lineSlice.js";
 import {
@@ -71,10 +73,12 @@ export function isMediaFile(path: string): boolean {
 const readInputSchema = z.object({
   path: z.string().min(1),
   folder: z.string().trim().min(1).optional(),
-  offset: z.number().int().min(1).optional(),
-  limit: z.number().int().min(1).max(MAX_READ_LINES).optional(),
-  pages: z.string().trim().min(1).max(200).optional(),
-  sheet: z.string().trim().min(1).max(255).optional(),
+  offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. Also applies to extracted PDF text."),
+  limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows to return."),
+  pages: z.string().trim().min(1).max(200).optional().describe("PDF or visual Office page selection, such as 1-5 or 1-3,7."),
+  sheet: z.string().trim().min(1).max(255).optional().describe("Spreadsheet tab name."),
+  modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
+  include_images: z.boolean().optional().describe("Legacy auto-mode switch for document images. Prefer modality."),
 });
 
 type ReadSlice = {
@@ -254,6 +258,8 @@ export interface WorkspaceReadOptions {
   readonly sheet?: string;
   readonly budgetTokens?: number;
   readonly vision?: boolean;
+  readonly includeImages?: boolean;
+  readonly modality?: ReadModality;
   readonly shrinkImage?: NonNullable<BrowserHostClient["shrinkImage"]>;
   readonly signal?: AbortSignal | undefined;
   readonly additionalReadRoots?: readonly string[];
@@ -285,19 +291,18 @@ export async function readWorkspaceFile(
   );
   const metadata = await stat(target);
   if (!metadata.isFile()) throw new Error("The requested workspace path is not a file.");
+  const modality = resolveReadModality(target, options.modality, options.vision === true, options.includeImages);
+  const wantsText = modality !== "image";
+  const wantsImage = modality !== "text";
+  const explicitVisual = options.modality === "image" || options.modality === "both" || Boolean(options.pages && wantsImage);
 
   if (AUDIO_EXTENSIONS.has(extname(target).toLowerCase())) {
-    if (options.pages || options.sheet || options.offset || options.limit) {
-      throw new Error("Audio metadata reads do not use pages, sheet, offset, or limit.");
-    }
+    if (wantsImage) throw new Error('Audio visual previews are unavailable. Use modality="text" for audio metadata.');
     return { content: await readAudioMetadata(target, options.signal) };
   }
 
   if (VIDEO_EXTENSIONS.has(extname(target).toLowerCase())) {
-    if (options.pages || options.sheet || options.offset || options.limit) {
-      throw new Error("Video reads do not use pages, sheet, offset, or limit. Use read_video for exact timestamps.");
-    }
-    const video = await inspectVideo(target, options.vision ? "storyboard" : "meta", {
+    const video = await inspectVideo(target, wantsImage ? "samples" : "meta", {
       ...(options.signal ? { signal: options.signal } : {}),
     });
     if (!video.ok) throw new Error(video.output);
@@ -306,8 +311,11 @@ export async function readWorkspaceFile(
 
   const imageMime = IMAGE_MIME_BY_EXT[extname(target).toLowerCase()];
   if (imageMime) {
-    if (!options.vision) {
-      throw new Error("The selected model does not support image input.");
+    if (!wantsImage) {
+      const prefix = await readImagePrefix(target);
+      if (!matchesImageSignature(prefix, imageMime)) throw new Error("Image content does not match its file extension or is malformed.");
+      await recordRead(target);
+      return { content: `Image ${extname(target).slice(1).toUpperCase()} (${metadata.size} bytes). Text mode returns metadata only; no OCR was performed.` };
     }
     const originalBytes = metadata.size <= MAX_IMAGE_BYTES
       ? await readFile(target)
@@ -322,24 +330,29 @@ export async function readWorkspaceFile(
       }
       throw new Error("Image content does not match its file extension or is malformed.");
     }
-    const shrunk = options.shrinkImage
+    const dimensions = originalBytes ? imageDimensions(originalBytes, imageMime) : undefined;
+    const needsResize = !originalBytes || !dimensions || Math.max(dimensions.width, dimensions.height) > MAX_IMAGE_EDGE;
+    let shrunk = needsResize && options.shrinkImage
       ? await options.shrinkImage({
           path: target,
           maxBytes: MAX_IMAGE_BYTES,
           maxEdge: MAX_IMAGE_EDGE,
         }, options.signal).catch(() => undefined)
       : undefined;
+    if (needsResize && !usableResizedImage(shrunk)) {
+      const { resizeImagePreview } = await import("./imagePreview.js");
+      shrunk = await resizeImagePreview(target, originalBytes, metadata.size, imageMime, MAX_IMAGE_EDGE, MAX_IMAGE_BYTES, options.signal)
+        .catch(() => undefined);
+      options.signal?.throwIfAborted();
+    }
     const resized = usableResizedImage(shrunk);
-    const needsByteResize = metadata.size > MAX_IMAGE_BYTES;
-    const needsEdgeResize = (shrunk?.originalWidth ?? 0) > MAX_IMAGE_EDGE
-      || (shrunk?.originalHeight ?? 0) > MAX_IMAGE_EDGE;
-    if (!originalBytes && !resized) {
+    if ((!originalBytes || (dimensions && Math.max(dimensions.width, dimensions.height) > MAX_IMAGE_EDGE)) && !resized) {
       return {
-        content: `Image ${metadata.size} bytes exceeds the ${MAX_IMAGE_BYTES}-byte attachment limit. `
-          + "Automatic downscaling is unavailable or failed, so the image was not attached.",
+        content: `Image (${metadata.size} bytes) exceeds the attachment size or dimension limit. `
+          + "Automatic downscaling is unavailable or failed, so the image was not attached. Resize or crop it and try again.",
       };
     }
-    const attachResized = Boolean(resized && (needsByteResize || needsEdgeResize));
+    const attachResized = Boolean(resized && needsResize);
     const bytes = attachResized ? resized!.bytes : originalBytes!;
     const attachedMime = attachResized ? resized!.mimeType : imageMime;
     const sourceHash = originalBytes
@@ -357,30 +370,102 @@ export async function readWorkspaceFile(
   }
 
   if (extname(target).toLowerCase() === ".pdf") {
-    if (offset !== 1 || limit !== DEFAULT_READ_LINES) {
-      throw new Error("PDF reads use the pages parameter instead of offset or limit.");
-    }
-    const pdf = await readPdfText(target, {
+    const pdf = wantsText ? await readPdfText(target, {
       ...(options.pages === undefined ? {} : { pages: options.pages }),
       maxChars: MAX_READ_OUTPUT_CHARS,
-    });
+    }) : undefined;
     await recordRead(target);
-    return { content: pdf.output };
+    let visual: { images: readonly ImageAttachment[]; note: string } | undefined;
+    if (wantsImage) {
+      try {
+        const { renderPdfPages } = await import("../../context/Pdf/pdfVisual.js");
+        const rendered = await renderPdfPages(target, options.pages, options.signal);
+        visual = { images: rendered.images, note: `\nVisual pages attached: ${rendered.images.map((image) => image.label).join(", ")}.`
+          + (rendered.omitted.length ? ` Remaining visual pages: ${rendered.omitted.join(", ")}. Request them with pages.` : "") };
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (!wantsText) throw new Error(`PDF page rendering failed: ${error instanceof Error ? error.message : String(error)}`);
+        visual = { images: [], note: `\nPDF page rendering failed: ${error instanceof Error ? error.message : String(error)}. Text is available above.` };
+      }
+    }
+    const appendVisual = (content: string) => ({
+      content: content + (visual?.note ?? ""),
+      ...(visual?.images.length ? { images: visual.images } : {}),
+    });
+    if (!pdf) return appendVisual("PDF visual preview.");
+    if (options.offset === undefined && options.limit === undefined && options.budgetTokens === undefined) {
+      return appendVisual(pdf.output);
+    }
+    const lines = pdf.output.split(/\r?\n/);
+    const slice = sliceLinesForModel(lines.map((text, index) => ({ number: index + 1, text })), {
+      budgetTokens: options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS,
+      startLine: offset, totalLines: lines.length, maxLines: limit,
+      maxCharacters: MAX_READ_OUTPUT_CHARS, cost: estimateTextTokens,
+    });
+    return appendVisual(slice.text);
   }
   if (isOfficeDocument(target)) {
-    if (options.pages) throw new Error("Office documents use offset and limit, or sheet for spreadsheets.");
+    const extension = extname(target).toLowerCase();
+    const isDelimited = extension === ".csv" || extension === ".tsv";
+    const selectedSheet = Boolean(options.sheet && [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension));
+    let layoutFailure: string | undefined;
+    if (wantsImage && explicitVisual && !isDelimited && !selectedSheet) {
+      try {
+        const { renderOfficePages } = await import("../../context/Documents/officePages.js");
+        const rendered = await renderOfficePages(target, options.pages, options.signal);
+        const content = wantsText ? await readOfficeDocument(target, {
+          offset, limit, budgetTokens: options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS, maxChars: MAX_READ_OUTPUT_CHARS,
+          ...(options.sheet && [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension) ? { sheet: options.sheet } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        }) : "Office visual preview.";
+        await recordRead(target);
+        return { content: content + `\nLocally rendered Office preview (layout may differ). Visual pages attached: ${rendered.images.map((image) => image.label).join(", ")}.`
+          + (rendered.omitted.length ? ` Remaining pages: ${rendered.omitted.join(", ")}. Request them with pages.` : ""), images: rendered.images };
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        layoutFailure = error instanceof Error ? error.message : String(error);
+        if (options.pages) throw new Error(`Requested Office pages could not be rendered: ${layoutFailure}`);
+      }
+    }
     const content = await readOfficeDocument(target, {
       offset, limit, budgetTokens: options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS,
       maxChars: MAX_READ_OUTPUT_CHARS,
-      ...(options.sheet ? { sheet: options.sheet } : {}),
+      ...(options.sheet && [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv"].includes(extname(target).toLowerCase())
+        ? { sheet: options.sheet } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
     await recordRead(target);
+    if (wantsImage && selectedSheet) {
+      const { renderTextPreview } = await import("./textVisual.js");
+      return { content: (wantsText ? content : "Selected sheet preview.") + "\nGenerated preview of the selected sheet's extracted rows.", images: [renderTextPreview(target, content)] };
+    }
+    if (wantsImage && [".docx", ".pptx", ".xlsx", ".xlsm", ".xlsb", ".ods"].includes(extension)) {
+      try {
+        const { readOfficeImages } = await import("../../context/Documents/officeVisual.js");
+        const { images, skipped } = await readOfficeImages(target, options.signal);
+        const previews = images.length ? images : [(await import("./textVisual.js")).renderTextPreview(target, content)];
+        return {
+          content: (wantsText ? content : "Office preview.") + (layoutFailure ? `\nPage rendering unavailable: ${layoutFailure}. Showing extracted content instead.` : "") + (images.length ? `\nEmbedded images attached: ${images.map((image) => image.label).join(", ")}.` : "\nGenerated text preview attached.")
+            + (skipped ? `\n${skipped} embedded media item(s) were unsupported or exceeded the image limit.` : ""),
+          images: previews,
+        };
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        return { content: (wantsText ? content : "Office preview unavailable.") + `\nEmbedded image extraction failed: ${error instanceof Error ? error.message : String(error)}.` };
+      }
+    }
+    if (wantsImage) {
+      const { renderTextPreview } = await import("./textVisual.js");
+      return { content: wantsText ? content : "Generated text preview attached.", images: [renderTextPreview(target, content)] };
+    }
     return { content };
   }
-  if (options.sheet) throw new Error("The sheet parameter is only available for spreadsheets.");
   const slice = await readSlice(target, offset, limit, options.budgetTokens, options.signal);
   await recordRead(target, slice.contentHash);
+  if (wantsImage) {
+    const { renderTextPreview } = await import("./textVisual.js");
+    return { content: wantsText ? slice.content : "Generated text preview attached.", images: [renderTextPreview(target, slice.content)], contentHash: slice.contentHash };
+  }
   return {
     content: slice.content,
     contentHash: slice.contentHash,
@@ -423,7 +508,10 @@ export const read = definePlugin({
     definition: {
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
-        + "Use offset to continue text files; use pages like 1-5 or 1-3,7 for PDFs. "
+        + "Use offset/limit for text lines, including extracted PDF text; use pages like 1-5 or 1-3,7 to select PDF pages. "
+        + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
+        + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
+        + "Auto uses inexpensive embedded images for Office files. PDF renders at most 8 pages per request. "
         + "Read DOCX, DOC, PPTX, PPT, XLSX, XLS, XLSM, XLSB, ODS, CSV, TSV and video directly. "
         + "Video previews require ffmpeg and a vision-capable model; use read_video for exact timestamps. "
         + "Audio reads return metadata using ffprobe; transcription requires a separate tool. "
@@ -435,7 +523,7 @@ export const read = definePlugin({
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, folder, offset, limit, pages, sheet }, execution) => {
+    execute: async ({ path, folder, offset, limit, pages, sheet, modality, include_images }, execution) => {
       const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
       const [skillRoots, outputRoots] = await Promise.all([
         userSkillReadRoots(
@@ -446,22 +534,24 @@ export const read = definePlugin({
         toolOutputReadRoots(),
       ]);
       const additionalReadRoots = [...skillRoots, ...outputRoots];
-      const effectiveLimit = extname(path).toLowerCase() === ".pdf"
-        ? limit ?? DEFAULT_READ_LINES
-        : Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());
+      const effectiveLimit = Math.min(limit ?? lineLimitProgram.value(), lineLimitProgram.value());
       const extension = extname(path).toLowerCase();
-      const couldBeImage = IMAGE_MIME_BY_EXT[extension] !== undefined || VIDEO_EXTENSIONS.has(extension);
+      const couldBeImage = modality === "image" || modality === "both" || (modality !== "text" && (
+        IMAGE_MIME_BY_EXT[extension] !== undefined || VIDEO_EXTENSIONS.has(extension)
+        || ([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension) && include_images !== false)));
       const vision = couldBeImage && provider
         ? await selectedModelSupportsVision(provider, execution.model, visionCache)
         : false;
       const allowOutsideWorkspace = await sessionHasFullAccess(context, execution.sessionId);
       const result = await readWorkspaceFile(root, protectedRoot, path, {
         ...(offset === undefined ? {} : { offset }),
-        ...(VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension)
+        ...(extension === ".pdf" || VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension)
           ? (limit === undefined ? {} : { limit }) : { limit: effectiveLimit }),
         ...(pages === undefined ? {} : { pages }),
         ...(sheet === undefined ? {} : { sheet }),
         vision,
+        ...(modality === undefined ? {} : { modality }),
+        ...(include_images === undefined ? {} : { includeImages: include_images }),
         ...(browserHost?.shrinkImage === undefined
           ? {}
           : { shrinkImage: browserHost.shrinkImage.bind(browserHost) }),
@@ -487,7 +577,7 @@ export const read = definePlugin({
   return () => registration.dispose();
 });
 
-async function selectedModelSupportsVision(
+export async function selectedModelSupportsVision(
   provider: ModelProvider | undefined,
   selectedModel: string | undefined,
   cache: Map<string, boolean>,

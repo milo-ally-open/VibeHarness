@@ -67,7 +67,7 @@
   padding: 12px 14px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-elevated) 96%, transparent);
+  background: var(--bg-elevated);
   box-shadow: var(--shadow-lg);
   color: var(--fg);
   opacity: 0;

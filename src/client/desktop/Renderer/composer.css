@@ -1,6 +1,7 @@
 .mc-composerwrap {
   cursor: default;
   position: relative;
+  z-index: 3;
   flex-shrink: 0;
   padding: 10px 20px 18px;
 }
@@ -860,6 +861,41 @@
   min-width: 0;
 }
 
+.mc-composer__inputwrap { position: relative; min-width: 0; }
+.mc-composer__mention-mirror {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 16px 18px 2px;
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+.mc-composer__input.mc-composer__input--mirrored {
+  position: relative;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--fg);
+  scrollbar-width: none;
+}
+.mc-composer__input--mirrored::selection { color: var(--fg); -webkit-text-fill-color: var(--fg); background: var(--accent); }
+.mc-composer__inline-mention { color: color-mix(in srgb, var(--accent) 65%, var(--fg)); }
+.mc-composer__mention-prefix { position: relative; color: transparent; }
+.mc-composer__mention-quote { color: transparent; }
+.mc-composer__mention-icon {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  display: inline-flex;
+  align-items: center;
+  transform: translateY(-50%);
+}
+.mc-composer__mention-icon svg { width: 13px; height: 13px; }
+
 /* 美化进行中：文字区轻微模糊压暗 */
 .mc-composer__polishlayer {
   position: absolute;
@@ -910,6 +946,9 @@
 .mc-file-attachment span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-file-attachment button { display: inline-flex; padding: 2px; border: 0; background: transparent; color: var(--fg-muted); cursor: pointer; }
 .mc-file-attachment--mention { border-color: var(--accent, var(--border)); color: var(--accent, var(--fg)); }
+.mc-file-attachment--pending { max-width: min(100%, 420px); }
+.mc-file-attachment--pending > svg { flex: none; }
+.mc-file-attachment .mc-file-attachment__error { color: var(--danger); white-space: normal; }
 .mc-mention__match { color: var(--accent, var(--fg)); background: transparent; font-weight: 700; }
 .mc-image-attachments {
   display: flex;
@@ -1747,7 +1786,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   corner-shape: superellipse(1.5);
-  background: var(--surface);
+  background: var(--bg-elevated);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   animation: mc-fade-in var(--dur) var(--ease);

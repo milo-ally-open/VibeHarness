@@ -100,9 +100,10 @@ import {
 } from "./Chat/module.js";
 import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
-import { attachmentReferences, MAX_ATTACHMENT_BYTES, readAttachmentData, type ComposerAttachment } from "./Chat/composerAttachments.js";
+import { attachmentReferences, createPendingComposerFiles, isComposerImage, MAX_ATTACHMENT_BYTES, readAttachmentData, type ComposerAttachment, type PendingComposerFile } from "./Chat/composerAttachments.js";
 import { useComposerFiles } from "./Chat/useComposerFiles.js";
-import { mentionHighlight, type WorkspaceMention } from "./Chat/workspaceMention.js";
+import { deleteComposerMention, mentionHighlight, splitComposerMentions, type WorkspaceMention } from "./Chat/workspaceMention.js";
+import { ComposerMentionMirror } from "./Chat/composerMentionMirror.js";
 import { WorkspaceFileIcon } from "./Workspace/workspaceFileIcon.js";
 import { ApprovalDialog, type ApprovalPrompt } from "./Chat/approvalDialog.js";
 import { FullAccessConfirmDialog, type FullAccessTarget } from "./Chat/fullAccessConfirmDialog.js";
@@ -141,7 +142,6 @@ import {
 import {
   MAX_COMPOSER_IMAGES,
   prepareComposerImage,
-  type ComposerImage,
 } from "./Chat/composerImages.js";
 import {
   INITIAL_INPUT_HISTORY_STATE,
@@ -753,11 +753,14 @@ function App() {
     prevDraftScopeKeyRef.current = scopeKey;
     setDraftState(readComposerDraft(workspace, session?.id ?? null));
   }, [workspace, session?.id]);
-  const { images: composerImages, attachments: composerAttachments, setImages: setComposerImages,
-    setAttachments: setComposerAttachments } = useComposerFiles(`${normalizeWorkspacePathKey(workspace)}::${session?.id ?? ""}`);
+  const { images: composerImages, attachments: composerAttachments, pending: pendingComposerFiles,
+    setImages: setComposerImages, setAttachments: setComposerAttachments, updatePending, finishFile
+  } = useComposerFiles(`${normalizeWorkspacePathKey(workspace)}::${session?.id ?? ""}`);
   const [insertedMentions, setInsertedMentions] = useState<string[]>([]);
-  const [attachmentUploads, setAttachmentUploads] = useState(0);
-  const uploadingAttachments = attachmentUploads > 0;
+  const composerTextParts = useMemo(() => splitComposerMentions(draft, insertedMentions), [draft, insertedMentions]);
+  const hasInlineMentions = composerTextParts.some((part) => part.reference);
+  const attachmentControllers = useRef(new Map<string, AbortController>());
+  const uploadingAttachments = pendingComposerFiles.some((file) => file.status === "loading");
   const [draftQueueId, setDraftQueueId] = useState<string | null>(null);
   const [reviewedPlanDraft, setReviewedPlanDraft] = useState<{
     readonly sessionId: string;
@@ -1321,6 +1324,7 @@ function App() {
   }
   const pendingWorkspaceChatRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mentionMirrorRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     resizeComposerTextarea(textareaRef.current);
   }, [draft]);
@@ -3972,37 +3976,6 @@ function App() {
     });
   }
 
-  async function addComposerImages(files: readonly File[]) {
-    const remaining = Math.max(0, MAX_COMPOSER_IMAGES - composerImages.length);
-    if (remaining === 0) {
-      setStatus(translate("mainRuntime.maxImages", { count: MAX_COMPOSER_IMAGES }));
-      return;
-    }
-    if (files.length > remaining) {
-      setStatus(translate("mainRuntime.maxImagesPerMessage", { count: MAX_COMPOSER_IMAGES }));
-    }
-    const selected = files.slice(0, remaining);
-    const prepared: ComposerImage[] = [];
-    // Bound simultaneous bitmap decoding when a large selection is dropped.
-    for (let offset = 0; offset < selected.length; offset += 4) {
-      const results = await Promise.all(selected.slice(offset, offset + 4).map(async (file) => {
-        try {
-          return await prepareComposerImage(file);
-        } catch (error) {
-          setStatus(error instanceof Error ? error.message : String(error));
-          return null;
-        }
-      }));
-      prepared.push(...results.filter((image): image is ComposerImage => image !== null));
-    }
-    if (prepared.length) {
-      setComposerImages((current) => [
-        ...current,
-        ...prepared,
-      ].slice(0, MAX_COMPOSER_IMAGES));
-    }
-  }
-
   async function send(override?: {
     readonly content: string;
     readonly mode: ComposerMode;
@@ -4012,7 +3985,7 @@ function App() {
     readonly queuedPromptId?: string;
     readonly planHandoff?: boolean;
   }) {
-    if (!override && uploadingAttachments) return;
+    if (!override && pendingComposerFiles.length > 0) return;
     if (override) {
       composerModeRef.current = override.mode;
       setComposerMode(override.mode);
@@ -5082,32 +5055,66 @@ function App() {
     }, 280);
   }
 
-  async function addComposerFiles(files: readonly File[]) {
-    const selectedWorkspace = workspace;
-    const oversized = files.find((file) => file.size > MAX_ATTACHMENT_BYTES);
-    if (oversized) setStatus(translate("composerAttachments.tooLarge", { name: oversized.name }));
-    const accepted = files.filter((file) => file.size <= MAX_ATTACHMENT_BYTES);
-    const images = accepted.filter((file) => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type));
-    const documents = accepted.filter((file) => !images.includes(file));
-    if (images.length) await addComposerImages(images);
-    if (!documents.length) return;
-    setAttachmentUploads((count) => count + 1);
+  async function processComposerFile(entry: PendingComposerFile, controller: AbortController, imageAllowed: boolean) {
+    const { file, id } = entry;
     try {
-      for (const file of documents) {
+      controller.signal.throwIfAborted();
+      if (file.size > MAX_ATTACHMENT_BYTES) throw new Error(translate("composerAttachments.tooLarge", { name: file.name }));
+      if (isComposerImage(file)) {
+        if (!imageAllowed) throw new Error(translate("mainRuntime.maxImagesPerMessage", { count: MAX_COMPOSER_IMAGES }));
+        const image = await prepareComposerImage(file);
+        controller.signal.throwIfAborted();
+        finishFile(id, { image });
+      } else {
+        if (!workspace) throw new Error(translate("composerAttachments.workspaceRequired"));
         const data = await readAttachmentData(file);
+        controller.signal.throwIfAborted();
         const attachment = await api<ComposerAttachment>("/api/attachments", {
-          method: "POST",
+          method: "POST", signal: controller.signal,
           body: JSON.stringify({ name: file.name, mimeType: file.type || "application/octet-stream", data,
             ...(composerFolder?.id ? { folderId: composerFolder.id } : {}) }),
-        }, selectedWorkspace);
-        setComposerAttachments((current) => [...current, attachment]);
+        }, workspace);
+        controller.signal.throwIfAborted();
+        finishFile(id, { attachment });
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : String(error));
+      if (!controller.signal.aborted) {
+        const message = error instanceof Error ? error.message : String(error);
+        updatePending((items) => items.map((item) => item.id === id ? { ...item, status: "error", error: message } : item));
+      }
     } finally {
-      setAttachmentUploads((count) => Math.max(0, count - 1));
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      if (attachmentControllers.current.get(id) === controller) attachmentControllers.current.delete(id);
     }
+  }
+
+  function addComposerFiles(files: readonly File[]) {
+    const entries = createPendingComposerFiles(files);
+    updatePending((items) => [...items, ...entries]);
+    let remainingImages = Math.max(0, MAX_COMPOSER_IMAGES - composerImages.length
+      - pendingComposerFiles.filter((item) => item.status === "loading" && isComposerImage(item.file)).length);
+    const jobs = entries.map((entry) => {
+      const controller = new AbortController();
+      attachmentControllers.current.set(entry.id, controller);
+      const imageAllowed = !isComposerImage(entry.file) || remainingImages-- > 0;
+      return { entry, controller, imageAllowed };
+    });
+    // Process sequentially to avoid decoding or uploading many large files at once.
+    void (async () => {
+      for (const job of jobs) await processComposerFile(job.entry, job.controller, job.imageAllowed);
+    })();
+  }
+
+  function removePendingFile(id: string) {
+    attachmentControllers.current.get(id)?.abort();
+    attachmentControllers.current.delete(id);
+    updatePending((items) => items.filter((item) => item.id !== id));
+  }
+
+  function retryPendingFile(entry: PendingComposerFile) {
+    const controller = new AbortController();
+    attachmentControllers.current.set(entry.id, controller);
+    updatePending((items) => items.map((item) => item.id === entry.id ? { ...item, status: "loading", error: undefined } : item));
+    void processComposerFile(entry, controller, composerImages.length < MAX_COMPOSER_IMAGES);
   }
 
   async function polishDraft() {
@@ -6695,14 +6702,17 @@ function App() {
                       onClick={() => setComposerAttachments((items) => items.filter((_, i) => i !== index))}><LuX size={13} /></button>
                   </div>)}
                 </div>}
-                {insertedMentions.some((reference) => draft.includes(reference)) && <div className="mc-file-attachments">
-                  {insertedMentions.filter((reference) => draft.includes(reference)).map((reference) => <div
-                    className="mc-file-attachment mc-file-attachment--mention" key={reference} title={reference}
-                  ><WorkspaceFileIcon path={reference.slice(1).replace(/^"|"$/g, "")} /><span>{reference.slice(1).replace(/^"|"$/g, "")}</span>
-                    <button type="button" aria-label={translate("main.removeAttachment", { name: reference })} onClick={() => {
-                      setDraft((current) => current.replace(reference, "").replace(/  +/g, " "));
-                      setInsertedMentions((items) => items.filter((item) => item !== reference));
-                    }}><LuX size={13} /></button>
+                {pendingComposerFiles.length > 0 && <div className="mc-file-attachments" aria-live="polite">
+                  {pendingComposerFiles.map((entry) => <div className="mc-file-attachment mc-file-attachment--pending" key={entry.id}>
+                    {entry.status === "loading" ? <LuLoaderCircle size={15} className="mc-composer__polishspin" /> : <WorkspaceFileIcon path={entry.file.name} />}
+                    <span title={entry.file.name}>{entry.file.name}</span>
+                    {entry.status === "error" && <>
+                      <span className="mc-file-attachment__error" role="alert">{entry.error}</span>
+                      <button type="button" title={translate("composerAttachments.retry")} aria-label={translate("composerAttachments.retry")}
+                        onClick={() => retryPendingFile(entry)}><LuRefreshCw size={13} /></button>
+                    </>}
+                    <button type="button" aria-label={translate("main.removeAttachment", { name: entry.file.name })}
+                      onClick={() => removePendingFile(entry.id)}><LuX size={13} /></button>
                   </div>)}
                 </div>}
                 {askRequests
@@ -6962,8 +6972,10 @@ function App() {
                   }}
                 />}
                 </div>
+                <div className="mc-composer__inputwrap">
+                {hasInlineMentions && <ComposerMentionMirror parts={composerTextParts} mirrorRef={mentionMirrorRef} />}
                 <textarea
-                  className="mc-composer__input"
+                  className={hasInlineMentions ? "mc-composer__input mc-composer__input--mirrored" : "mc-composer__input"}
                   ref={textareaRef}
                   value={draft}
                   aria-expanded={Boolean(mentionQuery) || slashChoiceCount > 0}
@@ -6988,6 +7000,9 @@ function App() {
                   onClick={(event) => setDraftCaret(event.currentTarget.selectionStart)}
                   onKeyUp={(event) => setDraftCaret(event.currentTarget.selectionStart)}
                   onSelect={(event) => setDraftCaret(event.currentTarget.selectionStart)}
+                  onScroll={(event) => {
+                    if (mentionMirrorRef.current) mentionMirrorRef.current.scrollTop = event.currentTarget.scrollTop;
+                  }}
                   onPaste={(event) => {
                     const files = [...event.clipboardData.items]
                       .filter((item) => item.type.startsWith("image/"))
@@ -6995,10 +7010,23 @@ function App() {
                       .filter((file): file is File => file !== null);
                     if (!files.length) return;
                     event.preventDefault();
-                    void addComposerImages(files);
+                    if (!busy && !uploadingAttachments) addComposerFiles(files);
                   }}
                   onBlur={() => setMentionQuery(null)}
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing) return;
+                    if ((event.key === "Backspace" || event.key === "Delete")
+                      && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+                      && event.currentTarget.selectionStart === event.currentTarget.selectionEnd) {
+                      const deletion = deleteComposerMention(draft, insertedMentions, event.currentTarget.selectionStart, event.key);
+                      if (deletion) {
+                        event.preventDefault();
+                        setDraft(deletion.text);
+                        setDraftCaret(deletion.caret);
+                        requestAnimationFrame(() => textareaRef.current?.setSelectionRange(deletion.caret, deletion.caret));
+                        return;
+                      }
+                    }
                     if (!mentionQuery && slashChoiceCount > 0
                       && event.key === "ArrowDown") {
                       event.preventDefault();
@@ -7084,6 +7112,7 @@ function App() {
                   rows={3}
                   readOnly={polishing}
                 />
+                </div>
                 {polishing && <div className="mc-composer__polishlayer" role="status" aria-live="polite">
                   <LuLoaderCircle size={15} className="mc-composer__polishspin" />
                   <span className="mc-composer__polishlabel">{translate("main.polishing")}</span>
@@ -7320,7 +7349,7 @@ function App() {
                     </button>}
                     <button
                       className="mc-sendbtn"
-                      disabled={uploadingAttachments || (visibleComposerMode(composerMode, draft) !== "learn" && !draft.trim() && composerImages.length === 0 && composerAttachments.length === 0)}
+                      disabled={pendingComposerFiles.length > 0 || (visibleComposerMode(composerMode, draft) !== "learn" && !draft.trim() && composerImages.length === 0 && composerAttachments.length === 0)}
                       onClick={() => void send()}
                       title={translate(busy ? "main.sendAfterTurn" : "chat.send")}
                       aria-label={translate(busy ? "main.sendAfterTurn" : "chat.send")}

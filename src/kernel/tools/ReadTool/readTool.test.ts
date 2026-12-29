@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { strToU8, zipSync } from "fflate";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import {
   definePlugin,
   ModelProviderToken,
@@ -15,6 +17,7 @@ import { learningRootFor, writeLearnedSkill } from "../../context/Learning/store
 import { enhance } from "../EnhanceTool/enhanceTool.js";
 import { spec } from "../SpecTool/specTool.js";
 import { read } from "./readTool.js";
+import { readMany } from "../ReadManyTool/readManyTool.js";
 import {
   BrowserHostToken,
   unavailableBrowserHost,
@@ -80,6 +83,10 @@ async function startReadRuntime(options: {
             ? { builtinSkillsDirectory: options.builtinSkillsDirectory } : {}),
         },
       },
+      {
+        plugin: readMany,
+        config: { workspaceRoot, protectedRoot },
+      },
       { plugin: spec },
       { plugin: enhance },
     ],
@@ -92,7 +99,7 @@ const ONE_PIXEL_PNG = Buffer.from(
   "base64",
 );
 
-function createPdf(pages: readonly string[]): Buffer {
+function createPdf(pages: readonly string[], includeImage = false): Buffer {
   const bodies = [
     `<< /Type /Catalog /Pages 2 0 R >>`,
     `<< /Type /Pages /Kids [${pages.map((_, index) => `${4 + index * 2} 0 R`).join(" ")}] /Count ${pages.length} >>`,
@@ -101,7 +108,8 @@ function createPdf(pages: readonly string[]): Buffer {
   for (const [index, text] of pages.entries()) {
     const pageObject = 4 + index * 2;
     const contentObject = pageObject + 1;
-    const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`;
+    const stream = `BT /F1 12 Tf 72 720 Td (${text}) Tj ET`
+      + (includeImage ? "\nq 200 0 0 200 100 100 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID FF0000> EI Q" : "");
     bodies.push(
       `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObject} 0 R >>`,
       `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
@@ -374,6 +382,123 @@ test("read tool ignores a PDF page range when reading an ordinary text file", as
   }
 });
 
+test("read accepts text pagination together with PDF pages", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime();
+  await writeFile(join(workspaceRoot, "report.pdf"), createPdf([
+    "First page contains readable text for the PDF pagination test.",
+    "Second page contains readable text for the PDF pagination test.",
+  ]));
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const result = await catalog.execute("read", {
+      path: "report.pdf", pages: "2", offset: 2, limit: 2,
+    }, { sessionId: "session-1", runId: "run-pdf-lines" });
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain("2:");
+    expect(result.content).toContain("[page 2]");
+    expect(result.content).not.toContain("First page contains");
+    const many = await catalog.execute("read_many", {
+      paths: ["report.pdf"], limit: 3,
+    }, { sessionId: "session-1", runId: "run-pdf-many" });
+    expect(many.isError).not.toBe(true);
+    expect(many.content).toContain("[page 1]");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("read renders selected PDF pages for vision models and can omit images", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "diagram.pdf"), createPdf(["Page one", "Page two"]));
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { sessionId: "session-visual", runId: "run-visual", model: "test-model" };
+    const result = await catalog.execute("read", { path: "diagram.pdf", pages: "2" }, context);
+    expect(result.isError).not.toBe(true);
+    expect(result.content).toContain("Visual pages attached: PDF page 2");
+    expect(result.images?.[0]?.label).toBe("PDF page 2");
+    expect(Buffer.from(result.images![0]!.data, "base64").subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    const textOnly = await catalog.execute("read", { path: "diagram.pdf", pages: "2", include_images: false }, context);
+    expect(textOnly.images).toBeUndefined();
+    const imageOnly = await catalog.execute("read", { path: "diagram.pdf", pages: "2", modality: "image" }, context);
+    expect(imageOnly.images?.[0]?.label).toBe("PDF page 2");
+    expect(imageOnly.content).not.toContain("Page two");
+    const both = await catalog.execute("read", { path: "diagram.pdf", pages: "2", modality: "both" }, context);
+    expect(both.content).toContain("Page two");
+    expect(both.images?.[0]?.label).toBe("PDF page 2");
+  } finally { await runtime.dispose(); }
+});
+
+test("read preserves raster content on a PDF page without extractable text", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "scan.pdf"), createPdf([""], true));
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "scan.pdf", pages: "1" }, {
+      sessionId: "session-scan", runId: "run-scan", model: "test-model",
+    });
+    expect(result.content).toContain("no extractable text");
+    const image = await loadImage(Buffer.from(result.images![0]!.data, "base64"));
+    const canvas = createCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const [red, green, blue] = context.getImageData(Math.round(image.width * 200 / 612), Math.round(image.height * (1 - 200 / 792)), 1, 1).data;
+    expect(red).toBeGreaterThan(200);
+    expect(green).toBeLessThan(60);
+    expect(blue).toBeLessThan(60);
+  } finally { await runtime.dispose(); }
+});
+
+test("read attaches embedded Word images for vision models", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  const xml = {
+    "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    "_rels/.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    "word/document.xml": '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Word sample</w:t></w:r></w:p><w:sectPr/></w:body></w:document>',
+  };
+  await writeFile(join(workspaceRoot, "diagram.docx"), zipSync({
+    ...Object.fromEntries(Object.entries(xml).map(([key, value]) => [key, strToU8(value)])),
+    "word/media/image1.png": ONE_PIXEL_PNG,
+  }));
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "diagram.docx" }, {
+      sessionId: "session-visual", runId: "run-word", model: "test-model",
+    });
+    expect(result.content).toContain("Word sample");
+    expect(result.images?.[0]?.label).toBe("word/media/image1.png");
+    expect(result.images?.[0]?.mimeType).toBe("image/png");
+    const pages = await runtime.get(ToolCatalogToken).execute("read", { path: "diagram.docx", modality: "image", pages: "1" }, {
+      sessionId: "session-visual", runId: "run-word-pages", model: "test-model",
+    });
+    expect(pages.images?.[0]?.label).toBe("Office page 1");
+    expect(pages.content).not.toContain("Word sample");
+    const selected = await runtime.get(ToolCatalogToken).execute("read", { path: "diagram.docx", pages: "1" }, {
+      sessionId: "session-visual", runId: "run-word-selected", model: "test-model",
+    });
+    expect(selected.images?.[0]?.label).toBe("Office page 1");
+  } finally { await runtime.dispose(); }
+});
+
+test("read chooses text, generated source images, or both on demand", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  await writeFile(join(workspaceRoot, "example.ts"), "const answer = 42;\nexport { answer };\n");
+  const context = { sessionId: "session-modes", runId: "run-modes", model: "test-model" };
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const text = await catalog.execute("read", { path: "example.ts", modality: "text" }, context);
+    const image = await catalog.execute("read", { path: "example.ts", modality: "image" }, context);
+    const both = await catalog.execute("read", { path: "example.ts", modality: "both" }, context);
+    expect(text.content).toContain("const answer");
+    expect(text.images).toBeUndefined();
+    expect(image.content).not.toContain("const answer");
+    expect(image.images?.[0]?.label).toBe("Generated text preview");
+    expect(both.content).toContain("const answer");
+    expect(both.images).toHaveLength(1);
+    const batch = await catalog.execute("read_many", { paths: ["example.ts"], modality: "both" }, context);
+    expect(batch.content).toContain("const answer");
+    expect(batch.images?.[0]?.label).toContain("example.ts");
+  } finally { await runtime.dispose(); }
+});
+
 test("read tool attaches a workspace image for a vision-capable selected model", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
   await writeFile(join(workspaceRoot, "diagram.png"), ONE_PIXEL_PNG);
@@ -418,7 +543,10 @@ test("read tool asks the desktop host to downscale high-resolution images", asyn
     },
   };
   const { runtime, workspaceRoot } = await startReadRuntime({ vision: true, browserHost });
-  await writeFile(join(workspaceRoot, "large-diagram.png"), ONE_PIXEL_PNG);
+  const largeHeader = Buffer.from(ONE_PIXEL_PNG);
+  largeHeader.writeUInt32BE(4000, 16);
+  largeHeader.writeUInt32BE(3000, 20);
+  await writeFile(join(workspaceRoot, "large-diagram.png"), largeHeader);
   try {
     const result = await runtime.get(ToolCatalogToken).execute("read", {
       path: "large-diagram.png",
@@ -460,7 +588,21 @@ test("read tool asks the desktop host to downscale high-resolution images", asyn
   }
 });
 
-test("read tool rejects image input for text-only models and malformed image files", async () => {
+test("read downscales large images locally without a desktop host", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  const canvas = createCanvas(2000, 1000);
+  canvas.getContext("2d").fillRect(0, 0, 2000, 1000);
+  await writeFile(join(workspaceRoot, "large.png"), canvas.toBuffer("image/png"));
+  try {
+    const result = await runtime.get(ToolCatalogToken).execute("read", { path: "large.png", modality: "image" }, {
+      sessionId: "session-local", runId: "run-local", model: "test-model",
+    });
+    expect(result.content).toContain("automatically downscaled from 2000x1000 to 1568x784");
+    expect(result.images?.[0]?.mimeType).toBe("image/jpeg");
+  } finally { await runtime.dispose(); }
+});
+
+test("read returns image metadata for text models and rejects unsupported visual requests or malformed images", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   await writeFile(join(workspaceRoot, "diagram.png"), ONE_PIXEL_PNG);
 
@@ -472,8 +614,14 @@ test("read tool rejects image input for text-only models and malformed image fil
       runId: "run-text-only",
       model: "test-model",
     });
-    expect(textOnly.isError).toBe(true);
-    expect(textOnly.content).toContain("does not support image input");
+    expect(textOnly.isError).not.toBe(true);
+    expect(textOnly.content).toContain("metadata only");
+    expect(textOnly.images).toBeUndefined();
+    const visual = await runtime.get(ToolCatalogToken).execute("read", { path: "diagram.png", modality: "image" }, {
+      sessionId: "session-image", runId: "run-visual", model: "test-model",
+    });
+    expect(visual.isError).toBe(true);
+    expect(visual.content).toContain("vision-capable model");
 
     const malformedRuntime = await startReadRuntime({ vision: true });
     try {

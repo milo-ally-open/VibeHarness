@@ -39,7 +39,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-function fakeRunner(options: { ffmpeg?: boolean; failRender?: boolean } = {}): ProcessRunner & {
+function fakeRunner(options: { ffmpeg?: boolean; failRender?: boolean; duration?: number } = {}): ProcessRunner & {
   readonly calls: Array<{ command: string; args: readonly string[] }>;
 } {
   const calls: Array<{ command: string; args: readonly string[] }> = [];
@@ -51,10 +51,13 @@ function fakeRunner(options: { ffmpeg?: boolean; failRender?: boolean } = {}): P
         : { status: 0, stdout: "ffmpeg version test", stderr: "" };
     }
     if (args.includes("-print_format")) {
-      return { status: 0, stdout: videoInfo, stderr: "" };
+      return { status: 0, stdout: options.duration === undefined ? videoInfo : videoInfo.replace("133.5", String(options.duration)), stderr: "" };
     }
     if (options.failRender) return { status: 1, stdout: "", stderr: "decode failed" };
-    await writeFile(args.at(-1)!, jpeg);
+    const output = args.at(-1)!;
+    if (output.includes("%d")) {
+      for (let index = 1; index <= 4; index++) await writeFile(output.replace("%d", String(index)), jpeg);
+    } else await writeFile(output, jpeg);
     return { status: 0, stdout: "", stderr: "" };
   };
   return Object.assign(runner, { calls });
@@ -170,6 +173,24 @@ test("storyboard renders nine evenly sampled frames in one 3x3 contact sheet", a
     .toMatch(/^fps=[\d.]+,scale=512:-1,tile=3x3$/);
 });
 
+test("samples return individually labeled frames with a single decode", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-video-file-"));
+  roots.push(root);
+  const file = join(root, "clip.mp4");
+  await writeFile(file, Buffer.alloc(2048));
+  const runner = fakeRunner({ duration: 12 });
+  const result = await inspectVideo(file, "samples", { runner });
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.images).toHaveLength(4);
+    expect(result.images?.map((image) => image.label)).toEqual([
+      expect.stringContaining("Video frame 1"), expect.stringContaining("Video frame 2"),
+      expect.stringContaining("Video frame 3"), expect.stringContaining("Video frame 4"),
+    ]);
+  }
+  expect(runner.calls.filter((call) => call.args.includes("-vf"))).toHaveLength(1);
+});
+
 test("exact timestamp frames are bounded, attached, and leave no temporary output", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-video-file-"));
   roots.push(root);
@@ -191,7 +212,7 @@ test("exact timestamp frames are bounded, attached, and leave no temporary outpu
   expect(result.ok).toBe(true);
   if (result.ok) {
     expect(result.images).toHaveLength(2);
-    expect(result.images?.[0]).toEqual({ data: jpeg.toString("base64"), mimeType: "image/jpeg" });
+    expect(result.images?.[0]).toEqual({ data: jpeg.toString("base64"), mimeType: "image/jpeg", label: "Video frame 1 (00:03.0)" });
     expect(result.output).toContain("frame 2 = 01:20.5");
   }
   expect(outputPaths).toHaveLength(2);

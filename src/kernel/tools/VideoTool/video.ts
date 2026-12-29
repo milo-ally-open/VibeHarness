@@ -26,6 +26,7 @@ export type VideoMeta = {
 export type VideoImage = {
   readonly data: string;
   readonly mimeType: "image/jpeg";
+  readonly label?: string;
 };
 
 export type VideoResult =
@@ -154,7 +155,7 @@ export function parseFfprobeJson(raw: string, bytes: number): VideoMeta | undefi
 
 export async function inspectVideo(
   file: string,
-  mode: "meta" | "storyboard" | "frames",
+  mode: "meta" | "storyboard" | "frames" | "samples",
   options: {
     readonly start?: string;
     readonly end?: string;
@@ -205,6 +206,7 @@ export async function inspectVideo(
   if (mode === "storyboard") {
     return renderStoryboard(file, meta, options.start, options.end, runner, options.signal);
   }
+  if (mode === "samples") return renderSamples(file, meta, runner, options.signal);
   return renderFrames(
     file,
     meta,
@@ -213,6 +215,36 @@ export async function inspectVideo(
     runner,
     options.signal,
   );
+}
+
+/** Decode a short overview in one ffmpeg process. */
+async function renderSamples(file: string, meta: VideoMeta, runner: ProcessRunner, signal?: AbortSignal): Promise<VideoResult> {
+  const count = MAX_VIDEO_FRAMES;
+  const duration = Math.max(0.1, meta.durationSeconds);
+  // Seeking avoids decoding an entire long video just to obtain a few samples.
+  if (duration > 30) {
+    const timestamps = Array.from({ length: count }, (_, index) => String(duration * (index + 0.5) / count));
+    return renderFrames(file, meta, timestamps, count, runner, signal);
+  }
+  return withTempDir(async (directory) => {
+    const result = await runner(ffmpegPath(), [
+      "-v", "error", "-y", "-protocol_whitelist", "file,crypto,data", "-i", file, "-an",
+      "-vf", `fps=${(count / duration).toFixed(6)},scale=1024:1024:force_original_aspect_ratio=decrease`,
+      "-frames:v", String(count), "-q:v", "3", join(directory, "frame-%d.jpg"),
+    ], signal);
+    signal?.throwIfAborted();
+    if (result.status !== 0) return { ok: false as const, output: `ffmpeg could not sample video: ${result.stderr.slice(0, 400)}` };
+    const images: VideoImage[] = [];
+    const lines = [describeMeta(file, meta)];
+    for (let index = 0; index < count; index += 1) {
+      const image = await readJpeg(join(directory, `frame-${index + 1}.jpg`));
+      if (!image) continue;
+      const label = `Video frame ${index + 1} (~${formatTimestamp(duration * (index + 0.5) / count)})`;
+      images.push({ ...image, label }); lines.push(label);
+    }
+    return images.length ? { ok: true as const, meta, output: lines.join("\n"), images }
+      : { ok: false as const, output: "ffmpeg returned no video frames." };
+  });
 }
 
 async function probe(
@@ -332,7 +364,7 @@ async function renderFrames(
         lines.push(`frame ${index + 1} = ${formatTimestamp(timestamp)} — FAILED: ${(result.stderr || "no output").trim().slice(0, 200)}`);
         continue;
       }
-      images.push(image);
+      images.push({ ...image, label: `Video frame ${index + 1} (${formatTimestamp(timestamp)})` });
       lines.push(`frame ${index + 1} = ${formatTimestamp(timestamp)}`);
     }
     if (images.length === 0) return { ok: false as const, output: lines.join("\n") };
