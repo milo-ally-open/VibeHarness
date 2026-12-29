@@ -234,6 +234,31 @@ test("exact timestamp frames are bounded, attached, and leave no temporary outpu
   }
 });
 
+test("independent video seeks use at most two decoders and preserve timestamp order", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-video-file-"));
+  roots.push(root);
+  const file = join(root, "clip.mp4");
+  await writeFile(file, Buffer.alloc(2048));
+  const base = fakeRunner();
+  let active = 0;
+  let peak = 0;
+  const runner: ProcessRunner = async (command, args, signal) => {
+    if (!args.includes("-vf")) return base(command, args, signal);
+    peak = Math.max(peak, ++active);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, args.includes("3") ? 25 : 5));
+      return await base(command, args, signal);
+    } finally { active--; }
+  };
+  const result = await inspectVideo(file, "frames", { timestamps: ["3", "5", "8", "10"], runner });
+  expect(peak).toBe(2);
+  expect(result.ok).toBe(true);
+  if (result.ok) expect(result.images?.map((image) => image.label)).toEqual([
+    "Video frame 1 (00:03.0)", "Video frame 2 (00:05.0)",
+    "Video frame 3 (00:08.0)", "Video frame 4 (00:10.0)",
+  ]);
+});
+
 test("missing ffmpeg and invalid timestamps return actionable tool errors", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-video-file-"));
   roots.push(root);

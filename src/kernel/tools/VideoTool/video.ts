@@ -347,19 +347,31 @@ async function renderFrames(
   }
 
   return withTempDir(async (directory) => {
+    // Seek independently for long videos, with a small decoder concurrency cap.
+    // Store results by index so completion order never changes the labels.
+    const results = new Array<{ image?: VideoImage; error?: string }>(seconds.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(2, seconds.length) }, async () => {
+      while (next < seconds.length && !signal?.aborted) {
+        const index = next++;
+        const timestamp = seconds[index]!;
+        const output = join(directory, `frame-${index + 1}.jpg`);
+        const result = await runner(ffmpegPath(), [
+          "-v", "error", "-y", "-ss", String(timestamp), "-threads", "2", "-protocol_whitelist", "file,crypto,data", "-i", file, "-an",
+          "-vf", `scale=${FRAME_EDGE}:${FRAME_EDGE}:force_original_aspect_ratio=decrease`,
+          "-frames:v", "1", "-q:v", "2", output,
+        ], signal);
+        const image = result.status === 0 ? await readJpeg(output) : undefined;
+        results[index] = image ? { image } : { error: (result.stderr || "no output").trim().slice(0, 200) };
+      }
+    }));
+    if (signal?.aborted) return { ok: false as const, output: "Video inspection was cancelled." };
     const images: VideoImage[] = [];
     const lines = [`${describeMeta(file, meta)} — ${seconds.length} frame(s), max edge ${FRAME_EDGE}px.`];
     for (const [index, timestamp] of seconds.entries()) {
-      if (signal?.aborted) return { ok: false as const, output: "Video inspection was cancelled." };
-      const output = join(directory, `frame-${index + 1}.jpg`);
-      const result = await runner(ffmpegPath(), [
-        "-v", "error", "-y", "-ss", String(timestamp), "-protocol_whitelist", "file,crypto,data", "-i", file, "-an",
-        "-vf", `scale=${FRAME_EDGE}:${FRAME_EDGE}:force_original_aspect_ratio=decrease`,
-        "-frames:v", "1", "-q:v", "2", output,
-      ], signal);
-      const image = result.status === 0 ? await readJpeg(output) : undefined;
+      const { image, error } = results[index] ?? {};
       if (!image) {
-        lines.push(`frame ${index + 1} = ${formatTimestamp(timestamp)} — FAILED: ${(result.stderr || "no output").trim().slice(0, 200)}`);
+        lines.push(`frame ${index + 1} = ${formatTimestamp(timestamp)} — FAILED: ${error ?? "no output"}`);
         continue;
       }
       images.push({ ...image, label: `Video frame ${index + 1} (${formatTimestamp(timestamp)})` });
