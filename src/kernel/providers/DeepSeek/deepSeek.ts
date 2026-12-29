@@ -27,6 +27,7 @@ import {
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
+import { withUnavailableImages } from "../imageAvailability.js";
 
 const configSchema = z.object({
   apiKey: z.string().min(1).optional(),
@@ -34,6 +35,7 @@ const configSchema = z.object({
   model: z.string().min(1).default("deepseek-flash"),
   supportsVision: z.boolean().optional(),
   credentialsPath: z.string().min(1).optional(),
+  useStoredProfile: z.boolean().default(true),
 });
 
 type DeepSeekConfig = z.infer<typeof configSchema>;
@@ -126,7 +128,8 @@ function messageContent(
   message: ConversationMessage,
   supportsVision: boolean,
 ): string | Record<string, unknown>[] {
-  if (!supportsVision || !message.images?.length) return message.content;
+  if (!message.images?.length) return message.content;
+  if (!supportsVision) return withUnavailableImages(message.content, message.images.length);
   return [
     ...(message.content ? [{ type: "text", text: message.content }] : []),
     ...imageBlocks(message),
@@ -184,8 +187,8 @@ function toMessages(
     if (message.content.trim().length > 0) blocks.push({ type: "text", text: message.content });
     if (source.supportsVision) {
       blocks.push(...imageBlocks(message));
-    } else if (blocks.length === 0 && (message.images?.length ?? 0) > 0) {
-      blocks.push({ type: "text", text: "[Image attachment omitted]" });
+    } else if (message.images?.length) {
+      blocks.push({ type: "text", text: withUnavailableImages("", message.images.length) });
     }
     for (const call of message.toolCalls ?? []) {
       blocks.push({
@@ -280,7 +283,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
 
   async getProfile(): Promise<BuiltInAccountProfile> {
     const stored = await this.#readStoredQuietly();
-    const envKey = this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim();
+    const envKey = this.#config.apiKey ?? (this.#config.useStoredProfile ? process.env.DEEPSEEK_API_KEY?.trim() : undefined);
     const hasStoredKey = Boolean(stored?.apiKey);
     const authMode: BuiltInAccountProfile["authMode"] = hasStoredKey
       ? "api_key"
@@ -331,6 +334,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
   }
 
   async #readStoredQuietly(): Promise<StoredDeepSeekProfile | undefined> {
+    if (!this.#config.useStoredProfile) return undefined;
     try {
       return await this.#store.read();
     } catch {
@@ -340,7 +344,8 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
 
   async #resolveApiKey(): Promise<string | undefined> {
     const stored = await this.#readStoredQuietly();
-    return stored?.apiKey ?? this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim();
+    return stored?.apiKey ?? this.#config.apiKey
+      ?? (this.#config.useStoredProfile ? process.env.DEEPSEEK_API_KEY?.trim() : undefined);
   }
 
   async listModels(): Promise<readonly ModelInfo[]> {
@@ -397,7 +402,8 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     });
     const system = [request.instructions, ...mapped.system].filter((item): item is string => Boolean(item?.trim()));
     const stored = await this.#readStoredQuietly();
-    const apiKey = stored?.apiKey ?? this.#config.apiKey ?? process.env.DEEPSEEK_API_KEY?.trim();
+    const apiKey = stored?.apiKey ?? this.#config.apiKey
+      ?? (this.#config.useStoredProfile ? process.env.DEEPSEEK_API_KEY?.trim() : undefined);
     const reasoningEffort = typeof request.metadata?.reasoningEffort === "string"
       ? request.metadata.reasoningEffort
       : stored?.reasoningEffort;

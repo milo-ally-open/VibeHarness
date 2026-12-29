@@ -13,6 +13,7 @@ import {
   type Usage,
 } from "@vibeharness/sdk";
 import type { ConfiguredProvider } from "./providerSettings.js";
+import { withUnavailableImages } from "../imageAvailability.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import {
@@ -117,9 +118,10 @@ export function toResponsesInput(
 function responsesContent(
   text: string,
   images: ConversationMessage["images"],
-  supportsVision = false,
+  supportsVision = true,
 ): string | Record<string, string>[] {
-  if (!supportsVision || !images?.length) return text;
+  if (!images?.length) return text;
+  if (!supportsVision) return withUnavailableImages(text, images.length);
   return [
     ...(text ? [{ type: "input_text", text }] : []),
     ...images.map((image) => ({

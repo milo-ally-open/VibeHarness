@@ -253,10 +253,13 @@ function configuredProvider(
   modelId?: string,
 ): ModelProvider {
   if (profile.apiFormat === "anthropic-messages") {
+    const selected = profile.models.find((model) => model.id === modelId && model.enabled);
     return new DeepSeekProvider({
       apiKey: profile.apiKey,
       baseUrl: profile.baseUrl,
       model: modelId ?? profile.models.find((model) => model.enabled)?.id ?? profile.models[0]!.id,
+      supportsVision: selected?.vision ?? true,
+      useStoredProfile: false,
     });
   }
   return new OpenAIResponsesProvider(profile);

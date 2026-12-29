@@ -43,7 +43,12 @@ test("encodes image attachments only for vision-capable Responses models", () =>
       { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=" },
     ],
   }]);
-  expect(toResponsesInput(message, source)[0]?.output).toBe("Screenshot captured.");
+  expect(toResponsesInput(message, source)[0]?.output).toEqual([
+    { type: "input_text", text: "Screenshot captured." },
+    { type: "input_image", image_url: "data:image/png;base64,aGVsbG8=" },
+  ]);
+  expect(toResponsesInput(message, { ...source, vision: false })[0]?.output)
+    .toBe("Screenshot captured.\n\n[1 image attachment was omitted because this model does not support image input.]");
 });
 
 test("uses the Responses API for custom providers and returns text, tools, and usage", async () => {

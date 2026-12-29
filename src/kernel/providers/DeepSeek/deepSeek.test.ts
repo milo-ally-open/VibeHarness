@@ -319,9 +319,54 @@ test("skips empty messages and omits unsupported image-only turns without sendin
   }
 
   expect(capturedBodies[0]?.messages).toEqual([
-    { role: "user", content: "[Image attachment omitted]" },
+    { role: "user", content: "[1 image attachment was omitted because this model does not support image input.]" },
     { role: "user", content: "Can you use the browser?" },
   ]);
+});
+
+test("isolated messages providers never use the built-in DeepSeek credentials", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "vh-deepseek-isolated-"));
+  const credentialsPath = join(dir, "deepseek.enc");
+  const previousKey = process.env.VIBEHARNESS_CREDENTIALS_KEY;
+  const previousApiKey = process.env.DEEPSEEK_API_KEY;
+  try {
+    process.env.VIBEHARNESS_CREDENTIALS_KEY = "a".repeat(64);
+    process.env.DEEPSEEK_API_KEY = "builtin-env-key";
+    const builtin = new DeepSeekProvider({ credentialsPath });
+    await builtin.setApiKey("builtin-stored-key");
+    const headers: Headers[] = [];
+    const isolated = new DeepSeekProvider({
+      baseUrl: "https://api.example.invalid", model: "custom-model", credentialsPath,
+      apiKey: "custom-key", useStoredProfile: false,
+    }, async (_input, init) => {
+      headers.push(new Headers(init?.headers));
+      return new Response(`data: ${JSON.stringify({ type: "message_stop" })}\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    for await (const _event of isolated.generate({ model: "custom-model", messages: [] })) {
+      // Drain stream.
+    }
+    expect(headers[0]?.get("x-api-key")).toBe("custom-key");
+    const noKey = new DeepSeekProvider({
+      baseUrl: "https://api.example.invalid", model: "custom-model", credentialsPath, useStoredProfile: false,
+    }, async (_input, init) => {
+      headers.push(new Headers(init?.headers));
+      return new Response(`data: ${JSON.stringify({ type: "message_stop" })}\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    for await (const _event of noKey.generate({ model: "custom-model", messages: [] })) {
+      // Drain stream.
+    }
+    expect(headers[1]?.get("x-api-key")).toBeNull();
+  } finally {
+    if (previousKey === undefined) delete process.env.VIBEHARNESS_CREDENTIALS_KEY;
+    else process.env.VIBEHARNESS_CREDENTIALS_KEY = previousKey;
+    if (previousApiKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = previousApiKey;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("updateReasoningSettings refuses to overwrite an unreadable DeepSeek credential file", async () => {
