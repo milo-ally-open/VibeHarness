@@ -128,6 +128,7 @@ import {
 } from "./Renderer/uiStateStorage.js";
 import {
   finishSessionRun,
+  mergeRunMetrics,
   shouldIgnoreRunEventAfterTerminal,
   updateSessionRunState,
   type SessionRunState,
@@ -4675,10 +4676,10 @@ function App() {
     if (data.type === "run_metrics") {
       updateSessionRun(runSessionId, (current) => ({
         ...current,
-        metrics: {
+        metrics: mergeRunMetrics(current.metrics, {
           ...(data as unknown as RunMetrics),
           estimated: false,
-        },
+        }),
       }));
       return;
     }

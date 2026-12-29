@@ -31,3 +31,12 @@ test("usage scaling preserves integer totals", () => {
   }, 1_003);
   expect(Object.values(scaled).reduce((sum, value) => sum + value, 0)).toBe(1_003);
 });
+
+test("small reported usage is distributed without exceeding the total", () => {
+  const equal = { system: 1, tools: 1, skills: 1, messages: 1, other: 1 };
+  const scaled = scaleContextBreakdown(equal, 3);
+  expect(Object.values(scaled).reduce((sum, value) => sum + value, 0)).toBe(3);
+  expect(Object.values(scaled).every((value) => Number.isSafeInteger(value) && value >= 0)).toBe(true);
+  expect(scaleContextBreakdown({ system: 0, tools: 0, skills: 0, messages: 4, other: 0 }, 7))
+    .toEqual({ system: 0, tools: 0, skills: 0, messages: 7, other: 0 });
+});

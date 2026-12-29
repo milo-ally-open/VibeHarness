@@ -44,16 +44,22 @@ export function scaleContextBreakdown(
 ): ContextTokenBreakdown {
   const keys = ["system", "tools", "skills", "messages", "other"] as const;
   const estimateTotal = keys.reduce((sum, key) => sum + breakdown[key], 0);
-  if (estimateTotal <= 0 || totalTokens <= 0) {
+  if (estimateTotal <= 0 || !Number.isFinite(totalTokens) || totalTokens <= 0) {
     return { system: 0, tools: 0, skills: 0, messages: 0, other: 0 };
   }
-  const scaled = Object.fromEntries(keys.map((key) => [
-    key,
-    Math.round((breakdown[key] / estimateTotal) * totalTokens),
-  ])) as Record<(typeof keys)[number], number>;
-  const difference = totalTokens - keys.reduce((sum, key) => sum + scaled[key], 0);
-  const largest = keys.reduce((previous, key) =>
-    scaled[key] > scaled[previous] ? key : previous);
-  scaled[largest] = Math.max(0, scaled[largest] + difference);
+  const target = Math.round(totalTokens);
+  const shares = keys.map((key) => {
+    const exact = (breakdown[key] / estimateTotal) * target;
+    return { key, tokens: Math.floor(exact), remainder: exact - Math.floor(exact) };
+  });
+  // Allocate remaining tokens to the largest fractional shares. Rounding each
+  // category independently can otherwise produce a total above the reported usage.
+  let remaining = target - shares.reduce((sum, share) => sum + share.tokens, 0);
+  for (const share of [...shares].sort((a, b) => b.remainder - a.remainder)) {
+    if (remaining <= 0) break;
+    share.tokens += 1;
+    remaining -= 1;
+  }
+  const scaled = Object.fromEntries(shares.map(({ key, tokens }) => [key, tokens])) as Record<(typeof keys)[number], number>;
   return scaled;
 }

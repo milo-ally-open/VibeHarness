@@ -10,6 +10,16 @@ export type SessionRunState<TEvent, TProgress, TMetrics> = {
   readonly previousTurnEvents?: TEvent[];
 };
 
+/** Run metrics do not carry the request breakdown sent by usage_estimate. */
+export function mergeRunMetrics<T extends { readonly usage: unknown; readonly contextUsage?: unknown }>(
+  previous: T | null,
+  incoming: T,
+): T {
+  return incoming.contextUsage === undefined && previous?.contextUsage !== undefined
+    ? { ...incoming, contextUsage: previous.contextUsage }
+    : incoming;
+}
+
 /** Terminal events must end the busy indicator for every completion outcome. */
 export function finishSessionRun<TEvent, TProgress, TMetrics>(
   current: SessionRunState<TEvent, TProgress, TMetrics>,

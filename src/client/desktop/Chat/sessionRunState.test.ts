@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   finishSessionRun,
+  mergeRunMetrics,
   shouldIgnoreRunEventAfterTerminal,
   updateSessionRunState,
   type SessionRunState,
@@ -72,4 +73,18 @@ test("terminal SSE streams ignore late activity but accept trailing diagnostics"
   expect(shouldIgnoreRunEventAfterTerminal(true, "run_metrics")).toBe(false);
   expect(shouldIgnoreRunEventAfterTerminal(true, "session_usage")).toBe(false);
   expect(shouldIgnoreRunEventAfterTerminal(true, "turn_journal_error")).toBe(false);
+});
+
+test("final run metrics retain the latest request context breakdown", () => {
+  const contextUsage = {
+    usedTokens: 120,
+    source: "estimate",
+    breakdown: { system: 10, tools: 50, skills: 10, messages: 45, other: 5 },
+  };
+  const live = { usage: { inputTokens: 120 }, contextUsage };
+  const final = { usage: { inputTokens: 125 } };
+  expect(mergeRunMetrics<typeof live | typeof final>(live, final)).toEqual({ ...final, contextUsage });
+  expect(mergeRunMetrics(null, final)).toEqual(final);
+  const next = { ...live, contextUsage: { ...contextUsage, usedTokens: 200 } };
+  expect(mergeRunMetrics(live, next)).toEqual(next);
 });
