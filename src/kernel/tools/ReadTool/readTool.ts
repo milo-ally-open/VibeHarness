@@ -15,7 +15,7 @@ import { extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import { recordRead } from "../../context/ReadState/readState.js";
-import { MAX_PDF_BYTES, readPdfTextBytes } from "../../context/Pdf/pdf.js";
+import { MAX_PDF_BYTES, MAX_PDF_PAGES_PER_REQUEST, readPdfTextBytes } from "../../context/Pdf/pdf.js";
 import { isOfficeDocument, MAX_DOCUMENT_BYTES, readOfficeDocumentBytes } from "../../context/Documents/officeDocument.js";
 import { inspectVideo } from "../VideoTool/video.js";
 import { readAudioMetadata } from "./audioMetadata.js";
@@ -73,9 +73,9 @@ export function isMediaFile(path: string): boolean {
 const readInputSchema = z.object({
   path: z.string().min(1),
   folder: z.string().trim().min(1).optional(),
-  offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. Also applies to extracted PDF text."),
-  limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows to return."),
-  pages: z.string().trim().min(1).max(200).optional().describe("PDF or visual Office page selection, such as 1-5 or 1-3,7."),
+  offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. For PDF, used as the first page only when pages is absent."),
+  limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows. For PDF without pages, maximum pages, capped at 20."),
+  pages: z.string().trim().min(1).max(200).optional().describe("PDF or visual Office page selection, such as 1-5 or 1-3,7. Takes precedence over offset and limit for PDF."),
   sheet: z.string().trim().min(1).max(255).optional().describe("Spreadsheet tab name."),
   modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
   include_images: z.boolean().optional().describe("Legacy auto-mode switch for document images. Prefer modality."),
@@ -377,17 +377,21 @@ export async function readWorkspaceFile(
     const bytes = await readFile(target, options.signal ? { signal: options.signal } : undefined);
     if (bytes.byteLength > MAX_PDF_BYTES) throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
     const sourceHash = createHash("sha256").update(bytes).digest("hex");
+    // Agents sometimes send text pagination alongside pages. Keep the selected
+    // pages intact, and accept offset/limit as page aliases when pages is absent.
+    const pdfPages = options.pages ?? (options.offset !== undefined || options.limit !== undefined
+      ? `${offset}-${offset + Math.min(limit, MAX_PDF_PAGES_PER_REQUEST) - 1}` : undefined);
     const pdf = wantsText ? await readPdfTextBytes(bytes, {
-      ...(options.pages === undefined ? {} : { pages: options.pages }),
+      ...(pdfPages === undefined ? {} : { pages: pdfPages }),
       ...(options.signal ? { signal: options.signal } : {}),
-      maxChars: MAX_READ_OUTPUT_CHARS,
+      maxChars: Math.min(MAX_READ_OUTPUT_CHARS, (options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS) * 3),
     }) : undefined;
     await recordRead(target, sourceHash);
     let visual: { images: readonly ImageAttachment[]; note: string } | undefined;
     if (wantsImage) {
       try {
         const { renderPdfBytes } = await import("../../context/Pdf/pdfVisual.js");
-        const rendered = await renderPdfBytes(bytes, options.pages, options.signal, options.maxImages);
+        const rendered = await renderPdfBytes(bytes, pdfPages, options.signal, options.maxImages);
         visual = { images: rendered.images, note: `\nVisual pages attached: ${rendered.images.map((image) => image.label).join(", ")}.`
           + (rendered.omitted.length ? ` Remaining visual pages: ${rendered.omitted.join(", ")}. Request them with pages.` : "") };
       } catch (error) {
@@ -397,20 +401,12 @@ export async function readWorkspaceFile(
       }
     }
     const appendVisual = (content: string) => ({
-      content: content + (visual?.note ?? ""),
+      content: content + (visual?.note ?? "") + (options.pages && (options.offset !== undefined || options.limit !== undefined)
+        ? "\nPDF pages takes precedence over offset/limit." : ""),
       ...(visual?.images.length ? { images: visual.images } : {}),
     });
     if (!pdf) return appendVisual("PDF visual preview.");
-    if (options.offset === undefined && options.limit === undefined && options.budgetTokens === undefined) {
-      return appendVisual(pdf.output);
-    }
-    const lines = pdf.output.split(/\r?\n/);
-    const slice = sliceLinesForModel(lines.map((text, index) => ({ number: index + 1, text })), {
-      budgetTokens: options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS,
-      startLine: offset, totalLines: lines.length, maxLines: limit,
-      maxCharacters: MAX_READ_OUTPUT_CHARS, cost: estimateTextTokens,
-    });
-    return appendVisual(slice.text);
+    return appendVisual(pdf.output);
   }
   if (isOfficeDocument(target)) {
     if (metadata.size > MAX_DOCUMENT_BYTES) throw new RangeError("Office document exceeds the 32 MiB extraction limit.");
@@ -520,7 +516,8 @@ export const read = definePlugin({
     definition: {
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
-        + "Use offset/limit for text lines, including extracted PDF text; use pages like 1-5 or 1-3,7 to select PDF pages. "
+        + "Use offset/limit for text lines or spreadsheet rows. For PDF use pages like 1-5 or 1-3,7; "
+        + "if pages is absent, offset/limit select PDF pages instead. When both are supplied, pages wins. "
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
         + "Auto uses inexpensive embedded images for Office files. PDF renders at most 8 pages per request. "

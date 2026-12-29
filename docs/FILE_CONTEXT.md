@@ -4,7 +4,7 @@
 
 - Add file 将文件保存在当前工作区的 `.vibeharness/attachments/`，聊天中传递路径。文件不加入 Git。常见图片也可直接作为视觉输入发送给支持视觉的模型。
 - 输入 `@` 搜索工作区文件和目录。选中文件后保留可编辑的路径引用，并显示对应文件图标。
-- `read` 支持 `modality=auto|text|image|both`。视觉输出需要支持视觉的模型。PDF 用 `pages` 选页，表格用 `sheet` 选工作表并以 `offset/limit` 分段。工具结果默认折叠，展开后可查看文字和图像。
+- `read` 支持 `modality=auto|text|image|both`。视觉输出需要支持视觉的模型。PDF 用 `pages` 选页，表格用 `sheet` 选工作表并以 `offset/limit` 分段。PDF 未指定 `pages` 时可用 `offset/limit` 选择起始页和页数，最多 20 页。同时传入时以 `pages` 为准。工具结果默认折叠，展开后可查看文字和图像。
 - PDF 可渲染页面，Office 可提取嵌入图像或按需生成页面预览，视频可抽取画面。音频目前提供本地元数据。具体格式和资源上限以工具说明和返回结果为准。视频与音频处理需要本地媒体工具。
 - 批量读取共享八张图像的额度。额度用完后继续返回后续文档的文字，并提示单独读取图像。
 - PDF 文本缓存存放在 `VIBEHARNESS_HOME/cache/pdf`，最多 16 MiB 和 128 项。未配置应用目录的独立调用不写入磁盘缓存。视频临时文件使用应用临时目录并在读取结束后清理。视觉预览缓存仅保存在内存中。
@@ -12,6 +12,6 @@
 
 ## 设计参考
 
-[Claude Code 的工作流文档](https://code.claude.com/docs/en/common-workflows)介绍路径引用与图片输入。[OpenAI 的 Codex 提示指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.3-codex)介绍通过图像工具为模型提供本地图片。[Claude 的 PDF 文档](https://platform.claude.com/docs/en/build-with-claude/pdf-support)说明页面视觉与文本的组合方式。
+[Claude Code 的工作流文档](https://code.claude.com/docs/en/common-workflows)介绍路径引用与图片输入。[OpenAI 的 Codex 提示指南](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.3-codex)介绍通过图像工具为模型提供本地图片。[OpenAI 的文件输入指南](https://developers.openai.com/api/docs/guides/file-inputs)说明 PDF 页面图像与文本的组合方式，以及表格的结构化读取。
 
 VibeHarness 将路径引用和按需读取作为通用流程，模型支持视觉时再传送图像。文档解析在本地执行，避免每次发送都将完整文件复制到模型上下文。显式视觉读取会产生额外的处理时间和模型用量。

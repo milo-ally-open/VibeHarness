@@ -382,7 +382,7 @@ test("read tool ignores a PDF page range when reading an ordinary text file", as
   }
 });
 
-test("read accepts text pagination together with PDF pages", async () => {
+test("PDF pages take precedence over text pagination without dropping selected content", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   await writeFile(join(workspaceRoot, "report.pdf"), createPdf([
     "First page contains readable text for the PDF pagination test.",
@@ -391,12 +391,19 @@ test("read accepts text pagination together with PDF pages", async () => {
   try {
     const catalog = runtime.get(ToolCatalogToken);
     const result = await catalog.execute("read", {
-      path: "report.pdf", pages: "2", offset: 2, limit: 2,
+      path: "report.pdf", pages: "2", offset: 500, limit: 1,
     }, { sessionId: "session-1", runId: "run-pdf-lines" });
     expect(result.isError).not.toBe(true);
-    expect(result.content).toContain("2:");
     expect(result.content).toContain("[page 2]");
+    expect(result.content).toContain("Second page contains readable text");
+    expect(result.content).toContain("pages takes precedence");
     expect(result.content).not.toContain("First page contains");
+    const aliased = await catalog.execute("read", {
+      path: "report.pdf", offset: 2, limit: 1,
+    }, { sessionId: "session-1", runId: "run-pdf-alias" });
+    expect(aliased.content).toContain("[page 2]");
+    expect(aliased.content).toContain("Second page contains readable text");
+    expect(aliased.content).not.toContain("First page contains");
     const many = await catalog.execute("read_many", {
       paths: ["report.pdf"], limit: 3,
     }, { sessionId: "session-1", runId: "run-pdf-many" });
