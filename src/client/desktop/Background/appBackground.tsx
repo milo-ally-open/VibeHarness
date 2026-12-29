@@ -55,11 +55,9 @@ export function AppBackground({ wallpaper }: { wallpaper: WallpaperSettings | nu
     const root = document.documentElement;
     if (!wallpaper || !visible) {
       delete root.dataset.wallpaper;
-      delete root.dataset.wallpaperVideo;
       for (const property of [
         "--wallpaper-opacity",
         "--wallpaper-ui",
-        "--wallpaper-image",
         "--wallpaper-filter",
         "--wallpaper-transform",
         "--wallpaper-dim",
@@ -92,21 +90,8 @@ export function AppBackground({ wallpaper }: { wallpaper: WallpaperSettings | nu
     }
     return () => {
       delete root.dataset.wallpaper;
-      delete root.dataset.wallpaperVideo;
     };
   }, [wallpaper, visible]);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (visible && item?.kind === "image") {
-      root.style.setProperty("--wallpaper-image", `url("${wallpaperUrl(item.fileName)}")`);
-      delete root.dataset.wallpaperVideo;
-      return;
-    }
-    root.style.removeProperty("--wallpaper-image");
-    if (visible && item?.kind === "video") root.dataset.wallpaperVideo = "true";
-    else delete root.dataset.wallpaperVideo;
-  }, [item, visible]);
 
   if (!visible) return null;
 

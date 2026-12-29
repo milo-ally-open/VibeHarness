@@ -210,7 +210,7 @@ import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector
 import { currentPlanStream } from "./Inspector/planStream.js";
 import { readReviewedPlan, writeReviewedPlan } from "./Inspector/reviewedPlanStorage.js";
 import { ModelSelector } from "./Models/module.js";
-import { AppBackground, wallpaperUrl, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
+import { AppBackground, type WallpaperKind, type WallpaperSettings } from "./Background/module.js";
 import {
   DEFAULT_NOTIFICATION_SOUND_SETTINGS,
   normalizeNotificationSoundSettingsClient,
@@ -6598,19 +6598,6 @@ function App() {
                     setShowJumpToLatest(stream.scrollHeight - stream.scrollTop - stream.clientHeight > 120);
                   }}
                 >
-                  <div className="mc-stream__bg">
-                    {wallpaper?.enabled && wallpaper.items.find((item) =>
-                      item.fileName === wallpaper.active && item.kind === "video") && (
-                      <video
-                        className="mc-stream__bgvideo"
-                        src={wallpaperUrl(wallpaper.active)}
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                      />
-                    )}
-                  </div>
                   <div className="mc-stream__inner">
                     {session && loadingSessionId === session.id && !(session.messages?.length) ? <div className="mc-empty">
                       <div className="mc-empty__emblem" aria-hidden="true">

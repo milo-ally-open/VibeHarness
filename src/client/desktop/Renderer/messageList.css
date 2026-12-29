@@ -52,9 +52,6 @@
 .mc-stream :is(input, textarea, [contenteditable="true"]) { cursor: text; }
 .mc-stream :is(button, a, summary, [role="button"]) { cursor: pointer; }
 .mc-stream :is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
-/* 壁纸模式下的滚动容器同样常驻合成层（沿用基础规则的 will-change: scroll-position）：
-   壁纸副本已搬进滚动容器内部（.mc-stream__bg），玻璃在滚动子树内就有背板可糊，
-   合成层不会再把玻璃隔离成空背板 —— 滚动得以留在合成器线程上。 */
 .mc-stream__inner {
   max-width: var(--content-max);
   margin: 0 auto;
@@ -511,113 +508,12 @@
     box-shadow: inset 0 0 0 1px var(--border-hover);
   }
 }
-/*
- * 自定义背景（图片 + 视频）：给消息流挂 mask 做底部文字淡出 —— 只有内容本身逐像素变透明，
- * 壁纸保持原样，不新增任何可见图层。蒙版必须挂在 .mc-streamwrap（非滚动包裹层）上：
- * 挂在滚动容器 .mc-stream 自身上，Chromium 合成滚动会把 mask 整个丢掉不渲染。
- * 但 mask 祖先会把子树变成「毛玻璃背板根」—— 里面所有 backdrop-filter 只能糊到子树内部，
- * 所以流里同时放一套壁纸副本（.mc-stream__bg::before 位图复刻 AppBackground 的媒体层 /
- * .mc-stream__bgvideo 视频副本 / .mc-stream__bg::after 复刻内容面板的压暗层，都钉在内容之下）：
- * 卡片玻璃糊的是副本，配方与糊到真壁纸一致；副本在淡出区跟着 mask 一起隐去，漏出来的就是
- * 流背后真实的壁纸 + 面板压暗，衔接处天衣无缝。
- *
- * 副本容器必须住在滚动容器 .mc-stream 内部：滚动容器走合成（will-change: scroll-position，
- * 滚动才能上合成器线程）之后它就成了玻璃的背板根——副本留在外层，玻璃糊到的就是空背板。
- * 搬进来以后合成滚动与玻璃两全：滚动不再每帧主线程重栅格化 + 重采样（壁纸模式此前
- * 滚动卡顿的根源，NexBox 同款毛玻璃流畅正是没有这层主线程瓶颈），模糊由 GPU 的
- * render pass 每帧应用，主线程只剩内容本身的合成滚动。
- */
-:root[data-wallpaper="true"] .mc-streamwrap {
+/* Fade the message viewport to the existing panel and wallpaper. Rendering a
+   fixed wallpaper copy inside this mask can misalign it in Chromium. */
+:root[data-wallpaper="true"] .mc-chatflow:not([data-empty="true"]) .mc-streamwrap {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
 }
-
-/* 副本容器：fixed 钉满视口（与真壁纸逐像素对齐的取景盒），整体垫到滚动内容之下。
-   fixed + 非 auto z-index 自带 stacking context，::before/::after/视频副本都封在它内部，
-   合成滚动后的玻璃只在滚动子树内取景也能糊到整套副本 */
-:root[data-wallpaper="true"] .mc-stream__bg {
-  position: fixed;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-}
-
-/*
- * 空态（新建对话）没有消息内容：底部淡出蒙版和壁纸副本都用不上，而且副本是钉在
- * 视口上的固定层，切进空态时蒙版表面要跟着收缩，慢半帧会从旧位置向输入框闪出
- * 一块亮壁纸。空态直接不挂，切换那一帧就是干净的。
- */
-:root[data-wallpaper="true"] .mc-chatflow[data-empty="true"] .mc-streamwrap {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-:root[data-wallpaper="true"] .mc-chatflow[data-empty="true"] .mc-stream__bg {
-  display: none;
-}
-
-/* 位图壁纸副本：容器已钉满视口，铺满容器即可。参数与 mc-appbg__media 一一对应（cover / 透明度 / 滤镜 / 1.04 放大），
-   保证与真壁纸逐像素对齐。蒙版根之内，专供各玻璃的 backdrop-filter 糊。
-   视频壁纸放不了位图，这层让位给 .mc-stream__bgvideo（变量也不会被赋值） */
-:root[data-wallpaper="true"]:not([data-wallpaper-video="true"]) .mc-stream__bg::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-color: var(--bg);
-  background-image:
-    linear-gradient(rgb(0 0 0 / var(--wallpaper-dim, 0)), rgb(0 0 0 / var(--wallpaper-dim, 0))),
-    var(--wallpaper-image);
-  background-size: cover;
-  background-position: 50% 50%;
-  opacity: var(--wallpaper-opacity, 1);
-  filter: var(--wallpaper-filter, none);
-  transform: var(--wallpaper-transform, none);
-}
-
-/* 视频壁纸副本（MessageList 渲染的 <video>）：铺满副本容器，与 mc-appbg__media 同一套配方，强制静音 */
-:root[data-wallpaper="true"] .mc-stream__bgvideo {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: var(--wallpaper-opacity, 1);
-  filter: var(--wallpaper-filter, none);
-  transform: var(--wallpaper-transform, none);
-}
-/* 副本同样垫一张首帧静图：循环接缝处一起淡化，玻璃采样不会突然跳帧 */
-:root[data-wallpaper="true"] .mc-stream__bgstill,
-:root[data-wallpaper="true"] .mc-stream__bgclip {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-/* 亮度压暗层：与真背景一致，玻璃采样才不会有色差 */
-:root[data-wallpaper="true"] .mc-stream__bgdim {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: rgb(0 0 0 / var(--wallpaper-dim, 0));
-}
-
-/* 面板压暗副本：玻璃原本能糊到内容面板那层半透明压暗，蒙版根把它隔在了根外，
-   这里在壁纸副本之上补回同一层配方，玻璃观感维持不变 */
-:root[data-wallpaper="true"] .mc-stream__bg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: color-mix(in srgb, var(--bg) calc(var(--wallpaper-ui, 0.72) * 100%), transparent);
-}
-
-/*
- * 滚动期间卡片玻璃全程保持，观感与静止时逐像素一致（用户明确要求）。
- * 滚动本身走合成器线程（基础规则 will-change: scroll-position，壁纸模式经
- * .mc-stream__bg 副本容器内置后也不再需要关玻璃降载），模糊由 GPU render
- * pass 每帧应用。data-scrolling 只负责暂停水墨动画——那是滚动期间唯一
- * 还在主线程跑的动画。
- */
 .mc-stream[data-scrolling="true"] .mc-ink {
   animation-play-state: paused;
 }
