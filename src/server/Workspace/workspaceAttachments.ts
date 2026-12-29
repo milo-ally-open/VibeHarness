@@ -1,11 +1,29 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, rmdir, statfs, unlink, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { basename, join, relative, isAbsolute, sep } from "node:path";
 
 export const MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024;
 export const MAX_ATTACHMENT_REQUEST_BYTES = Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 4096;
 export const MAX_STREAM_ATTACHMENT_BYTES = 512 * 1024 * 1024;
+export const MIN_ATTACHMENT_FREE_SPACE_BYTES = 1024 * 1024 * 1024;
+
+export function hasAttachmentStorageHeadroom(availableBytes: number, incomingBytes: number): boolean {
+  return Number.isFinite(availableBytes) && availableBytes >= MIN_ATTACHMENT_FREE_SPACE_BYTES + Math.max(0, incomingBytes);
+}
+
+async function assertAttachmentStorageHeadroom(root: string, incomingBytes: number): Promise<void> {
+  let availableBytes: number;
+  try {
+    const usage = await statfs(root);
+    availableBytes = usage.bavail * usage.bsize;
+  } catch {
+    throw new RangeError("Upload canceled because available workspace disk space could not be checked.");
+  }
+  if (!hasAttachmentStorageHeadroom(availableBytes, incomingBytes)) {
+    throw new RangeError("Upload canceled to keep at least 1 GiB free on the workspace drive. Free disk space and retry.");
+  }
+}
 
 function validateAttachmentName(name: string) {
   if (!name || name !== basename(name) || /[\\/\x00-\x1f<>:"|?*]/.test(name)
@@ -28,6 +46,7 @@ export async function saveWorkspaceAttachment(root: string, name: string, data: 
   if (bytes.length > MAX_ATTACHMENT_BYTES) throw new RangeError("Attachment exceeds the 16 MiB limit.");
   if (bytes.toString("base64") !== data) throw new TypeError("Attachment content must be valid base64.");
 
+  await assertAttachmentStorageHeadroom(root, bytes.length);
   const { path, destination } = await createAttachmentDirectory(root);
   await writeFile(join(destination, name), bytes, { flag: "wx" });
   return { path: `${path}/${name}`, name };
@@ -65,6 +84,7 @@ export async function streamWorkspaceAttachment(root: string, name: string, requ
   if (declared && (!/^\d+$/.test(declared) || Number(declared) > MAX_STREAM_ATTACHMENT_BYTES)) {
     throw new RangeError("Attachment exceeds the 512 MiB limit.");
   }
+  await assertAttachmentStorageHeadroom(root, declared ? Number(declared) : MAX_STREAM_ATTACHMENT_BYTES);
   const { path, destination } = await createAttachmentDirectory(root);
   const target = join(destination, name);
   let file: Awaited<ReturnType<typeof open>> | undefined;

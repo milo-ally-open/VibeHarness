@@ -60,7 +60,7 @@ YOU NEED TO THIS AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BU
 
 - `.codex/` 是本机工作记录，受 `.gitignore` 保护。不要使用 `git add -f`。`1c5bf17` 已从 `main` 当前树移除所有已跟踪的 `.codex` 文件并保留本地副本。旧提交历史仍包含这些文件，未经用户明确授权不要重写 `main` 历史或 force-push。
 - 脚本迁移后入口位于 `scripts/build/`、`scripts/check/`、`scripts/package/`、`scripts/runtimes/` 和 `scripts/test/`。迁移引用已检查，Read 测试 63 项、脚本测试 19 项、文档链接检查通过。每次迁移后仍需检查 `package.json`、文档和 GitHub Actions 的入口。
-- 尚未完成的产品目标包括完整核验多模态 Read、主动上传、`@` 文件引用和图片预览缩放。不要因局部测试通过就宣称整个目标完成。
+- 尚未完成的产品目标包括端到端核验多模态 Read、主动上传和 `@` 文件引用；图片预览缩放已实现直接滚轮/快捷键/拖拽平移，仍需桌面交互验证。不要因局部测试通过就宣称整个目标完成。
 - `1c5bf17` 的 Windows、Linux 和 macOS CI 已通过。每次推送后都要核验最新 `main` 的 CI 结果。
 - 工作区仍有未提交的 Monaco 编辑器改动。先检查改动目的和相关测试，再决定是否提交，不能顺手混入无关更改。
 
@@ -71,4 +71,5 @@ YOU NEED TO THIS AGENTS.md  EVERY TIME ! SO THAT YOU'LL KNOW WHAT TO DO NEXT, BU
 - 2026-12-29 本地验收：`bun run test` 完成 13 批、1,409 项测试，0 失败，构建与类型检查通过。脚本测试 19 项通过，项目文档链接检查覆盖 10 个文档文件且通过。
 - 同次构建的 Vite 告警指出多个压缩 chunk 超过 500 kB。产物探针测得 `ts.worker` 为 6.96 MB，`workspaceExtendedOfficeEditor` 为 4.08 MB。快速压缩估算中，gzip level 1 分别为 2.18 MB 与 2.02 MB，Brotli quality 3 分别为 1.43 MB 与 1.46 MB。这些结果不是构建失败，但暴露了编辑器加载体积风险。
 - 2026-12-29 Workspace 图片预览缩放：普通滚轮之前只滚动视口，放大需要 Ctrl/Command 滚轮或工具栏按钮，容易被误认为缩放锁定。现改为指针位置锚定的普通滚轮缩放，补充键盘 `+` / `-` / `0` / `1`、滚动设备单位归一、1%–1600% 限幅和拖拽平移状态反馈。缩放单测 2 项通过，`bun run check:types`（包含构建和源码洁净度）通过；尚未做桌面交互手测。
+- 2026-12-29 主动上传磁盘余量：附件会保存在所选工作区的 `.vibeharness/attachments/`，原有 512 MiB 单文件上限无法避免连续上传耗尽工作区所在盘。现在上传前用 `statfs` 检查目标盘容量，并为系统保留 1 GiB；容量不足或无法确认容量时拒绝上传。附件与工作区路由定向测试 16 项通过，`bun run check:types` 通过。实现未新增依赖、缓存或后台清理任务。
 - 2026-12-29 Read 图像格式缺口：工作区文件类型已识别 AVIF、BMP、ICO、TIFF，但 Read 的视觉路由未覆盖它们；Electron `nativeImage` 跨平台保证范围仅 PNG/JPEG，原 TIFF 在本地 canvas 路径会报 Unsupported image type。期望这些格式进入视觉读取并在宿主不支持时可控转换，实际之前会被当作二进制文本或 TIFF 读取失败。已补扩展名路由、签名验证和模型兼容转换，并以按需 UTIF 解码器覆盖 TIFF 本地回退。当前 TIFF 读取首个 IFD，源文件上限 16 MiB、图像像素上限 40 MP。定向 Read 测试 68 项通过，完整 `bun run test` 的 13 批全部通过；构建和类型检查通过，Vite 仍报告既有大 chunk 警告。

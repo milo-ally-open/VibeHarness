@@ -2,7 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { saveWorkspaceAttachment } from "./workspaceAttachments.js";
+import {
+  hasAttachmentStorageHeadroom,
+  MIN_ATTACHMENT_FREE_SPACE_BYTES,
+  saveWorkspaceAttachment,
+} from "./workspaceAttachments.js";
 
 const roots: string[] = [];
 async function root() {
@@ -20,6 +24,12 @@ test("stores independent attachments and excludes them from Git", async () => {
   expect(first.path).not.toBe(second.path);
   expect(await readFile(join(path, first.path))).toEqual(bytes);
   expect(await readFile(join(path, ".vibeharness", "attachments", ".gitignore"), "utf8")).toBe("*\n");
+});
+
+test("attachment uploads preserve the one GiB free-space reserve", () => {
+  expect(hasAttachmentStorageHeadroom(MIN_ATTACHMENT_FREE_SPACE_BYTES + 100, 100)).toBe(true);
+  expect(hasAttachmentStorageHeadroom(MIN_ATTACHMENT_FREE_SPACE_BYTES + 99, 100)).toBe(false);
+  expect(hasAttachmentStorageHeadroom(Number.NaN, 0)).toBe(false);
 });
 
 test("rejects traversal, invalid encodings, and Windows device names", async () => {
