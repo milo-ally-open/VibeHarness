@@ -23,6 +23,10 @@ on:
       - "bun.lock"
       - ".github/workflows/tool-runtimes.yml"
 
+concurrency:
+  group: tool-runtimes-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   native:
     strategy:
