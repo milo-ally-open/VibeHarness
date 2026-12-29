@@ -436,7 +436,7 @@ export async function readWorkspaceFile(
     }
     const appendVisual = (content: string) => ({
       content: content + (visual?.note ?? "") + (options.pages && (options.offset !== undefined || options.limit !== undefined)
-        ? "\nPDF pages takes precedence over offset/limit." : ""),
+        ? "\nPDF page selection used pages; offset/limit were ignored. Omit offset and limit for PDF reads." : ""),
       ...(visual?.images.length ? { images: visual.images } : {}),
     });
     if (!pdf) return appendVisual("PDF visual preview.");
@@ -563,8 +563,8 @@ export const read = definePlugin({
     definition: {
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
-        + "Use offset/limit for text lines or spreadsheet rows. For PDF page selection, use pages like 1-5 or 1-3,7; "
-        + "pages takes precedence if offset or limit are also present. "
+        + "Use offset/limit for text lines or spreadsheet rows. For PDF page selection, pass pages like 1-5 or 1-3,7 and omit offset/limit. "
+        + "Do not combine pages with offset or limit. Older offset/limit-only PDF calls remain accepted for compatibility, but new PDF calls must use pages. "
         + "For long PDF pages, resume text with pages and page_text_offset as indicated in the result. "
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "

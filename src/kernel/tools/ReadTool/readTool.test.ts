@@ -460,7 +460,10 @@ test("read tool directs PDF pagination through pages", async () => {
   const { runtime } = await startReadRuntime();
   try {
     const definition = runtime.get(ToolCatalogToken).list().find((tool) => tool.definition.name === "read")?.definition;
-    expect(definition?.description).toContain("For PDF page selection, use pages");
+    expect(definition?.description).toContain("For PDF page selection, pass pages");
+    expect(definition?.description).toContain("omit offset/limit");
+    expect(definition?.description).toContain("Do not combine pages with offset or limit");
+    expect(definition?.description).toContain("Older offset/limit-only PDF calls remain accepted for compatibility");
     expect(definition?.description).not.toContain("offset/limit select PDF pages");
   } finally {
     await runtime.dispose();
@@ -484,7 +487,7 @@ test("read tool ignores a PDF page range when reading an ordinary text file", as
   }
 });
 
-test("PDF pages take precedence over text pagination without dropping selected content", async () => {
+test("PDF pages ignore text pagination fields and keep legacy aliases compatible", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   await writeFile(join(workspaceRoot, "report.pdf"), createPdf([
     "First page contains readable text for the PDF pagination test.",
@@ -498,7 +501,8 @@ test("PDF pages take precedence over text pagination without dropping selected c
     expect(result.isError).not.toBe(true);
     expect(result.content).toContain("[page 2]");
     expect(result.content).toContain("Second page contains readable text");
-    expect(result.content).toContain("pages takes precedence");
+    expect(result.content).toContain("PDF page selection used pages; offset/limit were ignored");
+    expect(result.content).toContain("Omit offset and limit for PDF reads");
     expect(result.content).not.toContain("First page contains");
     const aliased = await catalog.execute("read", {
       path: "report.pdf", offset: 2, limit: 1,

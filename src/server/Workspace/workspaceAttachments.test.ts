@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,12 +19,31 @@ afterEach(async () => { await Promise.all(roots.splice(0).map((path) => rm(path,
 
 test("stores independent attachments and excludes them from Git", async () => {
   const path = await root();
+  execFileSync("git", ["init", "--quiet"], { cwd: path, stdio: "ignore" });
   const bytes = Buffer.from([0, 1, 2, 255]);
   const first = await saveWorkspaceAttachment(path, "数据.xlsx", bytes.toString("base64"));
   const second = await saveWorkspaceAttachment(path, "数据.xlsx", bytes.toString("base64"));
   expect(first.path).not.toBe(second.path);
   expect(await readFile(join(path, first.path))).toEqual(bytes);
-  expect(await readFile(join(path, ".vibeharness", "attachments", ".gitignore"), "utf8")).toBe("*\n");
+  const ignorePath = join(path, ".vibeharness", "attachments", ".gitignore");
+  expect(await readFile(ignorePath, "utf8")).toBe("# VibeHarness-managed attachment privacy\n*\n");
+  execFileSync("git", ["check-ignore", "--quiet", "--", first.path], { cwd: path, stdio: "ignore" });
+  execFileSync("git", ["check-ignore", "--quiet", "--", second.path], { cwd: path, stdio: "ignore" });
+});
+
+test("preserves an existing attachment ignore file and appends a final privacy rule", async () => {
+  const path = await root();
+  const ignorePath = join(path, ".vibeharness", "attachments", ".gitignore");
+  await mkdir(join(path, ".vibeharness", "attachments"), { recursive: true });
+  await writeFile(ignorePath, "# workspace-specific attachment rules\n!keep-this-rule\n", "utf8");
+  execFileSync("git", ["init", "--quiet"], { cwd: path, stdio: "ignore" });
+
+  const attachment = await saveWorkspaceAttachment(path, "private-notes.pdf", Buffer.from("private").toString("base64"));
+
+  expect(await readFile(ignorePath, "utf8")).toBe(
+    "# workspace-specific attachment rules\n!keep-this-rule\n# VibeHarness-managed attachment privacy\n*\n",
+  );
+  execFileSync("git", ["check-ignore", "--quiet", "--", attachment.path], { cwd: path, stdio: "ignore" });
 });
 
 test("attachment uploads preserve the one GiB free-space reserve", () => {
