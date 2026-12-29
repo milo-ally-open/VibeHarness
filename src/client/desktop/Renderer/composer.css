@@ -1966,9 +1966,7 @@
 .mc-slashmenu__list > li { min-width: 0; }
 .mc-slashmenu__title {
   flex: 0 0 auto;
-  max-width: calc(100% - 36px);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   font-size: var(--fs-sm);
   color: var(--fg);
   font-weight: var(--fw-medium);
@@ -2041,9 +2039,7 @@
 .mc-addmenu__item > svg, .mc-addmenu__item > img { flex: none; color: var(--fg-subtle); width: 16px; height: 16px; }
 .mc-addmenu__item > span {
   flex: 0 0 auto;
-  max-width: calc(100% - 34px);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .mc-addmenu__item > small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-subtle); font-size: var(--fs-xs); }
 @media (max-width: 560px) {
