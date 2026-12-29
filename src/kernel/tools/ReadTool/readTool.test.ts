@@ -520,11 +520,11 @@ test("PDF pages ignore text pagination fields and keep legacy aliases compatible
   }
 });
 
-test("read resumes text from a dense PDF page through the tool contract", async () => {
+test("read resumes dense PDF text and ignores PDF-only offsets on Markdown with actionable guidance", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime();
   const lines = [...Array.from({ length: 65 }, () => "A".repeat(78)), "ENDMARKER"];
   await writeFile(join(workspaceRoot, "dense.pdf"), createPdf([lines.join("\n")]));
-  await writeFile(join(workspaceRoot, "notes.txt"), "ordinary text");
+  await writeFile(join(workspaceRoot, "notes.md"), "ordinary Markdown text");
   try {
     const catalog = runtime.get(ToolCatalogToken);
     const context = { sessionId: "session-1", runId: "run-pdf-continuation" };
@@ -536,8 +536,11 @@ test("read resumes text from a dense PDF page through the tool contract", async 
     }, context);
     expect(next.isError).not.toBe(true);
     expect(next.content).toContain("ENDMARKER");
-    const invalid = await catalog.execute("read", { path: "notes.txt", page_text_offset: 1 }, context);
-    expect(invalid.isError).toBe(true);
+    const markdown = await catalog.execute("read", { path: "notes.md", page_text_offset: 1 }, context);
+    expect(markdown.isError).not.toBe(true);
+    expect(markdown.content).toContain("ordinary Markdown text");
+    expect(markdown.content).toContain("Ignored the PDF-only page_text_offset for this non-PDF file");
+    expect(markdown.content).toContain("offset=1 and limit=400");
   } finally {
     await runtime.dispose();
   }
@@ -559,6 +562,12 @@ test("read renders selected PDF pages for vision models and can omit images", as
     const imageOnly = await catalog.execute("read", { path: "diagram.pdf", pages: "2", modality: "image" }, context);
     expect(imageOnly.images?.[0]?.label).toBe("PDF page 2");
     expect(imageOnly.content).not.toContain("Page two");
+    const staleTextOffset = await catalog.execute("read", {
+      path: "diagram.pdf", pages: "2", modality: "image", page_text_offset: 1,
+    }, context);
+    expect(staleTextOffset.isError).not.toBe(true);
+    expect(staleTextOffset.images?.[0]?.label).toBe("PDF page 2");
+    expect(staleTextOffset.content).toContain("Ignored page_text_offset because this PDF was read in image-only mode");
     const both = await catalog.execute("read", { path: "diagram.pdf", pages: "2", modality: "both" }, context);
     expect(both.content).toContain("Page two");
     expect(both.images?.[0]?.label).toBe("PDF page 2");

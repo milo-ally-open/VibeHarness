@@ -82,7 +82,7 @@ const readInputSchema = z.object({
   offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. PDF page selection uses pages."),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows. PDF page selection uses pages."),
   pages: z.string().trim().min(1).max(200).optional().describe("Use for PDF page selection, such as 1-5 or 1-3,7. Do not use offset or limit to select PDF pages."),
-  page_text_offset: z.number().int().min(1).optional().describe("Resume long PDF page text at this 1-based UTF-16 character offset. Select exactly one page with pages."),
+  page_text_offset: z.number().int().min(1).optional().describe("PDF text continuation only: resume one selected page at this 1-based UTF-16 character offset. For Markdown, code, and other files, use path with optional offset/limit; this PDF-only field is ignored with an explanation."),
   sheet: z.string().trim().min(1).max(255).optional().describe("Spreadsheet tab name."),
   modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
   include_images: z.boolean().optional().describe("Legacy auto-mode switch for document images. Prefer modality."),
@@ -278,7 +278,7 @@ export interface WorkspaceReadOptions {
   readonly allowOutsideWorkspace?: boolean;
 }
 
-export async function readWorkspaceFile(
+async function readWorkspaceFileImpl(
   root: string,
   protectedRoot: string,
   path: string,
@@ -305,9 +305,7 @@ export async function readWorkspaceFile(
   const wantsText = modality !== "image";
   const wantsImage = modality !== "text";
   const explicitVisual = options.modality === "image" || options.modality === "both" || Boolean(options.pages && wantsImage);
-  if (options.pageTextOffset !== undefined && (extname(target).toLowerCase() !== ".pdf" || !wantsText)) {
-    throw new Error("page_text_offset is only available when reading PDF text.");
-  }
+  const isPdf = extname(target).toLowerCase() === ".pdf";
 
   if (AUDIO_EXTENSIONS.has(extname(target).toLowerCase())) {
     if (wantsImage) throw new Error('Audio visual previews are unavailable. Use modality="text" for audio metadata.');
@@ -405,7 +403,7 @@ export async function readWorkspaceFile(
     };
   }
 
-  if (extname(target).toLowerCase() === ".pdf") {
+  if (isPdf) {
     if (metadata.size > MAX_PDF_BYTES) throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
     const bytes = await readFile(target, options.signal ? { signal: options.signal } : undefined);
     if (bytes.byteLength > MAX_PDF_BYTES) throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
@@ -527,6 +525,27 @@ export async function readWorkspaceFile(
   };
 }
 
+export async function readWorkspaceFile(
+  root: string,
+  protectedRoot: string,
+  path: string,
+  options: WorkspaceReadOptions = {},
+): Promise<{
+  readonly content: string;
+  readonly contentHash?: string;
+  readonly images?: readonly ImageAttachment[];
+}> {
+  const result = await readWorkspaceFileImpl(root, protectedRoot, path, options);
+  const isPdf = extname(path).toLowerCase() === ".pdf";
+  const modality = resolveReadModality(path, options.modality, options.vision === true, options.includeImages);
+  const ignoredPageTextOffset = options.pageTextOffset !== undefined && (!isPdf || modality === "image");
+  if (!ignoredPageTextOffset) return result;
+  const guidance = isPdf
+    ? 'Ignored page_text_offset because this PDF was read in image-only mode. To continue PDF text, use pages="<one page>" with modality="text" or "both".'
+    : "Ignored the PDF-only page_text_offset for this non-PDF file. Read it by path; for a Markdown, code, or skill line range, use offset=1 and limit=400.";
+  return { ...result, content: `${result.content}\n${guidance}` };
+}
+
 export const read = definePlugin({
   name: "@vibeharness/agent.read",
   version: "0.1.0",
@@ -563,9 +582,11 @@ export const read = definePlugin({
     definition: {
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
-        + "Use offset/limit for text lines or spreadsheet rows. For PDF page selection, pass pages like 1-5 or 1-3,7 and omit offset/limit. "
+        + "For ordinary Markdown, code, and skill files, pass path; use offset/limit only to read a line range (for example offset=1, limit=400). "
+        + "Do not send PDF-only page_text_offset for ordinary files. If it is supplied for another format, it is ignored and the result explains the correct text arguments. "
+        + "For PDF page selection, pass pages like 1-5 or 1-3,7 and omit offset/limit. "
         + "Do not combine pages with offset or limit. Older offset/limit-only PDF calls remain accepted for compatibility, but new PDF calls must use pages. "
-        + "For long PDF pages, resume text with pages and page_text_offset as indicated in the result. "
+        + "For a long PDF page only, resume text with exactly one pages selection, modality=text, and page_text_offset as indicated in the result. "
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
         + "Auto uses inexpensive embedded images for Office files. PDF renders at most 8 pages per request. "
