@@ -7,6 +7,7 @@ import { GitDiffView } from "./Git/diffView.js";
 import { BranchSwitchErrorNotice, type GitBranchFailure } from "./Git/branchSwitchError.js";
 import { reconcileContextUsage, resolveActiveContextUsage, resolveDisplayContextWindow } from "./Chat/contextUsage.js";
 import { createModelWriteQueue } from "./Models/modelWriteQueue.js";
+import { createSessionMutationQueue } from "./Sessions/sessionMutationQueue.js";
 import { BranchDialog } from "./Git/branchDialog.js";
 import { resolveGitFolderSelection } from "./Git/repositorySelection.js";
 import { GitChangesPanel } from "./Git/changesPanel.js";
@@ -660,6 +661,7 @@ function App() {
   const workspaceSessionSnapshotGateRef = useRef(createWorkspaceSessionSnapshotGate());
   const sessionCacheRef = useRef(createSessionDetailCache<Session>({ maxEntries: 16 }));
   const modelWriteQueueRef = useRef(createModelWriteQueue<NonNullable<Session["usage"]>>());
+  const sessionMutationsRef = useRef(createSessionMutationQueue());
   const hoverPrefetchTimerRef = useRef<number | null>(null);
   const [loadingSessionId, setLoadingSessionId] = useState<string | null>(null);
   const [loadingFullHistory, setLoadingFullHistory] = useState(false);
@@ -2738,30 +2740,35 @@ function App() {
     preserveOnFailure = false,
   ): Promise<boolean> {
     const target = targetSession === undefined ? session : targetSession;
-    const intentRevision = ++composerModeRevisionRef.current;
-    composerModeRef.current = next;
-    setComposerMode(next);
+    const isCurrentTarget = !target || sessionIdRef.current === target.id;
+    const intentRevision = isCurrentTarget ? ++composerModeRevisionRef.current : composerModeRevisionRef.current;
+    if (isCurrentTarget) {
+      composerModeRef.current = next;
+      setComposerMode(next);
+    }
     if (!target) {
       pendingComposerModeRef.current = next !== "default";
       if (next === "default") localStorage.removeItem("vibeharness.pendingComposerMode");
       else localStorage.setItem("vibeharness.pendingComposerMode", next);
       return true;
     }
-    pendingComposerModeRef.current = false;
-    localStorage.removeItem("vibeharness.pendingComposerMode");
-    if ((target.mode ?? "default") === next) return true;
+    if (isCurrentTarget) {
+      pendingComposerModeRef.current = false;
+      localStorage.removeItem("vibeharness.pendingComposerMode");
+    }
+    if (!sessionMutationsRef.current.hasPending(target.id) && (target.mode ?? "default") === next) return true;
     try {
-      await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(target.id)}/mode`, {
+      await sessionMutationsRef.current.run(target.id, () => api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(target.id)}/mode`, {
         method: "PUT",
         body: JSON.stringify({ mode: next }),
-      }, sessionWorkspaceRef.current.get(target.id) ?? workspace);
+      }, sessionWorkspaceRef.current.get(target.id) ?? workspace));
       setSession((current) => current?.id === target.id
         ? { ...current, mode: next }
         : current);
-      if (composerModeRevisionRef.current === intentRevision) setComposerMode(next);
+      if (sessionIdRef.current === target.id && composerModeRevisionRef.current === intentRevision) setComposerMode(next);
       return true;
     } catch (error) {
-      if (composerModeRevisionRef.current !== intentRevision) return false;
+      if (sessionIdRef.current !== target.id || composerModeRevisionRef.current !== intentRevision) return false;
       setStatus(translate("mainRuntime.switchModeError", { error: error instanceof Error ? error.message : String(error) }));
       if (!preserveOnFailure) {
         const previousMode = target.mode ?? "default";
@@ -2822,26 +2829,30 @@ function App() {
     const targetSession = target ?? await createSession(workspace);
     if (!targetSession) return undefined;
     try {
-      const result = await api<{ goal?: SessionGoal }>(
+      const result = await sessionMutationsRef.current.run(targetSession.id, () => api<{ goal?: SessionGoal }>(
         `/api/sessions/${encodeURIComponent(targetSession.id)}/goal`,
         {
           method: "PUT",
           body: JSON.stringify({ action, ...(objective === undefined ? {} : { objective }) }),
         },
         sessionWorkspaceRef.current.get(targetSession.id) ?? workspace,
-      );
+      ));
       const next: Session = {
         ...targetSession,
         goal: result.goal,
         ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}),
         ...(action === "clear" ? { mode: "default" as const } : {}),
       };
-      setSession((current) => current?.id === targetSession.id ? { ...current, ...next } : current);
+      setSession((current) => current?.id === targetSession.id ? {
+        ...current, goal: next.goal,
+        ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}),
+        ...(action === "clear" ? { mode: "default" as const } : {}),
+      } : current);
       setSessions((items) => items.map((item) => item.id === targetSession.id
         ? { ...item, ...(action === "set" || action === "edit" ? { mode: "goal" as const } : {}),
           ...(action === "clear" ? { mode: "default" as const } : {}) }
         : item));
-      if (action === "set" || action === "edit") {
+      if ((action === "set" || action === "edit") && sessionIdRef.current === targetSession.id) {
         composerModeRef.current = "goal";
         setComposerMode("goal");
         localStorage.removeItem("vibeharness.pendingComposerMode");
@@ -3170,13 +3181,14 @@ function App() {
     setSessionState: typeof setOpenedSubagentSession,
     setErrorState: (message: string) => void,
   ): Promise<boolean> {
-    if (!targetSession || (targetSession.mode ?? "default") === next) return true;
+    if (!targetSession || (!sessionMutationsRef.current.hasPending(targetSession.id)
+      && (targetSession.mode ?? "default") === next)) return true;
     const workspacePath = sessionWorkspaceRef.current.get(targetSession.id) ?? workspace;
     try {
-      await api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(targetSession.id)}/mode`, {
+      await sessionMutationsRef.current.run(targetSession.id, () => api<{ mode: ComposerMode }>(`/api/sessions/${encodeURIComponent(targetSession.id)}/mode`, {
         method: "PUT",
         body: JSON.stringify({ mode: next }),
-      }, workspacePath);
+      }, workspacePath));
       setSessionState((current) => current?.id === targetSession.id
         ? { ...current, mode: next }
         : current);
@@ -3691,10 +3703,10 @@ function App() {
       });
       void modelWriteQueueRef.current.enqueue(
         sessionId, session.model ?? modelRef.current,
-        () => api<{ model: string; usage: NonNullable<Session["usage"]> }>(
+        () => sessionMutationsRef.current.run(sessionId, () => api<{ model: string; usage: NonNullable<Session["usage"]> }>(
           `/api/sessions/${encodeURIComponent(sessionId)}/model`,
           { method: "PUT", body: JSON.stringify({ model: modelId }) },
-        ),
+        )),
         ({ committed, failure }) => {
           const update = (current: Session): Session => ({
             ...current, model: committed.model, ...(committed.usage ? { usage: committed.usage } : {}),
@@ -4215,9 +4227,7 @@ function App() {
     // A model change writes session metadata. Finish that write before changing
     // the mode or starting a run, both of which also mutate the session.
     const savedSelection = await modelWriteQueueRef.current.waitForIdle(targetSession.id);
-    const modelForSend = savedSelection?.model
-      || (sessionIdRef.current === targetSession.id ? sessionModelRef.current : targetSession.model)
-      || model;
+    await sessionMutationsRef.current.waitForIdle(targetSession.id);
     if (modeForSend === "goal") {
       if (targetSession.goal?.status === "paused") {
         setStatus(translate("mainRuntime.goalPausedSendBlocked"));
@@ -4233,6 +4243,11 @@ function App() {
       }
     }
     if (!await persistComposerMode(modeForSend, targetSession, true)) return;
+    const finalSelection = await modelWriteQueueRef.current.waitForIdle(targetSession.id);
+    await sessionMutationsRef.current.waitForIdle(targetSession.id);
+    const modelForSend = finalSelection?.model
+      || (sessionIdRef.current === targetSession.id ? sessionModelRef.current : savedSelection?.model ?? targetSession.model)
+      || model;
     const sentSessionId = targetSession.id;
     const sentWorkspace = sessionWorkspaceRef.current.get(sentSessionId) ?? workspace;
     const sentFolders = workspaceDefinitions[sentWorkspace]?.folders ?? [];
