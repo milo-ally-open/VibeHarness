@@ -67,6 +67,19 @@ test("session checkpoint routes list and restore write/edit snapshots", async ()
       checkpoints: [{ id: "checkpoint-run", status: "complete" }],
     });
 
+    const diffed = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/checkpoints/checkpoint-run/diff?path=${encodeURIComponent("restore.txt")}`,
+    );
+    expect(diffed.status).toBe(200);
+    expect(await diffed.json()).toMatchObject({
+      diff: { path: "restore.txt", before: "original", after: "modified" },
+    });
+
+    const missingDiff = await fetch(
+      `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/checkpoints/checkpoint-run/diff?path=${encodeURIComponent("missing.txt")}`,
+    );
+    expect(missingDiff.status).toBe(404);
+
     const restored = await fetch(
       `${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/checkpoints/checkpoint-run/restore`,
       { method: "POST" },

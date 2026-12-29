@@ -79,7 +79,7 @@ export type TrajectoryCheckpoint = {
   readonly id: string;
   readonly runId?: string;
   readonly createdAt: string;
-  readonly status: "pending" | "complete" | "restored";
+  readonly status: "pending" | "complete" | "restoring" | "restored";
   readonly files: readonly {
     readonly path: string;
     readonly restorable: boolean;

@@ -10,7 +10,11 @@ import {
   type ConversationMessage,
 } from "@vibeharness/sdk";
 import { ModelProviderToken, type ModelProvider } from "@vibeharness/model";
-import { SessionDirectoryToken } from "../../kernel/context/Sessions/sessions.js";
+import {
+  SessionDirectoryToken,
+  appendPersistentSessionUsage,
+} from "../../kernel/context/Sessions/sessions.js";
+import { readCompactionHistory } from "../../kernel/context/Turns/turnJournal.js";
 import {
   projectCompactedMessages,
   readCompactionSnapshot,
@@ -111,11 +115,31 @@ test("manual compaction persists a local extract when the provider socket resets
       { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    const firstBody = await response.json() as {
+      success: boolean;
+      compactedMessages: number;
+      durable: boolean;
+      usedLocalFallback: boolean;
+      usage: { contextUsage: { usedTokens: number; source: string } };
+      compactions: Array<{ status?: string; mode?: string; providerId: string }>;
+    };
+    expect(firstBody).toMatchObject({
       success: true,
       compactedMessages: 3,
       durable: true,
       usedLocalFallback: true,
+      usage: {
+        contextUsage: {
+          source: "estimate",
+        },
+      },
+      compactions: [
+        {
+          providerId: "disconnecting-provider",
+          status: "completed",
+          mode: "summary",
+        },
+      ],
     });
 
     const snapshot = await readCompactionSnapshot(directory, sessionId);
@@ -137,11 +161,36 @@ test("manual compaction persists a local extract when the provider socket resets
       { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
     );
     expect(localResponse.status).toBe(200);
-    expect(await localResponse.json()).toEqual({
+    const localBody = await localResponse.json() as {
+      success: boolean;
+      compactedMessages: number;
+      durable: boolean;
+      usedLocalFallback: boolean;
+      usage: { contextUsage: { source: string } };
+      compactions: Array<{ providerId: string; status?: string; mode?: string }>;
+    };
+    expect(localBody).toMatchObject({
       success: true,
       compactedMessages: 3,
       durable: true,
       usedLocalFallback: true,
+      usage: {
+        contextUsage: {
+          source: "estimate",
+        },
+      },
+      compactions: [
+        {
+          providerId: "disconnecting-provider",
+          status: "completed",
+          mode: "summary",
+        },
+        {
+          providerId: "local",
+          status: "completed",
+          mode: "summary",
+        },
+      ],
     });
     expect(providerCompactionCalls).toBe(1);
   } finally {
@@ -231,6 +280,225 @@ test("session mode changes hold the mutation lock across asynchronous session re
     expect(mutatingSessions.has(sessionId)).toBe(false);
   } finally {
     releaseRead();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("manual compaction uses body.model, invalidates stale usage anchor, and records turnJournal lifecycle", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-manual-compaction-model-"));
+  temporaryDirectories.push(directory);
+  const sessionId = "body-model-session";
+  const largeHistory = "x".repeat(4_000);
+  const messages: readonly ConversationMessage[] = [
+    { role: "user", content: largeHistory },
+    { role: "assistant", content: largeHistory },
+    { role: "user", content: "Recent question" },
+    { role: "assistant", content: "Recent answer" },
+  ];
+  const session = {
+    id: sessionId,
+    createdAt: new Date("2026-12-16T00:00:00.000Z"),
+    updatedAt: new Date("2026-12-16T00:00:01.000Z"),
+    messages,
+  };
+  await mkdir(directory, { recursive: true });
+  await appendPersistentSessionUsage(directory, sessionId, {
+    source: "chat",
+    inputTokens: 180_000,
+    outputTokens: 1_000,
+    runId: "pre-compact-run",
+    roundId: "pre-compact-run:1",
+    providerId: "deepseek",
+    model: "deepseek/deepseek-chat",
+    contextWindow: 128_000,
+    messageCount: 4,
+    contextBreakdown: {
+      system: 1_000,
+      tools: 2_000,
+      skills: 500,
+      messages: 176_500,
+      other: 0,
+    },
+  });
+
+  const seenModels: Array<string | undefined> = [];
+  const services = new Map<unknown, unknown>([
+    [SessionStoreToken, { get: async () => session }],
+    [SessionDirectoryToken, directory],
+    [ModelProviderToken, {
+      id: "deepseek",
+      getCompactionReplayIdentity: async (modelId?: string) => {
+        seenModels.push(modelId);
+        return undefined;
+      },
+    } as unknown as ModelProvider],
+    [CompactionPolicyToken, {
+      compact: async (input: { model?: string; compactionId?: string }) => {
+        expect(typeof input.compactionId).toBe("string");
+        expect(input.compactionId!.length).toBeGreaterThan(0);
+        seenModels.push(input.model);
+        return [
+          { role: "user", content: "[Compacted summary]" },
+          { role: "assistant", content: "Recent answer" },
+        ];
+      },
+    }],
+  ]);
+  const runtime = {
+    has: (token: unknown) => services.has(token),
+    get: (token: unknown) => services.get(token),
+  } as unknown as AgentRuntime;
+  const activeRuns = { has: () => false } as unknown as ActiveRuns;
+  const mutatingSessions = new Set<string>();
+  const server = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    void handleSessionMutationRoutes({
+      method: request.method,
+      pathname,
+      request,
+      response,
+      runtime,
+      activeRuns,
+      mutatingSessions,
+    }).then((handled) => {
+      if (!handled && !response.writableEnded) response.writeHead(404).end();
+    }).catch((error: unknown) => {
+      if (!response.writableEnded) {
+        response.writeHead(500, { "content-type": "application/json" })
+          .end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("HTTP test server has no TCP address.");
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/sessions/${sessionId}/compact`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "deepseek/deepseek-chat" }),
+      },
+    );
+    expect(response.status).toBe(200);
+    const body = await response.json() as {
+      success: boolean;
+      compactedMessages: number;
+      durable: boolean;
+      usedLocalFallback: boolean;
+      usage: { contextUsage: { usedTokens: number; source: string; contextWindow?: number } };
+      compactions: Array<{ model?: string; providerId: string; status?: string; mode?: string }>;
+    };
+    expect(seenModels).toEqual(["deepseek/deepseek-chat", "deepseek/deepseek-chat"]);
+    expect(body).toMatchObject({
+      success: true,
+      compactedMessages: 2,
+      durable: true,
+      usedLocalFallback: false,
+      compactions: [
+        {
+          providerId: "deepseek",
+          model: "deepseek/deepseek-chat",
+          status: "completed",
+          mode: "summary",
+        },
+      ],
+    });
+    expect(body.usage.contextUsage.source).toBe("estimate");
+    expect(body.usage.contextUsage.usedTokens).toBeLessThan(10_000);
+    expect(body.usage.contextUsage.contextWindow).toBe(128_000);
+
+    const history = await readCompactionHistory(directory, sessionId);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      providerId: "deepseek",
+      model: "deepseek/deepseek-chat",
+      status: "completed",
+      mode: "summary",
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("manual compaction records failed status in turnJournal when compaction post-processing fails", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-manual-compaction-fail-"));
+  temporaryDirectories.push(directory);
+  const sessionId = "fail-compaction-session";
+  const session = {
+    id: sessionId,
+    createdAt: new Date("2026-12-16T00:00:00.000Z"),
+    updatedAt: new Date("2026-12-16T00:00:01.000Z"),
+    messages: [
+      { role: "user", content: "First message" },
+      { role: "assistant", content: "Second message" },
+    ],
+  };
+  await mkdir(directory, { recursive: true });
+  const services = new Map<unknown, unknown>([
+    [SessionStoreToken, { get: async () => session }],
+    [SessionDirectoryToken, directory],
+    [ModelProviderToken, {
+      id: "openai-api",
+    } as unknown as ModelProvider],
+    [CompactionPolicyToken, {
+      // Returning null triggers a TypeError in isProviderBound after compact() returns,
+      // exercising the failed journal path without falling back to local excerpt.
+      compact: async () => null,
+    }],
+  ]);
+  const runtime = {
+    has: (token: unknown) => services.has(token),
+    get: (token: unknown) => services.get(token),
+  } as unknown as AgentRuntime;
+  const activeRuns = { has: () => false } as unknown as ActiveRuns;
+  const mutatingSessions = new Set<string>();
+  const server = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+    void handleSessionMutationRoutes({
+      method: request.method,
+      pathname,
+      request,
+      response,
+      runtime,
+      activeRuns,
+      mutatingSessions,
+    }).then((handled) => {
+      if (!handled && !response.writableEnded) response.writeHead(404).end();
+    }).catch((error: unknown) => {
+      if (!response.writableEnded) {
+        response.writeHead(500, { "content-type": "application/json" })
+          .end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve());
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("HTTP test server has no TCP address.");
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/sessions/${sessionId}/compact`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "openai/gpt-5.4" }) },
+    );
+    expect(response.status).toBe(500);
+    const history = await readCompactionHistory(directory, sessionId);
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({
+      providerId: "openai-api",
+      model: "openai/gpt-5.4",
+      status: "failed",
+    });
+    expect(history[0]?.error).toBeTruthy();
+  } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

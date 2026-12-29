@@ -76,3 +76,27 @@ test("detects when a prompt cannot leave the model minimum response budget", () 
 test("does not invent an output limit when the model has not declared one", () => {
   expect(resolveOutputTokenBudget({ inputTokens: 2_000 })).toBeUndefined();
 });
+
+test("ignores internal vibeharness replay metadata when estimating conversation tokens", () => {
+  const baseMessage = {
+    role: "assistant" as const,
+    content: "Done.",
+    toolCalls: [{ id: "call-1", name: "read", arguments: { path: "src/app.ts" } }],
+  };
+  const baseTokens = estimateConversationTokens([baseMessage]);
+  const withReplayMetadata = estimateConversationTokens([{
+    ...baseMessage,
+    metadata: {
+      vibeharnessOpenAIResponses: {
+        items: [
+          { type: "reasoning", encrypted_content: "X".repeat(120_000) },
+          { type: "message", content: [{ text: "Done." }] },
+        ],
+      },
+      vibeharnessAnthropicMessages: { blocks: [{ type: "thinking", signature: "Y".repeat(40_000) }] },
+      vibeharnessGeminiThoughtSignatures: { "call-1": "Z".repeat(40_000) },
+    },
+  }]);
+
+  expect(withReplayMetadata).toBe(baseTokens);
+});

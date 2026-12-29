@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { constants, existsSync } from "node:fs";
 import { access, chmod, copyFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { PackagePlatform } from "./packageConfig.js";
+import type { PackagePlatform } from "../package/packageConfig.js";
 import { linuxSandboxArtifact, runtimeArtifacts, type RuntimeArtifact, type RuntimeTarget } from "./toolRuntimeArtifacts.js";
 
 export function packageRuntimeTarget(platform: PackagePlatform, arch: string = process.arch): RuntimeTarget {

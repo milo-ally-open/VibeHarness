@@ -125,16 +125,18 @@
 
 .mc-userbubble__actions {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
   margin-top: 3px;
   margin-right: 2px;
-  opacity: 0;
-  transition: opacity 120ms ease;
 }
 
-.mc-userrow:hover .mc-userbubble__actions,
-.mc-userbubble__actions:focus-within {
-  opacity: 1;
+.mc-message-time {
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs, 11px);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .mc-userbubble__actions button {
@@ -147,6 +149,13 @@
   background: transparent;
   color: var(--fg-subtle);
   cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.mc-userrow:hover .mc-userbubble__actions button,
+.mc-userbubble__actions:focus-within button {
+  opacity: 1;
 }
 
 .mc-userbubble__actions button:hover,

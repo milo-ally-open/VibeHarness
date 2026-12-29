@@ -4,12 +4,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
-import { startApprovalSmokeProvider } from "../test/desktop/approvalSmokeProvider.js";
-import { smokeMarketplace } from "../test/desktop/marketplaceSmoke.js";
-import { smokeComposer } from "../test/desktop/composerSmoke.js";
-import { startOAuthSmokeFixture } from "../test/desktop/oauthSmokeFixture.js";
+import { startApprovalSmokeProvider } from "./approvalSmokeProvider.js";
+import { smokeMarketplace } from "./marketplaceSmoke.js";
+import { smokeComposer } from "./composerSmoke.js";
+import { startOAuthSmokeFixture } from "./oauthSmokeFixture.js";
 
-const root = resolve(import.meta.dir, "..");
+const root = resolve(import.meta.dir, "../..");
 const electron = createRequire(import.meta.url)("electron") as string;
 await mkdir(join(root, ".vibeharness-cache"), { recursive: true });
 const profile = await mkdtemp(join(root, ".vibeharness-cache", "desktop-smoke-"));

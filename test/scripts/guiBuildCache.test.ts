@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasValidGuiBuildCache, invalidateGuiBuildCache, writeGuiBuildCache } from "./guiBuildCache.js";
+import { hasValidGuiBuildCache, invalidateGuiBuildCache, writeGuiBuildCache } from "../../scripts/build/guiBuildCache.js";
 
 test("GUI cache rejects changed, missing and unexpected output files", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-gui-cache-"));

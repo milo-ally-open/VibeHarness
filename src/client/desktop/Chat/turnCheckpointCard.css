@@ -1,0 +1,242 @@
+.mc-turncheckpoint {
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel, color-mix(in srgb, var(--surface) 90%, transparent));
+  overflow: hidden;
+  font-size: var(--fs-sm, 12px);
+}
+
+.mc-turncheckpoint__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-soft, var(--border));
+}
+
+.mc-turncheckpoint__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.mc-turncheckpoint__icon {
+  flex-shrink: 0;
+  color: var(--fg-subtle);
+}
+
+.mc-turncheckpoint__label {
+  white-space: nowrap;
+}
+
+.mc-turncheckpoint__totals,
+.mc-turncheckpoint__stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs, 11px);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-turncheckpoint__add {
+  color: var(--success, #4ade80);
+}
+
+.mc-turncheckpoint__del {
+  color: var(--danger, #f87171);
+}
+
+.mc-turncheckpoint__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mc-turncheckpoint__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--fs-xs, 11px);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.mc-turncheckpoint__btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-hover, var(--border));
+}
+
+.mc-turncheckpoint__btn[data-confirm="true"] {
+  border-color: color-mix(in oklab, var(--danger) 55%, transparent);
+  color: var(--danger);
+}
+
+.mc-turncheckpoint__restored {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--fg-subtle);
+  font-size: var(--fs-xs, 11px);
+}
+
+.mc-turncheckpoint__files {
+  display: flex;
+  flex-direction: column;
+}
+
+.mc-turncheckpoint__file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft, var(--border));
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--fs-sm, 12px);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.mc-turncheckpoint__file:last-child {
+  border-bottom: 0;
+}
+
+.mc-turncheckpoint__file:hover {
+  background: var(--surface-hover);
+}
+
+.mc-turncheckpoint__path {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-turncheckpoint__dir {
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mc-turncheckpoint__name {
+  color: var(--fg);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.mc-turncheckpoint__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-top: 1px solid var(--line-soft, var(--border));
+  background: transparent;
+  color: var(--fg-subtle);
+  font-family: inherit;
+  font-size: var(--fs-xs, 11px);
+  cursor: pointer;
+}
+
+.mc-turncheckpoint__more:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+
+.mc-diffmodal {
+  width: min(980px, calc(100vw - 48px));
+  height: min(680px, calc(100vh - 64px));
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.mc-diffmodal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mc-diffmodal__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.mc-diffmodal__sidebar {
+  flex: 0 0 250px;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mc-diffmodal__filebtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--fs-sm, 12px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mc-diffmodal__filebtn:hover {
+  background: var(--surface-hover);
+}
+
+.mc-diffmodal__filebtn[data-active="true"] {
+  background: var(--surface-active, var(--surface-hover));
+  font-weight: 600;
+}
+
+.mc-diffmodal__pane {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px 16px;
+}
+
+.mc-turncheckpoint__error {
+  padding: 6px 12px;
+  border-top: 1px solid color-mix(in oklab, var(--danger) 35%, transparent);
+  color: var(--danger);
+  font-size: var(--fs-xs, 11px);
+  line-height: 1.4;
+}

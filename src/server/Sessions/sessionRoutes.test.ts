@@ -9,6 +9,10 @@ import {
   createSessionUsageAnchor,
   writePersistentSessionModel,
 } from "../../kernel/context/Sessions/sessions.js";
+import {
+  digestMessages,
+  writeCompactionSnapshot,
+} from "../../kernel/context/Window/compactionState.js";
 import { estimateConversationTokens } from "../../kernel/context/Window/tokenBudget.js";
 import {
   appendApprovalRequested,
@@ -1032,5 +1036,233 @@ test("subagent-fork creates a context-inheriting child agent with parent permiss
     expect(await subagentsRes.json()).toEqual({ runs: [] });
   } finally {
     await server.close();
+  }
+}, 20_000);
+
+test("GET /api/sessions/:id reflects active compaction snapshot in usage.contextUsage", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-session-read-compaction-"));
+  temporaryDirectories.push(root);
+  const workspace = join(root, "workspace");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "33".repeat(32);
+  process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(workspace, { recursive: true });
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    expect(created.status).toBe(201);
+    const { session } = await created.json() as { session: { id: string } };
+
+    const workspacePath = resolve(workspace);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspacePath.toLocaleLowerCase()
+      : workspacePath;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(root, "data", "VibeHarness", "workspaces", workspaceKey, "sessions");
+    const longText = "a".repeat(8_000);
+    const fullMessages = [
+      { role: "user", content: longText },
+      { role: "assistant", content: longText },
+      { role: "user", content: "Latest question" },
+      { role: "assistant", content: "Latest answer" },
+    ] as const;
+    await writeSessionFixture(sessionDirectory, {
+      id: session.id,
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:01:00.000Z",
+      messages: fullMessages,
+    });
+    await writePersistentSessionModel(sessionDirectory, session.id, "openai/gpt-5.4");
+    await appendPersistentSessionUsage(sessionDirectory, session.id, {
+      source: "chat",
+      inputTokens: 191_000,
+      outputTokens: 500,
+      runId: "pre-compact",
+      roundId: "pre-compact:1",
+      providerId: "openai",
+      model: "openai/gpt-5.4",
+      contextWindow: 200_000,
+      messageCount: 4,
+      contextBreakdown: {
+        system: 1_000,
+        tools: 2_000,
+        skills: 500,
+        messages: 187_500,
+        other: 0,
+      },
+    });
+    await writeCompactionSnapshot(sessionDirectory, session.id, {
+      sourceMessageCount: fullMessages.length,
+      sourceDigest: digestMessages(fullMessages),
+      providerId: "openai",
+      model: "openai/gpt-5.4",
+      providerBound: false,
+      messages: [
+        { role: "user", content: "[Compacted summary]" },
+        { role: "assistant", content: "Latest answer" },
+      ],
+    });
+
+    const response = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(session.id)}`);
+    expect(response.status).toBe(200);
+    const body = await response.json() as {
+      session: {
+        usage: {
+          contextUsage: {
+            source: string;
+            usedTokens: number;
+            contextWindow?: number;
+          };
+        };
+      };
+    };
+    expect(body.session.usage.contextUsage.source).toBe("estimate");
+    expect(body.session.usage.contextUsage.usedTokens).toBeLessThan(20_000);
+    expect(body.session.usage.contextUsage.contextWindow).toBe(200_000);
+  } finally {
+    await server.close();
+  }
+}, 20_000);
+
+test("session run SSE forwards compaction lifecycle events and force-emits updated session_usage", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-live-compaction-sse-"));
+  temporaryDirectories.push(root);
+  const workspace = join(root, "workspace");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "44".repeat(32);
+  process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(workspace, { recursive: true });
+
+  let chatCalls = 0;
+  const mockProvider = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (!url.pathname.endsWith("/responses")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const body = await request.json() as {
+        tools?: Array<unknown>;
+      };
+      if (!body.tools?.length) {
+        return new Response(
+          [
+            { type: "response.output_text.delta", delta: "{\"title\":\"Compacted Run\"}" },
+            { type: "response.completed", response: { usage: { input_tokens: 10, output_tokens: 5 } } },
+          ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      chatCalls += 1;
+      if (chatCalls === 1) {
+        return Response.json(
+          { error: { message: "maximum context length exceeded" } },
+          { status: 400 },
+        );
+      }
+      return new Response(
+        [
+          { type: "response.output_text.delta", delta: "Recovered after compaction." },
+          {
+            type: "response.completed",
+            response: {
+              usage: { input_tokens: 25, output_tokens: 12 },
+            },
+          },
+        ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  });
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const providerResponse = await fetch(`${baseUrl}/api/providers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Overflow Compaction Mock",
+        baseUrl: `http://127.0.0.1:${mockProvider.port}/v1`,
+        apiKey: "mock-key",
+        models: [{ id: "mock-responses" }],
+      }),
+    });
+    expect(providerResponse.status).toBe(200);
+    const { provider } = await providerResponse.json() as { provider: { id: string } };
+    const modelId = `custom/${provider.id}/mock-responses`;
+
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    expect(created.status).toBe(201);
+    const { session } = await created.json() as { session: { id: string } };
+
+    const workspacePath = resolve(workspace);
+    const workspaceIdentity = process.platform === "win32"
+      ? workspacePath.toLocaleLowerCase()
+      : workspacePath;
+    const workspaceKey = createHash("sha256")
+      .update(workspaceIdentity)
+      .digest("hex")
+      .slice(0, 24);
+    const sessionDirectory = join(root, "data", "VibeHarness", "workspaces", workspaceKey, "sessions");
+    await writeSessionFixture(sessionDirectory, {
+      id: session.id,
+      createdAt: "2026-12-20T00:00:00.000Z",
+      updatedAt: "2026-12-20T00:00:10.000Z",
+      messages: [
+        { role: "user", content: "Earlier prompt 1" },
+        { role: "assistant", content: "Earlier answer 1" },
+        { role: "user", content: "Earlier prompt 2" },
+        { role: "assistant", content: "Earlier answer 2" },
+      ],
+    });
+
+    const runResponse = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        message: "Trigger overflow compaction and recover.",
+        model: modelId,
+        permissionMode: "full",
+      }),
+    });
+    expect(runResponse.status).toBe(200);
+    const body = await runResponse.text();
+    const events = body
+      .split(/\r?\n\r?\n/)
+      .filter(Boolean)
+      .flatMap((frame) => {
+        const dataLine = frame.split(/\r?\n/).find((line) => line.startsWith("data: "));
+        return dataLine ? [JSON.parse(dataLine.slice(6)) as Record<string, unknown>] : [];
+      });
+
+    const startedIndex = events.findIndex((event) => event.type === "compaction_started");
+    const completedIndex = events.findIndex((event) => event.type === "compaction_completed");
+    const usageAfterCompactionIndex = events.findIndex(
+      (event, index) => index > completedIndex && event.type === "session_usage",
+    );
+    expect(startedIndex).toBeGreaterThan(-1);
+    expect(completedIndex).toBeGreaterThan(startedIndex);
+    expect(usageAfterCompactionIndex).toBeGreaterThan(completedIndex);
+    expect(events[startedIndex]).toMatchObject({
+      type: "compaction_started",
+      phase: "overflow",
+    });
+    expect(events[completedIndex]).toMatchObject({
+      type: "compaction_completed",
+      phase: "overflow",
+      status: "completed",
+    });
+  } finally {
+    await server.close();
+    mockProvider.stop(true);
   }
 }, 20_000);

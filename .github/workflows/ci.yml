@@ -29,4 +29,4 @@ jobs:
       - name: Build, type check and test
         run: bun run test
       - name: Test build and packaging scripts
-        run: bun test --timeout=45000 scripts
+        run: bun test --timeout=45000 test/scripts

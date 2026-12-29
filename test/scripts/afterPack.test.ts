@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { ensurePtyHelper } = require("./afterPack.cjs") as {
+const { ensurePtyHelper } = require("../../scripts/package/mac/afterPack.cjs") as {
   ensurePtyHelper(app: string, arch: string, source: string): void;
 };
 

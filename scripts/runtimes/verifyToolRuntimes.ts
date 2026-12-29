@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { bundledToolExecutable, toolProcessEnvironment } from "../src/kernel/runtimes/toolRuntime.js";
+import { bundledToolExecutable, toolProcessEnvironment } from "../../src/kernel/runtimes/toolRuntime.js";
 
 const output = resolve(process.argv[2] ?? "build/ci-package");
 const candidates = [

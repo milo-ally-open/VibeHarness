@@ -56,8 +56,8 @@ export async function packageFingerprint(root: string, runtimeDirectory: string,
   }
   // Provisioned runtimes are pinned by the manifest and checked separately.
   hash.update(await digestFile(join(runtimeDirectory, "manifest.json")));
-  for (const path of ["package.json", "bun.lock", "scripts/packageConfig.ts", "scripts/packageRunner.ts",
-    "scripts/packageCache.ts", "scripts/mac/afterPack.cjs"]) hash.update(path).update(await digestFile(join(root, path)));
+  for (const path of ["package.json", "bun.lock", "scripts/package/packageConfig.ts", "scripts/package/packageRunner.ts",
+    "scripts/package/packageCache.ts", "scripts/package/mac/afterPack.cjs"]) hash.update(path).update(await digestFile(join(root, path)));
   return hash.digest("hex");
 }
 
@@ -66,7 +66,7 @@ export async function installerFingerprint(root: string, appFingerprint: string,
   const hash = createHash("sha256").update(appFingerprint);
   if (platform === "win") {
     for (const file of ["build.ts", "toolchain.ts", "setup.iss", "wrap.ts", "bootstrap.cs", "naming.ts"]) {
-      const path = `scripts/win/installer/${file}`;
+      const path = `scripts/package/win/installer/${file}`;
       hash.update(path).update(await digestFile(join(root, path)));
     }
   }

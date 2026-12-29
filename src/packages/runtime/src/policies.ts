@@ -1,4 +1,11 @@
-import type { AgentContext, CompactionPolicy, CompactionRequest, ContextManager, Session } from "@vibeharness/context";
+import type {
+  AgentContext,
+  CompactionLifecycleEvent,
+  CompactionPolicy,
+  CompactionRequest,
+  ContextManager,
+  Session,
+} from "@vibeharness/context";
 import type { ConversationMessage, ModelRequest } from "@vibeharness/model";
 import type { ModelProvider } from "@vibeharness/model";
 
@@ -25,18 +32,27 @@ export class CompactingContextManager implements ContextManager {
   async prepare(input: AgentContext): Promise<AgentContext> {
     const prepared = await this.#inner.prepare(input);
     const signal = prepared.signal ?? this.#signal;
+    const onCompaction = prepared.onCompaction ?? input.onCompaction;
+    const compactionId = globalThis.crypto.randomUUID();
     const request: CompactionRequest = {
       session: prepared.session,
       messages: prepared.messages,
       instructions: prepared.instructions,
       tools: prepared.tools,
+      compactionId,
       ...(prepared.model === undefined ? {} : { model: prepared.model }),
       ...(this.#provider === undefined ? {} : { provider: this.#provider }),
       ...(signal === undefined ? {} : { signal }),
+      ...(onCompaction === undefined ? {} : { onCompaction }),
     };
     if (!(await this.#policy.shouldCompact(request))) return prepared;
     return { ...prepared, messages: await this.#policy.compact(request) };
   }
+}
+
+export interface OverflowCompactionOptions {
+  readonly compactionId?: string;
+  readonly onCompaction?: (event: CompactionLifecycleEvent) => void;
 }
 
 /**
@@ -47,7 +63,11 @@ export class CompactingContextManager implements ContextManager {
  * again.
  */
 export interface OverflowCompactor {
-  compact(request: ModelRequest, signal?: AbortSignal): Promise<readonly ConversationMessage[] | undefined>;
+  compact(
+    request: ModelRequest,
+    signal?: AbortSignal,
+    options?: OverflowCompactionOptions,
+  ): Promise<readonly ConversationMessage[] | undefined>;
 }
 
 /**
@@ -68,7 +88,11 @@ export class PolicyOverflowCompactor implements OverflowCompactor {
     this.#provider = provider;
   }
 
-  async compact(request: ModelRequest, signal?: AbortSignal): Promise<readonly ConversationMessage[] | undefined> {
+  async compact(
+    request: ModelRequest,
+    signal?: AbortSignal,
+    options?: OverflowCompactionOptions,
+  ): Promise<readonly ConversationMessage[] | undefined> {
     const session = await this.#session();
     const compaction: CompactionRequest = {
       session,
@@ -78,6 +102,8 @@ export class PolicyOverflowCompactor implements OverflowCompactor {
       ...(request.model === undefined ? {} : { model: request.model }),
       ...(this.#provider === undefined ? {} : { provider: this.#provider() }),
       ...(signal === undefined ? {} : { signal }),
+      ...(options?.compactionId === undefined ? {} : { compactionId: options.compactionId }),
+      ...(options?.onCompaction === undefined ? {} : { onCompaction: options.onCompaction }),
     };
     return this.#policy.compact(compaction);
   }

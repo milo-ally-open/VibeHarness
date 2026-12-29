@@ -119,6 +119,18 @@ test("compacts through ReAct, reuses the projection after restart, and recompact
 
       const events = await run(firstRuntime, "Implement the current task.", "compaction-run-one");
       expect(events.some((event) => event.type === "done")).toBe(true);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "compaction_started",
+        phase: "preflight",
+        providerId: "compaction-runtime-provider",
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "compaction_completed",
+        phase: "preflight",
+        status: "completed",
+        mode: "provider",
+        providerId: "compaction-runtime-provider",
+      }));
       expect(compactCalls).toBe(1);
       expect(generatedRequests[0]?.messages).toContainEqual(expect.objectContaining({
         role: "assistant",
@@ -138,6 +150,7 @@ test("compacts through ReAct, reuses the projection after restart, and recompact
     try {
       const events = await run(restartedRuntime, "Continue after restart.", "compaction-run-two");
       expect(events.some((event) => event.type === "done")).toBe(true);
+      expect(events.some((event) => event.type === "compaction_started")).toBe(false);
       expect(compactCalls).toBe(1);
       expect(generatedRequests[1]?.messages).toContainEqual(expect.objectContaining({
         role: "assistant",
@@ -209,6 +222,21 @@ test("automatically compacts and retries when the provider reports context overf
 
       expect(events.some((event) => event.type === "done")).toBe(true);
       expect(events.some((event) => event.type === "error")).toBe(false);
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "compaction_started",
+        phase: "overflow",
+        providerId: "compaction-overflow-provider",
+      }));
+      expect(events).toContainEqual(expect.objectContaining({
+        type: "compaction_completed",
+        phase: "overflow",
+        status: "completed",
+        mode: "provider",
+        providerId: "compaction-overflow-provider",
+      }));
+      const usageEstimates = events.filter((event) => event.type === "usage_estimate");
+      expect(usageEstimates.length).toBeGreaterThanOrEqual(2);
+      expect(usageEstimates.at(-1)!.inputTokens).toBeLessThan(usageEstimates[0]!.inputTokens);
       expect(compactCalls).toBe(1);
       expect(generateCalls).toBe(2);
       expect(generatedRequests[0]?.messages).toContainEqual(expect.objectContaining({

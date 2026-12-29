@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { createBuildLog } from "../../buildLogging.js";
+import type { createBuildLog } from "../../../build/buildLogging.js";
 
 // Release hashes are pinned so packaging never executes an unverified download.
 const tools = [

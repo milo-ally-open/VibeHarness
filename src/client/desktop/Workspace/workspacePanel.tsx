@@ -3,6 +3,7 @@ import { Component, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, u
 import {
   LuChevronDown,
   LuChevronRight,
+  LuFileDiff,
   LuFolder,
   LuFolderOpen,
   LuRefreshCw,
@@ -27,6 +28,13 @@ import {
   workspaceMultiDirectoriesToRefresh,
   type WorkspaceTreeFolder,
 } from "./workspaceTree.js";
+import {
+  aggregateChangedCheckpointFiles,
+  buildChangedFileTree,
+  type AggregatedChangedFile,
+  type ChangedFileTreeNode,
+  type CheckpointEntry,
+} from "../Chat/checkpointDiff.js";
 import { WorkspaceFileIcon } from "./workspaceFileIcon.js";
 import { WorkspaceImagePreview } from "./workspaceImagePreview.js";
 import { convertedWorkspaceBinaryPath, isBinaryWorkspaceKind, workspaceFileKind } from "./workspaceFileKind.js";
@@ -36,6 +44,10 @@ function createWorkspaceEditors() {
   const WorkspaceMonacoEditor = lazy(async () => {
     const module = await import("./workspaceMonacoEditor.js");
     return { default: module.WorkspaceMonacoEditor };
+  });
+  const WorkspaceMonacoDiffEditor = lazy(async () => {
+    const module = await import("./workspaceMonacoDiffEditor.js");
+    return { default: module.WorkspaceMonacoDiffEditor };
   });
   const SpreadsheetEditor = lazy(async () => {
     const module = await import("./workspaceSpreadsheetEditor.js");
@@ -61,7 +73,7 @@ function createWorkspaceEditors() {
     const module = await import("./workspaceMarkdownEditor.js");
     return { default: module.WorkspaceMarkdownEditor };
   });
-  return { WorkspaceMonacoEditor, SpreadsheetEditor, WordEditor, SlidesEditor, LegacyWordEditor, ExtendedOfficeEditor, WorkspaceMarkdown };
+  return { WorkspaceMonacoEditor, WorkspaceMonacoDiffEditor, SpreadsheetEditor, WordEditor, SlidesEditor, LegacyWordEditor, ExtendedOfficeEditor, WorkspaceMarkdown };
 }
 
 type WorkspaceEditorBoundaryProps = {
@@ -219,11 +231,15 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   sessionId,
   folders: propFolders,
   visible = true,
+  checkpoints,
+  requestedDiff,
 }: {
   readonly workspacePath: string;
   readonly sessionId?: string;
   readonly folders?: readonly WorkspaceTreeFolder[];
   readonly visible?: boolean;
+  readonly checkpoints?: readonly CheckpointEntry[];
+  readonly requestedDiff?: { readonly checkpointId: string; readonly path: string; readonly nonce: number } | null;
 }) {
   const panelScope = workspacePanelScope(workspacePath, sessionId);
   const [fetchedFolders, setFetchedFolders] = useState<readonly WorkspaceTreeFolder[]>([]);
@@ -246,9 +262,139 @@ export const WorkspacePanel = memo(function WorkspacePanel({
   const [editorError, setEditorError] = useState("");
   const [editorRetry, setEditorRetry] = useState(0);
   // React.lazy caches rejected promises. Recreate the loaders on an explicit retry.
-  const { WorkspaceMonacoEditor, SpreadsheetEditor, WordEditor, SlidesEditor,
+  const { WorkspaceMonacoEditor, WorkspaceMonacoDiffEditor, SpreadsheetEditor, WordEditor, SlidesEditor,
     LegacyWordEditor, ExtendedOfficeEditor, WorkspaceMarkdown } = useMemo(createWorkspaceEditors, [editorRetry]);
   const [treeFilter, setTreeFilter] = useState("");
+  const [changedSectionExpanded, setChangedSectionExpanded] = useState(true);
+  const [allSectionExpanded, setAllSectionExpanded] = useState(true);
+  const [collapsedChangedDirs, setCollapsedChangedDirs] = useState<ReadonlySet<string>>(() => new Set());
+  const [activeDiff, setActiveDiff] = useState<{
+    readonly checkpointId: string;
+    readonly path: string;
+    readonly status: "loading" | "ready" | "error";
+    readonly before: string;
+    readonly after: string;
+    readonly skippedReason?: string;
+    readonly error?: string;
+    readonly added?: number;
+    readonly removed?: number;
+  } | null>(null);
+  const diffCacheRef = useRef(new Map<string, { before: string; after: string; skippedReason?: string }>());
+  const diffAbortRef = useRef<AbortController | null>(null);
+  const changedFiles = useMemo(
+    () => aggregateChangedCheckpointFiles(checkpoints ?? []),
+    [checkpoints],
+  );
+  const filteredChangedFiles = useMemo(() => {
+    const needle = treeFilter.trim().toLowerCase();
+    if (!needle) return changedFiles;
+    return changedFiles.filter((file) => file.path.toLowerCase().includes(needle));
+  }, [changedFiles, treeFilter]);
+  const changedTree = useMemo(
+    () => buildChangedFileTree(filteredChangedFiles),
+    [filteredChangedFiles],
+  );
+
+  function openChangedFileDiff(file: AggregatedChangedFile) {
+    if (!sessionId) return;
+    const cacheKey = `${sessionId}::${file.checkpointId}::${file.path}`;
+    const cached = diffCacheRef.current.get(cacheKey);
+    if (cached) {
+      diffCacheRef.current.delete(cacheKey);
+      diffCacheRef.current.set(cacheKey, cached);
+      setActiveDiff({
+        checkpointId: file.checkpointId,
+        path: file.path,
+        status: "ready",
+        before: cached.before,
+        after: cached.after,
+        ...(cached.skippedReason ? { skippedReason: cached.skippedReason } : {}),
+        ...(file.added !== undefined ? { added: file.added } : {}),
+        ...(file.removed !== undefined ? { removed: file.removed } : {}),
+      });
+      return;
+    }
+    diffAbortRef.current?.abort();
+    const controller = new AbortController();
+    diffAbortRef.current = controller;
+    setActiveDiff({
+      checkpointId: file.checkpointId,
+      path: file.path,
+      status: "loading",
+      before: "",
+      after: "",
+      ...(file.added !== undefined ? { added: file.added } : {}),
+      ...(file.removed !== undefined ? { removed: file.removed } : {}),
+    });
+    const url = `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(file.checkpointId)}/diff?path=${encodeURIComponent(file.path)}`;
+    void request<{ diff: { before: string; after: string; skippedReason?: string } }>(
+      url,
+      workspacePath,
+      { signal: controller.signal },
+    ).then((payload) => {
+      if (controller.signal.aborted) return;
+      const entry = {
+        before: payload.diff.before,
+        after: payload.diff.after,
+        ...(payload.diff.skippedReason ? { skippedReason: payload.diff.skippedReason } : {}),
+      };
+      if (diffCacheRef.current.size >= 24) {
+        const oldest = diffCacheRef.current.keys().next().value;
+        if (oldest !== undefined) diffCacheRef.current.delete(oldest);
+      }
+      diffCacheRef.current.set(cacheKey, entry);
+      setActiveDiff({
+        checkpointId: file.checkpointId,
+        path: file.path,
+        status: "ready",
+        before: entry.before,
+        after: entry.after,
+        ...(entry.skippedReason ? { skippedReason: entry.skippedReason } : {}),
+        ...(file.added !== undefined ? { added: file.added } : {}),
+        ...(file.removed !== undefined ? { removed: file.removed } : {}),
+      });
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted) return;
+      setActiveDiff({
+        checkpointId: file.checkpointId,
+        path: file.path,
+        status: "error",
+        before: "",
+        after: "",
+        error: error instanceof Error ? error.message : String(error),
+        ...(file.added !== undefined ? { added: file.added } : {}),
+        ...(file.removed !== undefined ? { removed: file.removed } : {}),
+      });
+    });
+  }
+
+  useEffect(() => () => diffAbortRef.current?.abort(), []);
+  useEffect(() => {
+    setActiveDiff(null);
+    diffCacheRef.current.clear();
+  }, [sessionId, workspacePath]);
+  useEffect(() => {
+    if (!requestedDiff || !sessionId) return;
+    setChangedSectionExpanded(true);
+    const matched = changedFiles.find((item) => item.path === requestedDiff.path);
+    openChangedFileDiff({
+      checkpointId: requestedDiff.checkpointId,
+      path: requestedDiff.path,
+      ...(matched?.added !== undefined ? { added: matched.added } : {}),
+      ...(matched?.removed !== undefined ? { removed: matched.removed } : {}),
+    });
+  }, [requestedDiff?.nonce]);
+  useEffect(() => {
+    if (!activeDiff || !sessionId) return;
+    const latest = changedFiles.find((item) => item.path === activeDiff.path);
+    if (!latest) return;
+    if (latest.checkpointId !== activeDiff.checkpointId
+      || latest.added !== activeDiff.added
+      || latest.removed !== activeDiff.removed) {
+      diffCacheRef.current.delete(`${sessionId}::${latest.checkpointId}::${latest.path}`);
+      openChangedFileDiff(latest);
+    }
+  }, [changedFiles]);
   const [treeWidth, setTreeWidth] = useState(190);
   const treeResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const editorSurfaceRef = useRef<HTMLDivElement>(null);
@@ -964,7 +1110,10 @@ export const WorkspacePanel = memo(function WorkspacePanel({
           return isMultiFolder && d.folder ? `${d.folder.alias}/${d.relPath}` : d.relPath;
         })()}
         style={{ paddingLeft: 21 + depth * 14 }}
-        onClick={() => void openFile(entry.path)}
+        onClick={() => {
+          setActiveDiff(null);
+          void openFile(entry.path);
+        }}
       >
         <WorkspaceFileIcon path={decodeFolderTreeKey(entry.path, activeFolders).relPath} />
         <span>{entry.name}</span>
@@ -1026,29 +1175,101 @@ export const WorkspacePanel = memo(function WorkspacePanel({
         <input value={treeFilter} onChange={(event) => setTreeFilter(event.target.value)} placeholder={translate("workspace.filter")} aria-label={translate("workspace.filter")} />
       </label>
       <div className="workspace-tree__list" aria-busy={!isMultiFolder && loadingDirectories.has("")}>
-        {isMultiFolder ? activeFolders.map((folder) => {
-          const rootKey = encodeFolderTreeKey(folder.id, "", true);
-          const expanded = expandedDirectories.has(rootKey);
-          return <div className="workspace-tree__root-group" key={folder.id}>
-            <button
-              type="button"
-              className="workspace-tree__row workspace-tree__root-row"
-              data-directory="true"
-              aria-expanded={expanded}
-              title={folder.path}
-              style={{ paddingLeft: 7 }}
-              onClick={() => toggleDirectory(rootKey)}
-            >
-              {expanded ? <LuChevronDown size={13} /> : <LuChevronRight size={13} />}
-              {expanded ? <LuFolderOpen size={14} /> : <LuFolder size={14} />}
-              <span className="workspace-tree__root-alias">{folder.alias}</span>
-            </button>
-            {expanded && renderDirectory(rootKey, 1)}
-          </div>;
-        }) : <>
-          {renderDirectory("", 0)}
-          {entriesByDirectory[""]?.length === 0 && <div className="workspace-tree__message">{translate("workspace.empty")}</div>}
-        </>}
+        {changedFiles.length > 0 && <div className="workspace-tree__section">
+          <button
+            type="button"
+            className="workspace-tree__section-head"
+            aria-expanded={changedSectionExpanded}
+            onClick={() => setChangedSectionExpanded((current) => !current)}
+          >
+            {changedSectionExpanded ? <LuChevronDown size={13} /> : <LuChevronRight size={13} />}
+            <span>{translate("workspace.changedFiles")}</span>
+            <span className="workspace-tree__section-count">{filteredChangedFiles.length}</span>
+          </button>
+          {changedSectionExpanded && (() => {
+            const renderChangedNodes = (nodes: readonly ChangedFileTreeNode[], depth: number): ReactNode =>
+              nodes.map((node) => {
+                if (node.kind === "dir") {
+                  const expanded = !collapsedChangedDirs.has(node.path);
+                  return <div key={`cdir:${node.path}`}>
+                    <button
+                      type="button"
+                      className="workspace-tree__row"
+                      data-directory="true"
+                      aria-expanded={expanded}
+                      style={{ paddingLeft: 7 + depth * 14 }}
+                      onClick={() => setCollapsedChangedDirs((current) => {
+                        const next = new Set(current);
+                        if (next.has(node.path)) next.delete(node.path);
+                        else next.add(node.path);
+                        return next;
+                      })}
+                    >
+                      {expanded ? <LuChevronDown size={13} /> : <LuChevronRight size={13} />}
+                      {expanded ? <LuFolderOpen size={14} /> : <LuFolder size={14} />}
+                      <span>{node.name}</span>
+                    </button>
+                    {expanded && renderChangedNodes(node.children, depth + 1)}
+                  </div>;
+                }
+                return <button
+                  key={`cfile:${node.path}`}
+                  type="button"
+                  className="workspace-tree__row"
+                  data-active={activeDiff?.path === node.path}
+                  title={node.path}
+                  style={{ paddingLeft: 21 + depth * 14 }}
+                  onClick={() => openChangedFileDiff(node.file)}
+                >
+                  <WorkspaceFileIcon path={node.path} />
+                  <span>{node.name}</span>
+                  {(typeof node.file.added === "number" || typeof node.file.removed === "number") && (
+                    <span className="workspace-tree__diff-stats">
+                      {typeof node.file.added === "number" && node.file.added > 0 && <span className="workspace-tree__diff-add">+{node.file.added}</span>}
+                      {typeof node.file.removed === "number" && node.file.removed > 0 && <span className="workspace-tree__diff-del">-{node.file.removed}</span>}
+                    </span>
+                  )}
+                </button>;
+              });
+            return filteredChangedFiles.length > 0
+              ? renderChangedNodes(changedTree, 0)
+              : <div className="workspace-tree__message">{translate("workspace.noMatch")}</div>;
+          })()}
+        </div>}
+        <div className="workspace-tree__section">
+          {changedFiles.length > 0 && <button
+            type="button"
+            className="workspace-tree__section-head"
+            aria-expanded={allSectionExpanded}
+            onClick={() => setAllSectionExpanded((current) => !current)}
+          >
+            {allSectionExpanded ? <LuChevronDown size={13} /> : <LuChevronRight size={13} />}
+            <span>{translate("workspace.allFiles")}</span>
+          </button>}
+          {allSectionExpanded && (isMultiFolder ? activeFolders.map((folder) => {
+            const rootKey = encodeFolderTreeKey(folder.id, "", true);
+            const expanded = expandedDirectories.has(rootKey);
+            return <div className="workspace-tree__root-group" key={folder.id}>
+              <button
+                type="button"
+                className="workspace-tree__row workspace-tree__root-row"
+                data-directory="true"
+                aria-expanded={expanded}
+                title={folder.path}
+                style={{ paddingLeft: 7 }}
+                onClick={() => toggleDirectory(rootKey)}
+              >
+                {expanded ? <LuChevronDown size={13} /> : <LuChevronRight size={13} />}
+                {expanded ? <LuFolderOpen size={14} /> : <LuFolder size={14} />}
+                <span className="workspace-tree__root-alias">{folder.alias}</span>
+              </button>
+              {expanded && renderDirectory(rootKey, 1)}
+            </div>;
+          }) : <>
+            {renderDirectory("", 0)}
+            {entriesByDirectory[""]?.length === 0 && <div className="workspace-tree__message">{translate("workspace.empty")}</div>}
+          </>)}
+        </div>
       </div>
     </aside>
     <div
@@ -1092,14 +1313,61 @@ export const WorkspacePanel = memo(function WorkspacePanel({
               }
             }}
           >
-            <button type="button" role="tab" aria-selected={activePath === tab.path} title={meta.display} onClick={() => setActivePath(tab.path)}>
+            <button type="button" role="tab" aria-selected={!activeDiff && activePath === tab.path} title={meta.display} onClick={() => { setActiveDiff(null); setActivePath(tab.path); }}>
               <WorkspaceFileIcon path={meta.relPath} /><span>{meta.name}</span>{meta.disambiguator && <em className="workspace-editor__tab-folder">{meta.disambiguator}</em>}{tab.status === "dirty" && <i aria-label={translate("workspace.unsaved")} />}
             </button>
             <button type="button" className="workspace-editor__close" aria-label={`${translate("workspace.close")} ${meta.display}`} title={tab.status === "editing" ? translate("workspace.waitSave") : translate("workspace.close")} disabled={tab.status === "editing"} onClick={() => void closeTab(tab.path)}><LuX size={13} /></button>
           </div>;
         })}
       </div>}
-      {activeTab && activeMeta ? <>
+      {activeDiff ? <>
+        <div className="workspace-editor__toolbar">
+          <div className="workspace-editor__breadcrumb" title={activeDiff.path}>
+            <LuFileDiff size={13} aria-hidden="true" />
+            <WorkspaceFileIcon path={activeDiff.path} />
+            <span className="workspace-editor__breadcrumb-path">
+              <span className="workspace-editor__breadcrumb-name">{activeDiff.path}</span>
+            </span>
+            {(typeof activeDiff.added === "number" || typeof activeDiff.removed === "number") && (
+              <span className="workspace-tree__diff-stats">
+                {typeof activeDiff.added === "number" && <span className="workspace-tree__diff-add">+{activeDiff.added}</span>}
+                {typeof activeDiff.removed === "number" && <span className="workspace-tree__diff-del">-{activeDiff.removed}</span>}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="workspace-editor__diff-action"
+            onClick={() => {
+              const target = activeDiff.path;
+              setActiveDiff(null);
+              void openFile(target);
+            }}
+          >{translate("workspace.editFile")}</button>
+          <button type="button" title={translate("workspace.close")} aria-label={translate("workspace.close")} onClick={() => setActiveDiff(null)}>
+            <LuX size={13} />
+          </button>
+        </div>
+        <div className="workspace-editor__surface" data-editor-kind="text">
+          {activeDiff.status === "loading" ? (
+            <div className="workspace-editor__loading">{translate("workspace.loadingDiff")}</div>
+          ) : activeDiff.status === "error" ? (
+            <div className="workspace-editor__welcome"><p role="alert">{activeDiff.error}</p></div>
+          ) : activeDiff.skippedReason ? (
+            <div className="workspace-editor__welcome"><p>{translate("workspace.diffUnavailable")}</p></div>
+          ) : (
+            <WorkspaceFileEditorBoundary key={`diff:${activeDiff.path}:${editorRetry}`} onRetry={() => setEditorRetry((current) => current + 1)}>
+              <Suspense fallback={<div className="workspace-editor__loading">{translate("workspace.loadingDiff")}</div>}>
+                <WorkspaceMonacoDiffEditor
+                  path={activeDiff.path}
+                  original={activeDiff.before}
+                  modified={activeDiff.after}
+                />
+              </Suspense>
+            </WorkspaceFileEditorBoundary>
+          )}
+        </div>
+      </> : activeTab && activeMeta ? <>
         <div className="workspace-editor__toolbar">
           <div className="workspace-editor__breadcrumb" title={activeMeta.display}>
             <WorkspaceFileIcon path={activeMeta.relPath} />

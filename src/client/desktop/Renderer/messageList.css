@@ -365,6 +365,52 @@
 .mc-turn__body > .mc-toolgroup + .mc-toolgroup {
   margin-top: 10px;
 }
+.mc-compaction {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  color: var(--fg-subtle, #9ca3af);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.5;
+}
+.mc-turn__body > * + .mc-compaction {
+  margin-top: 10px;
+}
+.mc-turn__body > .mc-compaction + * {
+  margin-top: 10px;
+}
+.mc-compaction[data-status="failed"] {
+  color: var(--danger);
+}
+.mc-compaction__content {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.mc-compaction__spin {
+  flex-shrink: 0;
+  animation: mc-compaction-spin 1s linear infinite;
+}
+.mc-compaction__icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.mc-compaction__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@keyframes mc-compaction-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mc-compaction__spin {
+    animation: none;
+  }
+}
 /* 每轮操作行：常驻显示 */
 .mc-turn > .mc-turninfo {
   margin-top: 8px;

@@ -1234,3 +1234,165 @@ test("persists a completed background compaction warmup for a later runtime", as
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("summary compaction strips provider metadata from recent messages so snapshots persist durably for all providers", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-summary-strip-metadata-"));
+  const provider: ModelProvider = {
+    id: "anthropic-like-provider",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: this.id, contextWindow: 10_000 };
+    },
+    async *generate() {
+      yield { type: "text_delta", text: "Concise summary across providers." };
+      yield { type: "done" };
+    },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "window-summary-strip.model",
+          version: "1",
+          provides: [ModelProviderToken],
+        }, (context) => { context.provide(ModelProviderToken, provider); }),
+      },
+      {
+        plugin: definePlugin({
+          name: "window-summary-strip.directory",
+          version: "1",
+          provides: [SessionDirectoryToken],
+        }, (context) => { context.provide(SessionDirectoryToken, directory); }),
+      },
+      { plugin: compactionPolicy, config: { thresholdRatio: 0.1, keepRecentMessages: 2 } },
+    ],
+  });
+  try {
+    const messages = [
+      { role: "user" as const, content: "First requirement. ".repeat(300) },
+      { role: "assistant" as const, content: "First answer.", metadata: { anthropic: { signature: "sig-1" } } },
+      { role: "user" as const, content: "Recent question." },
+      {
+        role: "assistant" as const,
+        content: "Recent answer with provider metadata.",
+        metadata: { openaiResponseId: "resp_123", deepseekReasoning: "opaque" },
+      },
+      {
+        role: "developer" as const,
+        content: "Runtime context: [mode] Plan mode active.",
+        metadata: { "vibeharness.context-note": "session-mode" },
+      },
+    ];
+    const lifecycleEvents: unknown[] = [];
+    const compacted = await runtime.get(CompactionPolicyToken).compact({
+      session: { ...session(), id: "summary-strip-session", messages },
+      messages,
+      provider,
+      model: "claude-sonnet-4",
+      compactionId: "cmp-summary-1",
+      onCompaction: (event) => { lifecycleEvents.push(event); },
+    });
+
+    expect(compacted.some((message) =>
+      message.metadata !== undefined && message.metadata["vibeharness.context-note"] !== "session-mode",
+    )).toBe(false);
+    expect(compacted.some((message) =>
+      message.metadata?.["vibeharness.context-note"] === "session-mode",
+    )).toBe(true);
+
+    const snapshot = await readCompactionSnapshot(directory, "summary-strip-session");
+    expect(snapshot).toBeDefined();
+    expect(snapshot?.providerBound).toBe(false);
+    expect(lifecycleEvents).toEqual([
+      {
+        type: "compaction_started",
+        compactionId: "cmp-summary-1",
+        providerId: "anthropic-like-provider",
+        model: "claude-sonnet-4",
+      },
+      {
+        type: "compaction_completed",
+        compactionId: "cmp-summary-1",
+        status: "completed",
+        mode: "summary",
+        providerId: "anthropic-like-provider",
+        model: "claude-sonnet-4",
+      },
+    ]);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("summary compaction advances past a large earlier tool-call turn instead of returning boundary 0", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-summary-tool-boundary-"));
+  let summaryCalls = 0;
+  const provider: ModelProvider = {
+    id: "deepseek",
+    async listModels() { return []; },
+    async resolveModel(modelId) {
+      return { id: modelId, displayName: modelId, provider: this.id, contextWindow: 64_000 };
+    },
+    async *generate() {
+      summaryCalls += 1;
+      yield { type: "text_delta", text: "Summarized earlier multi-tool turn." };
+      yield { type: "done" };
+    },
+  };
+  const runtime = await createRuntime({
+    plugins: [
+      {
+        plugin: definePlugin({
+          name: "window-tool-boundary.model",
+          version: "1",
+          provides: [ModelProviderToken],
+        }, (context) => { context.provide(ModelProviderToken, provider); }),
+      },
+      {
+        plugin: definePlugin({
+          name: "window-tool-boundary.directory",
+          version: "1",
+          provides: [SessionDirectoryToken],
+        }, (context) => { context.provide(SessionDirectoryToken, directory); }),
+      },
+      { plugin: compactionPolicy, config: { keepRecentMessages: 12 } },
+    ],
+  });
+  try {
+    const toolCalls = Array.from({ length: 16 }, (_, index) => ({
+      id: `call-${index}`,
+      name: "read",
+      arguments: { path: `file-${index}.ts` },
+    }));
+    const messages = [
+      { role: "user" as const, content: "Inspect the codebase." },
+      { role: "assistant" as const, content: "", toolCalls },
+      ...toolCalls.map((call) => ({
+        role: "tool" as const,
+        name: "read",
+        toolCallId: call.id,
+        content: `Contents of ${call.id}`,
+      })),
+      { role: "user" as const, content: "Now summarize what you found." },
+      { role: "assistant" as const, content: "Here is my reply." },
+    ];
+    expect(messages).toHaveLength(20);
+
+    const compacted = await runtime.get(CompactionPolicyToken).compact({
+      session: { ...session(), id: "tool-boundary-session", messages },
+      messages,
+      provider,
+      model: "deepseek-chat",
+    });
+
+    expect(summaryCalls).toBe(1);
+    expect(compacted.length).toBeLessThan(messages.length);
+    expect(compacted[0]?.content).toContain("Summarized earlier multi-tool turn.");
+    const snapshot = await readCompactionSnapshot(directory, "tool-boundary-session");
+    expect(snapshot?.providerBound).toBe(false);
+  } finally {
+    await runtime.dispose();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

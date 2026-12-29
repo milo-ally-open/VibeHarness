@@ -224,6 +224,25 @@ export type AgentEventPayload =
       readonly delayMs?: number;
       readonly reason?: string;
     }
+  | {
+      /** Context compaction started (preflight or overflow recovery). */
+      readonly type: "compaction_started";
+      readonly compactionId: string;
+      readonly phase: "preflight" | "overflow";
+      readonly providerId?: string;
+      readonly model?: string;
+    }
+  | {
+      /** Context compaction completed (preflight or overflow recovery). */
+      readonly type: "compaction_completed";
+      readonly compactionId: string;
+      readonly phase: "preflight" | "overflow";
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly mode?: "provider" | "summary";
+      readonly providerId?: string;
+      readonly model?: string;
+      readonly error?: string;
+    }
   | { readonly type: "budget_exhausted"; readonly reason: BudgetReason; readonly used: number; readonly limit: number }
   | { readonly type: "done"; readonly runId: string }
   | { readonly type: "error"; readonly error: Error };

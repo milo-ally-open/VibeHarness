@@ -3,9 +3,19 @@ import { BackgroundJobsPanel } from "./Chat/backgroundJobsPanel.js";
 import { ConfirmationHost } from "./Dialogs/confirmationHost.js";
 import { requestConfirmation } from "./Dialogs/confirmation.js";
 import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
+import {
+  changedCheckpointFiles,
+  type CheckpointEntry,
+  type CheckpointFileEntry,
+} from "./Chat/checkpointDiff.js";
 import { GitDiffView } from "./Git/diffView.js";
 import { BranchSwitchErrorNotice, type GitBranchFailure } from "./Git/branchSwitchError.js";
-import { reconcileContextUsage, resolveActiveContextUsage, resolveDisplayContextWindow } from "./Chat/contextUsage.js";
+import {
+  reconcileContextUsage,
+  replaceRunContextUsage,
+  resolveActiveContextUsage,
+  resolveDisplayContextWindow,
+} from "./Chat/contextUsage.js";
 import { createModelWriteQueue } from "./Models/modelWriteQueue.js";
 import { createSessionMutationQueue } from "./Sessions/sessionMutationQueue.js";
 import { BranchDialog } from "./Git/branchDialog.js";
@@ -350,8 +360,15 @@ function applySessionUsageSnapshot(
   sourceModel?: string,
 ): Session {
   const { contextUsage: _contextUsage, ...totals } = incoming;
+  const resolvedSourceModel = sourceModel
+    ?? incoming.contextUsage?.model
+    ?? incoming.latestChat?.model
+    ?? current.model;
   const contextUsage = reconcileContextUsage(
-    current.usage?.contextUsage, incoming.contextUsage, sourceModel, current.model,
+    current.usage?.contextUsage,
+    incoming.contextUsage,
+    resolvedSourceModel,
+    current.model ?? resolvedSourceModel,
   );
   return { ...current, usage: { ...totals, ...(contextUsage ? { contextUsage } : {}) } };
 }
@@ -415,20 +432,7 @@ function highlightedSnippet(
   return parts;
 }
 
-type SessionCheckpoint = {
-  id: string;
-  runId?: string;
-  createdAt: string;
-  status: "pending" | "complete" | "restored";
-  files: Array<{
-    path: string;
-    originalPath?: string;
-    restorable: boolean;
-    changed?: boolean;
-    added?: number;
-    removed?: number;
-  }>;
-};
+type SessionCheckpoint = CheckpointEntry;
 type SessionSearchHit = {
   sessionId: string;
   title: string;
@@ -676,6 +680,12 @@ function App() {
   const [checkpointLoading, setCheckpointLoading] = useState(false);
   const [checkpointError, setCheckpointError] = useState("");
   const [checkpointRestoreId, setCheckpointRestoreId] = useState<string | null>(null);
+  const [checkpointActionError, setCheckpointActionError] = useState<{ id: string; message: string } | null>(null);
+  const [requestedWorkspaceDiff, setRequestedWorkspaceDiff] = useState<{
+    checkpointId: string;
+    path: string;
+    nonce: number;
+  } | null>(null);
   const [sessionToDelete, setSessionToDelete] = useState<Session | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deletingSession, setDeletingSession] = useState(false);
@@ -2498,13 +2508,13 @@ function App() {
     }
   }
 
-  async function loadCheckpoints(sessionId: string) {
+  async function loadCheckpoints(sessionId: string, workspacePath = workspace) {
     const requestId = ++checkpointRequestRef.current;
     setCheckpointLoading(true);
     setCheckpointError("");
     try {
       const result = await api<{ checkpoints: SessionCheckpoint[] }>(
-        `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`,
+        `/api/sessions/${encodeURIComponent(sessionId)}/checkpoints`, {}, workspacePath,
       );
       if (checkpointRequestRef.current === requestId) setCheckpoints(result.checkpoints);
     } catch (error) {
@@ -2517,22 +2527,40 @@ function App() {
     }
   }
 
+  function openCheckpointDiff(checkpoint: SessionCheckpoint, file: CheckpointFileEntry) {
+    setRequestedWorkspaceDiff({
+      checkpointId: checkpoint.id,
+      path: file.path,
+      nonce: Date.now(),
+    });
+    setInspector(true);
+    setInspectorTab("workspace");
+  }
+
   async function restoreCheckpoint(checkpoint: SessionCheckpoint) {
     if (!session) return;
     if (checkpointRestoreId !== checkpoint.id) {
+      setCheckpointActionError(null);
       setCheckpointRestoreId(checkpoint.id);
       return;
     }
+    const targetWorkspace = sessionWorkspaceRef.current.get(session.id) ?? workspace;
+    setCheckpointActionError(null);
     try {
       await api(
         `/api/sessions/${encodeURIComponent(session.id)}/checkpoints/${encodeURIComponent(checkpoint.id)}/restore`,
         { method: "POST", body: "{}" },
+        targetWorkspace,
       );
       setCheckpointRestoreId(null);
-      await loadCheckpoints(session.id);
+      await loadCheckpoints(session.id, targetWorkspace);
+      void refreshGit();
       setStatus(translate("mainRuntime.fileRestored"));
     } catch (error) {
-      setCheckpointError(error instanceof Error ? error.message : String(error));
+      const message = error instanceof Error ? error.message : String(error);
+      setCheckpointError(message);
+      setCheckpointActionError({ id: checkpoint.id, message });
+      setStatus(message);
       setCheckpointRestoreId(null);
     }
   }
@@ -2619,6 +2647,7 @@ function App() {
   ) {
     const selectionSequence = ++sessionSelectionSequenceRef.current;
     const runAttemptAtStart = activeRunAttemptRef.current.get(id);
+    const alreadyDisplayingSession = session?.id === id || sessionIdRef.current === id;
     sessionIdRef.current = id;
     sessionWorkspaceRef.current.set(id, workspacePath);
 
@@ -2652,9 +2681,10 @@ function App() {
       return;
     }
 
-    if (!sessionRunsRef.current[id]?.busy
-      && activeRunAttemptRef.current.get(id) === runAttemptAtStart
-      && (requestedTail > 0 || sessionIdRef.current !== id)) {
+    if (!alreadyDisplayingSession
+      && !options?.forceRefresh
+      && !sessionRunsRef.current[id]?.busy
+      && activeRunAttemptRef.current.get(id) === runAttemptAtStart) {
       const summary = options?.summary
         ?? sessions.find((item) => item.id === id)
         ?? workspaceSessions[workspacePath]?.find((item) => item.id === id);
@@ -2890,19 +2920,40 @@ function App() {
   async function compactSessionContext() {
     if (!session || contextCompacting) return;
     const sessionId = session.id;
+    const targetWorkspace = sessionWorkspaceRef.current.get(sessionId) ?? workspaceRef.current;
+    const requestModel = model || session.model;
+    const manualCompactionId = `manual-compact-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const compactionStartedAt = Date.now();
     setContextCompacting(true);
     setContextActionMessage(translate("mainRuntime.compacting"));
     setStatus(translate("mainRuntime.compacting"));
+    updateSessionRun(sessionId, (current) => ({
+      ...current,
+      events: [
+        ...current.events,
+        {
+          type: "compaction",
+          id: manualCompactionId,
+          status: "running",
+          manual: true,
+          startedAt: compactionStartedAt,
+          receivedAt: compactionStartedAt,
+          ...(requestModel ? { model: requestModel } : {}),
+        } as AgentEvent,
+      ],
+    }));
     try {
       const compactRequest = (local = false) => api<{
         success: boolean;
         compactedMessages: number;
         durable?: boolean;
         usedLocalFallback?: boolean;
+        usage?: Session["usage"];
+        compactions?: Session["compactions"];
       }>(`/api/sessions/${encodeURIComponent(sessionId)}/compact${local ? "?local=1" : ""}`, {
         method: "POST",
-        body: "{}",
-      }, sessionWorkspaceRef.current.get(sessionId) ?? workspaceRef.current);
+        body: JSON.stringify(requestModel ? { model: requestModel } : {}),
+      }, targetWorkspace);
       const result = await requestManualCompaction(compactRequest, {
         // Prefer the configured provider summary. The server falls back to a
         // durable local extract if the provider resets its connection; if the
@@ -2915,6 +2966,47 @@ function App() {
         },
       });
       if (!result.success) throw new Error(translate("mainRuntime.compactionUnconfirmed"));
+      const applyCompactResult = (target: Session): Session => {
+        const nextWithUsage = result.usage
+          ? applySessionUsageSnapshot(
+            target,
+            result.usage,
+            result.usage.contextUsage?.model ?? requestModel ?? target.model,
+          )
+          : target;
+        return result.compactions
+          ? { ...nextWithUsage, compactions: result.compactions }
+          : nextWithUsage;
+      };
+      setSession((current) => current?.id === sessionId ? applyCompactResult(current) : current);
+      const cached = sessionCacheRef.current.get(targetWorkspace, sessionId);
+      if (cached) {
+        sessionCacheRef.current.set(
+          targetWorkspace,
+          sessionId,
+          applyCompactResult(cached.session),
+          cached.tailApplied,
+        );
+      }
+      updateSessionRun(sessionId, (current) => {
+        const nextEvents = result.compactions
+          ? current.events.filter((item) => item.id !== manualCompactionId)
+          : current.events.map((item) => item.id === manualCompactionId
+            ? { ...item, status: "completed", finishedAt: Date.now() } as AgentEvent
+            : item);
+        const nextMetrics = current.metrics
+          ? {
+            ...current.metrics,
+            contextUsage: replaceRunContextUsage(
+              current.metrics.contextUsage,
+              result.usage?.contextUsage,
+              result.usage?.contextUsage?.model ?? requestModel,
+              current.metrics.contextUsage?.model ?? requestModel,
+            ),
+          }
+          : current.metrics;
+        return { ...current, events: nextEvents, metrics: nextMetrics };
+      });
       const successMessage = result.usedLocalFallback
         ? translate("mainRuntime.compactedLocal", { count: result.compactedMessages })
         : result.durable === false
@@ -2922,11 +3014,14 @@ function App() {
         : translate("mainRuntime.compacted", { count: result.compactedMessages });
       setContextActionMessage(successMessage);
       setStatus(translate("mainRuntime.compactionDone"));
-      if (localStorage.getItem("vibeharness.session") === sessionId) {
+      if (
+        (!result.usage || !result.compactions)
+        && localStorage.getItem("vibeharness.session") === sessionId
+      ) {
         try {
           await selectSession(
             sessionId,
-            sessionWorkspaceRef.current.get(sessionId) ?? workspaceRef.current,
+            targetWorkspace,
             composerModeRevisionRef.current,
             false,
             { forceRefresh: true },
@@ -2939,6 +3034,12 @@ function App() {
       }
     } catch (error) {
       const message = formatManualCompactionError(error);
+      updateSessionRun(sessionId, (current) => ({
+        ...current,
+        events: current.events.map((item) => item.id === manualCompactionId
+          ? { ...item, status: "failed", finishedAt: Date.now(), error: message } as AgentEvent
+          : item),
+      }));
       setContextActionMessage(translate("mainRuntime.compactionFailed", { error: message }));
       setStatus(translate("mainRuntime.compactionFailed", { error: message }));
     } finally {
@@ -4459,7 +4560,10 @@ function App() {
           busy: false,
           events: current.events.filter((event) => event.type !== "steer_message"),
         }));
-        if (sessionIdRef.current === sentSessionId) textareaRef.current?.focus();
+        if (sessionIdRef.current === sentSessionId) {
+          void loadCheckpoints(sentSessionId, sentWorkspace);
+          textareaRef.current?.focus();
+        }
       }
     }
   }
@@ -4656,7 +4760,10 @@ function App() {
             ? translate("main.turnStopped")
             : String(error?.message ?? translate("mainRuntime.agentError"));
       updateSessionRun(runSessionId, (current) => finishSessionRun(current, terminalStatus));
-      if (sessionIdRef.current === runSessionId) setStatus(terminalStatus);
+      if (sessionIdRef.current === runSessionId) {
+        setStatus(terminalStatus);
+        void loadCheckpoints(runSessionId);
+      }
     }
     if (parsed.event === "approval") {
       const approval = { ...data, workspacePath: runWorkspace } as unknown as Approval;
@@ -4700,7 +4807,9 @@ function App() {
     if (data.type === "session_usage") {
       const nextUsage = data.usage as Session["usage"] | undefined;
       if (!nextUsage) return;
-      const sourceModel = typeof data.model === "string" ? data.model : undefined;
+      const sourceModel = typeof data.model === "string"
+        ? data.model
+        : nextUsage.contextUsage?.model ?? nextUsage.latestChat?.model;
       setSession((current) => current?.id === runSessionId
         ? applySessionUsageSnapshot(current, nextUsage, sourceModel)
         : current);
@@ -4713,6 +4822,20 @@ function App() {
           cached.tailApplied,
         );
       }
+      updateSessionRun(runSessionId, (current) => current.metrics
+        ? {
+          ...current,
+          metrics: {
+            ...current.metrics,
+            contextUsage: replaceRunContextUsage(
+              current.metrics.contextUsage,
+              nextUsage.contextUsage,
+              sourceModel,
+              current.metrics.contextUsage?.model ?? sourceModel,
+            ),
+          },
+        }
+        : current);
       return;
     }
     if (data.type === "run_metrics") {
@@ -4808,6 +4931,44 @@ function App() {
         });
       }
       return;
+    }
+    if (data.type === "compaction_started" || data.type === "compaction_completed") {
+      const compactionId = typeof data.compactionId === "string"
+        ? data.compactionId
+        : typeof data.id === "string"
+          ? data.id
+          : undefined;
+      if (compactionId) {
+        const nowIso = new Date(typeof data.receivedAt === "number" ? data.receivedAt : Date.now()).toISOString();
+        const upsertCompaction = (target: Session): Session => {
+          const list = target.compactions ?? [];
+          const idx = list.findIndex((item) => item.id === compactionId);
+          const existing = idx >= 0 ? list[idx] : undefined;
+          const nextRecord: NonNullable<Session["compactions"]>[number] = {
+            id: compactionId,
+            startedAt: existing?.startedAt ?? nowIso,
+            providerId: typeof data.providerId === "string" ? data.providerId : existing?.providerId ?? "",
+            ...(typeof data.model === "string" ? { model: data.model } : existing?.model ? { model: existing.model } : {}),
+            ...(data.type === "compaction_completed"
+              ? {
+                status: (data.status === "failed" || data.status === "interrupted" ? data.status : "completed") as "completed" | "failed" | "interrupted",
+                endedAt: nowIso,
+                ...(data.mode === "provider" || data.mode === "summary" ? { mode: data.mode } : {}),
+                ...(typeof data.error === "string" ? { error: data.error } : {}),
+              }
+              : existing?.status ? { status: existing.status } : {}),
+          };
+          const nextList = idx >= 0
+            ? list.map((item, i) => i === idx ? nextRecord : item)
+            : [...list, nextRecord];
+          return { ...target, compactions: nextList };
+        };
+        setSession((current) => current?.id === runSessionId ? upsertCompaction(current) : current);
+        const cached = sessionCacheRef.current.get(runWorkspace, runSessionId);
+        if (cached) {
+          sessionCacheRef.current.set(runWorkspace, runSessionId, upsertCompaction(cached.session), cached.tailApplied);
+        }
+      }
     }
     if (data.type === "file_changed") {
       if (sessionIdRef.current === runSessionId) void loadCheckpoints(runSessionId);
@@ -5911,10 +6072,18 @@ function App() {
             .map((message) => (message.createdAt ? Date.parse(message.createdAt) : Number.NaN))
             .find((ts) => Number.isFinite(ts))
         : undefined;
-      return buildPersistedTrajectoryRows(messages, session?.turns ?? [])
+      return buildPersistedTrajectoryRows(messages, session?.turns ?? [], {
+        compactions: session?.compactions ?? [],
+      })
         .map((row) => row.event)
         .filter((event) => {
           if (event.type === "tool_start" || event.type === "tool_result") return true;
+          if (event.type === "compaction") {
+            if (firstVisibleTimestamp !== undefined && typeof event.receivedAt === "number") {
+              return event.receivedAt >= firstVisibleTimestamp;
+            }
+            return true;
+          }
           if (event.type === "turn_interrupted" && event.turnStatus === "aborted") {
             if (firstVisibleTimestamp !== undefined && typeof event.receivedAt === "number") {
               return event.receivedAt >= firstVisibleTimestamp;
@@ -5924,7 +6093,7 @@ function App() {
           return false;
         });
     },
-    [session?.hasMoreBefore, session?.messages, session?.turns],
+    [session?.compactions, session?.hasMoreBefore, session?.messages, session?.turns],
   );
   const chatEvents = useMemo(
     () => {
@@ -6648,6 +6817,16 @@ function App() {
                         renderEvent={renderTimelineEvent}
                         hiddenPlanMessageIndex={planReplyIndex >= 0 ? planReplyIndex : undefined}
                         hiddenPlanTurnIndex={currentRun.mode === "plan" ? currentRun.turnIndex : undefined}
+                        turns={session?.turns ?? []}
+                        checkpoints={checkpoints}
+                        confirmingCheckpointId={checkpointRestoreId}
+                        checkpointError={checkpointActionError}
+                        onUndoCheckpoint={(checkpoint) => void restoreCheckpoint(checkpoint)}
+                        onViewCheckpointChanges={(checkpoint) => {
+                          const firstFile = changedCheckpointFiles(checkpoint)[0];
+                          if (firstFile) openCheckpointDiff(checkpoint, firstFile);
+                        }}
+                        onSelectCheckpointFile={openCheckpointDiff}
                         onEditUserMessage={!busy && !contextCompacting
                           ? handleEditUserMessage
                           : undefined}
@@ -7481,7 +7660,7 @@ function App() {
                     onUnstageAll={() => void unstageAllGit()} onDiscard={(paths) => setGitConfirmation({ action: "discard", paths })} />
                   <section className="git-diff">
                     <h2>{gitFile || translate("main.diffPreview")}</h2>
-                    {gitDiff ? <GitDiffView patch={gitDiff} /> : <p className="muted-note">{gitFile
+                    {gitDiff ? <GitDiffView patch={gitDiff} scrollToFirstChange /> : <p className="muted-note">{gitFile
                       ? gitDiffLoading
                         ? translate("git.loadingDiff")
                         : translate("git.noTextDiff")
@@ -7819,6 +7998,8 @@ function App() {
                 {...(owner ? { sessionId: owner } : {})}
                 folders={workspaceDefinitions[panelWorkspace]?.folders}
                 visible={owner === inspectorScope && inspector && inspectorTab === "workspace" && view === "chat"}
+                checkpoints={owner === inspectorScope ? checkpoints : undefined}
+                requestedDiff={owner === inspectorScope ? requestedWorkspaceDiff : null}
               />
             </div>
           ))}

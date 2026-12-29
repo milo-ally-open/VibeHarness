@@ -2739,3 +2739,73 @@ async function collectEvents(
   }
   return events;
 }
+
+it("usage_estimate reuses the verified prior usage anchor across turns without spiking", async () => {
+  const sessionDirectory = await mkdtemp(join(tmpdir(), "vibeharness-react-anchor-"));
+  let generateCall = 0;
+  const modelPlugin = definePlugin({
+    name: "react-anchor.model",
+    version: "1.0.0",
+    provides: [ModelProviderToken],
+  }, (context) => {
+    context.provide(ModelProviderToken, {
+      id: "react-anchor-provider",
+      async listModels() {
+        return [{ id: "test-model", displayName: "Test Model", provider: "react-anchor-provider", contextWindow: 128_000 }];
+      },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: "react-anchor-provider", contextWindow: 128_000 };
+      },
+      async *generate() {
+        generateCall += 1;
+        yield { type: "text_delta", text: `Reply ${generateCall}.` };
+        yield { type: "usage", inputTokens: 1_200, outputTokens: 12, cacheReadTokens: 800 };
+        yield {
+          type: "done",
+          stopReason: "end_turn",
+          metadata: {
+            vibeharnessOpenAIResponses: {
+              items: [{ type: "reasoning", encrypted_content: "R".repeat(90_000) }],
+            },
+          },
+        };
+      },
+    });
+  });
+
+  const runtime = await createRuntime({
+    plugins: [
+      { plugin: createToolCatalog({ name: "react-anchor.catalog", version: "1.0.0" }) },
+      { plugin: createSessionStore({ name: "react-anchor.sessions", version: "1.0.0" }) },
+      { plugin: createContextWindow({ name: "react-anchor.context", version: "1.0.0" }), config: { maxMessages: 80 } },
+      {
+        plugin: definePlugin({
+          name: "react-anchor.session-dir",
+          version: "1.0.0",
+          provides: [SessionDirectoryToken],
+        }, (context) => {
+          context.provide(SessionDirectoryToken, sessionDirectory);
+        }),
+      },
+      { plugin: modelPlugin },
+      { plugin: reactLoop, config: {} },
+    ],
+  });
+
+  try {
+    await runtime.get(SessionStoreToken).append("anchored-session", {
+      role: "user",
+      content: "Historical context line.\n".repeat(1_200),
+    });
+    await collectEvents(runtime, "anchored-session", "anchored-run-1", "First follow-up");
+
+    const secondTurnEvents = await collectEvents(runtime, "anchored-session", "anchored-run-2", "Short next message");
+    const firstEstimate = secondTurnEvents.find((event) => event.type === "usage_estimate");
+    expect(firstEstimate).toBeDefined();
+    expect(firstEstimate!.inputTokens).toBeGreaterThanOrEqual(2_000);
+    expect(firstEstimate!.inputTokens).toBeLessThan(2_200);
+  } finally {
+    await runtime.dispose();
+    await rm(sessionDirectory, { recursive: true, force: true });
+  }
+});

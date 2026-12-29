@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { buildPackageConfig, electronBuilderArguments, resolveCurrentPackagePlatform } from "./packageConfig.js";
+import { buildPackageConfig, electronBuilderArguments, resolveCurrentPackagePlatform } from "../../scripts/package/packageConfig.js";
 
 test("packaging never attempts to publish from CI", () => {
   expect(electronBuilderArguments("builder", "--linux", "x64", "config.json"))
@@ -64,6 +64,6 @@ test("packages the selected architecture's private tool runtimes on every platfo
 });
 
 test("Linux package metadata includes a project homepage for Debian builds", async () => {
-  const metadata = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { homepage?: string };
+  const metadata = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")) as { homepage?: string };
   expect(new URL(metadata.homepage ?? "").protocol).toBe("https:");
 });

@@ -495,3 +495,77 @@ test("keeps latest live streaming reasoning after persisted tool calls without m
     { type: "assistant_reasoning_stream", text: "Second thought", streaming: true, receivedAt: "2026-12-27T08:00:03.000Z", turnIndex: 1 },
   ]);
 });
+
+test("folds live compaction start and end events by compaction id and keeps them outside tool activity", () => {
+  const mergedRunning = mergeToolLifecycleEvents([
+    { type: "compaction_started", id: "cmp-1", receivedAt: 1000, turnIndex: 1 },
+    { type: "tool_result", callId: "t1", tool: "read", receivedAt: 1200, turnIndex: 1 },
+  ]);
+  expect(mergedRunning[0]).toMatchObject({
+    type: "compaction",
+    id: "cmp-1",
+    status: "running",
+    startedAt: 1000,
+    turnIndex: 1,
+  });
+
+  const mergedCompleted = mergeToolLifecycleEvents([
+    { type: "compaction_started", id: "cmp-1", receivedAt: 1000, turnIndex: 1 },
+    { type: "compaction_completed", id: "cmp-1", receivedAt: 1150, turnIndex: 1 },
+    { type: "tool_result", callId: "t1", tool: "read", receivedAt: 1200, turnIndex: 1 },
+  ]);
+  expect(mergedCompleted).toHaveLength(2);
+  expect(mergedCompleted[0]).toMatchObject({
+    type: "compaction",
+    id: "cmp-1",
+    status: "completed",
+    startedAt: 1000,
+    finishedAt: 1150,
+  });
+
+  const grouped = groupToolActivityEvents(mergedCompleted);
+  expect(grouped.map((item) => item.kind)).toEqual(["event", "activity"]);
+  expect(grouped[0]).toMatchObject({
+    kind: "event",
+    event: { type: "compaction", id: "cmp-1", status: "completed" },
+  });
+});
+
+test("folds compaction_failed and deduplicates persisted terminal compactions against live events", () => {
+  const failed = mergeToolLifecycleEvents([
+    { type: "compaction_started", id: "cmp-err", receivedAt: 1000 },
+    { type: "compaction_failed", id: "cmp-err", error: "network", receivedAt: 1100 },
+  ]);
+  expect(failed).toEqual([
+    expect.objectContaining({
+      type: "compaction",
+      id: "cmp-err",
+      status: "failed",
+      startedAt: 1000,
+      finishedAt: 1100,
+    }),
+  ]);
+
+  const combined = combinePersistedAndLiveToolEvents(
+    [{ type: "compaction", id: "cmp-1", status: "completed", receivedAt: 1000 }],
+    [
+      { type: "compaction", id: "cmp-1", status: "completed", receivedAt: 1000 },
+      { type: "compaction", id: "cmp-2", status: "running", receivedAt: 2000 },
+    ],
+  );
+  expect(combined).toHaveLength(2);
+  expect(combined.map((event) => event.id)).toEqual(["cmp-1", "cmp-2"]);
+
+  const kernelShaped = mergeToolLifecycleEvents([
+    { type: "compaction_started", compactionId: "cmp-k1", phase: "overflow", providerId: "anthropic", model: "anthropic/claude-sonnet", receivedAt: 3000 },
+    { type: "compaction_completed", compactionId: "cmp-k1", phase: "overflow", status: "completed", mode: "summary", receivedAt: 3400 },
+  ]);
+  expect(kernelShaped).toHaveLength(1);
+  expect(kernelShaped[0]).toMatchObject({
+    type: "compaction",
+    id: "cmp-k1",
+    status: "completed",
+    startedAt: 3000,
+    finishedAt: 3400,
+  });
+});

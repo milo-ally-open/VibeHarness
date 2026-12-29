@@ -42,6 +42,23 @@ export interface ContextCompactor {
   compact(messages: readonly ConversationMessage[], targetTokens: number): Promise<readonly ConversationMessage[]>;
 }
 
+export type CompactionLifecycleEvent =
+  | {
+      readonly type: "compaction_started";
+      readonly compactionId: string;
+      readonly providerId?: string;
+      readonly model?: string;
+    }
+  | {
+      readonly type: "compaction_completed";
+      readonly compactionId: string;
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly mode?: "provider" | "summary";
+      readonly providerId?: string;
+      readonly model?: string;
+      readonly error?: string;
+    };
+
 export interface AgentContext {
   readonly session: Session;
   readonly messages: readonly ConversationMessage[];
@@ -50,6 +67,8 @@ export interface AgentContext {
   readonly model?: string;
   readonly signal?: AbortSignal;
   readonly metadata?: Readonly<Record<string, unknown>>;
+  /** Live compaction lifecycle observer for preflight context preparation. */
+  readonly onCompaction?: (event: CompactionLifecycleEvent) => void;
 }
 
 /**
@@ -71,6 +90,10 @@ export interface CompactionRequest {
   readonly signal?: AbortSignal;
   /** Observe billed usage from compaction-only provider calls. */
   readonly onUsage?: (usage: Usage) => void | Promise<void>;
+  /** Correlation id shared between live compaction events and durable journal records. */
+  readonly compactionId?: string;
+  /** Live compaction lifecycle observer. */
+  readonly onCompaction?: (event: CompactionLifecycleEvent) => void;
 }
 
 /**

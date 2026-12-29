@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   reconcileContextUsage,
+  replaceRunContextUsage,
   resolveActiveContextUsage,
   resolveDisplayContextWindow,
 } from "./contextUsage.js";
@@ -49,4 +50,17 @@ test("late usage from a previous model cannot overwrite the selected model", () 
   expect(reconcileContextUsage<TestContextUsage>(current, old, undefined, "anthropic/b")).toEqual(current);
   expect(reconcileContextUsage<TestContextUsage>(current, old, "anthropic/b", "anthropic/b"))
     .toEqual({ ...old, model: "anthropic/b" });
+});
+
+test("replaces stale run contextUsage after compaction and clears when undefined", () => {
+  const stale = { model: "anthropic/claude-sonnet", usedTokens: 191_000, contextWindow: 200_000 };
+  const compacted = { usedTokens: 24_000, contextWindow: 200_000 };
+  expect(replaceRunContextUsage<TestContextUsage>(stale, compacted, undefined, "anthropic/claude-sonnet"))
+    .toEqual(compacted);
+  expect(replaceRunContextUsage<TestContextUsage>(stale, compacted, "anthropic/claude-sonnet", "anthropic/claude-sonnet"))
+    .toEqual({ ...compacted, model: "anthropic/claude-sonnet" });
+  expect(replaceRunContextUsage<TestContextUsage>(stale, compacted, "openai/gpt-5", "anthropic/claude-sonnet"))
+    .toEqual(stale);
+  expect(replaceRunContextUsage<TestContextUsage>(stale, undefined, "anthropic/claude-sonnet", "anthropic/claude-sonnet"))
+    .toBeUndefined();
 });

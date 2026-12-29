@@ -298,10 +298,35 @@ export class MeteredModelProvider implements ModelProvider {
           && !recovered
           && !cancelled(signal)) {
           recovered = true;
+          const compactionId = globalThis.crypto.randomUUID();
+          yield {
+            type: "compaction_started",
+            compactionId,
+            providerId: this.id,
+            ...(current.model === undefined ? {} : { model: current.model }),
+          };
           let compacted: readonly ConversationMessage[] | undefined;
+          let mode: "provider" | "summary" | undefined;
           try {
-            compacted = await overflow.compact(current, signal);
-          } catch {
+            compacted = await overflow.compact(current, signal, {
+              compactionId,
+              onCompaction: (event) => {
+                if (event.type === "compaction_completed" && event.mode) {
+                  mode = event.mode;
+                }
+              },
+            });
+          } catch (compactError) {
+            const aborted = cancelled(signal)
+              || (compactError instanceof Error && compactError.name === "AbortError");
+            yield {
+              type: "compaction_completed",
+              compactionId,
+              status: aborted ? "interrupted" : "failed",
+              providerId: this.id,
+              ...(current.model === undefined ? {} : { model: current.model }),
+              error: compactError instanceof Error ? compactError.message : String(compactError),
+            };
             // Compaction is a recovery attempt. Keep the provider's classified overflow as the
             // actionable error if a policy itself fails while trying to recover it.
             throw error;
@@ -309,9 +334,26 @@ export class MeteredModelProvider implements ModelProvider {
           // An unchanged message list cannot fit where the original did not, and a run cancelled
           // while compaction ran must not pay for another call: both surface the provider error.
           if (compacted !== undefined && compacted !== current.messages && !cancelled(signal)) {
+            yield {
+              type: "compaction_completed",
+              compactionId,
+              status: "completed",
+              ...(mode === undefined ? {} : { mode }),
+              providerId: this.id,
+              ...(current.model === undefined ? {} : { model: current.model }),
+              messages: compacted,
+            };
             current = { ...current, messages: compacted };
             continue;
           }
+          yield {
+            type: "compaction_completed",
+            compactionId,
+            status: cancelled(signal) ? "interrupted" : "failed",
+            ...(mode === undefined ? {} : { mode }),
+            providerId: this.id,
+            ...(current.model === undefined ? {} : { model: current.model }),
+          };
         }
         const transient = RETRYABLE_KINDS.has(kind) || kind === "server";
         if (streamedOutput || !transient) {

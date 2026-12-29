@@ -1140,6 +1140,73 @@ describe("compaction policy", () => {
       await runtime.dispose();
     }
   });
+
+  it("emits live compaction_started and compaction_completed events during overflow recovery", async () => {
+    const session: Session = { id: "s1", createdAt: new Date(0), updatedAt: new Date(0), messages: [] };
+    const compacted: readonly ConversationMessage[] = [{ role: "user", content: "compacted" }];
+    let calls = 0;
+    const model: ModelProvider = {
+      id: "overflow-events",
+      async listModels() { return []; },
+      async resolveModel(modelId) { return { id: modelId, displayName: modelId, provider: "overflow-events" }; },
+      async *generate(): AsyncIterable<ModelEvent> {
+        calls += 1;
+        if (calls === 1) throw new Error("maximum context length exceeded");
+        yield { type: "text_delta", text: "ok" };
+        yield { type: "done" };
+      },
+    };
+    const seen: ModelEvent[] = [];
+    const loop: AgentLoop = {
+      id: "overflow-events-loop",
+      async *run(_input, capabilities) {
+        for await (const event of capabilities.model.generate({
+          model: "test-model",
+          messages: [{ role: "user", content: "too long" }],
+        })) {
+          seen.push(event);
+          if (event.type === "done") yield { type: "done", runId: "run-overflow-events" };
+        }
+      },
+      async cancel() {},
+      async dispose() {},
+    };
+    const runtime = await runtimeWithLoop(loop, {
+      model,
+      providerPolicy: { overflow: "compact" },
+      compaction: {
+        shouldCompact: () => false,
+        compact: async (request) => {
+          request.onCompaction?.({
+            type: "compaction_completed",
+            compactionId: request.compactionId ?? "cmp",
+            status: "completed",
+            mode: "summary",
+          });
+          return compacted;
+        },
+      },
+    });
+    try {
+      await collect(runtime.run({ sessionId: "s1", message: "hi", runId: "run-overflow-events" }));
+      const started = seen.find((event) => event.type === "compaction_started");
+      const completed = seen.find((event) => event.type === "compaction_completed");
+      expect(started).toMatchObject({
+        type: "compaction_started",
+        providerId: "overflow-events",
+        model: "test-model",
+      });
+      expect(completed).toMatchObject({
+        type: "compaction_completed",
+        compactionId: (started as { compactionId: string }).compactionId,
+        status: "completed",
+        mode: "summary",
+        messages: compacted,
+      });
+    } finally {
+      await runtime.dispose();
+    }
+  });
 });
 
 describe("policy token population", () => {

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { createBuildLog } from "./buildLogging.js";
 import { hasValidGuiBuildCache, invalidateGuiBuildCache, writeGuiBuildCache } from "./guiBuildCache.js";
 
-const root = resolve(import.meta.dir, "..");
+const root = resolve(import.meta.dir, "../..");
 const log = createBuildLog(root, "build");
 
 // Hash file contents in a stable order. A cache hit never skips a changed source or lockfile.
@@ -21,7 +21,7 @@ async function fingerprint() {
   }
   await walk(join(root, "src"), "src");
   for (const name of ["package.json", "bun.lock", "tsconfig.json", "tsconfig.base.json", "tsconfig.gui.json",
-    "tsconfig.tests.json", "scripts/productionBuild.ts", "scripts/guiBuildCache.ts"]) paths.push(name);
+    "tsconfig.tests.json", "scripts/build/productionBuild.ts", "scripts/build/guiBuildCache.ts"]) paths.push(name);
   paths.sort();
   const hash = createHash("sha256");
   for (let index = 0; index < paths.length; index += 32) {
@@ -53,7 +53,7 @@ try {
   const failure = results.find(result => result.status === "rejected");
   if (failure?.status === "rejected") throw failure.reason;
   if (!existsSync(join(root, "build", "gui", "index.html"))) throw new Error("GUI output is missing.");
-  await log.run("Source tree validation", process.execPath, ["./scripts/assertSourceTreeClean.ts"], { cwd: root });
+  await log.run("Source tree validation", process.execPath, ["./scripts/build/assertSourceTreeClean.ts"], { cwd: root });
   if (await fingerprint() !== hash) {
     await invalidateGuiBuildCache(stamp);
     throw new Error("Build inputs changed during the build. Run the build again.");

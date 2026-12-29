@@ -17,7 +17,11 @@ type HomeLayout = {
 };
 const { resolveVibeHarnessHome, resolveVibeHarnessHomeSync, configureDesktopChromiumPaths } = require("./vibeharnessHome.cjs") as {
   resolveVibeHarnessHomeSync(options: Record<string, unknown>): HomeLayout;
-  configureDesktopChromiumPaths(app: { getPath(name: string): string; setPath(name: string, value: string): void }, options: Record<string, unknown>): { previousUserData: string; layout: HomeLayout };
+  configureDesktopChromiumPaths(app: {
+    getPath(name: string): string;
+    setPath(name: string, value: string): void;
+    commandLine?: { hasSwitch(name: string): boolean; appendSwitch(name: string, value: string): void };
+  }, options: Record<string, unknown>): { previousUserData: string; layout: HomeLayout };
   resolveVibeHarnessHome(options: Record<string, unknown>): Promise<{
     home: string;
     source: string;

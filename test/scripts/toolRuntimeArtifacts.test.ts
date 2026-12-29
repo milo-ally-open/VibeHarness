@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { linuxSandboxArtifact, runtimeArtifacts } from "./toolRuntimeArtifacts.js";
-import { packageRuntimeTarget } from "./toolRuntimeProvision.js";
+import { linuxSandboxArtifact, runtimeArtifacts } from "../../scripts/runtimes/toolRuntimeArtifacts.js";
+import { packageRuntimeTarget } from "../../scripts/runtimes/toolRuntimeProvision.js";
 
 test("all supported platform and architecture pairs pin every runtime", () => {
   for (const platform of ["win", "linux", "mac"] as const) {

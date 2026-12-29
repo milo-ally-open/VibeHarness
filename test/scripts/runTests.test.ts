@@ -1,17 +1,17 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { discoverTests, testBatches, testEnvironment, testTargets } from "./runTests.js";
+import { discoverTests, testBatches, testEnvironment, testTargets } from "../../scripts/test/runTests.js";
 
 test("test batches discover source files once and preserve their order", async () => {
-  const files = await discoverTests(["scripts/runTests.test.ts", "scripts/runTests.test.ts"]);
-  expect(files).toEqual(["./scripts/runTests.test.ts"]);
+  const files = await discoverTests(["test/scripts/runTests.test.ts", "test/scripts/runTests.test.ts"]);
+  expect(files).toEqual(["./test/scripts/runTests.test.ts"]);
   expect(testBatches(["a", "b", "c"], 2)).toEqual([["a", "b"], ["c"]]);
   expect(() => testBatches([], 0)).toThrow(RangeError);
 });
 
 test("test discovery is anchored to source directories", () => {
-  expect(testTargets(["src/kernel", "scripts/runTests.test.ts", "./test"])).toEqual([
-    "./src/kernel", "./scripts/runTests.test.ts", "./test",
+  expect(testTargets(["src/kernel", "test/scripts/runTests.test.ts", "./test"])).toEqual([
+    "./src/kernel", "./test/scripts/runTests.test.ts", "./test",
   ]);
   expect(testTargets([])).toEqual(["./src", "./scripts", "./test"]);
 });

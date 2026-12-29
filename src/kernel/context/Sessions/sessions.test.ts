@@ -713,3 +713,70 @@ test("skips one corrupt session file without aborting the history search", async
   expect(hits).toHaveLength(1);
   expect(hits[0]?.sessionId).toBe(validSession.id);
 });
+
+test("summarizePersistentSessionUsage uses projected compacted messages and invalidates pre-compaction anchor", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-session-compaction-usage-"));
+  temporaryDirectories.push(directory);
+  const sessionId = "compacted-usage-session";
+  const largeMessages = [
+    { role: "user" as const, content: "Long history message. ".repeat(1_000) },
+    { role: "assistant" as const, content: "Long history reply. ".repeat(1_000) },
+  ];
+  await appendPersistentSessionUsage(directory, sessionId, {
+    source: "chat",
+    inputTokens: 191_000,
+    outputTokens: 500,
+    runId: "pre-compaction-run",
+    roundId: "pre-compaction-run:1",
+    providerId: "deepseek",
+    model: "deepseek/deepseek-chat",
+    contextWindow: 128_000,
+    ...createSessionUsageAnchor(largeMessages),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await writeCompactionSnapshot(directory, sessionId, {
+    sourceMessageCount: largeMessages.length,
+    sourceDigest: createHash("sha256").update(JSON.stringify(largeMessages)).digest("hex"),
+    providerId: "deepseek",
+    model: "deepseek/deepseek-chat",
+    providerBound: false,
+    messages: [{ role: "user", content: "Earlier conversation summary:\nShort summary." }],
+  });
+
+  const summary = await summarizePersistentSessionUsage(directory, sessionId, {
+    messages: largeMessages,
+    selectedModel: "deepseek/deepseek-chat",
+  });
+  expect(summary.contextUsage).toBeDefined();
+  expect(summary.contextUsage?.source).toBe("estimate");
+  expect(summary.contextUsage?.usedTokens).toBeLessThan(1_000);
+  expect(summary.contextUsage?.contextWindow).toBe(128_000);
+
+  // A subsequent chat call after compaction establishes a fresh post-compaction anchor.
+  const postCompactionMessages = [
+    ...largeMessages,
+    { role: "user" as const, content: "Follow-up after compaction." },
+    { role: "assistant" as const, content: "Post-compaction reply." },
+  ];
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  await appendPersistentSessionUsage(directory, sessionId, {
+    source: "chat",
+    inputTokens: 2_400,
+    outputTokens: 120,
+    runId: "post-compaction-run",
+    roundId: "post-compaction-run:1",
+    providerId: "deepseek",
+    model: "deepseek/deepseek-chat",
+    contextWindow: 128_000,
+    ...createSessionUsageAnchor(postCompactionMessages),
+  });
+  const afterTurnSummary = await summarizePersistentSessionUsage(directory, sessionId, {
+    messages: postCompactionMessages,
+    selectedModel: "deepseek/deepseek-chat",
+  });
+  expect(afterTurnSummary.contextUsage).toMatchObject({
+    usedTokens: 2_400,
+    source: "usage",
+    contextWindow: 128_000,
+  });
+});

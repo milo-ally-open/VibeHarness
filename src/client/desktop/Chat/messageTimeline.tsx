@@ -1,13 +1,19 @@
 import { memo, useMemo, type ReactNode } from "react";
 import { AssistantMessage } from "./assistantMessage.js";
+import {
+  groupCheckpointsByTurn,
+  type CheckpointEntry,
+  type CheckpointFileEntry,
+} from "./checkpointDiff.js";
 import { ToolActivityGroup } from "./toolActivityGroup.js";
+import { TurnCheckpointCard } from "./turnCheckpointCard.js";
 import { groupChatTurns } from "./messageTurns.js";
 import { UserMessage } from "./userMessage.js";
 import {
   groupToolActivityEvents,
   type ToolLifecycleEvent,
 } from "./toolEvents.js";
-import type { TrajectoryMessage } from "./trajectoryRows.js";
+import type { TrajectoryMessage, TrajectoryTurn } from "./trajectoryRows.js";
 import { translate, useLocale } from "../I18n/i18n.js";
 
 export const ChatTimeline = memo(function ChatTimeline({
@@ -20,6 +26,13 @@ export const ChatTimeline = memo(function ChatTimeline({
   planReview,
   hiddenPlanMessageIndex,
   hiddenPlanTurnIndex,
+  turns: journalTurns = [],
+  checkpoints = [],
+  confirmingCheckpointId,
+  checkpointError,
+  onUndoCheckpoint,
+  onViewCheckpointChanges,
+  onSelectCheckpointFile,
 }: {
   readonly messages: readonly TrajectoryMessage[];
   readonly events: readonly ToolLifecycleEvent[];
@@ -30,9 +43,20 @@ export const ChatTimeline = memo(function ChatTimeline({
   readonly planReview?: { readonly messageIndex: number; readonly actions: ReactNode };
   readonly hiddenPlanMessageIndex?: number;
   readonly hiddenPlanTurnIndex?: number;
+  readonly turns?: readonly TrajectoryTurn[];
+  readonly checkpoints?: readonly CheckpointEntry[];
+  readonly confirmingCheckpointId?: string | null;
+  readonly checkpointError?: { readonly id: string; readonly message: string } | null;
+  readonly onUndoCheckpoint?: (checkpoint: CheckpointEntry) => void;
+  readonly onViewCheckpointChanges?: (checkpoint: CheckpointEntry) => void;
+  readonly onSelectCheckpointFile?: (checkpoint: CheckpointEntry, file: CheckpointFileEntry) => void;
 }) {
   useLocale();
   const turns = useMemo(() => groupChatTurns(messages, events), [messages, events]);
+  const checkpointsByTurn = useMemo(
+    () => groupCheckpointsByTurn(journalTurns, messages, checkpoints, turns.length),
+    [journalTurns, messages, checkpoints, turns.length],
+  );
   const latestPlanCallId = [...events].reverse().find((event) =>
     event.type === "tool_result"
       && event.tool === "update_plan"
@@ -92,11 +116,34 @@ export const ChatTimeline = memo(function ChatTimeline({
             nodes.push(<div className="mc-steer-message message-turn-item" key={`steer:${queueId}`}>
               <UserMessage
                 content={typeof item.event.text === "string" ? item.event.text : ""}
+                createdAt={typeof item.event.receivedAt === "number" || typeof item.event.receivedAt === "string" ? item.event.receivedAt : undefined}
                 messageIndex={-1}
               />
               <span className="mc-steer-message__status">
                 {translate(item.event.status === "delivered" ? "chat.steerDelivered" : "chat.steerQueued")}
               </span>
+            </div>);
+            continue;
+          }
+          if (item.event.type === "compaction") {
+            flushActivity();
+            flushDeferredAssistantContent();
+            const compactionId = typeof item.event.id === "string"
+              ? item.event.id
+              : typeof item.event.compactionId === "string"
+                ? item.event.compactionId
+                : `compaction-${item.index}`;
+            const compactionStatus = item.event.status === "failed"
+              ? "failed"
+              : item.event.status === "completed" || item.event.status === "interrupted"
+                ? "completed"
+                : "running";
+            nodes.push(<div
+              className="mc-compaction"
+              data-status={compactionStatus}
+              key={`compaction:${compactionId}`}
+            >
+              {renderEvent(item.event)}
             </div>);
             continue;
           }
@@ -168,7 +215,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               data-message-index={index}
               key={`message:${index}`}
             >
-              <AssistantMessage content={message.content} />
+              <AssistantMessage content={message.content} createdAt={message.createdAt} />
               {planReview?.messageIndex === index && planReview.actions}
             </div>);
             continue;
@@ -180,7 +227,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             data-message-index={index}
             key={`message:${index}`}
           >
-            <AssistantMessage content={message.content} />
+            <AssistantMessage content={message.content} createdAt={message.createdAt} />
             {planReview?.messageIndex === index && planReview.actions}
           </div>);
           continue;
@@ -192,6 +239,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           nodes.push(<UserMessage
             content={message.content}
             images={message.images}
+            createdAt={message.createdAt}
             messageIndex={index}
             onEdit={onEditUserMessage}
             key={`message:${index}`}
@@ -217,6 +265,20 @@ export const ChatTimeline = memo(function ChatTimeline({
 
       flushActivity();
       flushDeferredAssistantContent();
+      const turnCheckpoints = !turnRunning ? checkpointsByTurn.get(turnIndex) : undefined;
+      if (turnCheckpoints?.length) {
+        for (const checkpoint of turnCheckpoints) {
+          nodes.push(<TurnCheckpointCard
+            key={`checkpoint:${checkpoint.id}`}
+            checkpoint={checkpoint}
+            confirmingUndo={confirmingCheckpointId === checkpoint.id}
+            errorMessage={checkpointError?.id === checkpoint.id ? checkpointError.message : undefined}
+            onUndo={onUndoCheckpoint}
+            onViewChanges={onViewCheckpointChanges}
+            onSelectFile={onSelectCheckpointFile}
+          />);
+        }
+      }
       return <div className="mc-turn" key={turn.key}>
         <div className="mc-turn__body">{nodes}</div>
       </div>;

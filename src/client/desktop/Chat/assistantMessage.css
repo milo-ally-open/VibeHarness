@@ -7,13 +7,10 @@
 }
 .mc-assistant-message__actions {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 6px;
   margin-top: 3px;
-  opacity: 0;
-  transition: opacity 120ms ease;
 }
-.mc-assistant-message:hover .mc-assistant-message__actions,
-.mc-assistant-message:focus-within .mc-assistant-message__actions { opacity: 1; }
 .mc-assistant-message__actions button {
   display: inline-flex;
   align-items: center;
@@ -24,11 +21,15 @@
   background: transparent;
   color: var(--fg-subtle);
   cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
 }
+.mc-assistant-message:hover .mc-assistant-message__actions button,
+.mc-assistant-message:focus-within .mc-assistant-message__actions button { opacity: 1; }
 .mc-assistant-message__actions button:hover,
 .mc-assistant-message__actions button:focus-visible {
   border-color: var(--border);
   background: var(--surface);
   color: var(--fg);
 }
-@media (hover: none) { .mc-assistant-message__actions { opacity: 1; } }
+@media (hover: none) { .mc-assistant-message__actions button { opacity: 1; } }

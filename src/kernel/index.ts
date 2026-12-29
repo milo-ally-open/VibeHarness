@@ -16,7 +16,14 @@ export * from "./context/Instructions/module.js";
 export * from "./context/Memory/module.js";
 export * from "./context/Rules/module.js";
 export * from "./context/Window/window.js";
-export { digestMessages, isProviderBound, readCompactionSnapshot, writeCompactionSnapshot } from "./context/Window/compactionState.js";
+export {
+  digestMessages,
+  isProviderBound,
+  projectCompactedMessages,
+  readCompactionSnapshot,
+  writeCompactionSnapshot,
+  type CompactionSnapshot,
+} from "./context/Window/compactionState.js";
 export * from "./context/Cache/cacheDiagnostics.js";
 export * from "./context/Turns/turnJournal.js";
 export * from "./context/Turns/partialResponse.js";

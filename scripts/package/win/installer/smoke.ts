@@ -71,7 +71,7 @@ try {
     const diagnostic = await readFile(join(scratch, "bootstrap-error.log"), "utf8").catch(() => "");
     throw new Error(`Installer exited ${code}: ${diagnostic}`);
   }
-  const verify = spawn(process.execPath, ["scripts/verifyDesktopPackage.ts", destination, "win", process.arch], {
+  const verify = spawn(process.execPath, ["scripts/package/verifyDesktopPackage.ts", destination, "win", process.arch], {
     stdio: "inherit", windowsHide: true,
   });
   const verified = await new Promise<number | null>((resolve, reject) => {

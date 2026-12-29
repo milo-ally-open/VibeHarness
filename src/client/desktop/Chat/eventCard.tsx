@@ -1,3 +1,4 @@
+import { LuCircleCheck, LuCircleX, LuLoaderCircle } from "react-icons/lu";
 import { AssistantMessage } from "./assistantMessage.js";
 import { ReasoningEventCard, ToolEventCard } from "./toolEventCard.js";
 import { translate } from "../I18n/i18n.js";
@@ -20,12 +21,37 @@ export function EventCard({ event, compact = false }: {
     return <ReasoningEventCard text={String(event.text ?? "")} streaming={event.streaming === true} />;
   }
   if (type === "text_delta" || type === "assistant_stream") {
-    return <AssistantMessage content={String(event.text ?? "")} streaming={event.streaming === true} />;
+    const createdAt = typeof event.receivedAt === "number" || typeof event.receivedAt === "string"
+      ? event.receivedAt
+      : typeof event.ts === "number" || typeof event.ts === "string"
+        ? event.ts
+        : undefined;
+    return <AssistantMessage content={String(event.text ?? "")} streaming={event.streaming === true} createdAt={createdAt} />;
   }
   if (type === "tool_result" || type === "tool_start") {
     return <ToolEventCard event={event} compact={compact} />;
   }
   if (type === "file_changed" || type === "plan_updated") return null;
+  if (type === "compaction") {
+    const status = event.status === "failed"
+      ? "failed"
+      : event.status === "completed" || event.status === "interrupted"
+        ? "completed"
+        : "running";
+    const label = status === "running"
+      ? translate("chat.compacting")
+      : status === "failed"
+        ? translate("chat.compactionFailed")
+        : translate("chat.compacted");
+    return <span className="mc-compaction__content" role="status" aria-live="polite">
+      {status === "running"
+        ? <LuLoaderCircle className="mc-compaction__spin" size={14} aria-hidden="true" />
+        : status === "failed"
+          ? <LuCircleX className="mc-compaction__icon" size={14} aria-hidden="true" />
+          : <LuCircleCheck className="mc-compaction__icon" size={14} aria-hidden="true" />}
+      <span className="mc-compaction__text">{label}</span>
+    </span>;
+  }
   if (type === "turn_interrupted") {
     return <div className="event-note">{event.turnStatus === "aborted"
       ? translate("main.turnStopped")

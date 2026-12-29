@@ -79,6 +79,23 @@ function preserveCurrentMode(
   return [...messages.filter((message) => !isSessionModeContextNote(message)), current];
 }
 
+/**
+ * Summary compaction is replayed as ordinary conversation messages across providers/models.
+ * Strip provider-private metadata (keeping session-mode context notes) so `isProviderBound`
+ * stays false and snapshots persist durably for all providers.
+ */
+function stripProviderMetadata(
+  messages: readonly ConversationMessage[],
+): readonly ConversationMessage[] {
+  return messages.map((message) => {
+    if (message.metadata === undefined || isSessionModeContextNote(message)) {
+      return message;
+    }
+    const { metadata: _metadata, ...rest } = message;
+    return rest;
+  });
+}
+
 async function compactionReplayIdentity(
   provider: ModelProvider,
   model: string | undefined,
@@ -123,14 +140,27 @@ function estimateRequestTokens(input: CompactionRequest): number {
     + estimateConversationTokens(input.messages);
 }
 
+function isSafeBoundary(messages: readonly ConversationMessage[], index: number): boolean {
+  if (index <= 0 || index >= messages.length) return false;
+  if (messages[index]?.role === "tool") return false;
+  if (messages[index - 1]?.toolCalls?.length) return false;
+  return true;
+}
+
 function recentBoundary(messages: readonly ConversationMessage[], count: number): number {
-  let boundary = Math.max(0, messages.length - count);
-  if (boundary === 0 && messages.length > 0) {
-    boundary = messages.length === 1 ? 1 : messages.length - 1;
+  if (messages.length <= 1) return 0;
+  const start = Math.max(1, messages.length - count);
+  let backward = messages.length <= count ? messages.length - 1 : start;
+  while (backward > 0 && !isSafeBoundary(messages, backward)) {
+    backward -= 1;
   }
-  while (boundary > 0 && messages[boundary]?.role === "tool") boundary -= 1;
-  if (boundary > 0 && messages[boundary - 1]?.toolCalls?.length) boundary -= 1;
-  return boundary;
+  if (backward > 0 && messages.length - backward <= count) {
+    return backward;
+  }
+  for (let candidate = start; candidate < messages.length; candidate += 1) {
+    if (isSafeBoundary(messages, candidate)) return candidate;
+  }
+  return backward;
 }
 
 function shrinkBoundary(messages: readonly ConversationMessage[]): number {
@@ -457,7 +487,7 @@ async function compact(
   }
 
   const boundary = recentBoundary(messages, config.keepRecentMessages);
-  if (boundary === 0) return { messages, mode: "summary" };
+  if (boundary === 0) return { messages: stripProviderMetadata(messages), mode: "summary" };
   const olderMessages = messages.slice(0, boundary);
   const recentMessages = messages.slice(boundary);
   const limits = await summaryBudget(input, config);
@@ -479,7 +509,7 @@ async function compact(
   return {
     messages: [
       { role: "user", content: `Earlier conversation summary:\n${summary}` },
-      ...recentMessages,
+      ...stripProviderMetadata(recentMessages),
     ],
     mode: "summary",
   };
@@ -587,7 +617,13 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
       const provider = input.provider ?? context.get(ModelProviderToken);
       const providerReplayIdentity = await compactionReplayIdentity(provider, input.model);
       const snapshotDirectory = getSnapshotDirectory();
-      const compactionId = randomUUID();
+      const compactionId = input.compactionId ?? randomUUID();
+      input.onCompaction?.({
+        type: "compaction_started",
+        compactionId,
+        providerId: provider.id,
+        ...(input.model === undefined ? {} : { model: input.model }),
+      });
       if (snapshotDirectory) {
         await appendCompactionStarted(snapshotDirectory, input.session.id, {
           id: compactionId,
@@ -639,18 +675,36 @@ export const compactionPolicy = definePlugin<CompactionConfig>({
             mode: result.mode,
           }).catch(() => undefined);
         }
+        input.onCompaction?.({
+          type: "compaction_completed",
+          compactionId,
+          status: "completed",
+          mode: result.mode,
+          providerId: provider.id,
+          ...(input.model === undefined ? {} : { model: input.model }),
+        });
         return compacted;
       } catch (error) {
+        const status = input.signal?.aborted
+          || (error instanceof Error && error.name === "AbortError")
+          ? "interrupted"
+          : "failed";
+        const message = error instanceof Error ? error.message : String(error);
         if (snapshotDirectory) {
           await appendCompactionEnded(snapshotDirectory, input.session.id, {
             id: compactionId,
-            status: input.signal?.aborted
-              || (error instanceof Error && error.name === "AbortError")
-              ? "interrupted"
-              : "failed",
-            error: error instanceof Error ? error.message : String(error),
+            status,
+            error: message,
           }).catch(() => undefined);
         }
+        input.onCompaction?.({
+          type: "compaction_completed",
+          compactionId,
+          status,
+          providerId: provider.id,
+          ...(input.model === undefined ? {} : { model: input.model }),
+          error: message,
+        });
         throw error;
       }
     },

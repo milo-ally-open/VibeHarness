@@ -2,7 +2,7 @@ import { join, relative } from "node:path";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
-import type { createBuildLog } from "../../buildLogging.js";
+import type { createBuildLog } from "../../../build/buildLogging.js";
 import { prepareInno } from "./toolchain.js";
 import { wrapWindowsInstaller } from "./wrap.js";
 import { windowsInstallerName } from "./naming.js";
@@ -68,7 +68,7 @@ export async function buildWindowsInstaller(root: string, output: string, arch: 
     `/DArchiveFile=${archive}`,
     `/O${payloadDir}`, "/FVibeHarness-Payload",
     ...(signCommand ? ["/DSignedRelease", `/Srelease=${signCommand}`] : []),
-    join(root, "scripts", "win", "installer", "setup.iss"),
+    join(root, "scripts", "package", "win", "installer", "setup.iss"),
   ], { cwd: root });
   const payload = join(payloadDir, "VibeHarness-Payload.exe");
   try {

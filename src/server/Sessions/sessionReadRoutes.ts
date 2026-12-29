@@ -3,11 +3,13 @@ import {
   SessionStoreToken,
   type AgentRuntime,
 } from "@vibeharness/sdk";
+import { ModelProviderToken } from "@vibeharness/model";
 import {
   exportSessionMarkdown,
   isSessionModeContextNote,
   listPersistentSessionSummaries,
   listWorkspaceCheckpoints,
+  readWorkspaceCheckpointFileDiff,
   readChildContexts,
   readCompactionHistory,
   readPartialResponse,
@@ -140,7 +142,7 @@ export async function handleSessionReadRoutes(input: {
     return true;
   }
 
-  const checkpointMatch = /^\/api\/sessions\/([^/]+)\/checkpoints(?:\/([^/]+)\/restore)?$/
+  const checkpointMatch = /^\/api\/sessions\/([^/]+)\/checkpoints(?:\/([^/]+)\/(restore|diff))?$/
     .exec(pathname);
   if (checkpointMatch) {
     const sessionId = decodeURIComponent(checkpointMatch[1]!);
@@ -151,12 +153,32 @@ export async function handleSessionReadRoutes(input: {
     const checkpointId = checkpointMatch[2]
       ? decodeURIComponent(checkpointMatch[2])
       : undefined;
+    const action = checkpointMatch[3];
     if (method === "GET" && checkpointId === undefined) {
       const checkpoints = await listWorkspaceCheckpoints(sessionsDirectory, sessionId);
       sendJson(response, 200, { checkpoints });
       return true;
     }
-    if (method === "POST" && checkpointId !== undefined) {
+    if (method === "GET" && checkpointId !== undefined && action === "diff") {
+      const filePath = searchParams.get("path") ?? "";
+      if (!filePath) {
+        sendJson(response, 400, { error: "Query parameter 'path' is required." });
+        return true;
+      }
+      const diff = await readWorkspaceCheckpointFileDiff({
+        sessionsDirectory,
+        sessionId,
+        checkpointId,
+        path: filePath,
+      });
+      if (!diff) {
+        sendJson(response, 404, { error: "The requested checkpoint file does not exist." });
+        return true;
+      }
+      sendJson(response, 200, { diff });
+      return true;
+    }
+    if (method === "POST" && checkpointId !== undefined && action === "restore") {
       if (activeRuns.has(sessionId) || mutatingSessions.has(sessionId)) {
         sendJson(response, 409, {
           error: "Stop the active run before restoring a checkpoint.",
@@ -228,12 +250,20 @@ export async function handleSessionReadRoutes(input: {
         await clearPartialResponse(sessionsDirectory, sessionId).catch(() => undefined);
       }
     }
+    const provider = runtime.has(ModelProviderToken)
+      ? runtime.get(ModelProviderToken)
+      : undefined;
+    const providerReplayIdentity = provider
+      ? await Promise.resolve(provider.getCompactionReplayIdentity?.(metadata.model)).catch(() => undefined)
+      : undefined;
     const usage = await summarizePersistentSessionUsage(
       sessionsDirectory,
       sessionId,
       {
         messages: session.messages,
         ...(metadata.model === undefined ? {} : { selectedModel: metadata.model }),
+        ...(provider === undefined ? {} : { providerId: provider.id }),
+        ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
       },
     );
     const filteredMessages = session.messages.filter((message) => !isSessionModeContextNote(message));

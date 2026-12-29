@@ -26,6 +26,28 @@ export function reconcileContextUsage<T extends ModelContextUsage>(
   return incoming === undefined ? undefined : { ...incoming, ...(incomingModel ? { model: incomingModel } : {}) };
 }
 
+/**
+ * Replace live run contextUsage after compaction or a session_usage snapshot.
+ * Unlike reconcileContextUsage, an omitted incomingModel does not preserve stale
+ * pre-compaction tokens, and undefined incoming clears stale run-level usage.
+ */
+export function replaceRunContextUsage<T extends ModelContextUsage>(
+  current: T | undefined,
+  incoming: T | undefined,
+  incomingModel: string | undefined,
+  selectedModel: string | undefined,
+): T | undefined {
+  const effectiveIncomingModel = incomingModel ?? incoming?.model;
+  if (selectedModel && effectiveIncomingModel && effectiveIncomingModel !== selectedModel) {
+    return current;
+  }
+  if (incoming === undefined) return undefined;
+  return {
+    ...incoming,
+    ...(effectiveIncomingModel ? { model: effectiveIncomingModel } : {}),
+  };
+}
+
 export function resolveDisplayContextWindow(
   usageContextWindow?: number,
   modelContextWindow?: number,

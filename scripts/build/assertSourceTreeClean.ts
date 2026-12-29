@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sourceArtifactKind } from "./sourceTreeArtifacts.js";
 
-const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const repositoryRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const sourceRoot = resolve(repositoryRoot, "src");
 const generatedDirectories = new Set([
   "build",
@@ -69,7 +69,7 @@ if (violations.length > 0 || pairedOutputs.length > 0) {
       ...violations.map((path) => `- ${path}`),
       ...pairedOutputs.map((path) => `- ${path} (beside TypeScript source)`),
       "Configure TypeScript and bundler outputs under the repository build/ directory.",
-      "Use `bun scripts/assertSourceTreeClean.ts --clean` to remove known generated files; review paired files manually.",
+      "Use `bun scripts/build/assertSourceTreeClean.ts --clean` to remove known generated files; review paired files manually.",
     ].join("\n"));
   }
 } else {

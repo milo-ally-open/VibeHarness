@@ -28,7 +28,7 @@ bun install
 | `bun run test:watch` | 监听模式运行内核基础测试 |
 
 `bun run test` 使用临时应用数据、插件缓存和 Git 配置，避免读取本机配置或操作真实仓库。GitHub Actions 会在 Windows、Linux 和 macOS 上运行同一套检查。构建与打包脚本的测试可用 `bun test --timeout=45000 scripts` 单独运行。
-项目文档的本地链接可用 `bun scripts/documentationLinks.ts` 检查，CI 也会执行此检查。
+项目文档的本地链接可用 `bun scripts/check/documentationLinks.ts` 检查，CI 也会执行此检查。
 
 ---
 
@@ -40,7 +40,7 @@ bun install
    - `src/server/`：BFF HTTP/SSE 路由与宿主适配层，不包含 Agent Loop 或上下文策略。
    - `src/client/desktop/`：Electron 主进程、Preload 与 React/Vite 界面模块。
 2. **禁止编译产物污染 `src/`**：
-   - 所有编译与打包输出必须进入 `build/` 或配置的输出目录，`bun run build` 末尾的 `scripts/assertSourceTreeClean.ts` 会拦截 `src/` 下的意外生成物。
+   - 所有编译与打包输出必须进入 `build/` 或配置的输出目录，`bun run build` 末尾的 `scripts/build/assertSourceTreeClean.ts` 会拦截 `src/` 下的意外生成物。
 3. **测试与实现相邻**：
    - 新功能或 Bug 修复请在同一目录下补充对应的 `*.test.ts` / `*.test.tsx` / `*.spec.ts`，并在提交前确保 `bun run test` 通过。
 4. **架构决策记录（ADR）**：

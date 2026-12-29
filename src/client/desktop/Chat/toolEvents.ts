@@ -28,19 +28,100 @@ export function groupToolActivityEvents(
   ]);
   const visible = events.filter((event) => !internalTypes.has(String(event.type ?? "")));
   if (visible.length === 0) return [];
-  const hasAgentActivity = visible.some((event) =>
-    event.type === "assistant_reasoning_stream"
-    || event.type === "tool_start"
-    || event.type === "tool_result"
-    || event.type === "steer_message");
-  if (hasAgentActivity) {
-    return [{ kind: "activity", key: "activity:user-turn", events: visible }];
+  const items: ToolActivityTimelineItem[] = [];
+  let segment: ToolLifecycleEvent[] = [];
+
+  const flushSegment = () => {
+    if (segment.length === 0) return;
+    const hasAgentActivity = segment.some((event) =>
+      event.type === "assistant_reasoning_stream"
+      || event.type === "tool_start"
+      || event.type === "tool_result"
+      || event.type === "steer_message");
+    if (hasAgentActivity) {
+      items.push({
+        kind: "activity",
+        key: items.length === 0 ? "activity:user-turn" : `activity:user-turn:${items.length}`,
+        events: segment,
+      });
+    } else {
+      for (const [index, event] of segment.entries()) {
+        items.push({
+          kind: "event",
+          key: `event:${String(event.callId ?? event.type)}:${items.length + index}`,
+          event,
+        });
+      }
+    }
+    segment = [];
+  };
+
+  for (const event of visible) {
+    if (event.type === "compaction") {
+      flushSegment();
+      const id = compactionEventId(event);
+      items.push({
+        kind: "event",
+        key: `compaction:${id ?? items.length}`,
+        event,
+      });
+      continue;
+    }
+    segment.push(event);
   }
-  return visible.map((event, index) => ({
-    kind: "event",
-    key: `event:${String(event.callId ?? event.type)}:${index}`,
-    event,
-  }));
+  flushSegment();
+  return items;
+}
+
+function compactionEventId(event: ToolLifecycleEvent): string | undefined {
+  if (typeof event.id === "string" && event.id) return event.id;
+  if (typeof event.compactionId === "string" && event.compactionId) return event.compactionId;
+  return undefined;
+}
+
+function classifyCompactionEvent(event: ToolLifecycleEvent): {
+  readonly phase: "start" | "end";
+  readonly status: "running" | "completed" | "failed" | "interrupted";
+  readonly id?: string;
+} | null {
+  const type = String(event.type ?? "");
+  if (type !== "compaction"
+    && type !== "compaction_started"
+    && type !== "compaction_completed"
+    && type !== "compaction_failed"
+    && type !== "compaction_status") {
+    return null;
+  }
+  const id = compactionEventId(event);
+  if (type === "compaction_started") {
+    return { phase: "start", status: "running", ...(id ? { id } : {}) };
+  }
+  if (type === "compaction_failed") {
+    return { phase: "end", status: "failed", ...(id ? { id } : {}) };
+  }
+  if (type === "compaction_completed") {
+    const status = event.status === "failed" || Boolean(event.error)
+      ? "failed"
+      : event.status === "interrupted"
+        ? "interrupted"
+        : "completed";
+    return { phase: "end", status, ...(id ? { id } : {}) };
+  }
+  const rawStatus = typeof event.status === "string"
+    ? event.status
+    : typeof event.phase === "string"
+      ? event.phase
+      : undefined;
+  if (rawStatus === "failed" || Boolean(event.error)) {
+    return { phase: "end", status: "failed", ...(id ? { id } : {}) };
+  }
+  if (rawStatus === "interrupted") {
+    return { phase: "end", status: "interrupted", ...(id ? { id } : {}) };
+  }
+  if (rawStatus === "completed") {
+    return { phase: "end", status: "completed", ...(id ? { id } : {}) };
+  }
+  return { phase: "start", status: "running", ...(id ? { id } : {}) };
 }
 
 /** Fold a tool's start/result pair into one timeline row while preserving event order. */
@@ -50,6 +131,7 @@ export function mergeToolLifecycleEvents(
 ): ToolLifecycleEvent[] {
   const merged: ToolLifecycleEvent[] = [];
   const starts = new Map<string, number>();
+  const compactions = new Map<string, number>();
 
   for (const event of events) {
     // Token/progress telemetry can arrive between text chunks. It must not
@@ -68,6 +150,50 @@ export function mergeToolLifecycleEvents(
       && previous.streaming === true
       && event.type !== "text_delta") {
       merged[merged.length - 1] = { ...previous, streaming: false };
+    }
+
+    const compaction = classifyCompactionEvent(event);
+    if (compaction) {
+      if (compaction.phase === "start") {
+        const normalized: ToolLifecycleEvent = {
+          ...event,
+          type: "compaction",
+          ...(compaction.id ? { id: compaction.id } : {}),
+          status: "running",
+          startedAt: event.startedAt ?? event.receivedAt,
+        };
+        if (compaction.id && compactions.has(compaction.id)) {
+          const existingIndex = compactions.get(compaction.id)!;
+          merged[existingIndex] = { ...merged[existingIndex], ...normalized };
+        } else {
+          if (compaction.id) compactions.set(compaction.id, merged.length);
+          merged.push(normalized);
+        }
+        continue;
+      }
+      if (compaction.id && compactions.has(compaction.id)) {
+        const startIndex = compactions.get(compaction.id)!;
+        const start = merged[startIndex];
+        merged[startIndex] = {
+          ...start,
+          ...event,
+          type: "compaction",
+          id: compaction.id,
+          status: compaction.status,
+          startedAt: start?.startedAt,
+          finishedAt: event.finishedAt ?? event.receivedAt,
+        };
+        compactions.delete(compaction.id);
+        continue;
+      }
+      merged.push({
+        ...event,
+        type: "compaction",
+        ...(compaction.id ? { id: compaction.id } : {}),
+        status: compaction.status,
+        finishedAt: event.finishedAt ?? event.receivedAt,
+      });
+      continue;
     }
 
     if (event.type === "text_delta") {
@@ -167,6 +293,16 @@ export function mergeToolLifecycleEvents(
         };
         starts.delete(callId);
       }
+      for (const [compactionId, startIndex] of compactions) {
+        const start = merged[startIndex];
+        if (!start) continue;
+        merged[startIndex] = {
+          ...start,
+          status: event.type === "error" ? "failed" : "completed",
+          finishedAt: event.receivedAt,
+        };
+        compactions.delete(compactionId);
+      }
     }
 
     merged.push(event);
@@ -184,6 +320,15 @@ export function mergeToolLifecycleEvents(
         interrupted: true,
       };
       starts.delete(callId);
+    }
+    for (const [compactionId, startIndex] of compactions) {
+      const start = merged[startIndex];
+      if (!start) continue;
+      merged[startIndex] = {
+        ...start,
+        status: "failed",
+      };
+      compactions.delete(compactionId);
     }
     const last = merged.at(-1);
     if ((last?.type === "assistant_reasoning_stream" || last?.type === "assistant_stream")
@@ -293,7 +438,24 @@ export function filterPersistedToolDuplicates(
   const persistedCompletedCalls = new Set(persisted
     .filter((event) => event.type === "tool_result" && typeof event.callId === "string")
     .map((event) => `${event.turnIndex ?? latestTurn}:${event.callId}`));
+  const persistedTerminalCompactions = new Set<string>();
+  const persistedRunningCompactions = new Set<string>();
+  for (const event of persisted) {
+    const compaction = classifyCompactionEvent(event);
+    if (!compaction?.id) continue;
+    if (compaction.phase === "end") {
+      persistedTerminalCompactions.add(compaction.id);
+    } else {
+      persistedRunningCompactions.add(compaction.id);
+    }
+  }
   const currentLive = live.filter((event) => {
+    const compaction = classifyCompactionEvent(event);
+    if (compaction?.id) {
+      if (persistedTerminalCompactions.has(compaction.id)) return false;
+      if (compaction.phase === "start" && persistedRunningCompactions.has(compaction.id)) return false;
+      return true;
+    }
     if ((event.type !== "tool_start" && event.type !== "tool_result")
       || typeof event.callId !== "string") return true;
     const turnIndex = typeof event.turnIndex === "number" ? event.turnIndex : latestTurn;

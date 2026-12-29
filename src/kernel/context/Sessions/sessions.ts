@@ -18,7 +18,12 @@ import { deleteWorkspaceCheckpoints } from "../Checkpoints/checkpoints.js";
 import { clearMemoryExtractionCursor } from "../Memory/memoryExtraction.js";
 import { clearReadCoverage } from "../ReadState/readCoverage.js";
 import { deleteTurnHistory } from "../Turns/turnJournal.js";
-import { deleteCompactionSnapshot } from "../Window/compactionState.js";
+import {
+  deleteCompactionSnapshot,
+  projectCompactedMessages,
+  readCompactionSnapshot,
+  type CompactionSnapshot,
+} from "../Window/compactionState.js";
 import { estimateConversationTokens } from "../Window/tokenBudget.js";
 import { deleteChildContext } from "../../subagents/Contexts/childContextStore.js";
 import { AsyncKeyedWriteQueue } from "../Persistence/writeQueue.js";
@@ -862,6 +867,9 @@ export function estimatePersistentSessionContextUsage(
   messages: readonly ConversationMessage[],
   latestChat: PersistentSessionUsage | undefined,
   selectedModel?: string,
+  options?: {
+    readonly invalidateAnchor?: boolean;
+  },
 ): PersistentSessionContextUsage {
   const anchorMessageCount = latestChat?.messageCount;
   const modelMatches = latestChat !== undefined
@@ -871,7 +879,8 @@ export function estimatePersistentSessionContextUsage(
     : latestChat.inputTokens
       + (latestChat.cacheReadTokens ?? 0)
       + (latestChat.cacheWriteTokens ?? 0);
-  const anchorMatches = latestChat !== undefined
+  const anchorMatches = options?.invalidateAnchor !== true
+    && latestChat !== undefined
     && totalPromptTokens !== undefined
     && anchorMessageCount !== undefined
     && latestChat.messagePrefixHash !== undefined
@@ -969,6 +978,10 @@ export async function summarizePersistentSessionUsage(
   options: {
     readonly messages?: readonly ConversationMessage[];
     readonly selectedModel?: string;
+    readonly providerId?: string;
+    readonly providerReplayIdentity?: string;
+    readonly compactionSnapshot?: CompactionSnapshot;
+    readonly compactedMessages?: readonly ConversationMessage[];
   } = {},
 ): Promise<PersistentSessionUsageSummary> {
   const entries = await readPersistentSessionUsage(directory, sessionId);
@@ -1064,6 +1077,54 @@ export async function summarizePersistentSessionUsage(
 
   const latestChatAnchor = [...entries].reverse()
     .find((entry) => entry.source === "chat");
+  let contextUsage: PersistentSessionContextUsage | undefined;
+  if (options.messages !== undefined) {
+    const snapshot = options.compactionSnapshot
+      ?? (options.compactedMessages === undefined
+        ? await readCompactionSnapshot(directory, sessionId)
+        : undefined);
+    let effectiveMessages = options.compactedMessages;
+    if (effectiveMessages === undefined && snapshot) {
+      const providerId = options.providerId ?? snapshot.providerId;
+      const model = options.selectedModel ?? snapshot.model;
+      const replayIdentity = options.providerReplayIdentity
+        ?? (options.selectedModel === undefined || options.selectedModel === snapshot.model
+          ? snapshot.providerReplayIdentity
+          : undefined);
+      effectiveMessages = projectCompactedMessages(
+        snapshot,
+        options.messages,
+        providerId,
+        model,
+        replayIdentity,
+      );
+    }
+    if (effectiveMessages !== undefined) {
+      const anchorPredatesCompaction = latestChatAnchor === undefined
+        || snapshot === undefined
+        || (latestChatAnchor.messageCount !== undefined
+          && latestChatAnchor.messageCount <= snapshot.sourceMessageCount)
+        || Date.parse(latestChatAnchor.timestamp) < Date.parse(snapshot.updatedAt);
+      contextUsage = anchorPredatesCompaction
+        ? estimatePersistentSessionContextUsage(
+            effectiveMessages,
+            latestChatAnchor,
+            options.selectedModel,
+            { invalidateAnchor: true },
+          )
+        : estimatePersistentSessionContextUsage(
+            options.messages,
+            latestChatAnchor,
+            options.selectedModel,
+          );
+    } else {
+      contextUsage = estimatePersistentSessionContextUsage(
+        options.messages,
+        latestChatAnchor,
+        options.selectedModel,
+      );
+    }
+  }
   return {
     inputTokens,
     outputTokens,
@@ -1082,15 +1143,7 @@ export async function summarizePersistentSessionUsage(
     ...(latestChatAnchor === undefined
       ? {}
       : { latestChat: toUsageSummaryEntry(latestChatAnchor) }),
-    ...(options.messages === undefined
-      ? {}
-      : {
-          contextUsage: estimatePersistentSessionContextUsage(
-            options.messages,
-            latestChatAnchor,
-            options.selectedModel,
-          ),
-        }),
+    ...(contextUsage === undefined ? {} : { contextUsage }),
     recent: entries.slice(-20).reverse().map(toUsageSummaryEntry),
   };
 }

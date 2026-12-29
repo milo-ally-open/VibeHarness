@@ -160,6 +160,24 @@ export type ModelEvent =
       readonly reason?: string;
     }
   | {
+      /** Overflow recovery compaction started inside MeteredModelProvider. */
+      readonly type: "compaction_started";
+      readonly compactionId: string;
+      readonly providerId?: string;
+      readonly model?: string;
+    }
+  | {
+      /** Overflow recovery compaction finished inside MeteredModelProvider. */
+      readonly type: "compaction_completed";
+      readonly compactionId: string;
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly mode?: "provider" | "summary";
+      readonly providerId?: string;
+      readonly model?: string;
+      readonly messages?: readonly ConversationMessage[];
+      readonly error?: string;
+    }
+  | {
       readonly type: "done";
       readonly stopReason?: StopReason;
       /** Opaque provider output retained on the assistant message for future protocol round-trips. */

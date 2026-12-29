@@ -11,7 +11,8 @@ import {
   LuX,
 } from "react-icons/lu";
 import { parseUserMessage, replaceUserMessageBody, userMessagePlainText } from "./userReferences.js";
-import { translate } from "../I18n/i18n.js";
+import { formatMessageTimestamp } from "./messageTimestamp.js";
+import { translate, useLocale } from "../I18n/i18n.js";
 import "./userMessage.css";
 
 type UserImage = {
@@ -22,19 +23,23 @@ type UserImage = {
 export function UserMessage({
   content,
   images = [],
+  createdAt,
   messageIndex,
   onEdit,
 }: {
   readonly content: string;
   readonly images?: readonly UserImage[];
+  readonly createdAt?: string | number;
   readonly messageIndex: number;
   readonly onEdit?: (messageIndex: number, content: string, images: readonly UserImage[]) => void | Promise<void>;
 }) {
+  const locale = useLocale();
   const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const parsed = parseUserMessage(content);
   const hasReferences = Boolean(parsed.command || parsed.attachments.length || parsed.chips.length);
+  const timestamp = formatMessageTimestamp(createdAt, locale);
 
   async function copyMessage() {
     try {
@@ -111,6 +116,7 @@ export function UserMessage({
       </div> : parsed.body ? <div className="mc-userbubble__text">{parsed.body}</div> : null}
     </article>
     <div className="mc-userbubble__actions">
+      {timestamp && <time className="mc-message-time">{timestamp}</time>}
       <button
         type="button"
         aria-label={translate(copied ? "chat.copiedMessage" : "chat.copyMessage")}

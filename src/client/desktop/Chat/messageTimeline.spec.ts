@@ -1,6 +1,8 @@
 import { expect, mock, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { setLocale } from "../I18n/i18n.js";
+import { EventCard } from "./eventCard.js";
 import { groupChatTurns } from "./messageTurns.js";
 import {
   combinePersistedAndLiveToolEvents,
@@ -509,4 +511,117 @@ test("never renders new turn summary or reply above the latest user message when
   expect(belowSecondPrompt).toContain("New turn live thought");
   expect(belowSecondPrompt).toContain("calculator");
   expect(belowSecondPrompt).toContain("New turn live reply");
+});
+
+test("renders inline compaction status outside ToolActivityGroup in conversation flow", () => {
+  setLocale("en");
+  try {
+    const messages = [
+      { role: "user", content: "Summarize this repo", createdAt: "2026-12-29T10:00:00.000Z" },
+      {
+        role: "assistant",
+        content: "",
+        createdAt: "2026-12-29T10:00:03.000Z",
+        toolCalls: [{ id: "read-1", name: "read", arguments: { path: "README.md" } }],
+      },
+      { role: "tool", name: "read", toolCallId: "read-1", content: "hello" },
+      { role: "assistant", content: "Done summarizing.", createdAt: "2026-12-29T10:00:05.000Z" },
+    ];
+    const runningEvents = mergeToolLifecycleEvents([
+      { type: "compaction_started", id: "cmp-live", receivedAt: Date.parse("2026-12-29T10:00:01.000Z"), turnIndex: 1 },
+      { type: "tool_result", callId: "read-1", tool: "read", receivedAt: Date.parse("2026-12-29T10:00:04.000Z"), turnIndex: 1 },
+    ]);
+    const runningMarkup = renderToStaticMarkup(createElement(ChatTimeline, {
+      messages,
+      events: runningEvents,
+      running: true,
+      renderEvent: (event) => createElement(EventCard, { event }),
+    }));
+
+    expect(runningMarkup).toContain('class="mc-compaction" data-status="running"');
+    expect(runningMarkup).toContain("mc-compaction__spin");
+    expect(runningMarkup).toContain("Compacting earlier messages…");
+    expect(runningMarkup.indexOf("Summarize this repo")).toBeLessThan(runningMarkup.indexOf("mc-compaction"));
+    expect(runningMarkup.indexOf("mc-compaction")).toBeLessThan(runningMarkup.indexOf("mc-toolactivity"));
+    expect(runningMarkup.indexOf("mc-toolactivity")).toBeLessThan(runningMarkup.indexOf("Done summarizing."));
+
+    const completedEvents = mergeToolLifecycleEvents([
+      { type: "compaction_started", id: "cmp-live", receivedAt: Date.parse("2026-12-29T10:00:01.000Z"), turnIndex: 1 },
+      { type: "compaction_completed", id: "cmp-live", receivedAt: Date.parse("2026-12-29T10:00:02.000Z"), turnIndex: 1 },
+      { type: "tool_result", callId: "read-1", tool: "read", receivedAt: Date.parse("2026-12-29T10:00:04.000Z"), turnIndex: 1 },
+    ]);
+    const completedMarkup = renderToStaticMarkup(createElement(ChatTimeline, {
+      messages,
+      events: completedEvents,
+      running: false,
+      renderEvent: (event) => createElement(EventCard, { event }),
+    }));
+
+    expect(completedMarkup).toContain('class="mc-compaction" data-status="completed"');
+    expect(completedMarkup).not.toContain("mc-compaction__spin");
+    expect(completedMarkup).toContain("Compacted earlier messages");
+  } finally {
+    setLocale("zh-CN");
+  }
+});
+
+test("places manual compaction after the latest assistant reply", () => {
+  setLocale("zh-CN");
+  const messages = [
+    { role: "user", content: "First question", createdAt: "2026-12-29T10:00:00.000Z" },
+    { role: "assistant", content: "First answer", createdAt: "2026-12-29T10:00:02.000Z" },
+  ];
+  const persisted = buildPersistedTrajectoryRows(messages, [], {
+    compactions: [{
+      id: "manual-1",
+      startedAt: "2026-12-29T10:01:00.000Z",
+      endedAt: "2026-12-29T10:01:01.000Z",
+      providerId: "openai",
+      status: "completed",
+    }],
+  }).map((row) => row.event).filter((event) => event.type === "compaction");
+
+  const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+    messages,
+    events: persisted,
+    running: false,
+    renderEvent: (event) => createElement(EventCard, { event }),
+  }));
+
+  expect(markup).toContain("已压缩更早的消息");
+  expect(markup.indexOf("First answer")).toBeLessThan(markup.indexOf("mc-compaction"));
+});
+
+test("renders absolute timestamps on user and assistant messages and per-turn checkpoint card", () => {
+  setLocale("en");
+  try {
+    const messages = [
+      { role: "user", content: "Update app", createdAt: "2026-12-29T16:34:00" },
+      { role: "assistant", content: "Updated app.", createdAt: "2026-12-29T16:35:00" },
+    ];
+    const turns = [{ runId: "run-edit", startedAt: "2026-12-29T16:34:00" }];
+    const checkpoints = [{
+      id: "cp-edit",
+      runId: "run-edit",
+      createdAt: "2026-12-29T16:34:30",
+      status: "complete" as const,
+      files: [{ path: "src/app.ts", restorable: true, changed: true, added: 3, removed: 1 }],
+    }];
+    const markup = renderToStaticMarkup(createElement(ChatTimeline, {
+      messages,
+      events: [],
+      running: false,
+      turns,
+      checkpoints,
+      renderEvent: (event) => createElement(EventCard, { event }),
+    }));
+
+    expect(markup).toContain("16:34");
+    expect(markup).toContain("16:35");
+    expect((markup.match(/class="mc-message-time"/g) ?? [])).toHaveLength(2);
+    expect(markup).toContain("Edited 1 file");
+    expect(markup.indexOf("Updated app.")).toBeLessThan(markup.indexOf("mc-turncheckpoint"));
+  } finally {
+    setLocale("zh-CN");
+  }
 });

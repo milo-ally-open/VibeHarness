@@ -1475,19 +1475,29 @@ export async function startServer(options: {
         };
         let terminalSent = false;
         let lastBroadcastUsageCalls = -1;
-        const emitSessionUsageSnapshot = async (): Promise<void> => {
+        const emitSessionUsageSnapshot = async (
+          options: { readonly force?: boolean } = {},
+        ): Promise<void> => {
           if (response.writableEnded) return;
           try {
             const currentSession = await runtime.get(SessionStoreToken).get(sessionId);
+            const provider = runtime.has(ModelProviderToken)
+              ? runtime.get(ModelProviderToken)
+              : undefined;
+            const providerReplayIdentity = provider
+              ? await Promise.resolve(provider.getCompactionReplayIdentity?.(selectedModel)).catch(() => undefined)
+              : undefined;
             const sessionUsage = await summarizePersistentSessionUsage(
               sessionsDirectory,
               sessionId,
               {
                 ...(currentSession === undefined ? {} : { messages: currentSession.messages }),
                 ...(selectedModel === undefined ? {} : { selectedModel }),
+                ...(provider === undefined ? {} : { providerId: provider.id }),
+                ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
               },
             );
-            if (!response.writableEnded && sessionUsage.calls !== lastBroadcastUsageCalls) {
+            if (!response.writableEnded && (options.force || sessionUsage.calls !== lastBroadcastUsageCalls)) {
               lastBroadcastUsageCalls = sessionUsage.calls;
               sse(response, "agent", {
                 type: "session_usage",
@@ -1618,6 +1628,9 @@ export async function startServer(options: {
                 sse(response, "agent", event);
                 if (event.type === "usage") {
                   await emitLiveUsageSnapshot();
+                }
+                if (event.type === "compaction_completed" && event.status === "completed") {
+                  await emitSessionUsageSnapshot({ force: true });
                 }
                 if (event.type === "done" || event.type === "error") {
                   terminalSent = true;
@@ -1767,7 +1780,7 @@ export async function startServer(options: {
                 sse(response, "agent", { type: "done", runId: segmentRunId });
               }
             }
-            await emitSessionUsageSnapshot();
+            await emitSessionUsageSnapshot({ force: true });
             sse(response, "agent", {
               type: "run_metrics",
               runId: segmentRunId,

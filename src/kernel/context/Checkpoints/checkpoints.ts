@@ -421,6 +421,54 @@ export async function listWorkspaceCheckpoints(
   return checkpoints.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
+const MAX_DIFF_VIEW_BYTES = 512 * 1024;
+
+export interface WorkspaceCheckpointFileDiff {
+  readonly path: string;
+  readonly before: string;
+  readonly after: string;
+  readonly skippedReason?: "binary_or_large";
+}
+
+/** Read the before/after text content of a single file in a checkpoint for on-demand diff viewing. */
+export async function readWorkspaceCheckpointFileDiff(input: {
+  readonly sessionsDirectory: string;
+  readonly sessionId: string;
+  readonly checkpointId: string;
+  readonly path: string;
+}): Promise<WorkspaceCheckpointFileDiff | undefined> {
+  const record = await readRecord(
+    checkpointPath(input.sessionsDirectory, input.sessionId, input.checkpointId),
+  );
+  if (!record) return undefined;
+  const change = record.files[input.path];
+  if (!change) return undefined;
+
+  if (change.before === "skipped" || change.after === "skipped") {
+    return { path: input.path, before: "", after: "", skippedReason: "binary_or_large" };
+  }
+  const [beforeBytes, afterBytes] = await Promise.all([
+    change.before === null ? Promise.resolve(Buffer.alloc(0)) : readBlob(input.sessionsDirectory, input.sessionId, change.before),
+    change.after === null ? Promise.resolve(Buffer.alloc(0)) : readBlob(input.sessionsDirectory, input.sessionId, change.after),
+  ]);
+  if ((change.before !== null && !beforeBytes) || (change.after !== null && !afterBytes)) {
+    return { path: input.path, before: "", after: "", skippedReason: "binary_or_large" };
+  }
+  if ((beforeBytes?.byteLength ?? 0) > MAX_DIFF_VIEW_BYTES || (afterBytes?.byteLength ?? 0) > MAX_DIFF_VIEW_BYTES) {
+    return { path: input.path, before: "", after: "", skippedReason: "binary_or_large" };
+  }
+  const beforeText = beforeBytes ? decodeSnapshotText(beforeBytes) : "";
+  const afterText = afterBytes ? decodeSnapshotText(afterBytes) : "";
+  if (beforeText === undefined || afterText === undefined) {
+    return { path: input.path, before: "", after: "", skippedReason: "binary_or_large" };
+  }
+  return {
+    path: input.path,
+    before: beforeText,
+    after: afterText,
+  };
+}
+
 export async function deleteWorkspaceCheckpoints(
   sessionsDirectory: string,
   sessionId: string,

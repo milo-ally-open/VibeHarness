@@ -90,6 +90,14 @@ export function estimateJsonTokens(value: unknown): number {
   }
 }
 
+function estimateMessageMetadataTokens(
+  metadata: Readonly<Record<string, unknown>>,
+): number {
+  const entries = Object.entries(metadata)
+    .filter(([key]) => !key.startsWith("vibeharness"));
+  return entries.length === 0 ? 0 : estimateJsonTokens(Object.fromEntries(entries));
+}
+
 export function estimateConversationTokens(
   messages: readonly ConversationMessage[],
 ): number {
@@ -103,7 +111,7 @@ export function estimateConversationTokens(
         messageTokens += estimateJsonTokens(call.arguments);
       }
     }
-    if (message.metadata) messageTokens += estimateJsonTokens(message.metadata);
+    if (message.metadata) messageTokens += estimateMessageMetadataTokens(message.metadata);
     messageTokens += (message.images?.length ?? 0) * IMAGE_ESTIMATE_TOKENS;
     return total + messageTokens;
   }, 0);

@@ -7,9 +7,11 @@ import {
   ToolCatalogToken,
   definePlugin,
   type AgentCapabilities,
+  type AgentContext,
   type AgentEventPayload,
   type AgentInput,
   type AgentLoop,
+  type CompactionLifecycleEvent,
   type ConversationMessage,
   type ModelEvent,
   type ModelInfo,
@@ -41,6 +43,7 @@ import {
   createSessionUsageAnchor,
   readPersistentSessionGoal,
   readPersistentSessionModel,
+  summarizePersistentSessionUsage,
   type ContextTokenBreakdown,
 } from "../../context/Sessions/sessions.js";
 import { DeepSeekModelToken } from "../../providers/DeepSeek/deepSeek.js";
@@ -776,7 +779,11 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
             content: "[Plan review] Call ask_user with a meaningful clarification about the requested scope or priorities before finishing.",
           }] : []),
         ];
-        const prepared = await runtime.context.prepare({
+        const preflightCompactionEvents: CompactionLifecycleEvent[] = [];
+        let preflightCompacted = false;
+        let wakePreflight: (() => void) | undefined;
+        let preflightDone = false;
+        const preparePromise = Promise.resolve(runtime.context.prepare({
           session,
           messages: contextMessages,
           instructions: [instructions, ...(needsPlanQuestion ? [
@@ -788,7 +795,33 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
           ...(selectedModel === undefined ? {} : { model: selectedModel }),
           signal: controller.signal,
           metadata: { runId, iteration },
+          onCompaction: (event) => {
+            preflightCompactionEvents.push(event);
+            const wake = wakePreflight;
+            wakePreflight = undefined;
+            wake?.();
+          },
+        })).finally(() => {
+          preflightDone = true;
+          const wake = wakePreflight;
+          wakePreflight = undefined;
+          wake?.();
         });
+        while (!preflightDone || preflightCompactionEvents.length > 0) {
+          while (preflightCompactionEvents.length > 0) {
+            const compactionEvent = preflightCompactionEvents.shift()!;
+            if (compactionEvent.type === "compaction_completed" && compactionEvent.status === "completed") {
+              preflightCompacted = true;
+            }
+            yield { ...compactionEvent, phase: "preflight" };
+          }
+          if (!preflightDone) {
+            await new Promise<void>((resolve) => {
+              wakePreflight = resolve;
+            });
+          }
+        }
+        const prepared: AgentContext = await preparePromise;
         const text: string[] = [];
         let firstOutputAt: number | undefined;
         let streamEndAt: number | undefined;
@@ -808,19 +841,57 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
         const sampleToolProgress = createToolProgressSampler();
         let assistantMetadata: Readonly<Record<string, unknown>> | undefined;
         let sawDone = false;
-        const requestMessages = prepared.messages;
+        let requestMessages = prepared.messages;
         const requestModel = prepared.model ?? selectedModel;
         let modelInfo = await resolveModelInfo(requestModel);
-        const requestInputTokens = estimateTextTokens(prepared.instructions ?? "")
+        const computeRequestTokens = (messages: readonly ConversationMessage[]): number =>
+          estimateTextTokens(prepared.instructions ?? "")
           + estimateJsonTokens(prepared.tools ?? [])
-          + estimateConversationTokens(requestMessages);
-        const contextBreakdownEstimate = estimateRequestBreakdown({
-          systemPrompt: input.instructions ?? rootAgentPrompt ?? context.config.instructions,
-          instructions: prepared.instructions ?? "",
-          workspaceInstructions: workspaceInstructions ?? "",
-          tools: prepared.tools ?? [],
-          messages: requestMessages,
-        });
+          + estimateConversationTokens(messages);
+        const computeContextBreakdown = (messages: readonly ConversationMessage[]) =>
+          estimateRequestBreakdown({
+            systemPrompt: input.instructions ?? rootAgentPrompt ?? context.config.instructions,
+            instructions: prepared.instructions ?? "",
+            workspaceInstructions: workspaceInstructions ?? "",
+            tools: prepared.tools ?? [],
+            messages,
+          });
+        let requestInputTokens = computeRequestTokens(requestMessages);
+        let contextBreakdownEstimate = computeContextBreakdown(requestMessages);
+        if (!preflightCompacted && context.has(SessionDirectoryToken)) {
+          try {
+            const providerReplayIdentity = await Promise.resolve(
+              runtime.model.getCompactionReplayIdentity?.(requestModel),
+            ).catch(() => undefined);
+            const sessionUsage = await summarizePersistentSessionUsage(
+              context.get(SessionDirectoryToken),
+              input.sessionId,
+              {
+                messages: session.messages,
+                ...(requestModel === undefined ? {} : { selectedModel: requestModel }),
+                providerId: runtime.model.id,
+                ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
+              },
+            );
+            if (sessionUsage.contextUsage?.source === "usage") {
+              const sessionMessagesTokens = estimateConversationTokens(session.messages);
+              const preparedMessagesTokens = estimateConversationTokens(requestMessages);
+              if (preparedMessagesTokens >= sessionMessagesTokens) {
+                requestInputTokens = sessionUsage.contextUsage.usedTokens
+                  + (preparedMessagesTokens - sessionMessagesTokens);
+                contextBreakdownEstimate = {
+                  ...contextBreakdownEstimate,
+                  breakdown: scaleContextBreakdown(
+                    contextBreakdownEstimate.breakdown,
+                    requestInputTokens,
+                  ),
+                };
+              }
+            }
+          } catch {
+            // Usage anchor lookup is best-effort; fall back to local estimation.
+          }
+        }
         let estimatedOutputTokens = 0;
         let lastEstimateAt = 0;
         const estimateCurrentOutputTokens = () => {
@@ -1179,6 +1250,31 @@ export const reactLoop = definePlugin<ReactLoopConfig>({
               maxAttempts: event.maxAttempts,
               ...(event.delayMs === undefined ? {} : { delayMs: event.delayMs }),
               ...(event.reason === undefined ? {} : { reason: event.reason }),
+            };
+          } else if (event.type === "compaction_started") {
+            yield {
+              type: "compaction_started",
+              compactionId: event.compactionId,
+              phase: "overflow",
+              ...(event.providerId === undefined ? {} : { providerId: event.providerId }),
+              ...(event.model === undefined ? {} : { model: event.model }),
+            };
+          } else if (event.type === "compaction_completed") {
+            if (event.status === "completed" && event.messages) {
+              requestMessages = event.messages;
+              requestInputTokens = computeRequestTokens(requestMessages);
+              contextBreakdownEstimate = computeContextBreakdown(requestMessages);
+              yield* emitUsageEstimate();
+            }
+            yield {
+              type: "compaction_completed",
+              compactionId: event.compactionId,
+              phase: "overflow",
+              status: event.status,
+              ...(event.mode === undefined ? {} : { mode: event.mode }),
+              ...(event.providerId === undefined ? {} : { providerId: event.providerId }),
+              ...(event.model === undefined ? {} : { model: event.model }),
+              ...(event.error === undefined ? {} : { error: event.error }),
             };
           } else if (event.type === "done") {
             sawDone = true;

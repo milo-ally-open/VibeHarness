@@ -3,13 +3,13 @@ import { copyFile, cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/p
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildPackageConfig, electronBuilderArguments, type PackagePlatform } from "./packageConfig.js";
-import { prepareToolRuntimes } from "./toolRuntimeProvision.js";
-import { createBuildLog } from "./buildLogging.js";
+import { prepareToolRuntimes } from "../runtimes/toolRuntimeProvision.js";
+import { createBuildLog } from "../build/buildLogging.js";
 import { installerFingerprint, packageFingerprint, readPackageCache, writePackageCache } from "./packageCache.js";
 import { buildWindowsInstaller } from "./win/installer/build.js";
 import { windowsInstallerName } from "./win/installer/naming.js";
 
-const projectRoot = resolve(fileURLToPath(new URL("../", import.meta.url)));
+const projectRoot = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
 async function seedBuilderCache(workspaceCacheDir: string): Promise<void> {
   const localAppData = process.env.LOCALAPPDATA;
@@ -176,21 +176,21 @@ async function packageWithLog(
   if (!dirOnly) {
     if (targetPlatform === process.platform && targetArch === process.arch) {
       await log.run("Bundled runtime verification", process.execPath, [
-        "./scripts/verifyToolRuntimes.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers",
+        "./scripts/runtimes/verifyToolRuntimes.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers",
       ], { cwd: projectRoot });
     } else {
       log.log("Runtime execution verification requires a matching target host.");
     }
     await log.run("Package verification", process.execPath, [
-      "./scripts/verifyDesktopPackage.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers", platform, targetArch,
+      "./scripts/package/verifyDesktopPackage.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers", platform, targetArch,
     ], { cwd: projectRoot });
     await log.run("Installer verification", process.execPath, [
-      "./scripts/verifyInstaller.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers", platform,
+      "./scripts/package/verifyInstaller.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers", platform,
     ], { cwd: projectRoot });
     if (platform === "win" && installSmoke) {
       const version = JSON.parse(await Bun.file(join(projectRoot, "package.json")).text()).version;
       await log.run("Installed application verification", process.execPath, [
-        "./scripts/win/installer/smoke.ts", outputDirectory,
+        "./scripts/package/win/installer/smoke.ts", outputDirectory,
         join(outputDirectory, windowsInstallerName(version, targetArch)),
       ], { cwd: projectRoot });
     }

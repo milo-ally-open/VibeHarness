@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { testEnvironment } from "./runTests.js";
+import { testEnvironment } from "../../scripts/test/runTests.js";
 
 test("shell scripts check out with LF even when Git enables autocrlf", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-gitattributes-"));
@@ -17,7 +17,7 @@ test("shell scripts check out with LF even when Git enables autocrlf", async () 
     const git = (...args: string[]) => execFileSync("git", ["-C", repository,
       "-c", "core.autocrlf=true", "-c", "core.safecrlf=false", ...args], { env, windowsHide: true });
     git("init", "-q");
-    await copyFile(new URL("../.gitattributes", import.meta.url), join(repository, ".gitattributes"));
+    await copyFile(new URL("../../.gitattributes", import.meta.url), join(repository, ".gitattributes"));
     for (const extension of ["sh", "bash", "zsh"]) {
       await writeFile(join(repository, `script.${extension}`), "#!/bin/sh\r\necho ready\r\n");
     }

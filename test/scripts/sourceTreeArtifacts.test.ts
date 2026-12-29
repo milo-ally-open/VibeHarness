@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { sourceArtifactKind } from "./sourceTreeArtifacts.js";
+import { sourceArtifactKind } from "../../scripts/build/sourceTreeArtifacts.js";
 
 test("recognizes compiler outputs next to their TypeScript sources", () => {
   const siblings = new Set(["view.tsx", "worker.mts", "bridge.cts", "module.ts", "module.test.ts"]);

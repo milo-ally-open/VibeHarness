@@ -9,10 +9,13 @@ import {
 } from "@vibeharness/sdk";
 import { ModelProviderToken } from "@vibeharness/model";
 import {
+  appendCompactionEnded,
+  appendCompactionStarted,
   branchPersistentSession,
   deletePersistentSession,
   ensureSessionModeContext,
   isSessionModeContextNote,
+  readCompactionHistory,
   readPersistentSessionModel,
   readPersistentSessionGoal,
   writePersistentSessionMode,
@@ -27,6 +30,7 @@ import {
   writeCompactionSnapshot,
   writePersistentSessionModel,
   writePersistentSessionTitle,
+  type CompactionMode,
 } from "@vibeharness/agent";
 import { readJson, sendJson } from "../Http/module.js";
 import type { ActiveRuns } from "../Runtime/module.js";
@@ -118,71 +122,112 @@ export async function handleSessionMutationRoutes(input: {
         sendJson(response, 409, { error: "There is not enough conversation history to compact yet." });
         return true;
       }
-      let model: string | undefined;
-      let providerId = "local";
+      const body = await readJson(request) as { model?: unknown };
+      const requestedModel = typeof body.model === "string" && body.model.trim()
+        ? body.model.trim()
+        : undefined;
+      const directory = runtime.get(SessionDirectoryToken);
+      const persistedModel = await readPersistentSessionModel(directory, sessionId);
+      const model = requestedModel ?? persistedModel;
+      const provider = !forceLocal && runtime.has(ModelProviderToken)
+        ? runtime.get(ModelProviderToken)
+        : undefined;
+      const providerId = forceLocal ? "local" : (provider?.id ?? "local");
+      const compactionId = randomUUID();
+      await appendCompactionStarted(directory, sessionId, {
+        id: compactionId,
+        providerId,
+        ...(model === undefined ? {} : { model }),
+      });
+
       let readProviderReplayIdentity: (() => Promise<string | undefined>) | undefined;
       let messages: readonly ConversationMessage[];
       let usedLocalFallback = false;
       try {
-        if (forceLocal) {
+        try {
+          if (forceLocal || !provider) {
+            messages = localCompactionExcerpt(session.messages);
+            usedLocalFallback = true;
+          } else {
+            readProviderReplayIdentity = async () =>
+              await provider.getCompactionReplayIdentity?.(model);
+            messages = await runtime.get(CompactionPolicyToken).compact({
+              session,
+              messages: session.messages,
+              ...(model === undefined ? {} : { model }),
+              provider,
+              compactionId,
+            });
+          }
+        } catch {
+          // Manual compaction must remain usable when a provider's compact API is
+          // unavailable, rejects the request, or drops its connection. Preserve
+          // a bounded local extract and report the degraded path to the UI.
           messages = localCompactionExcerpt(session.messages);
           usedLocalFallback = true;
-        } else {
-          model = await readPersistentSessionModel(
-            runtime.get(SessionDirectoryToken),
-            sessionId,
-          );
-          const provider = runtime.get(ModelProviderToken);
-          providerId = provider.id;
-          readProviderReplayIdentity = async () =>
-            await provider.getCompactionReplayIdentity?.(model);
-          messages = await runtime.get(CompactionPolicyToken).compact({
-            session,
-            messages: session.messages,
+        }
+        let providerReplayIdentity: string | undefined;
+        if (!usedLocalFallback && readProviderReplayIdentity) {
+          try {
+            providerReplayIdentity = await readProviderReplayIdentity();
+          } catch {
+            // Keep a successful in-memory compression when a provider cannot
+            // identify a replay-safe durable snapshot.
+          }
+        }
+        const providerBound = isProviderBound(messages);
+        const durable = !providerBound || providerReplayIdentity !== undefined;
+        if (durable) {
+          await writeCompactionSnapshot(directory, sessionId, {
+            sourceMessageCount: session.messages.length,
+            sourceDigest: digestMessages(session.messages),
+            providerId,
             ...(model === undefined ? {} : { model }),
-            provider,
+            providerBound,
+            ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
+            messages,
           });
+          const saved = await readCompactionSnapshot(directory, sessionId);
+          if (!saved || saved.sourceDigest !== digestMessages(session.messages)) {
+            throw new Error("压缩结果已生成，但没有成功保存上下文快照。");
+          }
         }
-      } catch {
-        // Manual compaction must remain usable when a provider's compact API is
-        // unavailable, rejects the request, or drops its connection. Preserve
-        // a bounded local extract and report the degraded path to the UI.
-        messages = localCompactionExcerpt(session.messages);
-        usedLocalFallback = true;
-      }
-      let providerReplayIdentity: string | undefined;
-      if (!usedLocalFallback && readProviderReplayIdentity) {
-        try {
-          providerReplayIdentity = await readProviderReplayIdentity();
-        } catch {
-          // Keep a successful in-memory compression when a provider cannot
-          // identify a replay-safe durable snapshot.
-        }
-      }
-      const providerBound = isProviderBound(messages);
-      const directory = runtime.get(SessionDirectoryToken);
-      const durable = !providerBound || providerReplayIdentity !== undefined;
-      if (durable) {
-        await writeCompactionSnapshot(directory, sessionId, {
-          sourceMessageCount: session.messages.length,
-          sourceDigest: digestMessages(session.messages),
-          providerId,
-          ...(model === undefined ? {} : { model }),
-          providerBound,
-          ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
-          messages,
+        const compactionMode: CompactionMode = !usedLocalFallback && providerBound
+          ? "provider"
+          : "summary";
+        await appendCompactionEnded(directory, sessionId, {
+          id: compactionId,
+          status: "completed",
+          mode: compactionMode,
         });
-        const saved = await readCompactionSnapshot(directory, sessionId);
-        if (!saved || saved.sourceDigest !== digestMessages(session.messages)) {
-          throw new Error("压缩结果已生成，但没有成功保存上下文快照。");
-        }
+        const [usage, compactions] = await Promise.all([
+          summarizePersistentSessionUsage(directory, sessionId, {
+            messages: session.messages,
+            ...(model === undefined ? {} : { selectedModel: model }),
+            providerId,
+            ...(providerReplayIdentity === undefined ? {} : { providerReplayIdentity }),
+            ...(durable ? {} : { compactedMessages: messages }),
+          }),
+          readCompactionHistory(directory, sessionId),
+        ]);
+        sendJson(response, 200, {
+          success: true,
+          compactedMessages: messages.length,
+          durable,
+          usedLocalFallback,
+          usage,
+          compactions,
+        });
+      } catch (compactionError) {
+        await appendCompactionEnded(directory, sessionId, {
+          id: compactionId,
+          status: "failed",
+          error: compactionError instanceof Error
+            ? compactionError.message
+            : String(compactionError),
+        }).catch(() => undefined);
+        throw compactionError;
       }
-      sendJson(response, 200, {
-        success: true,
-        compactedMessages: messages.length,
-        durable,
-        ...(usedLocalFallback ? { usedLocalFallback: true } : {}),
-      });
     } catch (error) {
       sendJson(response, 500, {
         error: error instanceof Error ? error.message : String(error),

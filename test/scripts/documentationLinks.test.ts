@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   brokenDocumentationLinks, isProjectDocumentation, localDocumentationLinks, projectDocumentationFiles,
-} from "./documentationLinks.js";
+} from "../../scripts/check/documentationLinks.js";
 
 test("documentation links ignore examples, anchors and external URLs", () => {
   const content = [
