@@ -67,6 +67,7 @@ import { SessionPermissionStore } from "./Approvals/sessionPermissionStore.js";
 import type { PersistentSessionGoal } from "@vibeharness/agent";
 import { ActiveRuns, createRuntimeConfigWatcher } from "./Runtime/module.js";
 import { decideGoalContinuation, goalContinuationMessage, goalProviderRecoveryDelay, goalWorkFingerprint } from "./Sessions/goalContinuation.js";
+import { isQueuedPromptRecorded } from "./Sessions/queuedPromptDelivery.js";
 import {
   generateAndSaveSessionTitle,
   handleSessionReadRoutes,
@@ -1527,6 +1528,10 @@ export async function startServer(options: {
           }
         };
         try {
+          const queuedPromptBaseline = queuedPromptId
+            ? (await runtime.get(SessionStoreToken).get(sessionId))?.messages.length ?? 0
+            : 0;
+          const queuedPromptRole = segmentMessageRole;
           if (sessionMode === "goal") {
             lastGoal = await readPersistentSessionGoal(sessionsDirectory, sessionId);
             for (const evidence of lastGoal?.evidence ?? []) seenGoalEvidence.add(evidence);
@@ -1561,12 +1566,15 @@ export async function startServer(options: {
                 sessionMode,
                 signal: controller.signal,
               }))) {
-                if (queuedPromptId && !recoveredPromptDelivered) {
-                  await settleQueuedPrompt(sessionsDirectory, sessionId, {
-                    id: queuedPromptId,
-                    outcome: "delivered",
-                  });
-                  recoveredPromptDelivered = true;
+                if (queuedPromptId && !recoveredPromptDelivered && segmentIndex === 0) {
+                  const stored = await runtime.get(SessionStoreToken).get(sessionId);
+                  if (isQueuedPromptRecorded(stored?.messages ?? [], queuedPromptBaseline, queuedPromptRole, message)) {
+                    await settleQueuedPrompt(sessionsDirectory, sessionId, {
+                      id: queuedPromptId,
+                      outcome: "delivered",
+                    });
+                    recoveredPromptDelivered = true;
+                  }
                 }
                 if (response.writableEnded) break;
                 if (event.type === "error") {
