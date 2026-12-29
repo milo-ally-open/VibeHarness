@@ -4212,6 +4212,12 @@ function App() {
       }
       return;
     }
+    // A model change writes session metadata. Finish that write before changing
+    // the mode or starting a run, both of which also mutate the session.
+    const savedSelection = await modelWriteQueueRef.current.waitForIdle(targetSession.id);
+    const modelForSend = savedSelection?.model
+      || (sessionIdRef.current === targetSession.id ? sessionModelRef.current : targetSession.model)
+      || model;
     if (modeForSend === "goal") {
       if (targetSession.goal?.status === "paused") {
         setStatus(translate("mainRuntime.goalPausedSendBlocked"));
@@ -4318,8 +4324,8 @@ function App() {
           ...(sentImages.length
             ? { images: sentImages.map(({ mimeType, data }) => ({ mimeType, data })) }
             : {}),
-          model: model || undefined,
-          reasoningEffort: selectedReasoningEffort,
+          model: modelForSend || undefined,
+          reasoningEffort: modelForSend === model ? selectedReasoningEffort : undefined,
           permissionMode,
           sessionMode: modeForSend,
           ...(sentFolder ? { folderId: sentFolder.id } : {}),

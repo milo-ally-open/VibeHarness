@@ -5,6 +5,18 @@ export function createModelWriteQueue<TUsage>() {
   type Snapshot = ModelSelectionSnapshot<TUsage>;
   const sessions = new Map<string, { committed: Snapshot; tail: Promise<void> }>();
   return {
+    /** Wait for all selections currently being saved, including ones queued while waiting. */
+    async waitForIdle(sessionId: string): Promise<Snapshot | undefined> {
+      let state = sessions.get(sessionId);
+      if (!state) return undefined;
+      while (true) {
+        const tail = state.tail;
+        await tail.catch(() => undefined);
+        const next = sessions.get(sessionId);
+        if (!next || (next === state && next.tail === tail)) return state.committed;
+        state = next;
+      }
+    },
     enqueue(
       sessionId: string,
       initialModel: string,

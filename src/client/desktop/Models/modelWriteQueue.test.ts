@@ -36,3 +36,44 @@ test("different sessions can save independently", async () => {
   release();
   await first;
 });
+
+test("sending waits for selections added while the first write is pending", async () => {
+  const queue = createModelWriteQueue<number>();
+  let releaseFirst!: () => void;
+  let releaseSecond!: () => void;
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  const first = queue.enqueue("session", "original", async () => {
+    await firstGate;
+    return { model: "first", usage: 1 };
+  }, () => {});
+  const idle = queue.waitForIdle("session");
+  const second = queue.enqueue("session", "original", async () => {
+    await secondGate;
+    return { model: "second", usage: 2 };
+  }, () => {});
+  releaseFirst();
+  await first;
+  releaseSecond();
+  expect(await idle).toEqual({ model: "second", usage: 2 });
+  await second;
+  expect(await queue.waitForIdle("session")).toBeUndefined();
+});
+
+test("sending uses the last saved model when the latest selection fails", async () => {
+  const queue = createModelWriteQueue<number>();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const first = queue.enqueue("session", "original", async () => {
+    await gate;
+    return { model: "saved", usage: 3 };
+  }, () => {});
+  const second = queue.enqueue("session", "original", async () => {
+    throw new Error("offline");
+  }, () => {});
+  const idle = queue.waitForIdle("session");
+  expect(await queue.waitForIdle("other")).toBeUndefined();
+  release();
+  expect(await idle).toEqual({ model: "saved", usage: 3 });
+  await Promise.all([first, second]);
+});
