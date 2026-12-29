@@ -461,6 +461,7 @@ export const en: Record<TranslationKey, string> = {
   "git.guideBranches": "Branches point to commits. Switching can change files; Git prevents conflicting edits from being overwritten.",
   "git.guideRemote": "Pull uses fast-forward only. Push sends commits to the remote. Force push requires extra confirmation.",
   "git.operationInProgress": "Git operation in progress…",
+  "git.repositoryBusy": "Another Git operation is running in this repository. Wait for it to finish and try again.",
   "git.serverUpdateRequired": "The background service has not loaded this Git feature. Save your work, fully quit and reopen VibeHarness, then retry.",
   "git.fetch": "Fetch",
   "git.localBranches": "Local branches",

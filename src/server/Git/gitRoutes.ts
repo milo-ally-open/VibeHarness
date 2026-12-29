@@ -40,6 +40,7 @@ import { coalesceServerWork, readJson, sendJson } from "../Http/module.js";
 
 const repositoryReads = new Set(["stashes", "status", "log", "branches", "diff", "commit-detail"]);
 const repositoryWrites = new Set(["manage", "stage", "unstage", "stage-all", "discard", "pull", "push", "commit", "commit-message", "branch"]);
+const activeRepositoryWrites = new Set<string>();
 
 async function isRepositoryRoot(folder: WorkspaceFolderEntry): Promise<boolean> {
   try {
@@ -51,7 +52,7 @@ async function isRepositoryRoot(folder: WorkspaceFolderEntry): Promise<boolean> 
   }
 }
 
-export async function handleGitRoutes(input: {
+type GitRouteInput = {
   readonly request: IncomingMessage;
   readonly response: ServerResponse;
   readonly pathname: string;
@@ -61,7 +62,38 @@ export async function handleGitRoutes(input: {
   readonly getModelProvider: () => ModelProvider;
   readonly readSessionModel: (sessionId: string) => Promise<string | undefined>;
   readonly commitMessageGenerator?: typeof generateCommitMessage;
-}): Promise<boolean> {
+};
+
+export async function handleGitRoutes(input: GitRouteInput): Promise<boolean> {
+  const route = input.pathname.startsWith("/api/git/") ? input.pathname.slice("/api/git/".length) : "";
+  if (input.request.method !== "POST" || !repositoryWrites.has(route) || route === "commit-message") {
+    return handleGitRoutesUnlocked(input);
+  }
+  const body = await readJson(input.request);
+  const folders = input.workspaceFolders?.();
+  const activeFolders = folders && folders.length > 0 ? folders : buildWorkspaceFolderEntries([input.workspaceRoot]);
+  const folderParam = typeof body.folder === "string" ? body.folder : input.searchParams.get("folder");
+  const folder = folderParam?.trim() ? findWorkspaceFolder(activeFolders, folderParam.trim()) : activeFolders[0];
+  const root = folder ? await realpath(folder.path).catch(() => undefined) : undefined;
+  const scopedInput = { ...input, workspaceFolders: () => activeFolders };
+  if (!root) return handleGitRoutesUnlocked(scopedInput, body);
+  const key = process.platform === "win32" ? root.toLowerCase() : root;
+  if (activeRepositoryWrites.has(key)) {
+    sendJson(input.response, 409, {
+      code: "git_repository_busy",
+      error: "Another Git operation is running in this repository. Wait for it to finish and try again.",
+    });
+    return true;
+  }
+  activeRepositoryWrites.add(key);
+  try {
+    return await handleGitRoutesUnlocked(scopedInput, body);
+  } finally {
+    activeRepositoryWrites.delete(key);
+  }
+}
+
+async function handleGitRoutesUnlocked(input: GitRouteInput, parsedBody?: Record<string, unknown>): Promise<boolean> {
   const {
     request,
     response,
@@ -80,7 +112,7 @@ export async function handleGitRoutes(input: {
     if (!trimmed) return activeFolders[0];
     return findWorkspaceFolder(activeFolders, trimmed);
   };
-  let bodyPromise: Promise<Record<string, unknown>> | undefined;
+  let bodyPromise: Promise<Record<string, unknown>> | undefined = parsedBody === undefined ? undefined : Promise.resolve(parsedBody);
   const readBody = () => bodyPromise ??= readJson(request);
 
   // Every repository operation must target the selected root. Git otherwise walks

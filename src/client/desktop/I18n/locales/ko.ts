@@ -461,6 +461,7 @@ export const ko: Record<TranslationKey, string> = {
   "git.guideBranches": "브랜치는 커밋을 가리킵니다. 전환하면 파일이 바뀔 수 있습니다. Git은 충돌하는 편집을 덮어쓰지 않습니다.",
   "git.guideRemote": "풀은 빨리 감기만 허용합니다. 푸시는 커밋을 원격으로 보냅니다. 강제 푸시에는 추가 확인이 필요합니다.",
   "git.operationInProgress": "Git 작업 진행 중…",
+  "git.repositoryBusy": "이 저장소에서 다른 Git 작업이 진행 중입니다. 완료 후 다시 시도하세요.",
   "git.serverUpdateRequired": "백그라운드 서비스가 이 Git 기능을 아직 불러오지 않았습니다. 작업을 저장하고 VibeHarness를 완전히 종료한 후 다시 실행하세요.",
   "git.fetch": "가져오기",
   "git.localBranches": "로컬 브랜치",

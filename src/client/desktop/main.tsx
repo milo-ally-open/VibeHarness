@@ -579,7 +579,7 @@ const api = async <T,>(path: string, init: RequestInit = {}, workspacePath?: str
   });
   const value = await response.json();
   if (!response.ok) throw new ApiResponseError(
-    value.error ?? `HTTP ${response.status}`,
+    value.code === "git_repository_busy" ? translate("git.repositoryBusy") : value.error ?? `HTTP ${response.status}`,
     response.status,
     typeof value.code === "string" ? value.code : undefined,
   );

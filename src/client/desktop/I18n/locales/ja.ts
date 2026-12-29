@@ -461,6 +461,7 @@ export const ja: Record<TranslationKey, string> = {
   "git.guideBranches": "ブランチはコミットを指します。切り替えでファイルが変わる場合があります。Git は競合する編集の上書きを防ぎます。",
   "git.guideRemote": "プルは早送りのみです。プッシュはコミットをリモートに送信します。強制プッシュには追加の確認が必要です。",
   "git.operationInProgress": "Git 操作を実行中…",
+  "git.repositoryBusy": "このリポジトリでは別の Git 操作を実行中です。完了後に再試行してください。",
   "git.serverUpdateRequired": "バックグラウンドサービスがこの Git 機能を読み込んでいません。作業を保存し、VibeHarness を完全に終了して再起動してください。",
   "git.fetch": "フェッチ",
   "git.localBranches": "ローカルブランチ",

@@ -459,6 +459,7 @@ export const zhCN = {
   "git.guideBranches": "分支指向不同的提交。切换分支可能改变工作目录中的文件，Git 会阻止覆盖冲突修改。",
   "git.guideRemote": "拉取使用仅快进模式。推送会将提交发送到远程，强制推送需要额外确认。",
   "git.operationInProgress": "Git 操作进行中…",
+  "git.repositoryBusy": "此仓库正在执行其他 Git 操作，请稍后重试。",
   "git.serverUpdateRequired": "后台服务尚未加载此 Git 功能。请保存当前工作，完全退出并重新打开 VibeHarness 后重试。",
   "git.fetch": "获取远程更新",
   "git.localBranches": "本地分支",

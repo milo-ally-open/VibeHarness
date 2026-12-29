@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -15,6 +15,57 @@ const keys = [
   "XDG_DATA_HOME",
 ] as const;
 const previous = new Map(keys.map((key) => [key, process.env[key]]));
+
+test("Git writes are exclusive per repository while reads and other repositories remain available", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-git-write-lock-"));
+  roots.push(root);
+  const repo = join(root, "repo");
+  const other = join(root, "other");
+  await Promise.all([mkdir(repo), mkdir(other)]);
+  await Promise.all([execFileAsync("git", ["init", "-b", "main", repo]), execFileAsync("git", ["init", "-b", "main", other])]);
+  await execFileAsync("git", ["-C", repo, "config", "user.name", "Test"]);
+  await execFileAsync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+  await writeFile(join(repo, "file.txt"), "change");
+  await writeFile(join(other, "other.txt"), "change");
+  await execFileAsync("git", ["-C", repo, "add", "file.txt"]);
+  const hook = join(repo, ".git", "hooks", "pre-commit");
+  const started = join(repo, ".git", "commit-started");
+  const release = join(repo, ".git", "commit-release");
+  await writeFile(hook, '#!/bin/sh\n: > .git/commit-started\ni=0\nwhile [ ! -f .git/commit-release ]; do\n  i=$((i+1))\n  [ "$i" -lt 80 ] || exit 1\n  sleep 0.1\ndone\n', { mode: 0o755 });
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = repo;
+  process.env.VIBEHARNESS_WORKSPACE_FOLDERS = JSON.stringify([
+    { id: "repo", alias: "repo", path: repo }, { id: "other", alias: "other", path: other },
+  ]);
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.XDG_DATA_HOME = join(root, "data");
+  const server = await startServer({ port: 0 });
+  const base = `http://127.0.0.1:${server.port}`;
+  const post = (route: string, body: object) => fetch(`${base}/api/git/${route}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const commit = post("commit", { folder: "repo", message: "Initial" });
+  try {
+    let ready = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await access(started).then(() => true, () => false)) { ready = true; break; }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    expect(ready).toBe(true);
+    const busy = await post("stage-all", { folder: "repo" });
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ code: "git_repository_busy" });
+    expect((await fetch(`${base}/api/git/status?folder=repo`)).status).toBe(200);
+    expect((await post("stage-all", { folder: "other" })).status).toBe(200);
+    await writeFile(release, "");
+    expect((await commit).status).toBe(200);
+    expect((await post("commit", { folder: "repo", message: "" })).ok).toBe(false);
+    expect((await post("stage-all", { folder: "repo" })).status).toBe(200);
+  } finally {
+    await writeFile(release, "");
+    await commit.catch(() => undefined);
+    await server.close();
+  }
+}, 30_000);
 
 test("Git routes cannot operate on a parent repository through a registered subfolder", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-parent-git-"));
