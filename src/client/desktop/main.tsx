@@ -8,7 +8,6 @@ import {
   type CheckpointEntry,
   type CheckpointFileEntry,
 } from "./Chat/checkpointDiff.js";
-import { GitDiffView } from "./Git/diffView.js";
 import { BranchSwitchErrorNotice, type GitBranchFailure } from "./Git/branchSwitchError.js";
 import {
   reconcileContextUsage,
@@ -18,12 +17,9 @@ import {
 } from "./Chat/contextUsage.js";
 import { createModelWriteQueue } from "./Models/modelWriteQueue.js";
 import { createSessionMutationQueue } from "./Sessions/sessionMutationQueue.js";
-import { BranchDialog } from "./Git/branchDialog.js";
 import { resolveGitFolderSelection } from "./Git/repositorySelection.js";
-import { GitChangesPanel } from "./Git/changesPanel.js";
-import { GitHistoryPanel } from "./Git/historyPanel.js";
 import { GitConfirmDialog } from "./Git/confirmDialog.js";
-import { GitManagementPanel, type GitManageAction, type GitStashItem } from "./Git/managementPanel.js";
+import type { GitManageAction, GitStashItem } from "./Git/managementPanel.js";
 import { createRoot, type Root } from "react-dom/client";
 import { createPortal } from "react-dom";
 import {
@@ -199,7 +195,7 @@ import {
   shouldPlayRunCompletionSound,
   type NotificationSoundSettings,
 } from "./Notifications/module.js";
-import { AskUserCard, type AskUserCardRequest } from "./Renderer/module.js";
+import type { AskUserCardRequest } from "./Renderer/askUserCard.js";
 import type {
   ApprovalRule,
   CommandRisk,
@@ -255,6 +251,24 @@ const TerminalPanel = lazy(async () => ({
 }));
 const BrowserPanel = lazy(async () => ({
   default: (await import("./Inspector/browserPanel.js")).BrowserPanel,
+}));
+const GitDiffView = lazy(async () => ({
+  default: (await import("./Git/diffView.js")).GitDiffView,
+}));
+const BranchDialog = lazy(async () => ({
+  default: (await import("./Git/branchDialog.js")).BranchDialog,
+}));
+const GitChangesPanel = lazy(async () => ({
+  default: (await import("./Git/changesPanel.js")).GitChangesPanel,
+}));
+const GitHistoryPanel = lazy(async () => ({
+  default: (await import("./Git/historyPanel.js")).GitHistoryPanel,
+}));
+const GitManagementPanel = lazy(async () => ({
+  default: (await import("./Git/managementPanel.js")).GitManagementPanel,
+}));
+const AskUserCard = lazy(async () => ({
+  default: (await import("./Renderer/askUserCard.js")).AskUserCard,
 }));
 const ChatTimeline = lazy(async () => ({
   default: (await import("./Chat/messageTimeline.js")).ChatTimeline,
@@ -6946,13 +6960,15 @@ function App() {
                       onClick={() => removePendingFile(entry.id)}><LuX size={13} /></button>
                   </div>)}
                 </div>}
-                {askRequests
-                  .filter((ask) => ask.sessionId === session?.id)
-                  .map((ask) => <AskUserCard
-                    key={ask.callId}
-                    request={ask}
-                    onAnswer={answerAsk}
-                  />)}
+                <Suspense fallback={<AppRouteLoading compact />}>
+                  {askRequests
+                    .filter((ask) => ask.sessionId === session?.id)
+                    .map((ask) => <AskUserCard
+                      key={ask.callId}
+                      request={ask}
+                      onAnswer={answerAsk}
+                    />)}
+                </Suspense>
                 {pendingComposerMessages.filter((item) => item.sessionId === session?.id).map((item) => <div className="mc-queued" key={item.id}>
                   <span className="mc-queued__text" title={item.text}>{item.text || translate("main.pendingImages")}</span>
                   <button type="button" className="mc-queued__action mc-queued__action--danger"
@@ -7654,55 +7670,57 @@ function App() {
                 <p>{translate("git.guideBranches")}</p>
                 <p>{translate("git.guideRemote")}</p>
               </details>
-              {gitAuxTab ? <GitManagementPanel key={`${gitWorkspace}:${selectedGitFolderId}:${gitAuxTab}`}
-                section={gitAuxTab} branches={gitBranches} stashes={gitStashes} stashLoading={gitStashLoading}
-                busy={gitMutationPending} hasChanges={gitStatus.files.length > 0}
-                hasTrackedChanges={gitStatus.files.some((file) => !file.untracked)}
-                onSwitch={(name) => void changeGitBranch("switch", name)}
-                onAction={manageGit} onCreateBranch={openBranchDialog} />
-                : gitTab === "history" ? gitCommitHash ? <section className="git-diff">
-                <button className="btn-quiet" onClick={() => {
-                  ++gitCommitRequest.current;
-                  setGitCommitHash("");
-                  setGitCommitDetail(null);
-                }}>← {translate("main.history")}</button>
-                {gitCommitDetail ? <>
-                  <h2>{gitCommitDetail.commit.subject}</h2>
-                  <p className="muted-note">{gitCommitDetail.commit.shortHash} · {gitCommitDetail.commit.author}</p>
-                  {gitCommitDetail.body && <pre>{gitCommitDetail.body}</pre>}
-                  {gitCommitDetail.patch && <GitDiffView patch={gitCommitDetail.patch} />}
-                </> : <p className="muted-note">…</p>}
-              </section> : <GitHistoryPanel commits={gitCommits} hasMore={gitHistoryMore} loading={gitHistoryLoading}
-                onOpen={(hash) => void loadGitCommit(hash)} onMore={() => void loadMoreGitHistory()} /> : <>
-                <section className="git-commitbox">
-                  <div className="git-commitbox__heading"><strong>{translate("git.commitTitle")}</strong>
-                    <span>{translate("git.stagedCount", { count: gitStatus.files.filter((file) => !file.untracked && file.index.trim()).length })}</span></div>
-                  <textarea aria-label={translate("git.commitPlaceholder")} value={commitMessage} maxLength={8_000} rows={2}
-                    onChange={(event) => setCommitMessage(event.target.value)} placeholder={translate("git.commitPlaceholder")} />
-                  <button className="btn-quiet" disabled={gitMutationPending || commitMessageGenerating || gitStatus.files.length === 0}
-                    onClick={() => void generateGitCommitMessage()}>
-                    {translate(commitMessageGenerating ? "git.generating" : "git.aiGenerate")}
-                  </button>
-                  <button className="btn-quiet" disabled={gitMutationPending || !gitCommits.length}
-                    onClick={() => void openGitAmend()}>{translate("git.amend")}</button>
-                  <button className="btn-primary" disabled={gitMutationPending || !commitMessage.trim() || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
-                    onClick={() => void createGitCommit()}>{translate("main.commitStaged")}</button>
-                </section>
-                <div className="git-browser">
-                  <GitChangesPanel key={`${gitWorkspace}:${selectedGitFolderId}`} files={gitStatus.files} busy={gitMutationPending}
-                    selected={gitFile} staged={gitFileStaged} onSelect={(path, staged) => void loadGitDiff(path, staged)}
-                    onStage={(path, stage) => void updateGitStage(path, stage)} onStageAll={() => void stageAllGit()}
-                    onUnstageAll={() => void unstageAllGit()} onDiscard={(paths) => setGitConfirmation({ action: "discard", paths })} />
-                  <section className="git-diff">
-                    <h2>{gitFile || translate("main.diffPreview")}</h2>
-                    {gitDiff ? <GitDiffView patch={gitDiff} scrollToFirstChange /> : <p className="muted-note">{gitFile
-                      ? gitDiffLoading
-                        ? translate("git.loadingDiff")
-                        : translate("git.noTextDiff")
-                      : translate("git.selectFileDiff")}</p>}
+              <Suspense fallback={<AppRouteLoading compact />}>
+                {gitAuxTab ? <GitManagementPanel key={`${gitWorkspace}:${selectedGitFolderId}:${gitAuxTab}`}
+                  section={gitAuxTab} branches={gitBranches} stashes={gitStashes} stashLoading={gitStashLoading}
+                  busy={gitMutationPending} hasChanges={gitStatus.files.length > 0}
+                  hasTrackedChanges={gitStatus.files.some((file) => !file.untracked)}
+                  onSwitch={(name) => void changeGitBranch("switch", name)}
+                  onAction={manageGit} onCreateBranch={openBranchDialog} />
+                  : gitTab === "history" ? gitCommitHash ? <section className="git-diff">
+                  <button className="btn-quiet" onClick={() => {
+                    ++gitCommitRequest.current;
+                    setGitCommitHash("");
+                    setGitCommitDetail(null);
+                  }}>← {translate("main.history")}</button>
+                  {gitCommitDetail ? <>
+                    <h2>{gitCommitDetail.commit.subject}</h2>
+                    <p className="muted-note">{gitCommitDetail.commit.shortHash} · {gitCommitDetail.commit.author}</p>
+                    {gitCommitDetail.body && <pre>{gitCommitDetail.body}</pre>}
+                    {gitCommitDetail.patch && <GitDiffView patch={gitCommitDetail.patch} />}
+                  </> : <p className="muted-note">…</p>}
+                </section> : <GitHistoryPanel commits={gitCommits} hasMore={gitHistoryMore} loading={gitHistoryLoading}
+                  onOpen={(hash) => void loadGitCommit(hash)} onMore={() => void loadMoreGitHistory()} /> : <>
+                  <section className="git-commitbox">
+                    <div className="git-commitbox__heading"><strong>{translate("git.commitTitle")}</strong>
+                      <span>{translate("git.stagedCount", { count: gitStatus.files.filter((file) => !file.untracked && file.index.trim()).length })}</span></div>
+                    <textarea aria-label={translate("git.commitPlaceholder")} value={commitMessage} maxLength={8_000} rows={2}
+                      onChange={(event) => setCommitMessage(event.target.value)} placeholder={translate("git.commitPlaceholder")} />
+                    <button className="btn-quiet" disabled={gitMutationPending || commitMessageGenerating || gitStatus.files.length === 0}
+                      onClick={() => void generateGitCommitMessage()}>
+                      {translate(commitMessageGenerating ? "git.generating" : "git.aiGenerate")}
+                    </button>
+                    <button className="btn-quiet" disabled={gitMutationPending || !gitCommits.length}
+                      onClick={() => void openGitAmend()}>{translate("git.amend")}</button>
+                    <button className="btn-primary" disabled={gitMutationPending || !commitMessage.trim() || !gitStatus.files.some((file) => !file.untracked && file.index.trim())}
+                      onClick={() => void createGitCommit()}>{translate("main.commitStaged")}</button>
                   </section>
-                </div>
-              </>}
+                  <div className="git-browser">
+                    <GitChangesPanel key={`${gitWorkspace}:${selectedGitFolderId}`} files={gitStatus.files} busy={gitMutationPending}
+                      selected={gitFile} staged={gitFileStaged} onSelect={(path, staged) => void loadGitDiff(path, staged)}
+                      onStage={(path, stage) => void updateGitStage(path, stage)} onStageAll={() => void stageAllGit()}
+                      onUnstageAll={() => void unstageAllGit()} onDiscard={(paths) => setGitConfirmation({ action: "discard", paths })} />
+                    <section className="git-diff">
+                      <h2>{gitFile || translate("main.diffPreview")}</h2>
+                      {gitDiff ? <GitDiffView patch={gitDiff} scrollToFirstChange /> : <p className="muted-note">{gitFile
+                        ? gitDiffLoading
+                          ? translate("git.loadingDiff")
+                          : translate("git.noTextDiff")
+                        : translate("git.selectFileDiff")}</p>}
+                    </section>
+                  </div>
+                </>}
+              </Suspense>
             </>}
             {gitAmend && <GitConfirmDialog onClose={() => { if (!gitMutationPending) setGitAmend(null); }}>
               <form onSubmit={(event) => {
@@ -8171,8 +8189,8 @@ function App() {
         </>
       </div>
     </div>
-    {branchDialogOpen && <BranchDialog branches={gitBranches} error={branchDialogError} onClose={() => setBranchDialogOpen(false)}
-      onChange={changeGitBranch} />}
+    {branchDialogOpen && <Suspense fallback={<AppRouteLoading compact />}><BranchDialog branches={gitBranches} error={branchDialogError}
+      onClose={() => setBranchDialogOpen(false)} onChange={changeGitBranch} /></Suspense>}
     {searchOpen && (
       <div
         className="mc-sesssearch-backdrop"
