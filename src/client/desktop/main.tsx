@@ -77,24 +77,12 @@ import type { BuiltInAccountProfile } from "./Settings/Connections/module.js";
 import type { PluginCategory } from "./Plugins/module.js";
 import type { WorkflowProfileId } from "./Workflow/module.js";
 import { WORKFLOW_PROFILES_CHANGED_EVENT } from "./Workflow/events.js";
-import {
-  ComposerFrame,
-  resizeComposerTextarea,
-  EventCard,
-  type AgentEvent,
-  Markdown,
-  flattenSessionSearchRows,
-  ChatTimeline,
-  combinePersistedAndLiveToolEvents,
-  mergeToolLifecycleEvents,
-  appendCoalescedStreamEvents,
-  createStreamDeltaBatch,
-  toolPreparingLabel,
-  toolProgressTarget,
-  type StreamDeltaBatch,
-  type ToolProgressSummary,
-} from "./Chat/module.js";
-import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
+import { ComposerFrame, resizeComposerTextarea } from "./Chat/composerFrame.js";
+import { flattenSessionSearchRows } from "./Chat/sessionSearchRows.js";
+import { combinePersistedAndLiveToolEvents, mergeToolLifecycleEvents, removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
+import { appendCoalescedStreamEvents, createStreamDeltaBatch, type StreamDeltaBatch } from "./Chat/streamDeltaBatch.js";
+import { toolPreparingLabel, toolProgressTarget, type ToolProgressSummary } from "./Chat/toolProgress.js";
+import type { AgentEvent } from "./Chat/eventCard.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
 import { attachmentReferences, binaryAttachmentUrl, createPendingComposerFiles, isInlineComposerImage, MAX_FILE_ATTACHMENT_BYTES, type ComposerAttachment, type PendingComposerFile } from "./Chat/composerAttachments.js";
 import { useComposerFiles } from "./Chat/useComposerFiles.js";
@@ -106,7 +94,6 @@ import { FullAccessConfirmDialog, type FullAccessTarget } from "./Chat/fullAcces
 import { pendingChildApprovalSessionId, selectVisibleApproval } from "./Chat/approvalSelection.js";
 import { ConversationNavigator } from "./Chat/conversationNavigator.js";
 import { anchorRunEventsToLatestTurn, shouldShowWorkingIndicator } from "./Chat/messageTurns.js";
-import { ReasoningEventCard, ToolEventCard } from "./Chat/toolEventCard.js";
 import { WorkingIndicator } from "./Chat/workingIndicator.js";
 import { parseSseFrame } from "./Chat/sseFrame.js";
 import { runCompletionFromEvent, type RunCompletionStatus } from "./Chat/runCompletion.js";
@@ -268,6 +255,15 @@ const TerminalPanel = lazy(async () => ({
 }));
 const BrowserPanel = lazy(async () => ({
   default: (await import("./Inspector/browserPanel.js")).BrowserPanel,
+}));
+const ChatTimeline = lazy(async () => ({
+  default: (await import("./Chat/messageTimeline.js")).ChatTimeline,
+}));
+const EventCard = lazy(async () => ({
+  default: (await import("./Chat/eventCard.js")).EventCard,
+}));
+const Markdown = lazy(async () => ({
+  default: (await import("./Chat/markdown.js")).Markdown,
 }));
 
 function AppRouteLoading({ compact = false }: { readonly compact?: boolean }) {
@@ -6847,27 +6843,29 @@ function App() {
                           {translate(loadingFullHistory ? "main.loadingFullHistory" : "main.loadFullHistoryHint")}
                         </button>
                       </div>}
-                      <ChatTimeline
-                        messages={session?.messages ?? []}
-                        events={chatEvents}
-                        running={busy}
-                        renderEvent={renderTimelineEvent}
-                        hiddenPlanMessageIndex={planReplyIndex >= 0 ? planReplyIndex : undefined}
-                        hiddenPlanTurnIndex={currentRun.mode === "plan" ? currentRun.turnIndex : undefined}
-                        turns={session?.turns ?? []}
-                        checkpoints={checkpoints}
-                        confirmingCheckpointId={checkpointRestoreId}
-                        checkpointError={checkpointActionError}
-                        onUndoCheckpoint={(checkpoint) => void restoreCheckpoint(checkpoint)}
-                        onViewCheckpointChanges={(checkpoint) => {
-                          const firstFile = changedCheckpointFiles(checkpoint)[0];
-                          if (firstFile) openCheckpointDiff(checkpoint, firstFile);
-                        }}
-                        onSelectCheckpointFile={openCheckpointDiff}
-                        onEditUserMessage={!busy && !contextCompacting
-                          ? handleEditUserMessage
-                          : undefined}
-                      />
+                      <Suspense fallback={<AppRouteLoading compact />}>
+                        <ChatTimeline
+                          messages={session?.messages ?? []}
+                          events={chatEvents}
+                          running={busy}
+                          renderEvent={renderTimelineEvent}
+                          hiddenPlanMessageIndex={planReplyIndex >= 0 ? planReplyIndex : undefined}
+                          hiddenPlanTurnIndex={currentRun.mode === "plan" ? currentRun.turnIndex : undefined}
+                          turns={session?.turns ?? []}
+                          checkpoints={checkpoints}
+                          confirmingCheckpointId={checkpointRestoreId}
+                          checkpointError={checkpointActionError}
+                          onUndoCheckpoint={(checkpoint) => void restoreCheckpoint(checkpoint)}
+                          onViewCheckpointChanges={(checkpoint) => {
+                            const firstFile = changedCheckpointFiles(checkpoint)[0];
+                            if (firstFile) openCheckpointDiff(checkpoint, firstFile);
+                          }}
+                          onSelectCheckpointFile={openCheckpointDiff}
+                          onEditUserMessage={!busy && !contextCompacting
+                            ? handleEditUserMessage
+                            : undefined}
+                        />
+                      </Suspense>
                       {showWorkingIndicator && <WorkingIndicator />}
                     </div>}
                   </div>
