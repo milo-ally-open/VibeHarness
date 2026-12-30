@@ -13,9 +13,13 @@ export interface WorkspaceSearchEntry {
 
 const MAX_INDEX_ENTRIES = 250_000;
 const MAX_RESULTS = 100;
+const MAX_OVERFLOW_QUERY_CACHE = 32;
+const OVERFLOW_QUERY_CACHE_MS = 1_000;
 const INTERNAL_NAMES = new Set([".git", ".hg", ".svn", ".vibeharness", ".vibeharness-cache"]);
 type SearchIndex = {
   entries: IndexedEntry[];
+  overflowQueryResults: Map<string, { entries: readonly WorkspaceSearchEntry[]; expires: number }>;
+  overflowQueries: Map<string, Promise<readonly WorkspaceSearchEntry[]>>;
   ready: Promise<void>;
   finished: boolean;
   overflow: boolean;
@@ -48,7 +52,15 @@ function getWorkspaceIndex(folders: readonly WorkspaceFolderEntry[], indexLimit:
   if (!index || index.expires < Date.now()) {
     if (indexes.size >= 3) indexes.delete(indexes.keys().next().value!);
     const entries: IndexedEntry[] = [];
-    index = { entries, ready: Promise.resolve(), finished: false, overflow: false, expires: Number.POSITIVE_INFINITY };
+    index = {
+      entries,
+      overflowQueryResults: new Map(),
+      overflowQueries: new Map(),
+      ready: Promise.resolve(),
+      finished: false,
+      overflow: false,
+      expires: Number.POSITIVE_INFINITY,
+    };
     indexes.set(key, index);
     const current = index;
     current.ready = scanWorkspacePaths(folders, (entry) => entries.push({ ...entry,
@@ -81,12 +93,43 @@ async function rankWorkspacePaths(
       matches.length = MAX_RESULTS;
     }
   };
-  if (!index.overflow || !needle) index.entries.forEach(consider);
-  else await scanWorkspacePaths(folders, consider);
-  return matches.sort(compareMatches).slice(0, MAX_RESULTS).map(({ entry }) => ({
+  const toResults = () => matches.sort(compareMatches).slice(0, MAX_RESULTS).map(({ entry }) => ({
     name: entry.name, path: entry.path, type: entry.type, folderId: entry.folderId,
     alias: entry.alias, displayPath: entry.displayPath,
   }));
+  if (!index.overflow || !needle) {
+    index.entries.forEach(consider);
+    return toResults();
+  }
+
+  const cached = index.overflowQueryResults.get(needle);
+  if (cached && cached.expires > Date.now()) {
+    index.overflowQueryResults.delete(needle);
+    index.overflowQueryResults.set(needle, cached);
+    return cached.entries;
+  }
+  if (cached) index.overflowQueryResults.delete(needle);
+
+  let pending = index.overflowQueries.get(needle);
+  if (!pending) {
+    pending = scanWorkspacePaths(folders, consider).then(() => {
+      const results = toResults();
+      index.overflowQueryResults.set(needle, {
+        entries: results,
+        expires: Date.now() + OVERFLOW_QUERY_CACHE_MS,
+      });
+      while (index.overflowQueryResults.size > MAX_OVERFLOW_QUERY_CACHE) {
+        index.overflowQueryResults.delete(index.overflowQueryResults.keys().next().value!);
+      }
+      return results;
+    });
+    index.overflowQueries.set(needle, pending);
+  }
+  try {
+    return await pending;
+  } finally {
+    if (index.overflowQueries.get(needle) === pending) index.overflowQueries.delete(needle);
+  }
 }
 
 function compareMatches(a: { entry: WorkspaceSearchEntry; score: number }, b: { entry: WorkspaceSearchEntry; score: number }) {

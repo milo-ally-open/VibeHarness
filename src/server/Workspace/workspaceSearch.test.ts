@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { searchWorkspacePaths } from "./workspaceSearch.js";
@@ -49,4 +49,25 @@ test("searches beyond the cached index limit", async () => {
   expect(await searchWorkspacePaths(folders, "target.xlsx", 1)).toMatchObject([
     { path: "nested/target.xlsx", type: "file" },
   ]);
+});
+
+test("briefly caches overflow scans for repeated composer polls", async () => {
+  const path = await root();
+  const target = join(path, "only-overflow-target.txt");
+  await Promise.all([
+    writeFile(target, ""),
+    writeFile(join(path, "filler.txt"), ""),
+  ]);
+  const folders = [{ id: "a", alias: "project", path }];
+
+  expect(await searchWorkspacePaths(folders, "only-overflow-target", 1)).toMatchObject([
+    { path: "only-overflow-target.txt" },
+  ]);
+  await unlink(target);
+  expect(await searchWorkspacePaths(folders, "only-overflow-target", 1)).toMatchObject([
+    { path: "only-overflow-target.txt" },
+  ]);
+
+  await new Promise((resolve) => setTimeout(resolve, 1_050));
+  expect(await searchWorkspacePaths(folders, "only-overflow-target", 1)).toEqual([]);
 });

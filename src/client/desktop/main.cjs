@@ -168,6 +168,7 @@ const computerHost = createComputerHostController({
   getLocale: currentHostLocale,
 });
 const browserHost = createBrowserHostController({
+  requireAuth: true,
   scratchRoot: path.join(vibeHarnessHomeLayout?.tempDir || path.join(app.getPath("userData"), "tmp"), "browser-previews", randomUUID()),
   getWorkspaceRoot: () => workspaceRoot,
   getAgentGuest: () => embeddedBrowser.getAgentWebContents(),
