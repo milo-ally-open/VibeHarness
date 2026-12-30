@@ -356,7 +356,8 @@ export class MeteredModelProvider implements ModelProvider {
           };
         }
         const transient = RETRYABLE_KINDS.has(kind) || kind === "server";
-        if (streamedOutput || !transient) {
+        const fallbackEligible = transient || kind === "quota";
+        if (streamedOutput || !fallbackEligible) {
           if (retryCount > 0) {
             yield {
               type: "provider_retry",
@@ -369,7 +370,7 @@ export class MeteredModelProvider implements ModelProvider {
           throw error;
         }
 
-        if (retryKinds.has(kind) && attempt < attempts) {
+        if (transient && retryKinds.has(kind) && attempt < attempts) {
           const delays = this.#policy?.retry?.delaysMs ?? [];
           const delay = delays[Math.min(attempt - 1, Math.max(0, delays.length - 1))] ?? 0;
           const safeDelay = Number.isFinite(delay) ? Math.max(0, delay) : 0;

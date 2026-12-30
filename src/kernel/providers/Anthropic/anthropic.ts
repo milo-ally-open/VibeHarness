@@ -26,6 +26,7 @@ import {
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { providerStreamError } from "../Stream/providerStreamError.js";
+import { readProviderTokenLimit } from "../modelCapabilities.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 
 const configSchema = z.object({
@@ -473,12 +474,15 @@ export class AnthropicProvider implements AnthropicModelProvider {
           if (typeof entry.id !== "string") return [];
           const id = entry.id;
           const displayName = typeof entry.display_name === "string" ? entry.display_name : id;
+          const curated = BUILTIN_CLAUDE_MODELS.find((model) => model.id === id);
+          const contextWindow = readProviderTokenLimit(entry.context_window) ?? curated?.contextWindow;
+          const maxOutputTokens = readProviderTokenLimit(entry.max_tokens) ?? curated?.maxOutputTokens;
           return [{
             id,
             displayName,
             provider: this.id,
-            contextWindow: typeof entry.context_window === "number" ? entry.context_window : 200_000,
-            maxOutputTokens: typeof entry.max_tokens === "number" ? entry.max_tokens : 16_384,
+            ...(contextWindow === undefined ? {} : { contextWindow }),
+            ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
             supportsTools: true,
             vision: true,
             ...resolveModelReasoningCapabilities(id),

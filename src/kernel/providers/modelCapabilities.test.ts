@@ -2,8 +2,16 @@ import { expect, test } from "bun:test";
 import {
   knownModelReasoningCapabilities,
   readProviderModelReasoningCapabilities,
+  readProviderTokenLimit,
   resolveModelReasoningCapabilities,
 } from "./modelCapabilities.js";
+
+test("accepts only finite positive safe provider token limits", () => {
+  expect(readProviderTokenLimit(128_000)).toBe(128_000);
+  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 10_000_001, "128000"]) {
+    expect(readProviderTokenLimit(invalid)).toBeUndefined();
+  }
+});
 
 test("normalizes reasoning effort arrays and default levels from provider model catalogs", () => {
   expect(readProviderModelReasoningCapabilities({

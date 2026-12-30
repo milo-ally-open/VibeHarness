@@ -18,7 +18,7 @@ import {
 } from "@vibeharness/sdk";
 import { z } from "zod";
 import { openExternal } from "../../platform/module.js";
-import { resolveModelReasoningCapabilities } from "../modelCapabilities.js";
+import { readProviderTokenLimit, resolveModelReasoningCapabilities } from "../modelCapabilities.js";
 import { fetchWithOAuthRecovery, isRevokedOAuthGrant, OAuthGrantRevokedError } from "../oauthRefresh.js";
 import {
   EncryptedJsonStore,
@@ -492,12 +492,15 @@ export class GoogleProvider implements GoogleModelProvider {
             if (!isAgentCapableGeminiModel(id, displayName)) return [];
             const methods = Array.isArray(entry.supportedGenerationMethods) ? entry.supportedGenerationMethods : [];
             if (methods.length > 0 && !methods.includes("generateContent")) return [];
+            const curated = BUILTIN_GEMINI_MODELS.find((model) => model.id === id);
+            const contextWindow = readProviderTokenLimit(entry.inputTokenLimit) ?? curated?.contextWindow;
+            const maxOutputTokens = readProviderTokenLimit(entry.outputTokenLimit) ?? curated?.maxOutputTokens;
             return [{
               id,
               displayName,
               provider: this.id,
-              ...(typeof entry.inputTokenLimit === "number" ? { contextWindow: entry.inputTokenLimit } : { contextWindow: 1_000_000 }),
-              ...(typeof entry.outputTokenLimit === "number" ? { maxOutputTokens: entry.outputTokenLimit } : { maxOutputTokens: 65_536 }),
+              ...(contextWindow === undefined ? {} : { contextWindow }),
+              ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
               supportsTools: true,
               vision: true,
               ...resolveModelReasoningCapabilities(id),

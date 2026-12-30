@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { ProviderError } from "@vibeharness/sdk";
-import { providerStreamError } from "./providerStreamError.js";
+import { providerResponseError, providerStreamError } from "./providerStreamError.js";
 
 test("normalizes Google, Anthropic, and OpenAI stream error envelopes", () => {
   const cases = [
@@ -9,6 +9,7 @@ test("normalizes Google, Anthropic, and OpenAI stream error envelopes", () => {
     ["anthropic", { type: "rate_limit_error", message: "Too many requests." }, "rate_limit", 429],
     ["anthropic", { type: "overloaded_error", message: "Service overloaded." }, "server", 529],
     ["openai", { code: "rate_limit_exceeded", message: "Rate limit reached." }, "rate_limit", 429],
+    ["openai", { code: "insufficient_quota", message: "Your account has no remaining quota." }, "quota", 429],
     ["openai", { code: "context_length_exceeded", message: "Input exceeds the context window." }, "overflow", 400],
   ] as const;
 
@@ -16,8 +17,41 @@ test("normalizes Google, Anthropic, and OpenAI stream error envelopes", () => {
     const error = providerStreamError(source, envelope, "Stream failed.");
     expect(error).toBeInstanceOf(ProviderError);
     expect(error).toMatchObject({ kind, status });
-    if (kind === "rate_limit") expect(error.retryable).toBe(true);
+    expect(error.retryable).toBe(kind === "rate_limit");
   }
+});
+
+test("preserves OpenAI insufficient-quota codes in HTTP error responses", () => {
+  const error = providerResponseError(
+    "openai",
+    429,
+    JSON.stringify({ error: { code: "insufficient_quota", message: "Billing limit reached." } }),
+    "OpenAI request failed.",
+  );
+  expect(error).toMatchObject({ kind: "quota", status: 429, message: "Billing limit reached." });
+  expect(error.retryable).toBe(false);
+});
+
+test("preserves bounded plain-text and string-error HTTP diagnostics with request IDs", () => {
+  const plainText = providerResponseError(
+    "openai",
+    502,
+    "  upstream gateway maintenance ticket 431  ",
+    "OpenAI request failed (502).",
+    "req-plain-431",
+  );
+  expect(plainText.message).toBe("OpenAI request failed (502). upstream gateway maintenance ticket 431 (request ID: req-plain-431)");
+
+  const stringError = providerResponseError(
+    "openai",
+    502,
+    JSON.stringify({ error: "maintenance ticket 432" }),
+    "OpenAI request failed (502).",
+  );
+  expect(stringError.message).toBe("OpenAI request failed (502). maintenance ticket 432");
+
+  const oversized = providerResponseError("openai", 502, "x".repeat(2_000), "OpenAI request failed (502).");
+  expect(oversized.message.length).toBeLessThan(1_100);
 });
 
 test("keeps unrecognized stream errors non-retryable without inventing an HTTP status", () => {

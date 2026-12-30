@@ -111,3 +111,25 @@ test("AnthropicProvider preserves retryable rate-limit errors from SSE", async (
   expect(failure).toBeInstanceOf(ProviderError);
   expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });
+
+test("AnthropicProvider ignores invalid token limits and avoids inventing metadata for unknown models", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "b".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-anthropic-model-limits-"));
+  directories.push(directory);
+  const provider = new AnthropicProvider({ credentialsPath: join(directory, "anthropic.enc") }, async () => Response.json({
+    data: [
+      { id: "claude-sonnet-5-6", context_window: 0, max_tokens: -1 },
+      { id: "claude-custom-model", context_window: 0, max_tokens: -1 },
+    ],
+  }));
+  await provider.setApiKey("sk-ant-test");
+
+  const models = await provider.listModels();
+  expect(models.find((model) => model.id === "claude-sonnet-5-6")).toMatchObject({
+    contextWindow: 1_000_000,
+    maxOutputTokens: 32_000,
+  });
+  const unknown = models.find((model) => model.id === "claude-custom-model");
+  expect(unknown?.contextWindow).toBeUndefined();
+  expect(unknown?.maxOutputTokens).toBeUndefined();
+});

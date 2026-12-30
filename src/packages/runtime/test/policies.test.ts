@@ -537,6 +537,57 @@ describe("provider retry policy", () => {
     expect(events.at(-1)).toEqual({ type: "done" });
   });
 
+  it("sends exhausted quota to model fallback without retrying the same account", async () => {
+    const calls: string[] = [];
+    const model: ModelProvider = {
+      id: "quota-fallback-test",
+      async listModels() { return []; },
+      async resolveModel(modelId) {
+        return { id: modelId, displayName: modelId, provider: modelId.split("/")[0]! };
+      },
+      async *generate(request) {
+        const modelId = request.model ?? "primary";
+        calls.push(modelId);
+        if (modelId.startsWith("primary/")) {
+          throw new ProviderError("quota", "Account quota exhausted.", { status: 429 });
+        }
+        yield { type: "text_delta", text: "recovered" };
+        yield { type: "done" };
+      },
+    };
+    const fallback: ModelFallbackPolicy = {
+      enabled: () => true,
+      async candidates() {
+        return [{ model: "backup/model", provider: "backup" }];
+      },
+    };
+    const metered = new MeteredModelProvider(
+      model,
+      new UsageMeter(),
+      undefined,
+      { retry: { attempts: 3, delaysMs: [] } },
+      undefined,
+      undefined,
+      fallback,
+    );
+
+    const events = await collect(metered.generate({
+      model: "primary/model",
+      messages: [],
+      metadata: { runId: "quota-fallback" },
+    }));
+
+    expect(calls).toEqual(["primary/model", "backup/model"]);
+    expect(events).toContainEqual({
+      type: "model_fallback",
+      fromModel: "primary/model",
+      toModel: "backup/model",
+      provider: "backup",
+      reason: "quota",
+    });
+    expect(events.at(-1)).toEqual({ type: "done" });
+  });
+
   it("does not switch models after provider output has streamed", async () => {
     const calls: string[] = [];
     const model: ModelProvider = {

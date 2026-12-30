@@ -21,7 +21,7 @@ import { z } from "zod";
 import { toResponsesInput } from "./openAIResponses.js";
 import { openAIWebSearch } from "./openAIWebSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
-import { providerStreamError } from "../Stream/providerStreamError.js";
+import { providerResponseError, providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import {
   readProviderModelReasoningCapabilities,
@@ -545,12 +545,14 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     if (!response.ok) {
-      const kind = response.status === 408 ? "timeout"
-        : response.status === 429 ? "rate_limit"
-          : response.status >= 500 ? "server"
-            : response.status === 401 || response.status === 403 ? "auth"
-              : "invalid_request";
-      throw new ProviderError(kind, await this.#apiError(response), { status: response.status });
+      const bodyText = await response.text().catch(() => "");
+      throw providerResponseError(
+        "openai",
+        response.status,
+        bodyText,
+        `OpenAI Responses request failed (${response.status}).`,
+        response.headers.get("x-request-id"),
+      );
     }
     if (!response.body) throw new Error("ChatGPT Responses API returned no event stream.");
 

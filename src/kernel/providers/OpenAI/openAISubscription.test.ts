@@ -578,6 +578,31 @@ test("classifies ChatGPT Responses stream rate-limit errors as retryable", async
   expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });
 
+test("classifies ChatGPT Responses quota errors without retrying the same account", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "a".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-quota-error-"));
+  directories.push(directory);
+  const provider = new ChatGPTPlanProvider(
+    "VibeHarness",
+    join(directory, "profile.enc"),
+    async () => Response.json({
+      error: { code: "insufficient_quota", message: "The account has no remaining quota." },
+    }, { status: 429 }),
+  );
+  await provider.setApiKey("sk-test");
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({ model: "gpt-test", messages: [{ role: "user", content: "hi" }] })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "quota", status: 429, message: "The account has no remaining quota." });
+  expect((failure as ProviderError).retryable).toBe(false);
+});
+
 test("reconnects a revoked grant through loopback, verifies identity and reloads models", async () => {
   process.env.VIBEHARNESS_CREDENTIALS_KEY = "8".repeat(64);
   const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-reconnect-"));

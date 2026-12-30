@@ -373,3 +373,26 @@ test("classifies OpenAI Responses stream rate-limit errors as retryable", async 
   expect(failure).toBeInstanceOf(ProviderError);
   expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });
+
+test("classifies OpenAI Responses quota errors without retrying the same account", async () => {
+  const provider = new OpenAIResponsesProvider({
+    id: "custom-test",
+    name: "Custom test",
+    baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
+    models: [{ id: "model-a", contextWindow: 64_000, enabled: true }],
+  }, async () => Response.json({
+    error: { code: "insufficient_quota", message: "Billing limit reached." },
+  }, { status: 429 }));
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({ model: "model-a", messages: [{ role: "user", content: "hi" }] })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "quota", status: 429, message: "Billing limit reached." });
+  expect((failure as ProviderError).retryable).toBe(false);
+});

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   CompactionUnavailableError,
-  isContextOverflowError,
   ProviderError,
   type ConversationMessage,
   type ModelCompactionResult,
@@ -15,7 +14,7 @@ import {
 import type { ConfiguredProvider } from "./providerSettings.js";
 import { withUnavailableImages } from "../imageAvailability.js";
 import { readSseEvents } from "../Stream/sse.js";
-import { providerStreamError } from "../Stream/providerStreamError.js";
+import { providerResponseError, providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import {
   readProviderModelReasoningCapabilities,
@@ -280,9 +279,12 @@ export class OpenAIResponsesProvider implements ModelProvider {
     });
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw providerError(
+      throw providerResponseError(
+        "openai",
         response.status,
-        `${this.#config.name} Responses request failed: ${detail.slice(0, 1_000)}`,
+        detail,
+        `${this.#config.name} Responses request failed (${response.status}).`,
+        response.headers.get("x-request-id"),
       );
     }
     if (!response.body) {
@@ -463,7 +465,13 @@ export class OpenAIResponsesProvider implements ModelProvider {
           `${this.#config.name} does not support Responses compaction (${response.status}).`,
         );
       }
-      throw providerError(response.status, `${this.#config.name} compaction failed: ${detail.slice(0, 1_000)}`);
+      throw providerResponseError(
+        "openai",
+        response.status,
+        detail,
+        `${this.#config.name} compaction failed (${response.status}).`,
+        response.headers.get("x-request-id"),
+      );
     }
     const result = await response.json() as {
       output?: Array<Record<string, unknown>>;
@@ -497,17 +505,6 @@ function isFunctionCall(value: unknown): value is { id: string; call_id?: string
     && value.type === "function_call"
     && typeof value.id === "string"
     && typeof value.name === "string";
-}
-
-function providerError(status: number, message: string): ProviderError {
-  const overflowMessage = isContextOverflowError(message);
-  const kind = status === 413 || (status === 400 && overflowMessage) ? "overflow"
-    : status === 401 || status === 403 ? "auth"
-    : status === 408 ? "timeout"
-      : status === 429 ? "rate_limit"
-        : status === 413 ? "overflow"
-          : status >= 500 ? "server" : "invalid_request";
-  return new ProviderError(kind, message, { status });
 }
 
 function responseError(event: Record<string, unknown>): ProviderError {

@@ -117,6 +117,7 @@ export type ProviderErrorKind =
   | "aborted"
   | "timeout"
   | "rate_limit"
+  | "quota"
   | "server"
   | "auth"
   | "invalid_request"
@@ -202,7 +203,7 @@ export const ModelProviderToken: ServiceToken<ModelProvider> = createServiceToke
 
 /**
  * Retry ladder for transient provider failures (`timeout`, `rate_limit`, `network`).
- * Permanent kinds (`auth`, `invalid_request`, `overflow`) are never retried by the kernel, and
+ * Permanent kinds (`auth`, `quota`, `invalid_request`, `overflow`) are never retried by the kernel, and
  * by default neither are `aborted` (the caller cancelled) or `unknown` (unclassified).
  */
 export interface ProviderRetryPolicy {

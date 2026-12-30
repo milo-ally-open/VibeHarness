@@ -56,6 +56,7 @@ describe("provider error classification", () => {
     expect(error.cause).toBe(cause);
     expect(error.retryable).toBe(true);
     expect(new ProviderError("auth", "nope").retryable).toBe(false);
+    expect(new ProviderError("quota", "account quota exhausted", { status: 429 }).retryable).toBe(false);
     expect(new ProviderError("invalid_request", "nope").retryable).toBe(false);
   });
 });

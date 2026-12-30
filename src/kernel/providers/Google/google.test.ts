@@ -147,3 +147,24 @@ test("GoogleProvider classifies structured SSE errors by their HTTP status", asy
     expect(failure).toMatchObject({ kind: scenario.kind, status: scenario.code });
   }
 });
+
+test("GoogleProvider ignores invalid API token limits and uses curated model metadata", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "c".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-google-model-limits-"));
+  directories.push(directory);
+  const provider = new GoogleProvider({ credentialsPath: join(directory, "google.enc") }, async () => Response.json({
+    models: [{
+      name: "models/gemini-4-neon",
+      displayName: "Gemini 4 Neon",
+      supportedGenerationMethods: ["generateContent"],
+      inputTokenLimit: 0,
+      outputTokenLimit: -1,
+    }],
+  }));
+  await provider.setApiKey("AIza-test-key");
+
+  await expect(provider.resolveModel("gemini-4-neon")).resolves.toMatchObject({
+    contextWindow: 2_000_000,
+    maxOutputTokens: 65_536,
+  });
+});

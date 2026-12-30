@@ -67,12 +67,13 @@ export function providerStreamError(
   source: ProviderStreamErrorSource,
   error: unknown,
   fallbackMessage: string,
+  responseStatus?: number,
 ): ProviderError {
   const record = isRecord(error) ? error : undefined;
   const message = typeof record?.message === "string" && record.message.trim()
     ? record.message
     : fallbackMessage;
-  const directStatus = httpStatus(record?.code) ?? httpStatus(record?.status);
+  const directStatus = httpStatus(record?.code) ?? httpStatus(record?.status) ?? httpStatus(responseStatus);
   const providerCode = source === "google"
     ? (typeof record?.status === "string" ? record.status : "")
     : source === "anthropic"
@@ -80,9 +81,50 @@ export function providerStreamError(
       : (typeof record?.code === "string" ? record.code : typeof record?.type === "string" ? record.type : "");
   const mappedStatus = STATUS_BY_PROVIDER_CODE[source][providerCode];
   const status = directStatus ?? mappedStatus;
-  const kind = status === undefined
+  const codeKind = source === "openai" && providerCode === "insufficient_quota" ? "quota" : undefined;
+  const kind = codeKind ?? (status === undefined
     ? isContextOverflowError(`${providerCode} ${message}`) ? "overflow" : "unknown"
-    : kindForStatus(status, `${providerCode} ${message}`);
+    : kindForStatus(status, `${providerCode} ${message}`));
 
   return new ProviderError(kind, message, status === undefined ? {} : { status });
+}
+
+/** Normalize a provider's non-success HTTP response while preserving its structured error code. */
+export function providerResponseError(
+  source: ProviderStreamErrorSource,
+  responseStatus: number,
+  body: string,
+  fallbackMessage: string,
+  requestId?: string | null,
+): ProviderError {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    payload = undefined;
+  }
+  const record = isRecord(payload) ? payload : undefined;
+  const envelope = isRecord(record?.error) ? record.error : record;
+  const detail = typeof envelope?.message === "string" && envelope.message.trim()
+    ? undefined
+    : typeof record?.error === "string" && record.error.trim()
+      ? record.error.trim().slice(0, 1_000)
+      : typeof record?.detail === "string" && record.detail.trim()
+        ? record.detail.trim().slice(0, 1_000)
+        : typeof record?.message === "string" && record.message.trim()
+          ? record.message.trim().slice(0, 1_000)
+          : body.trim().slice(0, 1_000) || undefined;
+  const error = providerStreamError(
+    source,
+    envelope,
+    detail === undefined ? fallbackMessage : `${fallbackMessage} ${detail}`,
+    responseStatus,
+  );
+  const id = requestId?.trim().replace(/[\r\n]+/g, " ").slice(0, 200);
+  if (!id) return error;
+  return new ProviderError(
+    error.kind,
+    `${error.message} (request ID: ${id})`,
+    error.status === undefined ? {} : { status: error.status },
+  );
 }

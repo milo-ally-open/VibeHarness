@@ -10,6 +10,16 @@ export type ProviderModelReasoningCapabilitiesInput = {
   readonly recommendedReasoningEffort?: string | undefined;
 };
 
+/** Provider catalogs are untrusted input. Ignore impossible token limits instead of poisoning budgets. */
+export function readProviderTokenLimit(value: unknown): number | undefined {
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value > 0
+    && value <= 10_000_000
+    ? value
+    : undefined;
+}
+
 const EFFORT_LABELS: Readonly<Record<string, string>> = {
   none: "关闭",
   minimal: "最小",
