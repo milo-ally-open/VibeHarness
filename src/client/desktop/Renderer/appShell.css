@@ -64,6 +64,25 @@ body[data-resizing-panel] {
   min-width: 0;
 }
 
+.mc-route-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 100%;
+  padding: 20px;
+  box-sizing: border-box;
+  color: var(--fg-subtle);
+  font-size: var(--fs-sm);
+}
+.mc-route-loading--compact { padding-inline: 10px; }
+.mc-route-loading__spinner { animation: mc-route-loading-spin .9s linear infinite; }
+@keyframes mc-route-loading-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .mc-route-loading__spinner { animation: none; }
+}
+
 /* 热区骑在 4px 缝隙上：right -7px + 宽 10px → 中心正好落在缝隙中点 */
 .mc-listresize {
   position: absolute;

@@ -2,7 +2,7 @@ import "./Renderer/persistentStorage.js";
 import { BackgroundJobsPanel } from "./Chat/backgroundJobsPanel.js";
 import { ConfirmationHost } from "./Dialogs/confirmationHost.js";
 import { requestConfirmation } from "./Dialogs/confirmation.js";
-import React, { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
+import React, { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo } from "react";
 import {
   changedCheckpointFiles,
   type CheckpointEntry,
@@ -72,25 +72,11 @@ import {
 } from "react-icons/lu";
 import emptyLogo from "./Renderer/logo-vibe.png";
 import { formatDate, formatNumber, translate, translateWorkflowProfileName, useLocale } from "./I18n/i18n.js";
-import {
-  SettingsContent,
-  SettingsNavigation,
-  type SettingsSection,
-  type ThemePreference,
-} from "./Settings/module.js";
+import type { SettingsSection, ThemePreference } from "./Settings/module.js";
 import type { BuiltInAccountProfile } from "./Settings/Connections/module.js";
-import {
-  PluginNavigation,
-  PluginView,
-  type PluginCategory,
-} from "./Plugins/module.js";
-import { AutomationNavigation, AutomationView } from "./Automations/module.js";
-import {
-  ArchitectureNavigation,
-  ArchitectureView,
-  WORKFLOW_PROFILES_CHANGED_EVENT,
-  type WorkflowProfileId,
-} from "./Workflow/module.js";
+import type { PluginCategory } from "./Plugins/module.js";
+import type { WorkflowProfileId } from "./Workflow/module.js";
+import { WORKFLOW_PROFILES_CHANGED_EVENT } from "./Workflow/events.js";
 import {
   ComposerFrame,
   resizeComposerTextarea,
@@ -240,6 +226,38 @@ import type {
 } from "@vibeharness/agent";
 import "./styles.css";
 import "./Renderer/renderer.css";
+
+const SettingsContent = lazy(async () => ({
+  default: (await import("./Settings/module.js")).SettingsContent,
+}));
+const SettingsNavigation = lazy(async () => ({
+  default: (await import("./Settings/module.js")).SettingsNavigation,
+}));
+const PluginNavigation = lazy(async () => ({
+  default: (await import("./Plugins/module.js")).PluginNavigation,
+}));
+const PluginView = lazy(async () => ({
+  default: (await import("./Plugins/module.js")).PluginView,
+}));
+const AutomationNavigation = lazy(async () => ({
+  default: (await import("./Automations/module.js")).AutomationNavigation,
+}));
+const AutomationView = lazy(async () => ({
+  default: (await import("./Automations/module.js")).AutomationView,
+}));
+const ArchitectureNavigation = lazy(async () => ({
+  default: (await import("./Workflow/module.js")).ArchitectureNavigation,
+}));
+const ArchitectureView = lazy(async () => ({
+  default: (await import("./Workflow/module.js")).ArchitectureView,
+}));
+
+function AppRouteLoading({ compact = false }: { readonly compact?: boolean }) {
+  return <div className={`mc-route-loading${compact ? " mc-route-loading--compact" : ""}`} role="status" aria-live="polite">
+    <LuLoaderCircle className="mc-route-loading__spinner" size={16} />
+    <span>{translate("main.loadingView")}</span>
+  </div>;
+}
 
 class AppErrorBoundary extends Component<React.PropsWithChildren, { readonly error: Error | null }> {
   state = { error: null as Error | null };
@@ -6320,7 +6338,7 @@ function App() {
         style={{ "--list-w": `${listWidth}px`, "--inspector-w": `${inspectorWidth}px` } as React.CSSProperties}
       >
         <aside className="mc-listcol" style={{ width: "var(--list-w)" }}>
-          {view === "architecture" ? <ArchitectureNavigation
+          {view === "architecture" ? <Suspense fallback={<AppRouteLoading compact />}><ArchitectureNavigation
             profile={architectureProfile}
             onSelectProfile={(nextProfile) => {
               setArchitectureProfile(nextProfile);
@@ -6333,13 +6351,13 @@ function App() {
             }}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
-          /> : view === "settings" ? <SettingsNavigation
+          /></Suspense> : view === "settings" ? <Suspense fallback={<AppRouteLoading compact />}><SettingsNavigation
             section={settingsSection}
             onSection={setSettingsSection}
-          /> : view === "plugins" ? <PluginNavigation
+          /></Suspense> : view === "plugins" ? <Suspense fallback={<AppRouteLoading compact />}><PluginNavigation
             category={pluginCategory}
             onSelect={(category) => { setPluginDetailId(""); setPluginCategory(category); }}
-          /> : view === "automation" ? <AutomationNavigation /> : view === "git" ? <section className="mc-panel mc-panel--conversations mc-convpanel">
+          /></Suspense> : view === "automation" ? <Suspense fallback={<AppRouteLoading compact />}><AutomationNavigation /></Suspense> : view === "git" ? <section className="mc-panel mc-panel--conversations mc-convpanel">
             <div className="mc-convpanel__scroll">
               <div className="mc-convpanel__sectionbar">
                 <p className="mc-convpanel__section">{translate("main.workspaceRepos")}</p>
@@ -7720,7 +7738,7 @@ function App() {
                 </div>
             </GitConfirmDialog>}
             </section>
-          </div> : view === "settings" ? <SettingsContent
+          </div> : view === "settings" ? <Suspense fallback={<AppRouteLoading />}><SettingsContent
             section={settingsSection}
             onSection={setSettingsSection}
             onOpenBrowser={(url) => {
@@ -7801,8 +7819,8 @@ function App() {
               setView("chat");
               void createSession();
             }}
-          /> : view === "plugins" ? <PluginView category={pluginCategory} workspacePath={workspace}
-            initialPluginId={pluginDetailId || undefined} onPluginDetailClosed={() => setPluginDetailId("")} /> : view === "automation" ? <AutomationView
+          /></Suspense> : view === "plugins" ? <Suspense fallback={<AppRouteLoading />}><PluginView category={pluginCategory} workspacePath={workspace}
+            initialPluginId={pluginDetailId || undefined} onPluginDetailClosed={() => setPluginDetailId("")} /></Suspense> : view === "automation" ? <Suspense fallback={<AppRouteLoading />}><AutomationView
             models={models}
             workspaces={workspaces.map((id) => ({ id, name: workspaceDefinitions[id]?.name ?? workspaceNames[id] ?? workspaceName(id) }))}
             currentWorkspaceId={workspace}
@@ -7817,11 +7835,11 @@ function App() {
                 void selectSession(sessionId, workspaceRef.current, composerModeRevisionRef.current, false, { forceRefresh: true });
               }
             }}
-          /> : view === "architecture" ? <ArchitectureView
+          /></Suspense> : view === "architecture" ? <Suspense fallback={<AppRouteLoading />}><ArchitectureView
             profile={architectureProfile}
             selectedNodeId={workflowNodeId}
             onSelectNode={setWorkflowNodeId}
-          /> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{translate(navItems.find(([id]) => id === view)?.[2] ?? "")}</h1><p>{translate("main.runtimeSettings")}</p></section>}
+          /></Suspense> : <section className="feature-view"><div className="feature-icon"><LuWorkflow /></div><h1>{translate(navItems.find(([id]) => id === view)?.[2] ?? "")}</h1><p>{translate("main.runtimeSettings")}</p></section>}
         </main>
         <>
           {inspector && view === "chat" && contentTab === "chat" && (

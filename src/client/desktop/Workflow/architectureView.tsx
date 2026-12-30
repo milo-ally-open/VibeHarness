@@ -5,6 +5,9 @@ import type { WorkflowDocument } from "@vibeharness/agent";
 import { translate, translateWorkflowNodeName } from "../I18n/i18n.js";
 import { ConfirmDialog, type ConfirmDialogState } from "../Plugins/confirmDialog.js";
 import { WorkflowProfileDialog } from "./workflowProfileDialog.js";
+import { WORKFLOW_PROFILES_CHANGED_EVENT } from "./events.js";
+
+export { WORKFLOW_PROFILES_CHANGED_EVENT } from "./events.js";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -21,8 +24,6 @@ export type WorkflowProfileSummary = {
   readonly name: string;
   readonly builtin: boolean;
 };
-
-export const WORKFLOW_PROFILES_CHANGED_EVENT = "vibe-harness:workflow-profiles-changed";
 
 const builtinProfileNames: Record<string, string> = {
   standard: "architecture.standard",

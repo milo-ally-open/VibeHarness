@@ -583,6 +583,7 @@ export const ko: Record<TranslationKey, string> = {
   "main.latestInput": "최근 요청 입력",
   "main.loadFullHistoryHint": "최근 대화만 표시 중 · 클릭하여 전체 기록 불러오기",
   "main.loadingChats": "대화를 불러오는 중…",
+  "main.loadingView": "화면을 불러오는 중…",
   "main.loadingFullHistory": "전체 기록 불러오는 중…",
   "main.loadingSubchat": "하위 대화를 불러오는 중…",
   "main.loadingTranscript": "대화 기록 불러오는 중…",

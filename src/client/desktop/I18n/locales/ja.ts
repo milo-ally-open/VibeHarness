@@ -583,6 +583,7 @@ export const ja: Record<TranslationKey, string> = {
   "main.latestInput": "直近リクエストの入力",
   "main.loadFullHistoryHint": "最近の会話のみ表示中 · クリックして全履歴を読み込む",
   "main.loadingChats": "会話を読み込み中…",
+  "main.loadingView": "画面を読み込み中…",
   "main.loadingFullHistory": "全履歴を読み込み中…",
   "main.loadingSubchat": "子会話を読み込み中…",
   "main.loadingTranscript": "会話履歴を読み込み中…",

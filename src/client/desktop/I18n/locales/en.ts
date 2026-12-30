@@ -583,6 +583,7 @@ export const en: Record<TranslationKey, string> = {
   "main.latestInput": "Latest request input",
   "main.loadFullHistoryHint": "Showing recent messages only · Click to load full history",
   "main.loadingChats": "Loading chats…",
+  "main.loadingView": "Loading view…",
   "main.loadingFullHistory": "Loading full history…",
   "main.loadingSubchat": "Loading child chat…",
   "main.loadingTranscript": "Loading chat transcript…",

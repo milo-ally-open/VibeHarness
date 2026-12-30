@@ -581,6 +581,7 @@ export const zhCN = {
   "main.latestInput": "最近请求输入",
   "main.loadFullHistoryHint": "当前仅展示最近对话 · 点击加载全部历史",
   "main.loadingChats": "正在读取对话…",
+  "main.loadingView": "正在加载页面…",
   "main.loadingFullHistory": "正在加载完整历史记录…",
   "main.loadingSubchat": "正在载入子会话…",
   "main.loadingTranscript": "正在加载对话记录…",
