@@ -10,7 +10,8 @@ const MAX_ZIP_ENTRIES = 4096;
 const MAX_SHEET_ROWS = 100_000;
 const MAX_SHEET_COLUMNS = 128;
 const SPREADSHEETS = new Set([".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv"]);
-const DOCUMENTS = new Set([".docx", ".doc", ".pptx", ".ppt"]);
+const DOCUMENTS = new Set([".docx", ".doc", ".pptx", ".ppt", ".odt", ".odp"]);
+const MAX_OPEN_DOCUMENT_CONTENT_BYTES = 32 * 1024 * 1024;
 
 export function isOfficeDocument(path: string): boolean {
   const extension = extname(path).toLowerCase();
@@ -41,12 +42,145 @@ export async function readOfficeDocumentBytes(bytes: Uint8Array, extension: stri
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes);
   if (SPREADSHEETS.has(extension)) return readSpreadsheet(bytes, extension, options);
   if (options.sheet) throw new Error("The sheet parameter is only available for spreadsheets.");
+  if (extension === ".odt" || extension === ".odp") {
+    return sliceText(readOpenDocumentText(bytes, extension), options);
+  }
   const { Ream } = await import("reamkit");
   options.signal?.throwIfAborted();
   const document = Ream.parse(bytes);
   const markdown = new TextDecoder().decode(await document.convert("md", { images: "drop" }));
   options.signal?.throwIfAborted();
   return sliceText(markdown, options);
+}
+
+/** Extract OpenDocument text locally without resolving external XML entities. */
+function readOpenDocumentText(bytes: Uint8Array, extension: string): string {
+  let contentXml: Uint8Array | undefined;
+  let contentTooLarge = false;
+  const entries = unzipSync(bytes, { filter: (entry) => {
+    if (entry.name !== "content.xml") return false;
+    if (entry.originalSize > MAX_OPEN_DOCUMENT_CONTENT_BYTES) {
+      contentTooLarge = true;
+      return false;
+    }
+    return true;
+  } });
+  contentXml = entries["content.xml"];
+  if (contentTooLarge) throw new RangeError("OpenDocument content.xml exceeds the 32 MiB extraction limit.");
+  if (!contentXml) throw new TypeError("OpenDocument archive does not contain content.xml.");
+
+  const xml = new TextDecoder().decode(contentXml);
+  const paragraphs: string[] = [];
+  let paragraph: { readonly heading: boolean; text: string } | undefined;
+  let slideNumber = 0;
+  let cursor = 0;
+  while (cursor < xml.length) {
+    const open = xml.indexOf("<", cursor);
+    if (open < 0) {
+      if (paragraph) paragraph.text += decodeXmlText(xml.slice(cursor));
+      break;
+    }
+    if (paragraph && open > cursor) paragraph.text += decodeXmlText(xml.slice(cursor, open));
+    if (xml.startsWith("<!--", open)) {
+      const end = xml.indexOf("-->", open + 4);
+      cursor = end < 0 ? xml.length : end + 3;
+      continue;
+    }
+    if (xml.startsWith("<![CDATA[", open)) {
+      const end = xml.indexOf("]]>", open + 9);
+      if (paragraph) paragraph.text += xml.slice(open + 9, end < 0 ? xml.length : end);
+      cursor = end < 0 ? xml.length : end + 3;
+      continue;
+    }
+    if (xml.startsWith("<?", open)) {
+      const end = xml.indexOf("?>", open + 2);
+      cursor = end < 0 ? xml.length : end + 2;
+      continue;
+    }
+    const close = findXmlTagEnd(xml, open + 1);
+    if (close < 0) break;
+    const tag = xml.slice(open + 1, close);
+    cursor = close + 1;
+    if (tag.startsWith("!")) continue;
+
+    const match = /^\s*(\/)?\s*([\w:.-]+)([\s\S]*?)\s*(\/)?\s*$/u.exec(tag);
+    if (!match) continue;
+    const closing = Boolean(match[1]);
+    const qualifiedName = match[2]!;
+    const localName = qualifiedName.slice(qualifiedName.lastIndexOf(":") + 1).toLowerCase();
+    const attributes = match[3] ?? "";
+    const selfClosing = Boolean(match[4]);
+
+    if (closing) {
+      if ((localName === "p" || localName === "h") && paragraph) {
+        appendOpenDocumentParagraph(paragraphs, paragraph);
+        paragraph = undefined;
+      }
+      continue;
+    }
+    if (extension === ".odp" && localName === "page") {
+      slideNumber += 1;
+      const name = /(?:^|\s)[\w.-]*:?name\s*=\s*(["'])(.*?)\1/u.exec(attributes)?.[2];
+      paragraphs.push(`[Slide ${decodeXmlText(name || String(slideNumber))}]`);
+    }
+    if ((localName === "p" || localName === "h") && !paragraph) {
+      paragraph = { heading: localName === "h", text: "" };
+      if (selfClosing) {
+        appendOpenDocumentParagraph(paragraphs, paragraph);
+        paragraph = undefined;
+      }
+      continue;
+    }
+    if (!paragraph) continue;
+    if (localName === "s") {
+      const count = Number(/(?:^|\s)[\w.-]*:?c\s*=\s*(["'])(\d+)\1/u.exec(attributes)?.[2] ?? "1");
+      paragraph.text += " ".repeat(Math.min(10_000, Math.max(1, count)));
+    } else if (localName === "tab") {
+      paragraph.text += "\t";
+    } else if (localName === "line-break") {
+      paragraph.text += "\n";
+    }
+    if (selfClosing && (localName === "p" || localName === "h") && paragraph) {
+      appendOpenDocumentParagraph(paragraphs, paragraph);
+      paragraph = undefined;
+    }
+  }
+  if (paragraph) appendOpenDocumentParagraph(paragraphs, paragraph);
+  return paragraphs.join("\n");
+}
+
+function findXmlTagEnd(xml: string, start: number): number {
+  let quote: string | undefined;
+  let subsetDepth = 0;
+  for (let index = start; index < xml.length; index += 1) {
+    const character = xml[index]!;
+    if (quote) {
+      if (character === quote) quote = undefined;
+      continue;
+    }
+    if (character === "\"" || character === "'") quote = character;
+    else if (character === "[") subsetDepth += 1;
+    else if (character === "]") subsetDepth = Math.max(0, subsetDepth - 1);
+    else if (character === ">" && subsetDepth === 0) return index;
+  }
+  return -1;
+}
+
+function decodeXmlText(value: string): string {
+  return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/giu, (entity, code: string) => {
+    const named: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };
+    if (code[0] !== "#") return named[code.toLowerCase()] ?? entity;
+    const point = code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1));
+    return Number.isSafeInteger(point) && point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : entity;
+  });
+}
+
+function appendOpenDocumentParagraph(
+  paragraphs: string[],
+  paragraph: { readonly heading: boolean; readonly text: string },
+): void {
+  const text = paragraph.text.trim();
+  if (text) paragraphs.push(paragraph.heading ? `# ${text}` : text);
 }
 
 export function validateZipSize(bytes: Uint8Array): void {

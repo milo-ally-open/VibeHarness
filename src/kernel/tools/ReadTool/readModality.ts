@@ -4,7 +4,7 @@ export type ReadModality = "auto" | "text" | "image" | "both";
 export type ResolvedReadModality = Exclude<ReadModality, "auto">;
 
 export const READ_MODALITIES = ["auto", "text", "image", "both"] as const;
-const VISUAL_DOCUMENTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"]);
+const VISUAL_DOCUMENTS = new Set([".pdf", ".docx", ".doc", ".pptx", ".ppt", ".odt", ".odp", ".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"]);
 const IMAGES = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".tif", ".tiff"]);
 const VIDEOS = new Set([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"]);
 

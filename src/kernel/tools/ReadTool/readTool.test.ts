@@ -698,6 +698,41 @@ test("read attaches embedded Word images for vision models", async () => {
   } finally { await runtime.dispose(); }
 });
 
+test("read supports OpenDocument text and embedded images without claiming page-layout previews", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
+  const namespaces = `xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"`;
+  await writeFile(join(workspaceRoot, "notes.odt"), zipSync({
+    "content.xml": strToU8(`<office:document-content ${namespaces}><office:body><office:text><text:h>Notes</text:h><text:p>Embedded text</text:p></office:text></office:body></office:document-content>`),
+    "Pictures/figure.png": ONE_PIXEL_PNG,
+  }));
+  await writeFile(join(workspaceRoot, "deck.odp"), zipSync({
+    "content.xml": strToU8(`<office:document-content ${namespaces}><office:body><office:presentation><draw:page draw:name="Overview"><draw:frame><draw:text-box><text:p>Slide text</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>`),
+    "Pictures/slide.png": ONE_PIXEL_PNG,
+  }));
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { sessionId: "session-odf", runId: "run-odf", model: "test-model" };
+    const document = await catalog.execute("read", { path: "notes.odt" }, context);
+    expect(document.content).toContain("Embedded text");
+    expect(document.images?.map((image) => image.label)).toEqual(["Pictures/figure.png"]);
+
+    const presentation = await catalog.execute("read", { path: "deck.odp" }, context);
+    expect(presentation.content).toContain("[Slide Overview]");
+    expect(presentation.content).toContain("Slide text");
+    expect(presentation.images?.map((image) => image.label)).toEqual(["Pictures/slide.png"]);
+    const batch = await catalog.execute("read_many", { paths: ["notes.odt"] }, context);
+    expect(batch.content).toContain("Embedded text");
+    expect(batch.images?.map((image) => image.label)).toEqual(["notes.odt · Pictures/figure.png"]);
+    const unsupportedPageSelection = await catalog.execute("read", {
+      path: "deck.odp", pages: "1", modality: "image",
+    }, context);
+    expect(unsupportedPageSelection.isError).toBe(true);
+    expect(unsupportedPageSelection.content).toContain("Page selection is unavailable for ODT/ODP");
+  } finally { await runtime.dispose(); }
+});
+
 test("read returns the selected spreadsheet's images without mixing sheets", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
   const xlsx = await import("@e965/xlsx");

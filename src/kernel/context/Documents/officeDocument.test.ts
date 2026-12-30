@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import * as xlsx from "@e965/xlsx";
-import { readOfficeDocument } from "./officeDocument.js";
+import { isOfficeDocument, readOfficeDocument } from "./officeDocument.js";
 
 const roots: string[] = [];
 async function temporaryFile(name: string, content: Uint8Array | string) {
@@ -48,6 +48,27 @@ test("extracts Word paragraphs from an OOXML document", async () => {
   const bytes = zipSync(Object.fromEntries(Object.entries(xml).map(([key, value]) => [key, strToU8(value)])));
   const file = await temporaryFile("sample.docx", bytes);
   expect(await readOfficeDocument(file, options)).toContain("Office sample 中文");
+});
+
+test("reads OpenDocument text with headings, inline spans, spaces, and safe entity handling", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE office:document-content [<!ENTITY external SYSTEM "file:///should-not-be-read">]>
+    <office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+      xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+      <office:body><office:text>
+        <text:h text:outline-level="1">Design &amp; review</text:h>
+        <text:p>Read <text:span>ODF</text:span><text:s text:c="2"/>files. &external;</text:p>
+      </office:text></office:body>
+    </office:document-content>`;
+  const bytes = zipSync({ "content.xml": strToU8(xml) });
+  const odt = await temporaryFile("notes.odt", bytes);
+  const odp = await temporaryFile("slides.odp", bytes);
+
+  expect(isOfficeDocument(odt)).toBe(true);
+  expect(isOfficeDocument(odp)).toBe(true);
+  const text = await readOfficeDocument(odt, options);
+  expect(text).toContain("# Design & review");
+  expect(text).toContain("Read ODF  files. &external;");
 });
 
 test("extracts text from a PowerPoint slide", async () => {

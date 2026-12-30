@@ -601,10 +601,14 @@ async function readWorkspaceFileImpl(
     const sourceHash = createHash("sha256").update(bytes).digest("hex");
     const extension = extname(target).toLowerCase();
     const isDelimited = extension === ".csv" || extension === ".tsv";
+    const isOpenDocument = extension === ".odt" || extension === ".odp";
+    if (isOpenDocument && options.pages) {
+      throw new TypeError("Page selection is unavailable for ODT/ODP. Read structured text with offset/limit and omit pages; visual mode can include embedded images.");
+    }
     const selectedSheet = [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension)
       && (Boolean(options.sheet) || !options.pages);
     let layoutFailure: string | undefined;
-    if (wantsImage && explicitVisual && !isDelimited && !selectedSheet) {
+    if (wantsImage && explicitVisual && !isDelimited && !selectedSheet && !isOpenDocument) {
       try {
         const { renderOfficePagesBytes } = await import("../../context/Documents/officePages.js");
         const rendered = await renderOfficePagesBytes(bytes, options.pages, options.signal, options.maxImages);
@@ -646,7 +650,7 @@ async function readWorkspaceFileImpl(
         + "\nVisuals include extracted sheet rows and any available embedded images."
         + (embedded.skipped ? ` ${embedded.skipped} embedded image(s) exceeded the limit or could not be decoded.` : ""), images };
     }
-    if (wantsImage && [".docx", ".pptx", ".xlsx", ".xlsm", ".xlsb", ".ods"].includes(extension)) {
+    if (wantsImage && [".docx", ".pptx", ".odt", ".odp", ".xlsx", ".xlsm", ".xlsb", ".ods"].includes(extension)) {
       try {
         const { readOfficeImagesBytes } = await import("../../context/Documents/officeVisual.js");
         const { images, skipped } = await readOfficeImagesBytes(bytes, options.signal, options.maxImages);
@@ -749,7 +753,8 @@ export const read = definePlugin({
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
         + "Auto uses inexpensive embedded images for Office files. PDF renders at most 8 pages per request. "
-        + "Read DOCX, DOC, PPTX, PPT, XLSX, XLS, XLSM, XLSB, ODS, CSV, TSV and video directly. "
+        + "Read DOCX, DOC, PPTX, PPT, ODT, ODP, XLSX, XLS, XLSM, XLSB, ODS, CSV, TSV and video directly. "
+        + "ODT and ODP text and embedded raster images are supported; local page-layout rendering is not available for those formats. "
         + "Video previews require ffmpeg and a vision-capable model; use read_video for exact timestamps. "
         + "Audio reads return metadata using ffprobe; transcription requires a separate tool. "
         + "For spreadsheets use sheet to select a tab and offset/limit for rows. "
