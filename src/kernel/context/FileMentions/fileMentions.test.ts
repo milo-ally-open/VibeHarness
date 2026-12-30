@@ -41,6 +41,16 @@ it("decodes escaped quotes and backslashes in quoted workspace mentions", () => 
     .toEqual([String.raw`folder/a"b\c.md`]);
 });
 
+it("reads a POSIX filename containing a double quote from an escaped mention", async () => {
+  if (process.platform === "win32") return;
+  const workspace = await makeWorkspace();
+  await writeFile(join(workspace, 'a"b.txt'), "quoted POSIX filename", "utf8");
+  const message = String.raw`Read @"a\"b.txt"`;
+
+  expect(extractFileMentions(message)).toEqual(['a"b.txt']);
+  expect(await buildFileMentionContext(workspace, message)).toContain("quoted POSIX filename");
+});
+
 it("reads a POSIX filename containing a backslash in one workspace", async () => {
   if (process.platform === "win32") return;
   const { first } = await makePosixBackslashWorkspace();

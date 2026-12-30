@@ -233,6 +233,17 @@ test("workspace routes isolate and write equally across multi-folder workspace d
       ],
     });
 
+    const uploadBytes = Buffer.from([0, 1, 2, 255]);
+    const uploadResponse = await fetch(
+      `${baseUrl}/api/attachments/binary?folder=backend&name=${encodeURIComponent("slides.pptx")}`,
+      { method: "POST", headers: { "content-type": "application/octet-stream" }, body: uploadBytes },
+    );
+    expect(uploadResponse.status).toBe(201);
+    const upload = await uploadResponse.json() as { path: string; name: string };
+    expect(upload).toMatchObject({ name: "slides.pptx" });
+    expect(upload.path).toMatch(/^backend\/\.vibeharness\/attachments\//);
+    expect(await readFile(join(root, upload.path))).toEqual(uploadBytes);
+
     const readonlyWrite = await fetch(`${baseUrl}/api/workspace/file`, {
       method: "PUT",
       headers: { "content-type": "application/json" },

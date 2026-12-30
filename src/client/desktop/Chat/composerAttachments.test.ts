@@ -28,6 +28,8 @@ test("escapes quotes and backslashes inside a workspace mention path", () => {
   const path = String.raw`docs/a"b\\c.md`;
   const mention = `@"${escapeQuotedMentionPath(path)}"`;
   expect(mention).toBe(String.raw`@"docs/a\"b\\\\c.md"`);
+  expect(attachmentReferences([{ name: "quoted", path: 'docs/a"b.txt' }]))
+    .toBe(String.raw`@"docs/a\"b.txt"`);
   expect(findMentionStart(`${mention} @"unfinished`, `${mention} @"unfinished`.length)).toBe(mention.length + 1);
 });
 

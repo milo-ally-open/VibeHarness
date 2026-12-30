@@ -794,9 +794,9 @@ test("session run SSE preserves Read image attachments alongside live usage and 
       type: "tool_result",
       tool: "read",
       input: { path: "note.png", modality: "image" },
-      images: [{ mimeType: "image/png" }],
+      result: `Image PNG (${ONE_PIXEL_PNG.length} bytes) attached. Inspect it directly.`,
+      images: [{ mimeType: "image/png", data: ONE_PIXEL_PNG.toString("base64") }],
     });
-    expect((readResult?.images as Array<{ data?: string }> | undefined)?.[0]?.data?.length).toBeGreaterThan(20);
 
     expect(sessionUsageEvents[0]).toMatchObject({
       type: "session_usage",
