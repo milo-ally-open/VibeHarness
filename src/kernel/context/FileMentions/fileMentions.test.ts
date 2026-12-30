@@ -19,6 +19,18 @@ async function makeWorkspace(): Promise<string> {
   return root;
 }
 
+async function makePosixBackslashWorkspace() {
+  const root = await makeWorkspace();
+  const first = join(root, "first");
+  const second = join(root, "second");
+  await mkdir(first);
+  await mkdir(second);
+  await writeFile(join(first, String.raw`a\b.txt`), "POSIX filename", "utf8");
+  return { first, folders: buildWorkspaceFolderEntries([
+    { path: first, alias: "one" }, { path: second, alias: "two" },
+  ]) };
+}
+
 it("extracts quoted and bare mentions without duplicates or email matches", () => {
   expect(extractFileMentions('Review @src/app.ts and @"docs/agent notes.md"; @src/app.ts me@example.com'))
     .toEqual(["src/app.ts", "docs/agent notes.md"]);
@@ -29,19 +41,19 @@ it("decodes escaped quotes and backslashes in quoted workspace mentions", () => 
     .toEqual([String.raw`folder/a"b\c.md`]);
 });
 
-it("preserves POSIX backslashes in multi-workspace quoted mentions", async () => {
+it("reads a POSIX filename containing a backslash in one workspace", async () => {
   if (process.platform === "win32") return;
-  const root = await makeWorkspace();
-  const first = join(root, "first");
-  const second = join(root, "second");
-  await mkdir(first);
-  await mkdir(second);
-  await writeFile(join(first, String.raw`a\b.txt`), "POSIX filename", "utf8");
-  const folders = buildWorkspaceFolderEntries([
-    { path: first, alias: "one" }, { path: second, alias: "two" },
-  ]);
+  const { first } = await makePosixBackslashWorkspace();
+  const context = await buildFileMentionContext(first, String.raw`Read @"a\\b.txt"`);
+  expect(context).toContain("POSIX filename");
+});
 
-  const context = await buildFileMentionContext(folders, String.raw`Read @"one/a\\b.txt"`);
+it("resolves POSIX backslash filenames through a multi-workspace alias", async () => {
+  if (process.platform === "win32") return;
+  const { folders } = await makePosixBackslashWorkspace();
+  const message = String.raw`Read @"one/a\\b.txt"`;
+  expect(extractFileMentions(message)).toEqual([String.raw`one/a\b.txt`]);
+  const context = await buildFileMentionContext(folders, message);
 
   expect(context).toContain("POSIX filename");
 });
