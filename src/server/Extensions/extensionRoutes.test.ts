@@ -195,6 +195,12 @@ test("extension API imports and toggles an MCP + Skill plugin through its full l
       };
       return result.tools.map((tool) => tool.name);
     };
+    const listMcpServers = async (): Promise<Record<string, { status: string; toolCount: number }>> => {
+      const result = await fetch(`${baseUrl}/api/mcp`).then((response) => response.json()) as {
+        servers: Record<string, { status: string; toolCount: number }>;
+      };
+      return result.servers;
+    };
     const toolName = "mcp__hello_world__greet_4855372ab9";
 
     const importedResponse = await fetch(`${baseUrl}/api/extensions/import`, {
@@ -208,9 +214,7 @@ test("extension API imports and toggles an MCP + Skill plugin through its full l
     }).extension).toMatchObject({ id: "mcp-skill-starter", enabled: true, state: "active" });
     expect(await listSkills()).toContain("mcp-skill-starter");
     expect(await listTools()).toContain(toolName);
-    expect((await fetch(`${baseUrl}/api/mcp`).then((response) => response.json()) as {
-      servers: Record<string, { status: string; toolCount: number }>;
-    }).servers.hello_world).toMatchObject({ status: "ready", toolCount: 1 });
+    expect((await listMcpServers()).hello_world).toMatchObject({ status: "ready", toolCount: 1 });
 
     const disabledResponse = await fetch(`${baseUrl}/api/extensions/mcp-skill-starter/enabled`, {
       method: "POST",
@@ -222,6 +226,7 @@ test("extension API imports and toggles an MCP + Skill plugin through its full l
     }).extension).toMatchObject({ enabled: false, state: "disabled" });
     expect(await listSkills()).not.toContain("mcp-skill-starter");
     expect(await listTools()).not.toContain(toolName);
+    expect(await listMcpServers()).not.toHaveProperty("hello_world");
 
     await fetch(`${baseUrl}/api/extensions/refresh`, { method: "POST" });
     const refreshed = await fetch(`${baseUrl}/api/extensions`).then((response) => response.json()) as {
@@ -231,6 +236,7 @@ test("extension API imports and toggles an MCP + Skill plugin through its full l
       .toMatchObject({ enabled: false, state: "disabled" });
     expect(await listSkills()).not.toContain("mcp-skill-starter");
     expect(await listTools()).not.toContain(toolName);
+    expect(await listMcpServers()).not.toHaveProperty("hello_world");
 
     const enabledResponse = await fetch(`${baseUrl}/api/extensions/mcp-skill-starter/enabled`, {
       method: "POST",
@@ -242,6 +248,7 @@ test("extension API imports and toggles an MCP + Skill plugin through its full l
     }).extension).toMatchObject({ enabled: true, state: "active" });
     expect(await listSkills()).toContain("mcp-skill-starter");
     expect(await listTools()).toContain(toolName);
+    expect((await listMcpServers()).hello_world).toMatchObject({ status: "ready", toolCount: 1 });
 
     const removedResponse = await fetch(`${baseUrl}/api/extensions/mcp-skill-starter`, {
       method: "DELETE",
@@ -253,6 +260,7 @@ test("extension API imports and toggles an MCP + Skill plugin through its full l
     expect(finalState.extensions.some((extension) => extension.id === "mcp-skill-starter")).toBe(false);
     expect(await listSkills()).not.toContain("mcp-skill-starter");
     expect(await listTools()).not.toContain(toolName);
+    expect(await listMcpServers()).not.toHaveProperty("hello_world");
   } finally {
     await server.close();
   }
