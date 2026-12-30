@@ -1865,11 +1865,12 @@ function App() {
       return;
     }
     let current = true;
+    const controller = new AbortController();
     setMentionActiveIndex(0);
     let timer: number;
     const refresh = () => {
       void api<{ entries: WorkspaceMention[]; indexing?: boolean }>(
-        `/api/workspace/search?query=${encodeURIComponent(mentionQuery.query)}`, {}, workspace,
+        `/api/workspace/search?query=${encodeURIComponent(mentionQuery.query)}`, { signal: controller.signal }, workspace,
       ).then(({ entries, indexing }) => {
         if (!current) return;
         setMentionEntries(entries.slice(0, 24));
@@ -1878,7 +1879,7 @@ function App() {
       }).catch(() => { if (current) setMentionEntries([]); });
     };
     timer = window.setTimeout(refresh, 100);
-    return () => { current = false; window.clearTimeout(timer); };
+    return () => { current = false; window.clearTimeout(timer); controller.abort(); };
   }, [mentionQuery?.query, workspace]);
 
   useEffect(() => {

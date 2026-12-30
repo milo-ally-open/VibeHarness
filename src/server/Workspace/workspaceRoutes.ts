@@ -113,8 +113,19 @@ export async function handleWorkspaceRoutes(input: {
       return true;
     }
     const query = (searchParams.get("query") ?? "").slice(0, 200);
-    const result = await searchWorkspaceSnapshot(selected ? [selected] : activeFolders, query);
-    sendJson(response, 200, result);
+    const controller = new AbortController();
+    const onClose = () => {
+      if (!response.writableEnded) controller.abort(new DOMException("Workspace search client disconnected.", "AbortError"));
+    };
+    response.once("close", onClose);
+    try {
+      const result = await searchWorkspaceSnapshot(selected ? [selected] : activeFolders, query, { signal: controller.signal });
+      if (!controller.signal.aborted && !response.destroyed) sendJson(response, 200, result);
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      response.off("close", onClose);
+    }
     return true;
   }
   if (method === "POST" && pathname === "/api/attachments/binary") {

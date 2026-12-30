@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { searchWorkspacePaths } from "./workspaceSearch.js";
+import { searchWorkspacePaths, searchWorkspaceSnapshot } from "./workspaceSearch.js";
 
 const roots: string[] = [];
 async function root() {
@@ -70,4 +70,27 @@ test("briefly caches overflow scans for repeated composer polls", async () => {
 
   await new Promise((resolve) => setTimeout(resolve, 1_050));
   expect(await searchWorkspacePaths(folders, "only-overflow-target", 1)).toEqual([]);
+});
+
+test("cancelling one composer search keeps a shared overflow scan alive for its other subscriber", async () => {
+  const path = await root();
+  await Promise.all([
+    writeFile(join(path, "first-entry.txt"), ""),
+    writeFile(join(path, "overflow-target.txt"), ""),
+  ]);
+  const folders = [{ id: "a", alias: "project", path }];
+  let indexing = true;
+  for (let attempt = 0; indexing && attempt < 20; attempt += 1) {
+    ({ indexing } = await searchWorkspaceSnapshot(folders, "", { indexLimit: 1 }));
+    if (indexing) await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  expect(indexing).toBe(false);
+
+  const cancelled = new AbortController();
+  const first = searchWorkspaceSnapshot(folders, "overflow-target", { indexLimit: 1, signal: cancelled.signal });
+  const second = searchWorkspaceSnapshot(folders, "overflow-target", { indexLimit: 1 });
+  cancelled.abort(new DOMException("Superseded composer query.", "AbortError"));
+
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  expect((await second).entries).toMatchObject([{ path: "overflow-target.txt", type: "file" }]);
 });
