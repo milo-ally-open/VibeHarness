@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderError } from "@vibeharness/sdk";
 import { AnthropicProvider } from "./anthropic.js";
 
 const directories: string[] = [];
@@ -88,4 +89,25 @@ test("AnthropicProvider encrypts API key, discovers models with reasoning capabi
 
   const cleared = await provider.clearApiKey();
   expect(cleared.connected).toBe(false);
+});
+
+test("AnthropicProvider preserves retryable rate-limit errors from SSE", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "b".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-anthropic-stream-error-"));
+  directories.push(directory);
+  const provider = new AnthropicProvider({ credentialsPath: join(directory, "anthropic.enc") }, async () => new Response(
+    `data: ${JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Too many requests." } })}\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+  await provider.setApiKey("sk-ant-test");
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({ model: "claude-sonnet-5-6", messages: [{ role: "user", content: "hi" }] })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });

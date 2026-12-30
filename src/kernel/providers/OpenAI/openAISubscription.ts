@@ -21,6 +21,7 @@ import { z } from "zod";
 import { toResponsesInput } from "./openAIResponses.js";
 import { openAIWebSearch } from "./openAIWebSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import {
   readProviderModelReasoningCapabilities,
@@ -673,10 +674,10 @@ export class ChatGPTPlanProvider implements ChatGPTPlanModelProvider {
         return events;
       }
       if (type === "response.failed" || type === "response.incomplete" || type === "response.error" || type === "error") {
-        const message = isRecord(event.response) && isRecord(event.response.error) && typeof event.response.error.message === "string"
-          ? event.response.error.message
-          : isRecord(event.error) && typeof event.error.message === "string" ? event.error.message : `ChatGPT response ended with ${String(type)}.`;
-        throw new Error(message);
+        const responseError = isRecord(event.response) && isRecord(event.response.error)
+          ? event.response.error
+          : event.error;
+        throw providerStreamError("openai", responseError, `ChatGPT response ended with ${String(type)}.`);
       }
       return [];
     };

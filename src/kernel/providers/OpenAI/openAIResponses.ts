@@ -15,6 +15,7 @@ import {
 import type { ConfiguredProvider } from "./providerSettings.js";
 import { withUnavailableImages } from "../imageAvailability.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import {
   readProviderModelReasoningCapabilities,
@@ -513,15 +514,5 @@ function responseError(event: Record<string, unknown>): ProviderError {
   const response = isRecord(event.response) ? event.response : undefined;
   const error = response && isRecord(response.error) ? response.error
     : isRecord(event.error) ? event.error : undefined;
-  const message = typeof error?.message === "string"
-    ? error.message
-    : `Responses stream ended with ${String(event.type)}.`;
-  const code = typeof error?.code === "string" ? error.code : "";
-  const status = typeof response?.status === "number" ? response.status : undefined;
-  const kind = /context|token.*limit/i.test(`${code} ${message}`) ? "overflow"
-    : status === 408 ? "timeout"
-      : status === 429 ? "rate_limit"
-        : status !== undefined && status >= 500 ? "server"
-          : "unknown";
-  return new ProviderError(kind, message, status === undefined ? {} : { status });
+  return providerStreamError("openai", error, `Responses stream ended with ${String(event.type)}.`);
 }

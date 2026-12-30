@@ -3,6 +3,7 @@ import { createCipheriv, generateKeyPairSync, randomBytes, sign } from "node:cry
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderError } from "@vibeharness/sdk";
 import { ChatGPTPlanProvider } from "./openAISubscription.js";
 
 const directories: string[] = [];
@@ -551,6 +552,30 @@ test("clears revoked OAuth credentials and keeps the account disconnected after 
   await expect(provider.listModels()).rejects.toThrow("expired or revoked. Sign in again");
   expect(requests).toEqual(["https://auth.openai.com/api/accounts/oauth/token"]);
   expect(await provider.getProfile()).toBeUndefined();
+});
+
+test("classifies ChatGPT Responses stream rate-limit errors as retryable", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "a".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-openai-stream-error-"));
+  directories.push(directory);
+  const provider = new ChatGPTPlanProvider("VibeHarness", join(directory, "profile.enc"), async () => new Response(
+    `data: ${JSON.stringify({
+      type: "response.failed",
+      response: { status: "failed", error: { code: "rate_limit_exceeded", message: "Rate limit reached." } },
+    })}\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+  await provider.setApiKey("sk-test");
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({ model: "gpt-test", messages: [{ role: "user", content: "hi" }] })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });
 
 test("reconnects a revoked grant through loopback, verifies identity and reloads models", async () => {

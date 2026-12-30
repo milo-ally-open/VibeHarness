@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ProviderError } from "@vibeharness/sdk";
 import { GoogleProvider } from "./google.js";
 
 const directories: string[] = [];
@@ -112,4 +113,37 @@ test("GoogleProvider stores API key, discovers Gemini models, and streams thinki
   expect(events.some((event) => event.type === "text_delta" && event.text === "Answer.")).toBe(true);
   expect(events.some((event) => event.type === "tool_call" && event.name === "read")).toBe(true);
   expect(events.some((event) => event.type === "usage" && event.inputTokens === 15 && event.outputTokens === 10 && event.cacheReadTokens === 5)).toBe(true);
+});
+
+test("GoogleProvider classifies structured SSE errors by their HTTP status", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "c".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-google-stream-error-"));
+  directories.push(directory);
+
+  for (const scenario of [
+    { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded.", kind: "rate_limit" },
+    { code: 503, status: "UNAVAILABLE", message: "Service temporarily unavailable.", kind: "server" },
+    { code: 400, status: "INVALID_ARGUMENT", message: "Prompt is invalid.", kind: "invalid_request" },
+  ] as const) {
+    const provider = new GoogleProvider({ credentialsPath: join(directory, `${scenario.code}.enc`) }, async () => new Response(
+      `data: ${JSON.stringify({ error: scenario })}\n\n`,
+      { headers: { "content-type": "text/event-stream" } },
+    ));
+    await provider.setApiKey("AIza-test-key");
+
+    let failure: unknown;
+    try {
+      for await (const _event of provider.generate({
+        model: "gemini-4-neon",
+        messages: [{ role: "user", content: "hi" }],
+      })) {
+        // Stream errors should be surfaced before any model events.
+      }
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(ProviderError);
+    expect(failure).toMatchObject({ kind: scenario.kind, status: scenario.code });
+  }
 });

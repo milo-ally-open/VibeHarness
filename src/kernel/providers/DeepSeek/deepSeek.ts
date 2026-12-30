@@ -25,6 +25,7 @@ import {
   type BuiltInAccountProfile,
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 import { withUnavailableImages } from "../imageAvailability.js";
@@ -456,10 +457,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     })) {
       const type = event.type;
       if (type === "error") {
-        const detail = isRecord(event.error) && typeof event.error.message === "string"
-          ? event.error.message
-          : "DeepSeek Messages stream failed.";
-        throw providerError(400, detail);
+        throw providerStreamError("anthropic", event.error, "DeepSeek Messages stream failed.");
       }
       if (type === "message_start" && isRecord(event.message)) {
         // DeepSeek's message_delta usage is the final billed total. message_start reports

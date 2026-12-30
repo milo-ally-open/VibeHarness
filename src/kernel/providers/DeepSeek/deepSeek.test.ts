@@ -397,3 +397,24 @@ test("updateReasoningSettings refuses to overwrite an unreadable DeepSeek creden
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("classifies DeepSeek Messages rate-limit SSE errors as retryable", async () => {
+  const provider = new DeepSeekProvider({
+    apiKey: "test-key",
+    baseUrl: "https://api.deepseek.com/anthropic",
+    model: "deepseek-flash",
+  }, async () => new Response(
+    `data: ${JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Too many requests." } })}\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({ model: "deepseek-flash", messages: [{ role: "user", content: "hi" }] })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
+});

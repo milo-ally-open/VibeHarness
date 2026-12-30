@@ -25,6 +25,7 @@ import {
   type BuiltInAccountProfile,
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 
 const configSchema = z.object({
@@ -583,10 +584,7 @@ export class AnthropicProvider implements AnthropicModelProvider {
     })) {
       const type = event.type;
       if (type === "error") {
-        const detail = isRecord(event.error) && typeof event.error.message === "string"
-          ? event.error.message
-          : "Anthropic Messages stream failed.";
-        throw providerError(400, detail);
+        throw providerStreamError("anthropic", event.error, "Anthropic Messages stream failed.");
       }
       if (type === "message_start" && isRecord(event.message)) {
         initialUsage = parseUsage(event.message.usage);

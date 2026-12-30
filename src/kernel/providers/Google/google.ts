@@ -25,6 +25,7 @@ import {
   type BuiltInAccountProfile,
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { providerStreamError } from "../Stream/providerStreamError.js";
 
 const configSchema = z.object({
   appName: z.string().min(1).default("VibeHarness"),
@@ -616,8 +617,8 @@ export class GoogleProvider implements GoogleModelProvider {
       isProgress: (candidate) => Array.isArray(candidate.candidates)
         || (isRecord(candidate.response) && Array.isArray(candidate.response.candidates)),
     })) {
-      if (isRecord(event.error) && typeof event.error.message === "string") {
-        throw providerError(400, event.error.message);
+      if (isRecord(event.error)) {
+        throw providerStreamError("google", event.error, "Google Gemini stream failed.");
       }
       const payload = isRecord(event.response) ? event.response : event;
       const usage = parseUsage(payload.usageMetadata);

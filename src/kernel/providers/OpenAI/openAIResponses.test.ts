@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ProviderError } from "@vibeharness/sdk";
 import { OpenAIResponsesProvider, toResponsesInput } from "./openAIResponses.js";
 
 test("exposes the configured output limit as model metadata", async () => {
@@ -345,4 +346,30 @@ test("uses a stable opaque session cache key only for the official OpenAI endpoi
   expect(keys[0]).not.toBe(keys[2]);
   expect(keys[0]).toMatch(/^vh_[a-f0-9]{48}$/);
   expect(keys[3]).toBeUndefined();
+});
+
+test("classifies OpenAI Responses stream rate-limit errors as retryable", async () => {
+  const provider = new OpenAIResponsesProvider({
+    id: "custom-test",
+    name: "Custom test",
+    baseUrl: "https://api.example.invalid/v1",
+    apiFormat: "openai-responses",
+    models: [{ id: "model-a", contextWindow: 64_000, enabled: true }],
+  }, async () => new Response(
+    `data: ${JSON.stringify({
+      type: "response.failed",
+      response: { status: "failed", error: { code: "rate_limit_exceeded", message: "Rate limit reached." } },
+    })}\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({ model: "model-a", messages: [{ role: "user", content: "hi" }] })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });
