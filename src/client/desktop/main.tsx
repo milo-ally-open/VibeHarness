@@ -196,16 +196,10 @@ import {
   workspaceSessionList,
   mergeWorkspaceSessionSnapshot,
 } from "./Workspace/module.js";
-import { QuickOpenDialog } from "./QuickOpen/module.js";
-import {
-  ChildAgentChatView,
-  SubagentsPanel,
-  type SubagentActivity,
-} from "./Subagents/module.js";
-import { GoalPanel, InspectorHome, latestPlanProgress, PlanReviewPanel, type GoalAction, type SessionGoal } from "./Inspector/module.js";
-import { TerminalPanel } from "./Inspector/sideTools.js";
+import type { SubagentActivity } from "./Subagents/subagentsPanel.js";
+import type { GoalAction, SessionGoal } from "./Inspector/goalPanel.js";
+import { latestPlanProgress } from "./Inspector/planProgress.js";
 import { readSessionInspectors, sessionInspectorState, writeSessionInspectors } from "./Inspector/sessionInspectorState.js";
-import { BrowserPanel } from "./Inspector/browserPanel.js";
 import { buildPlanHandoffPrompt, latestPlanReplyMessageIndex } from "./Inspector/planReplyTarget.js";
 import { currentPlanStream } from "./Inspector/planStream.js";
 import { readReviewedPlan, writeReviewedPlan } from "./Inspector/reviewedPlanStorage.js";
@@ -250,6 +244,30 @@ const ArchitectureNavigation = lazy(async () => ({
 }));
 const ArchitectureView = lazy(async () => ({
   default: (await import("./Workflow/module.js")).ArchitectureView,
+}));
+const QuickOpenDialog = lazy(async () => ({
+  default: (await import("./QuickOpen/quickOpenDialog.js")).QuickOpenDialog,
+}));
+const ChildAgentChatView = lazy(async () => ({
+  default: (await import("./Subagents/childAgentChat.js")).ChildAgentChatView,
+}));
+const SubagentsPanel = lazy(async () => ({
+  default: (await import("./Subagents/subagentsPanel.js")).SubagentsPanel,
+}));
+const GoalPanel = lazy(async () => ({
+  default: (await import("./Inspector/goalPanel.js")).GoalPanel,
+}));
+const InspectorHome = lazy(async () => ({
+  default: (await import("./Inspector/inspectorHome.js")).InspectorHome,
+}));
+const PlanReviewPanel = lazy(async () => ({
+  default: (await import("./Inspector/planProgressPanel.js")).PlanReviewPanel,
+}));
+const TerminalPanel = lazy(async () => ({
+  default: (await import("./Inspector/sideTools.js")).TerminalPanel,
+}));
+const BrowserPanel = lazy(async () => ({
+  default: (await import("./Inspector/browserPanel.js")).BrowserPanel,
 }));
 
 function AppRouteLoading({ compact = false }: { readonly compact?: boolean }) {
@@ -7942,69 +7960,75 @@ function App() {
             ...(openInspectorTabs.includes("terminal") ? { [inspectorScope]: workspace } : {}),
           }).map(([owner, terminalWorkspace]) => (
             <div key={owner} style={{ display: owner === inspectorScope && inspectorTab === "terminal" ? "contents" : "none" }}>
-              <TerminalPanel workspace={terminalWorkspace} folders={workspaceDefinitions[terminalWorkspace]?.folders} />
+              <Suspense fallback={<AppRouteLoading compact />}>
+                <TerminalPanel workspace={terminalWorkspace} folders={workspaceDefinitions[terminalWorkspace]?.folders} />
+              </Suspense>
             </div>
           ))}
           {openInspectorTabs.includes("browser") && (
             <div style={{ display: inspectorTab === "browser" ? "contents" : "none" }}>
-              <BrowserPanel
-                key={inspectorScope}
-                pendingNavigation={browserPendingNav?.scope === inspectorScope ? browserPendingNav : null}
-                suspended={!inspector || inspectorTab !== "browser" || view !== "chat" || searchOpen || quickOpenOpen
-                  || branchDialogOpen || Boolean(visibleApproval || sessionToDelete || sessionToRename
-                    || workspaceToRename || fullAccessConfirmation)}
-                onOpenSettings={() => {
-                  setSettingsSection("browser");
-                  setView("settings");
-                }}
-              />
+              <Suspense fallback={<AppRouteLoading compact />}>
+                <BrowserPanel
+                  key={inspectorScope}
+                  pendingNavigation={browserPendingNav?.scope === inspectorScope ? browserPendingNav : null}
+                  suspended={!inspector || inspectorTab !== "browser" || view !== "chat" || searchOpen || quickOpenOpen
+                    || branchDialogOpen || Boolean(visibleApproval || sessionToDelete || sessionToRename
+                      || workspaceToRename || fullAccessConfirmation)}
+                  onOpenSettings={() => {
+                    setSettingsSection("browser");
+                    setView("settings");
+                  }}
+                />
+              </Suspense>
             </div>
           )}
           {openInspectorTabs.includes("sidechat") && (
             <div style={{ display: inspectorTab === "sidechat" ? "contents" : "none" }}>
-              <ChildAgentChatView
-                variant="sidechat"
-                childSession={sideChatSession}
-                sessionTitleText={translate("tool.sideChat")}
-                workspaceLabel={workspaceNames[workspace] ?? workspaceDefinitions[workspace]?.name ?? workspaceName(workspace)}
-                loading={sideChatLoading}
-                running={sideChatRunning}
-                stopping={Boolean(sideChatSession && stoppingSessionIds.has(sideChatSession.id))}
-                runState={sideChatRun}
-                askRequests={askRequests}
-                onAnswerAsk={answerAsk}
-                models={models}
-                parentModel={model}
-                parentReasoningEffort={selectedReasoningEffort}
-                parentPermissionMode={(sideChatSession && childInheritedPermissions[sideChatSession.id]) ?? permissionMode}
-                childSettings={sideChatSession ? (subagentSettings[sideChatSession.id] ?? {}) : sideChatPendingSettings}
-                onChangePermission={(mode) => changeSubagentPermission(sideChatSession?.id ?? "pending-sidechat", mode)}
-                onUpdateSettings={(patch) => {
-                  if (sideChatSession) {
-                    updateSubagentSettings(sideChatSession.id, patch);
-                  } else {
-                    setSideChatPendingSettings((current) => ({ ...current, ...patch }));
-                  }
-                }}
-                onPersistMode={(next) => persistChildComposerMode(
-                  sideChatSession,
-                  next,
-                  setSideChatSession,
-                  setSideChatError,
-                )}
-                onSend={sendSideChatMessage}
-                onStop={() => { if (sideChatSession) void stopSubagent(sideChatSession.id); }}
-                onNewSideChat={() => void startNewSideChat()}
-                onOpenModelsSettings={() => { setSettingsSection("models"); setView("settings"); }}
-                slashCommands={slashCommands}
-                slashSkills={slashSkills}
-                slashIcons={slashIcons}
-                onInstallSkill={(skill) => installChildSlashSkill(skill, setSideChatError)}
-                error={sideChatError}
-                onComposerError={setSideChatError}
-                onClearError={() => setSideChatError("")}
-                onSlashMenuVisible={refreshSlashLists}
-              />
+              <Suspense fallback={<AppRouteLoading compact />}>
+                <ChildAgentChatView
+                  variant="sidechat"
+                  childSession={sideChatSession}
+                  sessionTitleText={translate("tool.sideChat")}
+                  workspaceLabel={workspaceNames[workspace] ?? workspaceDefinitions[workspace]?.name ?? workspaceName(workspace)}
+                  loading={sideChatLoading}
+                  running={sideChatRunning}
+                  stopping={Boolean(sideChatSession && stoppingSessionIds.has(sideChatSession.id))}
+                  runState={sideChatRun}
+                  askRequests={askRequests}
+                  onAnswerAsk={answerAsk}
+                  models={models}
+                  parentModel={model}
+                  parentReasoningEffort={selectedReasoningEffort}
+                  parentPermissionMode={(sideChatSession && childInheritedPermissions[sideChatSession.id]) ?? permissionMode}
+                  childSettings={sideChatSession ? (subagentSettings[sideChatSession.id] ?? {}) : sideChatPendingSettings}
+                  onChangePermission={(mode) => changeSubagentPermission(sideChatSession?.id ?? "pending-sidechat", mode)}
+                  onUpdateSettings={(patch) => {
+                    if (sideChatSession) {
+                      updateSubagentSettings(sideChatSession.id, patch);
+                    } else {
+                      setSideChatPendingSettings((current) => ({ ...current, ...patch }));
+                    }
+                  }}
+                  onPersistMode={(next) => persistChildComposerMode(
+                    sideChatSession,
+                    next,
+                    setSideChatSession,
+                    setSideChatError,
+                  )}
+                  onSend={sendSideChatMessage}
+                  onStop={() => { if (sideChatSession) void stopSubagent(sideChatSession.id); }}
+                  onNewSideChat={() => void startNewSideChat()}
+                  onOpenModelsSettings={() => { setSettingsSection("models"); setView("settings"); }}
+                  slashCommands={slashCommands}
+                  slashSkills={slashSkills}
+                  slashIcons={slashIcons}
+                  onInstallSkill={(skill) => installChildSlashSkill(skill, setSideChatError)}
+                  error={sideChatError}
+                  onComposerError={setSideChatError}
+                  onClearError={() => setSideChatError("")}
+                  onSlashMenuVisible={refreshSlashLists}
+                />
+              </Suspense>
             </div>
           )}
           {Object.entries({
@@ -8022,7 +8046,7 @@ function App() {
               />
             </div>
           ))}
-          {inspectorTab === "plan" ? <PlanReviewPanel
+          {inspectorTab === "plan" ? <Suspense fallback={<AppRouteLoading compact />}><PlanReviewPanel
             plan={showingLivePlan ? livePlan : reviewedPlan}
             streaming={planStreaming}
             editSignal={planEditSignal}
@@ -8038,7 +8062,7 @@ function App() {
               return true;
             } : undefined}
             onImplement={planReply ? (content) => void implementLatestPlan(content) : undefined}
-          /> : inspectorTab === "goal" ? <GoalPanel
+          /></Suspense> : inspectorTab === "goal" ? <Suspense fallback={<AppRouteLoading compact />}><GoalPanel
             goal={session?.goal}
             busy={busy || contextCompacting}
             editSignal={goalEditSignal}
@@ -8050,8 +8074,8 @@ function App() {
               }
               return Boolean(updated);
             }}
-          /> : inspectorTab === "subagents" ? (
-            openedSubagentSession ? <ChildAgentChatView
+          /></Suspense> : inspectorTab === "subagents" ? (
+            openedSubagentSession ? <Suspense fallback={<AppRouteLoading compact />}><ChildAgentChatView
               variant="subagent"
               childSession={openedSubagentSession}
               sessionTitleText={sessionTitle(openedSubagentSession)}
@@ -8098,17 +8122,17 @@ function App() {
               onComposerError={setSubagentComposerError}
               onClearError={() => setSubagentComposerError("")}
               onSlashMenuVisible={refreshSlashLists}
-            /> : <>
+            /></Suspense> : <>
               {openedSubagentLoading && <div className="subagent-session-view__loading">{translate("main.loadingSubchat")}</div>}
-            <SubagentsPanel
+            <Suspense fallback={<AppRouteLoading compact />}><SubagentsPanel
               runs={parentSubagentRuns}
               onOpen={handleOpenSubagent}
               onStop={handleStopSubagent}
               onSteer={handleSteerSubagent}
               onContinue={handleContinueSubagent}
-            />
+            /></Suspense>
             </>
-          ) : inspectorTab === "session" ? <InspectorHome
+          ) : inspectorTab === "session" && inspector ? <Suspense fallback={<AppRouteLoading compact />}><InspectorHome
             workspace={workspace}
             sessionId={session?.id ?? null}
             provider={selectedModel?.provider ?? model.split("/")[0] ?? ""}
@@ -8144,7 +8168,7 @@ function App() {
             onOpenSideChat={() => { setInspectorTab("sidechat"); setInspector(true); }}
             onOpenTerminal={() => { setInspectorTab("terminal"); setInspector(true); }}
             onOpenBrowser={(url) => openBrowserTab(url)}
-          /> : null}
+          /></Suspense> : null}
           </aside>
         </>
       </div>
@@ -8253,12 +8277,14 @@ function App() {
         </section>
       </div>
     )}
-    <QuickOpenDialog
-      open={quickOpenOpen}
-      workspace={workspace}
-      onClose={() => setQuickOpenOpen(false)}
-      onPick={openWorkspaceFile}
-    />
+    {quickOpenOpen && <Suspense fallback={<AppRouteLoading />}>
+      <QuickOpenDialog
+        open
+        workspace={workspace}
+        onClose={() => setQuickOpenOpen(false)}
+        onPick={openWorkspaceFile}
+      />
+    </Suspense>}
     {sessionToDelete && (
       <div
         className="mc-sesssearch-backdrop"
