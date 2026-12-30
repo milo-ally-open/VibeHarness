@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "hello_world": {
+      "command": "${VIBEHARNESS_BUN_EXECUTABLE}",
+      "args": ["${VIBEHARNESS_PLUGIN_DIR}/server.ts"]
+    }
+  }
+}

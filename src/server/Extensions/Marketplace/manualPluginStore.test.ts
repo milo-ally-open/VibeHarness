@@ -85,6 +85,41 @@ test("manual directory import preserves declared extension permissions", async (
   }
 });
 
+test("manual directory import accepts an MCP-only plugin without inventing an empty main entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-manual-mcp-plugin-"));
+  const source = join(root, "mcp-only-plugin");
+  const extensionRoot = join(root, "config", "extensions");
+  const markerRoot = join(root, "config", "marketplace");
+  await mkdir(source);
+  await writeFile(join(source, "plugin.json"), JSON.stringify({
+    id: "mcp-only-plugin",
+    name: "MCP-only plugin",
+    version: "1.0.0",
+    apiVersion: 1,
+    permissions: ["tools"],
+  }));
+  await writeFile(join(source, "mcp.json"), JSON.stringify({
+    mcpServers: { example: { command: "example-mcp" } },
+  }));
+  await writeFile(join(source, "SKILL.md"), "---\nname: mcp-only-plugin\ndescription: MCP example\n---\nUse the example tool.");
+
+  try {
+    const imported = await importManualPlugin({ sourcePath: source, extensionRoot, markerRoot });
+    expect(imported.id).toBe("mcp-only-plugin");
+    const manifest = JSON.parse(await readFile(
+      join(extensionRoot, imported.id, "plugin.json"),
+      "utf8",
+    )) as Record<string, unknown>;
+    expect(manifest).not.toHaveProperty("main");
+    expect(await readFile(join(extensionRoot, imported.id, "mcp.json"), "utf8"))
+      .toContain("example-mcp");
+    expect(await readFile(join(extensionRoot, imported.id, "SKILL.md"), "utf8"))
+      .toContain("Use the example tool.");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("manual directory import derives metadata and rejects symlink content", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-manual-plugin-"));
   const source = join(root, "directory-plugin");

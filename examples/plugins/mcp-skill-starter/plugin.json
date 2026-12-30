@@ -1,0 +1,7 @@
+{
+  "id": "mcp-skill-starter",
+  "name": "MCP + Skill Starter",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "permissions": ["tools"]
+}

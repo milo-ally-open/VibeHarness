@@ -172,13 +172,20 @@ async function normalizeDirectoryManifest(directory: string, id: string): Promis
       throw new ManualPluginStoreError("This extension uses an unsupported plugin API version.");
     }
     const permissions = normalizePermissions(parsed.permissions);
-    await writeManifest(directory, {
+    const normalized: Record<string, unknown> = {
       ...parsed,
       id,
       apiVersion: 1,
       permissions,
-      main: typeof parsed.main === "string" ? parsed.main : await findEntry(directory),
-    });
+    };
+    if (typeof parsed.main === "string") {
+      normalized.main = parsed.main;
+    } else {
+      const main = await findEntry(directory);
+      if (main) normalized.main = main;
+      else delete normalized.main;
+    }
+    await writeManifest(directory, normalized);
     return;
   }
 
