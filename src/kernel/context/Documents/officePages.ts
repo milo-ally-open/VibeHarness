@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import type { ImageAttachment } from "@vibeharness/sdk";
-import { validateZipSize } from "./officeDocument.js";
+import { parseReamOfficeDocument, readReamOfficeMarkdown, validateZipSize } from "./officeDocument.js";
 import { renderPdfBytes } from "../Pdf/pdfVisual.js";
 
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
@@ -54,9 +54,8 @@ export async function renderOfficePagesBytes(bytes: Uint8Array, pages?: string, 
   const key = createHash("sha256").update(bytes).update(`\0${pages ?? ""}\0${maxImages}`).digest("hex");
   const cached = cache.get(key);
   if (cached) { cache.delete(key); cache.set(key, cached); return cached; }
-  const { Ream } = await import("reamkit");
-  const document = Ream.parse(bytes);
-  const text = new TextDecoder().decode(await document.convert("md", { images: "drop" }));
+  const document = await parseReamOfficeDocument(bytes);
+  const text = await readReamOfficeMarkdown(bytes);
   const font = await localFont(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u.test(text));
   signal?.throwIfAborted();
   const pdf = await document.convert("pdf", {

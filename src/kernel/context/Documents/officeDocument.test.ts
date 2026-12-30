@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import * as xlsx from "@e965/xlsx";
-import { isOfficeDocument, readOfficeDocument } from "./officeDocument.js";
+import {
+  isOfficeDocument,
+  parseReamOfficeDocument,
+  readOfficeDocument,
+  readOfficeDocumentBytes,
+  readReamOfficeMarkdown,
+} from "./officeDocument.js";
 
 const roots: string[] = [];
 async function temporaryFile(name: string, content: Uint8Array | string) {
@@ -47,6 +53,12 @@ test("extracts Word paragraphs from an OOXML document", async () => {
   };
   const bytes = zipSync(Object.fromEntries(Object.entries(xml).map(([key, value]) => [key, strToU8(value)])));
   const file = await temporaryFile("sample.docx", bytes);
+  const firstParse = parseReamOfficeDocument(bytes);
+  expect(parseReamOfficeDocument(bytes)).toBe(firstParse);
+  const firstMarkdown = readReamOfficeMarkdown(bytes);
+  expect(readReamOfficeMarkdown(bytes)).toBe(firstMarkdown);
+  expect(await firstMarkdown).toContain("Office sample 中文");
+  expect(await readOfficeDocumentBytes(bytes, ".docx", options)).toContain("Office sample 中文");
   expect(await readOfficeDocument(file, options)).toContain("Office sample 中文");
 });
 

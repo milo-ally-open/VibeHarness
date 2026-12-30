@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { unzipSync } from "fflate";
+import type { Ream as ReamDocument } from "reamkit";
 import { sliceLinesForModel } from "../../workspace/Files/lineSlice.js";
 import { estimateTextTokens } from "../Window/tokenBudget.js";
 
@@ -12,6 +13,9 @@ const MAX_SHEET_COLUMNS = 128;
 const SPREADSHEETS = new Set([".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv"]);
 const DOCUMENTS = new Set([".docx", ".doc", ".pptx", ".ppt", ".odt", ".odp"]);
 const MAX_OPEN_DOCUMENT_CONTENT_BYTES = 32 * 1024 * 1024;
+const validatedArchives = new WeakSet<Uint8Array>();
+const parsedDocuments = new WeakMap<Uint8Array, Promise<ReamDocument>>();
+const markdownDocuments = new WeakMap<Uint8Array, Promise<string>>();
 
 export function isOfficeDocument(path: string): boolean {
   const extension = extname(path).toLowerCase();
@@ -45,12 +49,34 @@ export async function readOfficeDocumentBytes(bytes: Uint8Array, extension: stri
   if (extension === ".odt" || extension === ".odp") {
     return sliceText(readOpenDocumentText(bytes, extension), options);
   }
-  const { Ream } = await import("reamkit");
-  options.signal?.throwIfAborted();
-  const document = Ream.parse(bytes);
-  const markdown = new TextDecoder().decode(await document.convert("md", { images: "drop" }));
+  const markdown = await readReamOfficeMarkdown(bytes);
   options.signal?.throwIfAborted();
   return sliceText(markdown, options);
+}
+
+/** Parse each immutable source buffer once while it is being used by Read. */
+export function parseReamOfficeDocument(bytes: Uint8Array): Promise<ReamDocument> {
+  const cached = parsedDocuments.get(bytes);
+  if (cached) return cached;
+  const promise = import("reamkit").then(({ Ream }) => Ream.parse(bytes));
+  parsedDocuments.set(bytes, promise);
+  void promise.catch(() => {
+    if (parsedDocuments.get(bytes) === promise) parsedDocuments.delete(bytes);
+  });
+  return promise;
+}
+
+/** Reuse Markdown conversion for text extraction and visual font selection. */
+export function readReamOfficeMarkdown(bytes: Uint8Array): Promise<string> {
+  const cached = markdownDocuments.get(bytes);
+  if (cached) return cached;
+  const promise = parseReamOfficeDocument(bytes)
+    .then(async (document) => new TextDecoder().decode(await document.convert("md", { images: "drop" })));
+  markdownDocuments.set(bytes, promise);
+  void promise.catch(() => {
+    if (markdownDocuments.get(bytes) === promise) markdownDocuments.delete(bytes);
+  });
+  return promise;
 }
 
 /** Extract OpenDocument text locally without resolving external XML entities. */
@@ -184,6 +210,7 @@ function appendOpenDocumentParagraph(
 }
 
 export function validateZipSize(bytes: Uint8Array): void {
+  if (validatedArchives.has(bytes)) return;
   let total = 0;
   let entries = 0;
   unzipSync(bytes, { filter: (entry) => {
@@ -194,6 +221,7 @@ export function validateZipSize(bytes: Uint8Array): void {
     }
     return false;
   } });
+  validatedArchives.add(bytes);
 }
 
 function sliceText(text: string, options: {
