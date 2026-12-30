@@ -94,6 +94,53 @@ test("detects image input support for DeepSeek Flash and permits an explicit ove
   expect((await forcedTextOnly.resolveModel("deepseek-flash")).vision).toBe(false);
 });
 
+test("advertises vision support for every discovered model using the generation rules", async () => {
+  const requestBodies: Array<Record<string, unknown>> = [];
+  const provider = new DeepSeekProvider({
+    apiKey: "test-key",
+    baseUrl: "https://api.deepseek.com/anthropic",
+    model: "deepseek-flash",
+  }, async (_input, init) => {
+    if (typeof init?.body !== "string") {
+      return Response.json({ data: [
+        { id: "deepseek-flash" },
+        { id: "deepseek-v4-pro" },
+        { id: "deepseek-v4-flash-vision-exp" },
+      ] });
+    }
+    requestBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+    return new Response([
+      `data: ${JSON.stringify({ type: "message_start", message: { usage: {} } })}\n\n`,
+      `data: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} })}\n\n`,
+      `data: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+    ].join(""), { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const models = await provider.listModels();
+  expect(models.map(({ id, vision }) => [id, vision])).toEqual([
+    ["deepseek-flash", true],
+    ["deepseek-v4-pro", false],
+    ["deepseek-v4-flash-vision-exp", true],
+  ]);
+
+  for await (const _event of provider.generate({
+    model: "deepseek-v4-flash-vision-exp",
+    messages: [{
+      role: "user",
+      content: "Describe this image.",
+      images: [{ mimeType: "image/png", data: "aGVsbG8=" }],
+    }],
+  })) {
+    // Consume the stream to inspect how this non-selected catalog model receives images.
+  }
+
+  const messages = requestBodies[0]?.messages as Array<Record<string, unknown>>;
+  expect(messages?.[0]?.content).toEqual([
+    { type: "text", text: "Describe this image." },
+    { type: "image", source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" } },
+  ]);
+});
+
 test("sends the Anthropic Messages protocol and reconstructs message and tool events", async () => {
   let capturedUrl = "";
   let capturedHeaders: Headers | undefined;

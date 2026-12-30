@@ -365,6 +365,7 @@ VibeHarness 是一个基于 Electron 的桌面 AI 编程工作区，使用 React
 - 已让 Composer 在查询变化或卸载时 abort fetch，Workspace 搜索路由在客户端断开时取消请求。超限扫描增加合作式中止与按查询共享的引用计数，只有最后一个订阅者退出才终止扫描，避免取消一个请求误伤其他同查询请求。索引超限后的搜索仍覆盖未缓存文件，未降低文件匹配范围或增加磁盘缓存。
 - 新增溢出索引的共享订阅取消回归测试。搜索与 Workspace 路由定向测试共 7 pass、0 fail；完整 `bun run test` 13/13 批次、退出码 0，其中 bundled REPL worker 因未配置运行时目录而跳过。`bun run check:types` 的生产构建、GUI 检查、源码洁净检查完成，`tsc -p tsconfig.tests.json --noEmit` 通过。没有进行 Electron 手动交互验证。
 - 2026-12-31 Read Office 视觉+文字热路径：同一 Office 缓冲区在视觉预览和文字结果间曾重复 Ream 解析、Markdown 转换，并重复扫描 ZIP 展开尺寸。首次优化按 `Uint8Array` 身份做模块级 WeakMap 复用，但后续复验发现调用方复用并改写同一个可变缓冲区时会读到陈旧结果。现改为每次 Read 创建独立的 `OfficeDocumentCache`，只在同一请求内共享 ZIP 校验、Ream parse 和 Markdown Promise；未传入缓存的独立 helper 调用不跨调用复用。新增同长度 DOCX 覆盖同一数组的回归测试，第二次读取确认看到新正文。定向 Read/Office 测试 42 pass、216 assertions；`bun run check:types` 通过；完整 `bun run test` 13/13 批、1,462 pass、8 个环境/平台 skip、0 fail。详情见本日报“Office Read 缓存作用域修正”。没有做 Electron 手动视觉验证。此前方案 ADR 保留在被忽略的本地 `.codex/decisions/read-office-buffer-reuse.md`，不会提交或上传。
+- 2026-12-31 DeepSeek 模型目录视觉能力不一致：`listModels()` 先前仅给当前选中模型设置 `vision`，但生成请求会依据实际请求的模型 ID 判断图像支持。现对目录内每个模型按相同规则计算 `supportsVision ?? isVisionModel(id)`。新增目录元数据与非当前选中 vision 模型图像请求回归测试；DeepSeek 定向测试 12 pass，`bun run check:types`（构建、GUI 类型检查、测试类型检查及源码洁净检查）通过。决策记录在被忽略的 `.codex/decisions/deepseek-vision-capability.md`，不会提交或上传。
 
 ## 2026-12-31 测试代理独立复验
 
