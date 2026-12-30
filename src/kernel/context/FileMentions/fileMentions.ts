@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { readPdfText } from "../Pdf/pdf.js";
 import { isOfficeDocument, readOfficeDocument } from "../Documents/officeDocument.js";
@@ -95,15 +95,7 @@ export async function buildFileMentionContext(
       );
       sections.push(bounded);
       usedTokens += estimateTextTokens(bounded);
-    } catch (error) {
-      if (process.env.VIBEHARNESS_DEBUG_FILE_MENTION === "1" && mention.includes("\\")) {
-        console.error("Failed to preload quoted file mention", {
-          mention,
-          name: error instanceof Error ? error.name : "UnknownError",
-          code: error instanceof Error && "code" in error ? error.code : undefined,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
+    } catch {
       // Missing, unreadable, binary, and out-of-workspace references do not block a turn.
     }
   }
@@ -118,11 +110,28 @@ export async function buildFileMentionContext(
 
 async function resolveMention(root: string, mention: string): Promise<string> {
   if (isAbsolute(mention)) throw new TypeError("File mentions must be workspace-relative.");
-  const candidate = resolve(root, mention);
-  if (!isWithin(root, candidate)) throw new TypeError("File mention escapes the workspace.");
-  const target = await realpath(candidate);
-  if (!isWithin(root, target)) throw new TypeError("File mention resolves outside the workspace.");
+  const canonicalRoot = await realpath(root);
+  const candidate = resolve(canonicalRoot, mention);
+  if (!isWithin(canonicalRoot, candidate)) throw new TypeError("File mention escapes the workspace.");
+  const target = sep !== "\\" && mention.includes("\\")
+    ? await resolvePosixMentionPath(canonicalRoot, candidate)
+    : await realpath(candidate);
+  if (!isWithin(canonicalRoot, target)) throw new TypeError("File mention resolves outside the workspace.");
   return target;
+}
+
+async function resolvePosixMentionPath(root: string, candidate: string): Promise<string> {
+  const segments = relative(root, candidate).split(sep).filter(Boolean);
+  let current = root;
+  for (const segment of segments) {
+    current = join(current, segment);
+    const info = await lstat(current);
+    if (info.isSymbolicLink()) current = await realpath(current);
+    if (!isWithin(root, current)) {
+      throw new TypeError("File mention resolves outside the workspace.");
+    }
+  }
+  return current;
 }
 
 async function resolveMentionAcrossFolders(

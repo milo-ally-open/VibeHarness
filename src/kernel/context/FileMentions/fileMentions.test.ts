@@ -7,7 +7,6 @@ import { buildFileMentionContext, extractFileMentions } from "./fileMentions.js"
 import { buildWorkspaceFolderEntries } from "../../workspace/Folders/workspaceFolders.js";
 
 const temporaryDirectories: string[] = [];
-process.env.VIBEHARNESS_DEBUG_FILE_MENTION = "1";
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((path) =>
@@ -60,6 +59,25 @@ it("resolves POSIX backslash filenames through a multi-workspace alias", async (
   const context = await buildFileMentionContext(folders, message);
 
   expect(context).toContain("POSIX filename");
+});
+
+it("preserves POSIX backslash filenames through safe symlinks and rejects escapes", async () => {
+  if (process.platform === "win32") return;
+  const root = await makeWorkspace();
+  const workspace = join(root, "workspace");
+  const internal = join(workspace, "internal");
+  const external = join(root, "external");
+  await mkdir(internal, { recursive: true });
+  await mkdir(external);
+  await writeFile(join(internal, String.raw`a\b.txt`), "inside workspace", "utf8");
+  await writeFile(join(external, String.raw`a\b.txt`), "outside workspace", "utf8");
+  await symlink(internal, join(workspace, "inside"));
+  await symlink(external, join(workspace, "outside"));
+
+  const allowed = await buildFileMentionContext(workspace, String.raw`Read @"inside/a\\b.txt"`);
+  const denied = await buildFileMentionContext(workspace, String.raw`Read @"outside/a\\b.txt"`);
+  expect(allowed).toContain("inside workspace");
+  expect(denied).toBeUndefined();
 });
 
 it("adds bounded, line-numbered file content to the model context", async () => {
