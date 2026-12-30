@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startServer } from "../server.js";
@@ -836,6 +836,102 @@ test("session run SSE preserves Read image attachments alongside live usage and 
     mockProvider.stop(true);
   }
 }, 20_000);
+
+test("session run SSE forwards rendered PDF pages as visible Read images", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-session-pdf-read-"));
+  temporaryDirectories.push(root);
+  const workspace = join(root, "workspace");
+  process.env.VIBEHARNESS_WORKSPACE_ROOT = workspace;
+  process.env.VIBEHARNESS_CONFIG_DIR = join(root, "config");
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "33".repeat(32);
+  process.env.XDG_DATA_HOME = join(root, "data");
+  await mkdir(workspace, { recursive: true });
+  const pdfFixture = resolve(process.cwd(), "resources/marketplace/skills/theme-factory/theme-showcase.pdf");
+  await writeFile(join(workspace, "reference.pdf"), await readFile(pdfFixture));
+
+  const mockProvider = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      if (!new URL(request.url).pathname.endsWith("/responses")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const body = await request.json() as { input?: Array<Record<string, unknown>>; tools?: Array<unknown> };
+      if (!body.tools?.length || body.input?.at(-1)?.type === "function_call_output") {
+        const events = [
+          { type: "response.output_text.delta", delta: "PDF inspected." },
+          { type: "response.completed", response: { usage: { input_tokens: 20, output_tokens: 5 } } },
+        ];
+        return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        });
+      }
+      const toolItem = {
+        type: "function_call",
+        id: "call_pdf_read_1",
+        call_id: "call_pdf_read_1",
+        name: "read",
+        arguments: JSON.stringify({ path: "reference.pdf", pages: "1", modality: "both" }),
+      };
+      const events = [
+        { type: "response.output_item.added", item: toolItem },
+        { type: "response.output_item.done", item: toolItem },
+        { type: "response.completed", response: { usage: { input_tokens: 30, output_tokens: 8 } } },
+      ];
+      return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("")}data: [DONE]\n\n`, {
+        headers: { "content-type": "text/event-stream" },
+      });
+    },
+  });
+
+  const server = await startServer({ port: 0 });
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  try {
+    const providerResponse = await fetch(`${baseUrl}/api/providers`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "PDF Read SSE Mock",
+        baseUrl: `http://127.0.0.1:${mockProvider.port}/v1`,
+        apiKey: "mock-key",
+        models: [{ id: "mock-pdf-read" }],
+      }),
+    });
+    expect(providerResponse.status).toBe(200);
+    const { provider } = await providerResponse.json() as { provider: { id: string } };
+    const created = await fetch(`${baseUrl}/api/sessions`, { method: "POST" });
+    expect(created.status).toBe(201);
+    const { session } = await created.json() as { session: { id: string } };
+
+    const response = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/run`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        message: "Inspect reference.pdf visually and summarize it.",
+        model: `custom/${provider.id}/mock-pdf-read`,
+        permissionMode: "full",
+      }),
+    });
+    expect(response.status).toBe(200);
+    const events = (await response.text())
+      .split(/\r?\n\r?\n/)
+      .filter(Boolean)
+      .flatMap((frame) => {
+        const dataLine = frame.split(/\r?\n/).find((line) => line.startsWith("data: "));
+        return dataLine ? [JSON.parse(dataLine.slice(6)) as Record<string, unknown>] : [];
+      });
+    const readResult = events.find((event) => event.type === "tool_result" && event.tool === "read");
+    expect(readResult).toMatchObject({
+      tool: "read",
+      input: { path: "reference.pdf", pages: "1", modality: "both" },
+      images: [{ mimeType: "image/jpeg", label: "PDF page 1" }],
+    });
+    expect((readResult?.images as Array<{ data?: string }> | undefined)?.[0]?.data?.length).toBeGreaterThan(100);
+  } finally {
+    await server.close();
+    mockProvider.stop(true);
+  }
+}, 60_000);
 
 test("session tail query aligns backward to a user message boundary instead of starting mid-turn", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-session-tail-"));
