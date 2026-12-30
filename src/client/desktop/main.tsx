@@ -6897,7 +6897,7 @@ function App() {
                 ><LuChevronDown size={17} /><span>{translate("chat.jumpToLatest")}</span></button>}
               </div>
               <div className="mc-composerwrap"><div className="mc-composerstack">
-                <BackgroundJobsPanel sessionId={session?.id} />
+                <BackgroundJobsPanel sessionId={session?.id} active={busy} />
                 <ComposerFrame
                 ask={hasAskRequest}
                 onDragOver={(event) => {

@@ -14,6 +14,10 @@ export function visibleBackgroundJobs(jobs: readonly BackgroundJob[]): Backgroun
   return jobs.filter((job) => job.status === "running");
 }
 
+export function backgroundJobsPollIntervalMs(active: boolean, runningJobCount: number): number | null {
+  return active || runningJobCount > 0 ? 2_000 : null;
+}
+
 export type BackgroundJobsPanelVisibility = "open" | "collapsed" | "dismissed";
 export type BackgroundJobsPanelAction = "toggle-collapse" | "dismiss" | "restore" | "reset";
 
@@ -26,12 +30,16 @@ export function reduceBackgroundJobsPanelVisibility(
   return current === "collapsed" ? "open" : "collapsed";
 }
 
-export function BackgroundJobsPanel({ sessionId }: { readonly sessionId: string | undefined }) {
+export function BackgroundJobsPanel({ sessionId, active = false }: {
+  readonly sessionId: string | undefined;
+  readonly active?: boolean;
+}) {
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
   const [error, setError] = useState(false);
   const [details, setDetails] = useState<string>();
   const [output, setOutput] = useState("");
   const [visibility, setVisibility] = useState<BackgroundJobsPanelVisibility>("open");
+  const pollInterval = backgroundJobsPollIntervalMs(active, jobs.length);
 
   useEffect(() => {
     setJobs([]);
@@ -44,10 +52,15 @@ export function BackgroundJobsPanel({ sessionId }: { readonly sessionId: string 
   useEffect(() => {
     if (!sessionId) return;
     let disposed = false;
+    let refreshing = false;
+    const controller = new AbortController();
     const refresh = async () => {
+      if (refreshing || disposed) return;
+      refreshing = true;
       try {
         const response = await fetch(
           "/api/background/jobs?sessionId=" + encodeURIComponent(sessionId),
+          { signal: controller.signal },
         );
         if (!response.ok) return;
         const data = await response.json() as { jobs: BackgroundJob[] };
@@ -64,6 +77,7 @@ export function BackgroundJobsPanel({ sessionId }: { readonly sessionId: string 
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ sessionId, id: details, action: "status" }),
+            signal: controller.signal,
           });
           if (status.ok && !disposed) {
             const data = await status.json() as { output: string; result?: { content: string } };
@@ -72,12 +86,18 @@ export function BackgroundJobsPanel({ sessionId }: { readonly sessionId: string 
         }
       } catch {
         // The workspace server may be restarting.
+      } finally {
+        refreshing = false;
       }
     };
     void refresh();
-    const timer = setInterval(() => void refresh(), 2000);
-    return () => { disposed = true; clearInterval(timer); };
-  }, [sessionId, details]);
+    const timer = pollInterval === null ? undefined : setInterval(() => void refresh(), pollInterval);
+    return () => {
+      disposed = true;
+      controller.abort();
+      if (timer !== undefined) clearInterval(timer);
+    };
+  }, [sessionId, details, pollInterval]);
 
   async function action(job: BackgroundJob, actionName: "detach" | "cancel") {
     try {

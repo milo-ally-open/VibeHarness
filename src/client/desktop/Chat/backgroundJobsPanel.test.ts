@@ -1,5 +1,16 @@
 import { expect, test } from "bun:test";
-import { reduceBackgroundJobsPanelVisibility, visibleBackgroundJobs } from "./backgroundJobsPanel.js";
+import {
+  backgroundJobsPollIntervalMs,
+  reduceBackgroundJobsPanelVisibility,
+  visibleBackgroundJobs,
+} from "./backgroundJobsPanel.js";
+
+test("background job polling is idle without a run or visible jobs", () => {
+  expect(backgroundJobsPollIntervalMs(false, 0)).toBeNull();
+  expect(backgroundJobsPollIntervalMs(false, 1)).toBe(2_000);
+  expect(backgroundJobsPollIntervalMs(true, 0)).toBe(2_000);
+  expect(backgroundJobsPollIntervalMs(true, 1)).toBe(2_000);
+});
 
 test("background job panel collapses, expands, hides, restores, and resets", () => {
   expect(reduceBackgroundJobsPanelVisibility("open", "toggle-collapse")).toBe("collapsed");
