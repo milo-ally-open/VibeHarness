@@ -161,8 +161,12 @@ try {
     throw new Error(`Timed out waiting for ${expression} to equal ${String(expected)}.`);
   };
   const click = async (selector: string) => {
-    const clicked = await desktop!.evaluate<boolean>(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
-    if (!clicked) throw new Error(`Missing button ${selector}.`);
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const clicked = await desktop!.evaluate<boolean>(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b?.isConnected) return false; b.click(); return true; })()`);
+      if (clicked) return;
+      await Bun.sleep(100);
+    }
+    throw new Error(`Missing button ${selector} after waiting for transient renderer updates.`);
   };
   const rowCount = `document.querySelectorAll('.mc-convpanel__itemrow').length`;
   const newChat = 'button[aria-label*="新建对话"]';
@@ -573,16 +577,46 @@ try {
     await waitFor(`document.querySelector('.subagent-composer button.mc-composer__access')?.getAttribute('data-mode')`, "ask");
     console.log("Electron child permission inheritance, override and reset passed.");
     }
-    await writeFile(join(profile, "workspace", "media-fixture.json"), JSON.stringify({
-      payOrderQrCodeUrl: `${fixture.url.origin}/qr.png`,
-    }));
+    const toolImage = await fetch(`${fixture!.url.origin}/qr.png`).then(async (response) => {
+      if (!response.ok) throw new Error(`Tool media fixture returned ${response.status}.`);
+      return Buffer.from(await response.arrayBuffer());
+    });
+    await writeFile(join(profile, "workspace", "media-fixture.png"), toolImage);
     await sendPrompt("SMOKE_MEDIA_TOOL");
     await waitFor(`document.body.innerText.includes('Tool result received.')`, true);
     await waitFor(`!document.querySelector('button[aria-label="停止本轮"]')`, true);
     if (await desktop.evaluate<boolean>(`Boolean(document.querySelector('.mc-inline-media, .mc-toolactivity__items img'))`)) {
       throw new Error("Tool output media was rendered automatically.");
     }
-    console.log("Electron tool media remains unrendered.");
+    const activityOpened = await desktop.evaluate<boolean>(`(() => {
+      const group = [...document.querySelectorAll('.mc-toolactivity')].at(-1);
+      const button = group?.querySelector('.mc-toolactivity__head');
+      if (!button || button.getAttribute('aria-expanded') !== 'false') return false;
+      button.click(); return true;
+    })()`);
+    if (!activityOpened) throw new Error("Read tool activity was not folded by default.");
+    await waitFor(`Boolean([...document.querySelectorAll('.mc-toolactivity')].at(-1)?.querySelector('.mc-toolactivity__items'))`, true);
+    const toolCardOpened = await desktop.evaluate<boolean>(`(() => {
+      const group = [...document.querySelectorAll('.mc-toolactivity')].at(-1);
+      const button = [...(group?.querySelectorAll('.mc-toolrow__head') ?? [])].at(-1);
+      if (!button || button.getAttribute('aria-expanded') !== 'false') return false;
+      button.click(); return true;
+    })()`);
+    if (!toolCardOpened) throw new Error("Read tool result was not folded by default.");
+    await waitFor(`Boolean([...document.querySelectorAll('.mc-toolactivity')].at(-1)?.querySelector('.tool-card__image-button'))`, true);
+    const imageOpened = await desktop.evaluate<boolean>(`(() => {
+      const group = [...document.querySelectorAll('.mc-toolactivity')].at(-1);
+      const button = group?.querySelector('.tool-card__image-button');
+      if (!button || !button.querySelector('img')?.alt) return false;
+      button.click(); return true;
+    })()`);
+    if (!imageOpened) throw new Error("Read tool image preview did not include its image label.");
+    await waitFor(`Boolean(document.querySelector('.tool-card__image-zoom[role="dialog"] img'))`, true);
+    const zoomWidth = await desktop.evaluate<number>(`document.querySelector('.tool-card__image-zoom img')?.naturalWidth ?? 0`);
+    if (zoomWidth < 1) throw new Error("Read tool image preview did not decode.");
+    await desktop.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await waitFor(`!document.querySelector('.tool-card__image-zoom[role="dialog"]')`, true);
+    console.log("Electron Read image stays folded until opened, then previews and closes.");
     if (process.argv.includes("--inspector")) {
       const inspectorVisible = await desktop.evaluate<boolean>(`(() => {
         const panel = document.querySelector('.mc-panel--inspector');

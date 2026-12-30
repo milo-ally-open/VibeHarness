@@ -29,7 +29,7 @@ export function startApprovalSmokeProvider() {
         : undefined;
       const action = (
         prompt.includes("SMOKE_MEDIA_TOOL")
-          ? { name: "read", args: { path: "media-fixture.json" } }
+          ? { name: "read", args: { path: "media-fixture.png", modality: "image" } }
           : prompt.includes("SMOKE_MEMORY")
           ? { name: "memory_write", args: { scope: "user", name: "smoke-memory", description: "Smoke test", content: "Smoke memory" } }
           : prompt.includes("SMOKE_WAIT")

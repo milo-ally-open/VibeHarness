@@ -25,6 +25,10 @@ import { readPartialResponse, writePartialResponse } from "../../kernel/context/
 import { finishChildRun, startChildRun, writeChildContext } from "../../kernel/subagents/Contexts/childContextStore.js";
 
 const temporaryDirectories: string[] = [];
+const ONE_PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
 const environmentKeys = [
   "VIBEHARNESS_WORKSPACE_ROOT",
   "VIBEHARNESS_CONFIG_DIR",
@@ -656,7 +660,7 @@ test("subagent history route restores child run summaries for a parent session",
   }
 }, 60_000);
 
-test("session run SSE streams live session_usage and run_metrics after each model call during tool execution", async () => {
+test("session run SSE preserves Read image attachments alongside live usage and run metrics", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-live-telemetry-api-"));
   temporaryDirectories.push(root);
   const workspace = join(root, "workspace");
@@ -665,7 +669,7 @@ test("session run SSE streams live session_usage and run_metrics after each mode
   process.env.VIBEHARNESS_CREDENTIALS_KEY = "22".repeat(32);
   process.env.XDG_DATA_HOME = join(root, "data");
   await mkdir(workspace, { recursive: true });
-  await writeFile(join(workspace, "note.txt"), "hello live telemetry", "utf8");
+  await writeFile(join(workspace, "note.png"), ONE_PIXEL_PNG);
 
   const mockProvider = Bun.serve({
     hostname: "127.0.0.1",
@@ -696,7 +700,7 @@ test("session run SSE streams live session_usage and run_metrics after each mode
         id: callId,
         call_id: callId,
         name: "read",
-        arguments: JSON.stringify({ path: "note.txt" }),
+        arguments: JSON.stringify({ path: "note.png", modality: "image" }),
       };
       const events = !isSecondCall
         ? [
@@ -759,7 +763,7 @@ test("session run SSE streams live session_usage and run_metrics after each mode
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        message: "Read note.txt and answer.",
+        message: "Read note.png visually and answer.",
         model: modelId,
         permissionMode: "full",
       }),
@@ -778,6 +782,7 @@ test("session run SSE streams live session_usage and run_metrics after each mode
     const firstSessionUsageIndex = events.findIndex((event) => event.type === "session_usage");
     const firstToolResultIndex = events.findIndex((event) => event.type === "tool_result");
     const doneIndex = events.findIndex((event) => event.type === "done");
+    const readResult = events.find((event) => event.type === "tool_result" && event.tool === "read");
 
     expect(sessionUsageEvents.length).toBeGreaterThanOrEqual(2);
     expect(firstSessionUsageIndex).toBeGreaterThan(-1);
@@ -785,6 +790,13 @@ test("session run SSE streams live session_usage and run_metrics after each mode
     expect(doneIndex).toBeGreaterThan(-1);
     expect(firstSessionUsageIndex).toBeLessThan(firstToolResultIndex);
     expect(firstSessionUsageIndex).toBeLessThan(doneIndex);
+    expect(readResult).toMatchObject({
+      type: "tool_result",
+      tool: "read",
+      input: { path: "note.png", modality: "image" },
+      images: [{ mimeType: "image/png" }],
+    });
+    expect((readResult?.images as Array<{ data?: string }> | undefined)?.[0]?.data?.length).toBeGreaterThan(20);
 
     expect(sessionUsageEvents[0]).toMatchObject({
       type: "session_usage",
