@@ -28,6 +28,18 @@ export interface CachedSessionEntry<T> {
   readonly cachedAt: number;
 }
 
+type InFlightSessionFetch<T> = {
+  readonly token: symbol;
+  readonly promise: Promise<T>;
+};
+
+export class SessionDetailFetchInvalidatedError extends Error {
+  constructor() {
+    super("Session detail request was invalidated before it completed.");
+    this.name = "SessionDetailFetchInvalidatedError";
+  }
+}
+
 export function sessionCacheKey(workspacePath: string, sessionId: string): string {
   return `${normalizeWorkspacePathKey(workspacePath)}::${sessionId}`;
 }
@@ -87,7 +99,13 @@ export function createSessionDetailCache<T extends SessionSnapshotSummary>(optio
 } = {}) {
   const maxEntries = Math.max(4, options.maxEntries ?? 16);
   const entries = new Map<string, CachedSessionEntry<T>>();
-  const inFlight = new Map<string, Promise<T>>();
+  const inFlight = new Map<string, InFlightSessionFetch<T>>();
+
+  function invalidateInFlight(prefix: string): void {
+    for (const key of inFlight.keys()) {
+      if (key.startsWith(prefix)) inFlight.delete(key);
+    }
+  }
 
   function get(workspacePath: string, sessionId: string): CachedSessionEntry<T> | undefined {
     const key = sessionCacheKey(workspacePath, sessionId);
@@ -115,7 +133,9 @@ export function createSessionDetailCache<T extends SessionSnapshotSummary>(optio
   }
 
   function invalidate(workspacePath: string, sessionId: string): void {
+    const prefix = `${sessionCacheKey(workspacePath, sessionId)}::`;
     entries.delete(sessionCacheKey(workspacePath, sessionId));
+    invalidateInFlight(prefix);
   }
 
   function invalidateWorkspace(workspacePath: string): void {
@@ -123,17 +143,25 @@ export function createSessionDetailCache<T extends SessionSnapshotSummary>(optio
     for (const key of entries.keys()) {
       if (key.startsWith(prefix)) entries.delete(key);
     }
+    invalidateInFlight(prefix);
   }
 
   function getOrStartFetch(requestKey: string, fetcher: () => Promise<T>): Promise<T> {
     const existing = inFlight.get(requestKey);
-    if (existing) return existing;
-    const promise = fetcher().finally(() => {
-      if (inFlight.get(requestKey) === promise) {
+    if (existing) return existing.promise;
+    const token = Symbol(requestKey);
+    const promise = Promise.resolve().then(() => {
+      if (inFlight.get(requestKey)?.token !== token) throw new SessionDetailFetchInvalidatedError();
+      return fetcher();
+    }).then((result) => {
+      if (inFlight.get(requestKey)?.token !== token) throw new SessionDetailFetchInvalidatedError();
+      return result;
+    }).finally(() => {
+      if (inFlight.get(requestKey)?.token === token) {
         inFlight.delete(requestKey);
       }
     });
-    inFlight.set(requestKey, promise);
+    inFlight.set(requestKey, { token, promise });
     return promise;
   }
 

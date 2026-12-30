@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildOptimisticSessionPlaceholder,
   createSessionDetailCache,
+  SessionDetailFetchInvalidatedError,
   sessionCacheKey,
   sessionDetailChanged,
   type SessionSnapshotSummary,
@@ -59,7 +60,12 @@ describe("sessionCache", () => {
       fetchCount += 1;
       return new Promise<SessionSnapshotSummary>((resolve) => { resolveOld = resolve; });
     });
+    const staleCommit = oldRequest.then(
+      (result) => cache.set("workspace", "s1", result, 40),
+      () => undefined,
+    );
 
+    await Promise.resolve();
     cache.invalidate("workspace", "s1");
     expect(cache.get("workspace", "s1")).toBeUndefined();
     const refreshedRequest = cache.getOrStartFetch(requestKey, async () => {
@@ -68,10 +74,46 @@ describe("sessionCache", () => {
     });
     resolveOld({ id: "s1", createdAt: "t", updatedAt: "old", messages: ["pre-run snapshot"] });
 
-    const [oldResult, refreshedResult] = await Promise.all([oldRequest, refreshedRequest]);
-    expect(oldResult.updatedAt).toBe("old");
+    const [oldResult, refreshedResult] = await Promise.all([
+      oldRequest.catch((error: unknown) => error),
+      refreshedRequest,
+      staleCommit,
+    ]).then(([old, refreshed]) => [old, refreshed] as const);
+    expect(oldResult).toBeInstanceOf(SessionDetailFetchInvalidatedError);
     expect(refreshedResult.updatedAt).toBe("new");
     expect(fetchCount).toBe(2);
+    expect(cache.get("workspace", "s1")).toBeUndefined();
+    cache.set("workspace", "s1", refreshedResult, 40);
+    expect(cache.get("workspace", "s1")?.session.updatedAt).toBe("new");
+  });
+
+  test("workspace invalidation detaches pending detail fetches for that workspace only", async () => {
+    const cache = createSessionDetailCache<SessionSnapshotSummary>();
+    const staleRequestKey = `${sessionCacheKey("workspace-a", "s1")}::tail=40`;
+    const otherRequestKey = `${sessionCacheKey("workspace-b", "s1")}::tail=40`;
+    let resolveStale!: (value: SessionSnapshotSummary) => void;
+    let otherFetches = 0;
+    const staleRequest = cache.getOrStartFetch(staleRequestKey, () =>
+      new Promise<SessionSnapshotSummary>((resolve) => { resolveStale = resolve; }));
+    await Promise.resolve();
+    const otherRequest = cache.getOrStartFetch(otherRequestKey, async () => {
+      otherFetches += 1;
+      return { id: "s1", createdAt: "t", updatedAt: "workspace-b" };
+    });
+
+    cache.invalidateWorkspace("workspace-a");
+    const refreshedRequest = cache.getOrStartFetch(staleRequestKey, async () => ({
+      id: "s1", createdAt: "t", updatedAt: "workspace-a-new",
+    }));
+    resolveStale({ id: "s1", createdAt: "t", updatedAt: "workspace-a-old" });
+
+    const [staleResult, refreshed, other] = await Promise.all([
+      staleRequest.catch((error: unknown) => error), refreshedRequest, otherRequest,
+    ]);
+    expect(staleResult).toBeInstanceOf(SessionDetailFetchInvalidatedError);
+    expect(refreshed.updatedAt).toBe("workspace-a-new");
+    expect(other.updatedAt).toBe("workspace-b");
+    expect(otherFetches).toBe(1);
   });
 
   test("detects meaningful session detail diffs and creates optimistic placeholders", () => {
