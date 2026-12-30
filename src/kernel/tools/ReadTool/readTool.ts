@@ -53,6 +53,8 @@ const MAX_READ_OUTPUT_CHARS = 24_000;
 export const MAX_READ_OUTPUT_TOKENS = 6_000;
 const MAX_READ_LINE_CHARS = 4_000;
 const TRUNCATED_LINE_MARKER = " ... [line truncated]";
+const PDF_READ_CONTINUATION_PREFIX = "pdf-read-v1.";
+const MAX_READ_CONTINUATION_CHARS = 256;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_IMAGE_EDGE = 1_568;
 const IMAGE_MIME_BY_EXT: Readonly<Record<string, ImageAttachment["mimeType"]>> = {
@@ -76,17 +78,38 @@ export function isMediaFile(path: string): boolean {
   return VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension);
 }
 
-const readInputSchema = z.object({
+const readInputObjectSchema = z.object({
   path: z.string().min(1),
   folder: z.string().trim().min(1).optional(),
   offset: z.number().int().min(1).optional().describe("First text line or spreadsheet row, starting at 1. PDF page selection uses pages."),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional().describe("Maximum text lines or spreadsheet rows. PDF page selection uses pages."),
   pages: z.string().trim().min(1).max(200).optional().describe("Use for PDF page selection, such as 1-5 or 1-3,7. Do not use offset or limit to select PDF pages."),
-  page_text_offset: z.number().int().min(1).optional().describe("PDF text continuation only: resume one selected page at this 1-based UTF-16 character offset. For Markdown, code, and other files, use path with optional offset/limit; this PDF-only field is ignored with an explanation."),
+  continuation: z.string().trim().min(1).max(MAX_READ_CONTINUATION_CHARS).optional()
+    .describe("Opaque continuation returned by read when a result is incomplete. Pass it back with the same path. Omit it for a new read."),
   sheet: z.string().trim().min(1).max(255).optional().describe("Spreadsheet tab name."),
   modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
   include_images: z.boolean().optional().describe("Legacy auto-mode switch for document images. Prefer modality."),
 });
+// Keep model-facing JSON Schema closed and concise. The runtime validator accepts
+// unknown keys so legacy/stale callers can receive a helpful correction instead
+// of a validation error before the tool has a chance to explain the right shape.
+const readInputSchema = readInputObjectSchema.passthrough();
+const readInputJsonSchema = z.toJSONSchema(readInputObjectSchema) as Record<string, unknown>;
+
+function explainLegacyPageTextOffset(
+  content: string,
+  path: string,
+  isPdf: boolean,
+  modality: ReadModality,
+): string {
+  const suggestion = isPdf
+    ? `For PDF text use { path: ${JSON.stringify(path)}, pages: "1", modality: "text" }; continue with the opaque continuation returned by read.`
+    : `For ordinary text use { path: ${JSON.stringify(path)} }; for a line range use { path: ${JSON.stringify(path)}, offset: 1, limit: 400 }.`;
+  const note = isPdf && modality === "image"
+    ? `Ignored legacy page_text_offset because this PDF read requested images only. ${suggestion}`
+    : `Ignored legacy page_text_offset. ${suggestion}`;
+  return `${content}\n${note}`;
+}
 
 type ReadSlice = {
   readonly content: string;
@@ -96,6 +119,50 @@ type ReadSlice = {
   readonly lineTruncated: boolean;
   readonly contentHash: string;
 };
+
+interface PdfReadContinuation {
+  readonly version: 1;
+  readonly contentHash: string;
+  readonly page: number;
+  readonly offset: number;
+}
+
+function encodePdfReadContinuation(contentHash: string, page: number, offset: number): string {
+  const payload: PdfReadContinuation = { version: 1, contentHash, page, offset };
+  return `${PDF_READ_CONTINUATION_PREFIX}${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}`;
+}
+
+function decodePdfReadContinuation(value: string): PdfReadContinuation {
+  const encoded = value.startsWith(PDF_READ_CONTINUATION_PREFIX)
+    ? value.slice(PDF_READ_CONTINUATION_PREFIX.length)
+    : "";
+  let payload: unknown;
+  try {
+    const bytes = Buffer.from(encoded, "base64url");
+    if (!encoded || bytes.toString("base64url") !== encoded) throw new Error("invalid base64url");
+    payload = JSON.parse(bytes.toString("utf8")) as unknown;
+  } catch {
+    throw new TypeError("The read continuation is invalid. Start a fresh read of the file.");
+  }
+  if (typeof payload !== "object" || payload === null) {
+    throw new TypeError("The read continuation is invalid. Start a fresh read of the file.");
+  }
+  const item = payload as Record<string, unknown>;
+  if (item.version !== 1 || typeof item.contentHash !== "string" || !/^[a-f0-9]{64}$/u.test(item.contentHash)
+    || !Number.isSafeInteger(item.page) || (item.page as number) < 1
+    || !Number.isSafeInteger(item.offset) || (item.offset as number) < 1) {
+    throw new TypeError("The read continuation is invalid. Start a fresh read of the file.");
+  }
+  return item as unknown as PdfReadContinuation;
+}
+
+function addPdfReadContinuations(output: string, contentHash: string): string {
+  return output.replace(/call read with pages="(\d+)", page_text_offset=(\d+), modality="text"/gu,
+    (_match, pageValue: string, offsetValue: string) => {
+      const continuation = encodePdfReadContinuation(contentHash, Number(pageValue), Number(offsetValue));
+      return `call read again with the same path and continuation="${continuation}"`;
+    });
+}
 
 function within(root: string, target: string): boolean {
   const rel = relative(root, target);
@@ -262,6 +329,8 @@ export interface WorkspaceReadOptions {
   readonly offset?: number;
   readonly limit?: number;
   readonly pages?: string;
+  readonly continuation?: string;
+  /** Internal PDF parser compatibility. The public read tool uses continuation instead. */
   readonly pageTextOffset?: number;
   readonly sheet?: string;
   readonly budgetTokens?: number;
@@ -301,11 +370,14 @@ async function readWorkspaceFileImpl(
   );
   const metadata = await stat(target);
   if (!metadata.isFile()) throw new Error("The requested workspace path is not a file.");
-  const modality = resolveReadModality(target, options.modality, options.vision === true, options.includeImages);
+  const isPdf = extname(target).toLowerCase() === ".pdf";
+  const continuationUsesText = isPdf && options.continuation !== undefined
+    && (options.modality === undefined || options.modality === "auto");
+  const modality = resolveReadModality(target, continuationUsesText ? "text" : options.modality,
+    options.vision === true, options.includeImages);
   const wantsText = modality !== "image";
   const wantsImage = modality !== "text";
   const explicitVisual = options.modality === "image" || options.modality === "both" || Boolean(options.pages && wantsImage);
-  const isPdf = extname(target).toLowerCase() === ".pdf";
 
   if (AUDIO_EXTENSIONS.has(extname(target).toLowerCase())) {
     if (wantsImage) throw new Error('Audio visual previews are unavailable. Use modality="text" for audio metadata.');
@@ -408,13 +480,23 @@ async function readWorkspaceFileImpl(
     const bytes = await readFile(target, options.signal ? { signal: options.signal } : undefined);
     if (bytes.byteLength > MAX_PDF_BYTES) throw new RangeError(`PDF exceeds the ${MAX_PDF_BYTES} byte extraction limit.`);
     const sourceHash = createHash("sha256").update(bytes).digest("hex");
+    const continuation = options.continuation && wantsText
+      ? decodePdfReadContinuation(options.continuation)
+      : undefined;
+    if (continuation && continuation.contentHash !== sourceHash) {
+      throw new TypeError("This PDF changed after the continuation was created. Read the page again without continuation.");
+    }
+    if (continuation && options.pages && options.pages.trim() !== String(continuation.page)) {
+      throw new TypeError(`This continuation resumes PDF page ${continuation.page}. Omit pages or set pages="${continuation.page}".`);
+    }
     // Agents sometimes send text pagination alongside pages. Keep the selected
     // pages intact, and accept offset/limit as page aliases when pages is absent.
-    const pdfPages = options.pages ?? (options.offset !== undefined || options.limit !== undefined
+    const pdfPages = continuation ? String(continuation.page) : options.pages ?? (options.offset !== undefined || options.limit !== undefined
       ? `${offset}-${offset + Math.min(limit, MAX_PDF_PAGES_PER_REQUEST) - 1}` : undefined);
     const pdf = wantsText ? await readPdfTextBytes(bytes, {
       ...(pdfPages === undefined ? {} : { pages: pdfPages }),
-      ...(options.pageTextOffset === undefined ? {} : { pageTextOffset: options.pageTextOffset }),
+      ...((continuation?.offset ?? options.pageTextOffset) === undefined
+        ? {} : { pageTextOffset: continuation?.offset ?? options.pageTextOffset }),
       ...(options.signal ? { signal: options.signal } : {}),
       maxChars: Math.min(MAX_READ_OUTPUT_CHARS, (options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS) * 3),
     }) : undefined;
@@ -438,7 +520,7 @@ async function readWorkspaceFileImpl(
       ...(visual?.images.length ? { images: visual.images } : {}),
     });
     if (!pdf) return appendVisual("PDF visual preview.");
-    return appendVisual(pdf.output);
+    return appendVisual(addPdfReadContinuations(pdf.output, sourceHash));
   }
   if (isOfficeDocument(target)) {
     if (metadata.size > MAX_DOCUMENT_BYTES) throw new RangeError("Office document exceeds the 32 MiB extraction limit.");
@@ -539,10 +621,16 @@ export async function readWorkspaceFile(
   const isPdf = extname(path).toLowerCase() === ".pdf";
   const modality = resolveReadModality(path, options.modality, options.vision === true, options.includeImages);
   const ignoredPageTextOffset = options.pageTextOffset !== undefined && (!isPdf || modality === "image");
-  if (!ignoredPageTextOffset) return result;
-  const guidance = isPdf
-    ? 'Ignored page_text_offset because this PDF was read in image-only mode. To continue PDF text, use pages="<one page>" with modality="text" or "both".'
-    : "Ignored the PDF-only page_text_offset for this non-PDF file. Read it by path; for a Markdown, code, or skill line range, use offset=1 and limit=400.";
+  const ignoredContinuation = options.continuation !== undefined && (!isPdf || modality === "image");
+  if (!ignoredPageTextOffset && !ignoredContinuation) return result;
+  const guidance = [
+    ...(ignoredPageTextOffset ? [isPdf
+      ? 'Ignored the internal PDF text offset because this read is image-only. Use modality="text" or "both" to continue PDF text.'
+      : "Ignored the internal PDF text offset because this is not a PDF. For a Markdown, code, or skill line range, use offset=1 and limit=400."] : []),
+    ...(ignoredContinuation ? [isPdf
+      ? 'Ignored continuation because PDF continuation resumes text only. Use modality="text" or "both" with the same path.'
+      : "Ignored continuation because it belongs to a previous partial read of another file. For a text line range, use offset and limit."] : []),
+  ].join("\n");
   return { ...result, content: `${result.content}\n${guidance}` };
 }
 
@@ -583,10 +671,9 @@ export const read = definePlugin({
       name: "read",
       description: "Read a bounded workspace file or an indexed skill file, or attach an image for visual inspection. "
         + "For ordinary Markdown, code, and skill files, pass path; use offset/limit only to read a line range (for example offset=1, limit=400). "
-        + "Do not send PDF-only page_text_offset for ordinary files. If it is supplied for another format, it is ignored and the result explains the correct text arguments. "
         + "For PDF page selection, pass pages like 1-5 or 1-3,7 and omit offset/limit. "
         + "Do not combine pages with offset or limit. Older offset/limit-only PDF calls remain accepted for compatibility, but new PDF calls must use pages. "
-        + "For a long PDF page only, resume text with exactly one pages selection, modality=text, and page_text_offset as indicated in the result. "
+        + "For any incomplete result, pass its opaque continuation back with the same path. PDF text continuation resumes the selected page automatically, and defaults to text to avoid rendering the same page again. "
         + "Choose modality=auto (default), text, image, or both. Image output requires vision. "
         + "Explicit image/both renders document pages locally, source text previews, or sampled video frames. "
         + "Auto uses inexpensive embedded images for Office files. PDF renders at most 8 pages per request. "
@@ -596,12 +683,15 @@ export const read = definePlugin({
         + "For spreadsheets use sheet to select a tab and offset/limit for rows. "
         + "Image reading requires a vision-capable selected model. Agent implementation files are excluded.",
       inputSchema: readInputSchema,
+      inputJsonSchema: readInputJsonSchema,
       permissions: ["workspace:read"],
       readOnly: true,
       parallelSafe: true,
       taskWorkspace: true,
     },
-    execute: async ({ path, folder, offset, limit, pages, page_text_offset, sheet, modality, include_images }, execution) => {
+    execute: async (input, execution) => {
+      const { path, folder, offset, limit, pages, continuation, sheet, modality, include_images } = input;
+      const hasLegacyPageTextOffset = Object.prototype.hasOwnProperty.call(input, "page_text_offset");
       const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
       const [skillRoots, outputRoots] = await Promise.all([
         userSkillReadRoots(
@@ -624,7 +714,7 @@ export const read = definePlugin({
         ...(extension === ".pdf" || VIDEO_EXTENSIONS.has(extension) || AUDIO_EXTENSIONS.has(extension)
           ? (limit === undefined ? {} : { limit }) : { limit: effectiveLimit }),
         ...(pages === undefined ? {} : { pages }),
-        ...(page_text_offset === undefined ? {} : { pageTextOffset: page_text_offset }),
+        ...(continuation === undefined ? {} : { continuation }),
         ...(sheet === undefined ? {} : { sheet }),
         vision,
         ...(modality === undefined ? {} : { modality }),
@@ -639,7 +729,9 @@ export const read = definePlugin({
         ...(allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
       });
       return {
-        content: result.content,
+        content: hasLegacyPageTextOffset
+          ? explainLegacyPageTextOffset(result.content, path, extension === ".pdf", modality ?? "auto")
+          : result.content,
         ...(result.images === undefined ? {} : { images: result.images }),
       };
     },

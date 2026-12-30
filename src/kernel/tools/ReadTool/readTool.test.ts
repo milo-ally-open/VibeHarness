@@ -272,10 +272,22 @@ test("EnhanceTool changes the validated default line range used by read", async 
       sessionId: "read-session",
       runId: "read-spec",
     }, "meta");
-    expect(JSON.parse(specResult.content)).toMatchObject({
+    const specification = JSON.parse(specResult.content) as {
+      tool?: {
+        description?: string;
+        inputSchema?: { properties?: Record<string, unknown>; additionalProperties?: unknown };
+      };
+      programmable?: boolean;
+      state?: { maxLines?: number };
+    };
+    expect(specification).toMatchObject({
       programmable: true,
       state: { maxLines: 600 },
     });
+    expect(specification.tool?.inputSchema?.properties).toHaveProperty("continuation");
+    expect(specification.tool?.inputSchema?.properties).not.toHaveProperty("page_text_offset");
+    expect(specification.tool?.inputSchema?.additionalProperties).toBe(false);
+    expect(specification.tool?.description).not.toContain("page_text_offset");
   } finally {
     await runtime.dispose();
   }
@@ -520,8 +532,8 @@ test("PDF pages ignore text pagination fields and keep legacy aliases compatible
   }
 });
 
-test("read resumes dense PDF text and ignores PDF-only offsets on Markdown with actionable guidance", async () => {
-  const { runtime, workspaceRoot } = await startReadRuntime();
+test("read resumes dense PDF text with an opaque continuation and guides stale arguments on ordinary files", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
   const lines = [...Array.from({ length: 65 }, () => "A".repeat(78)), "ENDMARKER"];
   await writeFile(join(workspaceRoot, "dense.pdf"), createPdf([lines.join("\n")]));
   await writeFile(join(workspaceRoot, "notes.md"), "ordinary Markdown text");
@@ -529,18 +541,48 @@ test("read resumes dense PDF text and ignores PDF-only offsets on Markdown with 
     const catalog = runtime.get(ToolCatalogToken);
     const context = { sessionId: "session-1", runId: "run-pdf-continuation" };
     const first = await catalog.execute("read", { path: "dense.pdf", pages: "1", modality: "text" }, context);
-    const offset = /page_text_offset=(\d+)/.exec(first.content)?.[1];
-    expect(offset).toBeDefined();
+    const continuation = /continuation="([^"]+)"/u.exec(first.content)?.[1];
+    expect(continuation).toBeDefined();
+    expect(first.content).not.toContain("page_text_offset");
     const next = await catalog.execute("read", {
-      path: "dense.pdf", pages: "1", page_text_offset: Number(offset), modality: "text",
+      path: "dense.pdf", continuation,
     }, context);
     expect(next.isError).not.toBe(true);
     expect(next.content).toContain("ENDMARKER");
+    expect(next.images).toBeUndefined();
     const markdown = await catalog.execute("read", { path: "notes.md", page_text_offset: 1 }, context);
     expect(markdown.isError).not.toBe(true);
     expect(markdown.content).toContain("ordinary Markdown text");
-    expect(markdown.content).toContain("Ignored the PDF-only page_text_offset for this non-PDF file");
-    expect(markdown.content).toContain("offset=1 and limit=400");
+    expect(markdown.content).toContain("Ignored legacy page_text_offset");
+    expect(markdown.content).toContain('For ordinary text use { path: "notes.md" }');
+    expect(markdown.content).toContain('offset: 1, limit: 400');
+    expect(markdown.content).not.toContain("only available when reading PDF");
+    const staleContinuation = await catalog.execute("read", {
+      path: "notes.md", continuation,
+    }, context);
+    expect(staleContinuation.isError).not.toBe(true);
+    expect(staleContinuation.content).toContain("Ignored continuation because it belongs to a previous partial read of another file");
+    expect(staleContinuation.content).toContain("offset and limit");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("read gives a friendly error when a PDF continuation is invalidated by file changes", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime();
+  const path = join(workspaceRoot, "changed.pdf");
+  await writeFile(path, createPdf([[...Array.from({ length: 65 }, () => "A".repeat(78)), "ENDMARKER"].join("\n")]));
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const context = { sessionId: "session-1", runId: "run-pdf-stale-continuation" };
+    const first = await catalog.execute("read", { path: "changed.pdf", pages: "1", modality: "text" }, context);
+    const continuation = /continuation="([^"]+)"/u.exec(first.content)?.[1];
+    expect(continuation).toBeDefined();
+    await writeFile(path, createPdf(["This is replacement document content."]));
+    const resumed = await catalog.execute("read", { path: "changed.pdf", continuation }, context);
+    expect(resumed.isError).toBe(true);
+    expect(resumed.content).toContain("This PDF changed after the continuation was created");
+    expect(resumed.content).toContain("Read the page again without continuation");
   } finally {
     await runtime.dispose();
   }
@@ -562,12 +604,12 @@ test("read renders selected PDF pages for vision models and can omit images", as
     const imageOnly = await catalog.execute("read", { path: "diagram.pdf", pages: "2", modality: "image" }, context);
     expect(imageOnly.images?.[0]?.label).toBe("PDF page 2");
     expect(imageOnly.content).not.toContain("Page two");
-    const staleTextOffset = await catalog.execute("read", {
-      path: "diagram.pdf", pages: "2", modality: "image", page_text_offset: 1,
+    const staleContinuation = await catalog.execute("read", {
+      path: "diagram.pdf", pages: "2", modality: "image", continuation: "not-a-pdf-cursor",
     }, context);
-    expect(staleTextOffset.isError).not.toBe(true);
-    expect(staleTextOffset.images?.[0]?.label).toBe("PDF page 2");
-    expect(staleTextOffset.content).toContain("Ignored page_text_offset because this PDF was read in image-only mode");
+    expect(staleContinuation.isError).not.toBe(true);
+    expect(staleContinuation.images?.[0]?.label).toBe("PDF page 2");
+    expect(staleContinuation.content).toContain("Ignored continuation because PDF continuation resumes text only");
     const both = await catalog.execute("read", { path: "diagram.pdf", pages: "2", modality: "both" }, context);
     expect(both.content).toContain("Page two");
     expect(both.images?.[0]?.label).toBe("PDF page 2");

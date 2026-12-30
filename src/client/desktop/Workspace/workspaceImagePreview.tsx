@@ -3,15 +3,17 @@ import { LuMaximize, LuZoomIn, LuZoomOut } from "react-icons/lu";
 import { translate } from "../I18n/i18n.js";
 import {
   clampWorkspaceImageScale,
+  workspaceImageAnchorScrollDelta,
   WORKSPACE_IMAGE_MAX_SCALE,
   WORKSPACE_IMAGE_MIN_SCALE,
   workspaceImageWheelFactor,
+  type WorkspaceImageZoomAnchor,
 } from "./workspaceImageZoom.js";
 
 export function WorkspaceImagePreview({ url, path }: { readonly url: string; readonly path: string }) {
   const viewport = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
-  const anchor = useRef<{ x: number; y: number; u: number; v: number } | null>(null);
+  const anchor = useRef<WorkspaceImageZoomAnchor | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [fit, setFit] = useState(1);
@@ -49,8 +51,9 @@ export function WorkspaceImagePreview({ url, path }: { readonly url: string; rea
     const rect = image.current?.getBoundingClientRect();
     if (!point || !view || !rect) return;
     anchor.current = null;
-    view.scrollLeft += rect.left + point.u * rect.width - point.x;
-    view.scrollTop += rect.top + point.v * rect.height - point.y;
+    const delta = workspaceImageAnchorScrollDelta(point, rect);
+    view.scrollLeft += delta.left;
+    view.scrollTop += delta.top;
   }, [scale]);
   useEffect(() => {
     const view = viewport.current;

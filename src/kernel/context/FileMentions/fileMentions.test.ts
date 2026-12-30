@@ -59,8 +59,19 @@ it("keeps paths inside the workspace and skips binary files", async () => {
   expect(escaped).toBeUndefined();
 
   const binary = await buildFileMentionContext(workspace, "@image.png");
-  expect(binary).toContain("Attached non-text file");
+  expect(binary).toContain('Image file (4 bytes). Use read with modality="image" to inspect it');
   expect(binary).not.toContain("secret");
+});
+
+it("routes supported AVIF and TIFF mentions to the multimodal read tool", async () => {
+  const workspace = await makeWorkspace();
+  await writeFile(join(workspace, "cover.avif"), Buffer.from([0x00, 0x01]));
+  await writeFile(join(workspace, "scan.tif"), Buffer.from([0x00, 0x01]));
+
+  const context = await buildFileMentionContext(workspace, "Inspect @cover.avif and @scan.tif");
+
+  expect(context).toContain('@cover.avif\nImage file (2 bytes). Use read with modality="image" to inspect it');
+  expect(context).toContain('@scan.tif\nImage file (2 bytes). Use read with modality="image" to inspect it');
 });
 
 it("shows a bounded tree for a mentioned directory while ignoring .vibeharness and node_modules", async () => {

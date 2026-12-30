@@ -10,6 +10,9 @@ test("workspace file types resolve filenames across slash styles", () => {
 
 test("workspace file icons distinguish source, config, and documentation types", () => {
   expect(fileTypeOf("src/App.tsx").key).toBe("react");
+  expect(fileTypeOf("src/task.py").key).toBe("python");
+  expect(fileTypeOf("docs/guide.docx").key).toBe("document");
+  expect(fileTypeOf("data/report.xlsx").key).toBe("spreadsheet");
   expect(fileTypeOf("src/theme.css").key).toBe("css");
   expect(fileTypeOf("package.json").key).toBe("json");
   expect(fileTypeOf("README.md").key).toBe("markdown");

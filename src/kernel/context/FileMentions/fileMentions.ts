@@ -22,10 +22,13 @@ const IGNORED_DIRECTORIES = new Set([".git", ".vibeharness", ".vibeharness-cache
 
 const mentionPattern = /(?:^|[\s(（,，;；、。])@(?:"([^"]+)"|([^\s@，。；：、！？"'()（）[\]{}<>]+))/g;
 const binaryExtensions = new Set([
-  ".7z", ".avi", ".bin", ".bmp", ".bz2", ".class", ".db", ".dll", ".doc",
+  ".7z", ".avi", ".avif", ".bin", ".bmp", ".bz2", ".class", ".db", ".dll", ".doc",
   ".docx", ".exe", ".flac", ".gif", ".gz", ".ico", ".jar", ".jpeg", ".jpg",
   ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".pdf", ".png", ".ppt", ".pptx",
-  ".so", ".sqlite", ".tar", ".tiff", ".wav", ".webm", ".webp", ".woff", ".zip",
+  ".so", ".sqlite", ".tar", ".tif", ".tiff", ".wav", ".webm", ".webp", ".woff", ".zip",
+]);
+const visualExtensions = new Set([
+  ".avif", ".bmp", ".gif", ".ico", ".jpeg", ".jpg", ".png", ".tif", ".tiff", ".webp",
 ]);
 
 export function extractFileMentions(message: string): string[] {
@@ -176,6 +179,10 @@ async function renderFile(
     } catch {
       return `@${mention}\nPDF text extraction failed or exceeded the supported size limit.`;
     }
+  }
+
+  if (visualExtensions.has(extname(target).toLowerCase())) {
+    return `@${mention}\nImage file (${size} bytes). Use read with modality="image" to inspect it, or modality="both" for pixels plus any available text.`;
   }
 
   if ([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"].includes(extname(target).toLowerCase())) {
