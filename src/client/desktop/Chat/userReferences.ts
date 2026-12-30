@@ -57,20 +57,24 @@ function extractTrailingQuotedAttachments(content: string): {
 } {
   const separator = content.lastIndexOf("\n\n");
   const candidate = content.slice(separator < 0 ? 0 : separator + 2);
-  const matches = [...candidate.matchAll(/@"([^"\r\n]+)"/g)];
+  const matches = [...candidate.matchAll(/@"((?:\\.|[^"\\\r\n])+)"/g)];
   if (matches.length === 0) return { body: content, suffix: "", attachments: [] };
 
   let cursor = 0;
   const attachments: UserAttachmentReference[] = [];
   for (const match of matches) {
     const start = match.index ?? -1;
-    const path = match[1]?.trim();
+    const path = decodeQuotedMentionPath(match[1] ?? "").trim();
     if (start < cursor || candidate.slice(cursor, start).trim() || !path) {
       return { body: content, suffix: "", attachments: [] };
     }
     const isDirectory = /[\\/]$/u.test(path);
     const normalizedPath = path.replace(/[\\/]+$/u, "");
-    const name = normalizedPath.split(/[\\/]/u).at(-1) || path;
+    // Workspace paths use forward slashes on every platform. A backslash can
+    // be a literal filename character on POSIX, so treat it as a separator
+    // only for an explicitly Windows-style absolute path.
+    const windowsAbsolute = /^[A-Za-z]:[\\/]/u.test(normalizedPath) || normalizedPath.startsWith("\\\\");
+    const name = normalizedPath.split(windowsAbsolute ? /[\\/]/u : "/").at(-1) || path;
     attachments.push({ name, path, ...(isDirectory ? { isDirectory: true } : {}) });
     cursor = start + match[0].length;
   }
@@ -82,6 +86,10 @@ function extractTrailingQuotedAttachments(content: string): {
     suffix: content.slice(suffixStart),
     attachments,
   };
+}
+
+function decodeQuotedMentionPath(path: string): string {
+  return path.replace(/\\(["\\])/gu, "$1");
 }
 
 /** Parse the structured reference header used by the main chat composer. */

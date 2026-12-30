@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { attachmentReferences, binaryAttachmentUrl, composerImageMime, createPendingComposerFiles, isInlineComposerImage, MAX_INLINE_IMAGE_BYTES } from "./composerAttachments.js";
-import { deleteComposerMention, findMentionStart, mentionHighlight, needsQuotedMention, splitComposerMentions } from "./workspaceMention.js";
+import { deleteComposerMention, escapeQuotedMentionPath, findMentionStart, mentionHighlight, needsQuotedMention, splitComposerMentions } from "./workspaceMention.js";
 
 test("file attachments retain workspace paths with spaces and multiple folders", async () => {
   expect(attachmentReferences([{ name: "a", path: "docs/a b.pdf" }, { name: "b", path: "other/b.txt" }]))
@@ -22,6 +22,13 @@ test("quotes paths that cannot be represented as bare mentions", () => {
   expect(needsQuotedMention("src/main.ts")).toBe(false);
   const quoted = 'review @"src/@types/node';
   expect(findMentionStart(quoted, quoted.length)).toBe(7);
+});
+
+test("escapes quotes and backslashes inside a workspace mention path", () => {
+  const path = String.raw`docs/a"b\\c.md`;
+  const mention = `@"${escapeQuotedMentionPath(path)}"`;
+  expect(mention).toBe(String.raw`@"docs/a\"b\\\\c.md"`);
+  expect(findMentionStart(`${mention} @"unfinished`, `${mention} @"unfinished`.length)).toBe(mention.length + 1);
 });
 
 test("images without MIME are recognized and large images use the file upload path", () => {

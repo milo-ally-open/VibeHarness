@@ -20,7 +20,7 @@ const MAX_DIRECTORY_ENTRIES = 300;
 const MAX_DIRECTORY_DEPTH = 4;
 const IGNORED_DIRECTORIES = new Set([".git", ".vibeharness", ".vibeharness-cache", "node_modules"]);
 
-const mentionPattern = /(?:^|[\s(（,，;；、。])@(?:"([^"]+)"|([^\s@，。；：、！？"'()（）[\]{}<>]+))/g;
+const mentionPattern = /(?:^|[\s(（,，;；、。])@(?:"((?:\\.|[^"\\])+)"|([^\s@，。；：、！？"'()（）[\]{}<>]+))/g;
 const binaryExtensions = new Set([
   ".7z", ".avi", ".avif", ".bin", ".bmp", ".bz2", ".class", ".db", ".dll", ".doc",
   ".docx", ".exe", ".flac", ".gif", ".gz", ".ico", ".jar", ".jpeg", ".jpg",
@@ -36,11 +36,15 @@ export function extractFileMentions(message: string): string[] {
   for (const match of message.matchAll(mentionPattern)) {
     const quoted = match[1];
     const raw = quoted ?? match[2] ?? "";
-    const path = (quoted === undefined ? raw.replace(/[,;:!?]+$/, "") : raw).trim();
+    const path = (quoted === undefined ? raw.replace(/[,;:!?]+$/, "") : decodeQuotedMentionPath(raw)).trim();
     if (path && !mentions.includes(path)) mentions.push(path);
     if (mentions.length >= MAX_MENTION_FILES) break;
   }
   return mentions;
+}
+
+function decodeQuotedMentionPath(path: string): string {
+  return path.replace(/\\(["\\])/gu, "$1");
 }
 
 export async function buildFileMentionContext(
@@ -125,7 +129,7 @@ async function resolveMentionAcrossFolders(
     const folderRoot = await realpath(resolve(folder.path));
     return { folder, folderRoot, target: await resolveMention(folderRoot, mention) };
   }
-  const normalized = mention.replace(/\\/g, "/");
+  const normalized = sep === "\\" ? mention.replace(/\\/g, "/") : mention;
   for (const folder of folders) {
     if (normalized === folder.alias) {
       const folderRoot = await realpath(resolve(folder.path));

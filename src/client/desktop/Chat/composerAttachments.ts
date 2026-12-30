@@ -1,3 +1,5 @@
+import { escapeQuotedMentionPath } from "./workspaceMention.js";
+
 export type ComposerAttachment = { readonly name: string; readonly path: string };
 
 export type PendingComposerFile = {
@@ -35,5 +37,5 @@ export function binaryAttachmentUrl(name: string, folderId?: string): string {
 }
 
 export function attachmentReferences(attachments: readonly ComposerAttachment[]): string {
-  return attachments.map(({ path }) => `@"${path}"`).join(" ");
+  return attachments.map(({ path }) => `@"${escapeQuotedMentionPath(path)}"`).join(" ");
 }

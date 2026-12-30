@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { estimateTextTokens } from "../Window/tokenBudget.js";
 import { buildFileMentionContext, extractFileMentions } from "./fileMentions.js";
+import { buildWorkspaceFolderEntries } from "../../workspace/Folders/workspaceFolders.js";
 
 const temporaryDirectories: string[] = [];
 
@@ -21,6 +22,28 @@ async function makeWorkspace(): Promise<string> {
 it("extracts quoted and bare mentions without duplicates or email matches", () => {
   expect(extractFileMentions('Review @src/app.ts and @"docs/agent notes.md"; @src/app.ts me@example.com'))
     .toEqual(["src/app.ts", "docs/agent notes.md"]);
+});
+
+it("decodes escaped quotes and backslashes in quoted workspace mentions", () => {
+  expect(extractFileMentions(String.raw`Read @"folder/a\"b\\c.md"`))
+    .toEqual([String.raw`folder/a"b\c.md`]);
+});
+
+it("preserves POSIX backslashes in multi-workspace quoted mentions", async () => {
+  if (process.platform === "win32") return;
+  const root = await makeWorkspace();
+  const first = join(root, "first");
+  const second = join(root, "second");
+  await mkdir(first);
+  await mkdir(second);
+  await writeFile(join(first, String.raw`a\b.txt`), "POSIX filename", "utf8");
+  const folders = buildWorkspaceFolderEntries([
+    { path: first, alias: "one" }, { path: second, alias: "two" },
+  ]);
+
+  const context = await buildFileMentionContext(folders, String.raw`Read @"one/a\\b.txt"`);
+
+  expect(context).toContain("POSIX filename");
 });
 
 it("adds bounded, line-numbered file content to the model context", async () => {

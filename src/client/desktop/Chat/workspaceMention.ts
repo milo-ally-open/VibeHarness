@@ -12,11 +12,29 @@ export function needsQuotedMention(path: string): boolean {
   return /[\s@"'(),，。；：、！？（）\[\]{}<>]/u.test(path);
 }
 
+/** Encode a workspace path for a quoted @ reference. */
+export function escapeQuotedMentionPath(path: string): string {
+  return path.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"');
+}
+
 /** Keep an @ inside an unfinished quoted path from starting a new query. */
 export function findMentionStart(value: string, caret: number): number {
   if (caret <= 0) return -1;
-  const quoted = value.lastIndexOf('@"', caret - 1);
-  if (quoted >= 0 && !value.slice(quoted + 2, caret).includes('"')) return quoted;
+  let quoted = -1;
+  for (let index = 0; index < caret; index += 1) {
+    if (quoted < 0 && value[index] === "@" && value[index + 1] === '"') {
+      quoted = index;
+      index += 1;
+      continue;
+    }
+    if (quoted < 0) continue;
+    if (value[index] === "\\") {
+      index += 1;
+      continue;
+    }
+    if (value[index] === '"') quoted = -1;
+  }
+  if (quoted >= 0) return quoted;
   return value.lastIndexOf("@", caret - 1);
 }
 

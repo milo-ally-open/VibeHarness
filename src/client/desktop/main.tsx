@@ -112,7 +112,7 @@ import { removePersistedAssistantDuplicates } from "./Chat/toolEvents.js";
 import { ComposerModeChip } from "./Chat/composerModeChip.js";
 import { attachmentReferences, binaryAttachmentUrl, createPendingComposerFiles, isInlineComposerImage, MAX_FILE_ATTACHMENT_BYTES, type ComposerAttachment, type PendingComposerFile } from "./Chat/composerAttachments.js";
 import { useComposerFiles } from "./Chat/useComposerFiles.js";
-import { deleteComposerMention, findMentionStart, mentionHighlight, needsQuotedMention, splitComposerMentions, type WorkspaceMention } from "./Chat/workspaceMention.js";
+import { deleteComposerMention, escapeQuotedMentionPath, findMentionStart, mentionHighlight, needsQuotedMention, splitComposerMentions, type WorkspaceMention } from "./Chat/workspaceMention.js";
 import { ComposerMentionMirror } from "./Chat/composerMentionMirror.js";
 import { WorkspaceFileIcon } from "./Workspace/workspaceFileIcon.js";
 import { ApprovalDialog, type ApprovalPrompt } from "./Chat/approvalDialog.js";
@@ -3952,7 +3952,7 @@ function App() {
     const pathText = `${entry.displayPath}${isDirectory ? "/" : ""}`;
     const quoted = mentionQuery.quoted || needsQuotedMention(pathText);
     const inserted = quoted
-      ? `@"${pathText}${isDirectory ? "" : '" '}`
+      ? `@"${escapeQuotedMentionPath(pathText)}${isDirectory ? "" : '" '}`
       : `@${pathText}${isDirectory ? "" : " "}`;
     const nextDraft = draft.slice(0, mentionQuery.start)
       + inserted

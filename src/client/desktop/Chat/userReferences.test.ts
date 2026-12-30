@@ -71,6 +71,21 @@ describe("parseUserMessage", () => {
       .toBe(`Review the file contents\n\n${references}`);
   });
 
+  test("restores quoted file names containing a quote", () => {
+    const path = 'docs/a"b.md';
+    const message = `Open it\n\n${attachmentReferences([{ name: "a", path }])}`;
+    expect(parseUserMessage(message).attachments).toEqual([{
+      name: 'a"b.md',
+      path,
+    }]);
+  });
+
+  test("preserves POSIX backslashes in quoted workspace file names", () => {
+    const path = String.raw`docs/a\b.md`;
+    const message = `Open it\n\n${attachmentReferences([{ name: "a\\b.md", path }])}`;
+    expect(parseUserMessage(message).attachments).toEqual([{ name: "a\\b.md", path }]);
+  });
+
   test("keeps quoted references in authored prose unless the whole trailing section is file references", () => {
     const message = 'The syntax example is @"docs/example.md" and should stay visible.';
     expect(parseUserMessage(message)).toEqual({
