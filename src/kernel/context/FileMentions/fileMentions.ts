@@ -95,7 +95,15 @@ export async function buildFileMentionContext(
       );
       sections.push(bounded);
       usedTokens += estimateTextTokens(bounded);
-    } catch {
+    } catch (error) {
+      if (process.env.VIBEHARNESS_DEBUG_FILE_MENTION === "1" && mention.includes("\\")) {
+        console.error("Failed to preload quoted file mention", {
+          mention,
+          name: error instanceof Error ? error.name : "UnknownError",
+          code: error instanceof Error && "code" in error ? error.code : undefined,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       // Missing, unreadable, binary, and out-of-workspace references do not block a turn.
     }
   }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { estimateTextTokens } from "../Window/tokenBudget.js";
@@ -7,6 +7,7 @@ import { buildFileMentionContext, extractFileMentions } from "./fileMentions.js"
 import { buildWorkspaceFolderEntries } from "../../workspace/Folders/workspaceFolders.js";
 
 const temporaryDirectories: string[] = [];
+process.env.VIBEHARNESS_DEBUG_FILE_MENTION = "1";
 
 afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((path) =>
@@ -44,7 +45,10 @@ it("decodes escaped quotes and backslashes in quoted workspace mentions", () => 
 it("reads a POSIX filename containing a backslash in one workspace", async () => {
   if (process.platform === "win32") return;
   const { first } = await makePosixBackslashWorkspace();
-  const context = await buildFileMentionContext(first, String.raw`Read @"a\\b.txt"`);
+  const message = String.raw`Read @"a\\b.txt"`;
+  expect(extractFileMentions(message)).toEqual([String.raw`a\b.txt`]);
+  expect(await readFile(join(first, String.raw`a\b.txt`), "utf8")).toBe("POSIX filename");
+  const context = await buildFileMentionContext(first, message);
   expect(context).toContain("POSIX filename");
 });
 
