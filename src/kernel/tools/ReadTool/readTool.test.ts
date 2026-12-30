@@ -513,8 +513,7 @@ test("PDF pages ignore text pagination fields and keep legacy aliases compatible
     expect(result.isError).not.toBe(true);
     expect(result.content).toContain("[page 2]");
     expect(result.content).toContain("Second page contains readable text");
-    expect(result.content).toContain("PDF page selection used pages; offset/limit were ignored");
-    expect(result.content).toContain("Omit offset and limit for PDF reads");
+    expect(result.content).toContain('PDF page selection uses pages, so offset/limit were ignored. Example text read: { path: "report.pdf", pages: "2", modality: "text" }. Omit offset and limit.');
     expect(result.content).not.toContain("First page contains");
     const aliased = await catalog.execute("read", {
       path: "report.pdf", offset: 2, limit: 1,
@@ -557,6 +556,11 @@ test("read resumes dense PDF text with an opaque continuation and guides stale a
     expect(markdown.content).toContain('For ordinary text use { path: "notes.md" }');
     expect(markdown.content).toContain('offset: 1, limit: 400');
     expect(markdown.content).not.toContain("only available when reading PDF");
+    const legacyPdfOffset = await catalog.execute("read", {
+      path: "dense.pdf", pages: "1", modality: "text", page_text_offset: 24,
+    }, context);
+    expect(legacyPdfOffset.isError).not.toBe(true);
+    expect(legacyPdfOffset.content).toContain('For PDF text use { path: "dense.pdf", pages: "1", modality: "text" }');
     const staleContinuation = await catalog.execute("read", {
       path: "notes.md", continuation,
     }, context);

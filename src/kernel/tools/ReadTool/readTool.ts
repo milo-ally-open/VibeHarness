@@ -101,9 +101,13 @@ function explainLegacyPageTextOffset(
   path: string,
   isPdf: boolean,
   modality: ReadModality,
+  pages?: string,
+  continuation?: string,
 ): string {
   const suggestion = isPdf
-    ? `For PDF text use { path: ${JSON.stringify(path)}, pages: "1", modality: "text" }; continue with the opaque continuation returned by read.`
+    ? continuation
+      ? `For PDF text continuation use { path: ${JSON.stringify(path)}, continuation: "<copy the value returned by read>", modality: "text" }; omit page_text_offset.`
+      : `For PDF text use { path: ${JSON.stringify(path)}, pages: ${JSON.stringify(pages ?? "1")}, modality: "text" }; omit page_text_offset and continue with the opaque continuation returned by read.`
     : `For ordinary text use { path: ${JSON.stringify(path)} }; for a line range use { path: ${JSON.stringify(path)}, offset: 1, limit: 400 }.`;
   const note = isPdf && modality === "image"
     ? `Ignored legacy page_text_offset because this PDF read requested images only. ${suggestion}`
@@ -516,7 +520,7 @@ async function readWorkspaceFileImpl(
     }
     const appendVisual = (content: string) => ({
       content: content + (visual?.note ?? "") + (options.pages && (options.offset !== undefined || options.limit !== undefined)
-        ? "\nPDF page selection used pages; offset/limit were ignored. Omit offset and limit for PDF reads." : ""),
+        ? `\nPDF page selection uses pages, so offset/limit were ignored. Example text read: { path: ${JSON.stringify(path)}, pages: ${JSON.stringify(options.pages)}, modality: "text" }. Omit offset and limit.` : ""),
       ...(visual?.images.length ? { images: visual.images } : {}),
     });
     if (!pdf) return appendVisual("PDF visual preview.");
@@ -730,7 +734,7 @@ export const read = definePlugin({
       });
       return {
         content: hasLegacyPageTextOffset
-          ? explainLegacyPageTextOffset(result.content, path, extension === ".pdf", modality ?? "auto")
+          ? explainLegacyPageTextOffset(result.content, path, extension === ".pdf", modality ?? "auto", pages, continuation)
           : result.content,
         ...(result.images === undefined ? {} : { images: result.images }),
       };
