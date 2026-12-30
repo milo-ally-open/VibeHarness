@@ -3,7 +3,6 @@ import {
   LuBlocks,
   LuCheck,
   LuCopy,
-  LuFile,
   LuFolder,
   LuPuzzle,
   LuSparkles,
@@ -12,6 +11,7 @@ import {
 } from "react-icons/lu";
 import { parseUserMessage, replaceUserMessageBody, userMessagePlainText } from "./userReferences.js";
 import { formatMessageTimestamp } from "./messageTimestamp.js";
+import { WorkspaceFileIcon } from "../Workspace/workspaceFileIcon.js";
 import { translate, useLocale } from "../I18n/i18n.js";
 import "./userMessage.css";
 
@@ -75,7 +75,7 @@ export function UserMessage({
           key={`attachment:${attachment.path}`}
           title={attachment.path}
         >
-          {attachment.isDirectory ? <LuFolder size={13} /> : <LuFile size={13} />}
+          {attachment.isDirectory ? <LuFolder size={13} /> : <WorkspaceFileIcon path={attachment.path} />}
           <span>{attachment.name}</span>
         </span>)}
         {parsed.chips.map((chip) => <span

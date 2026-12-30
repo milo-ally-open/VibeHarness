@@ -531,6 +531,35 @@ test("PDF pages ignore text pagination fields and keep legacy aliases compatible
   }
 });
 
+test("rejects misspelled read arguments with a file-aware correction before reading", async () => {
+  const { runtime, workspaceRoot } = await startReadRuntime();
+  await writeFile(join(workspaceRoot, "report.pdf"), createPdf([
+    "First page should not be returned for a misspelled page selector.",
+    "Second page should not be returned for a misspelled page selector.",
+  ]));
+  await writeFile(join(workspaceRoot, "notes.md"), "ordinary Markdown text");
+  try {
+    const catalog = runtime.get(ToolCatalogToken);
+    const pdf = await catalog.execute("read", {
+      path: "report.pdf", pagess: "2",
+    }, { sessionId: "session-1", runId: "run-read-unknown-pdf-key" });
+    expect(pdf.isError).toBe(true);
+    expect(pdf.content).toContain('"pagess" (did you mean "pages"?)');
+    expect(pdf.content).toContain('No file was read. For PDF page selection, use { path: "report.pdf", pages: "1-3", modality: "text" }');
+    expect(pdf.content).not.toContain("Second page should not be returned");
+
+    const markdown = await catalog.execute("read", {
+      path: "notes.md", offest: 1,
+    }, { sessionId: "session-1", runId: "run-read-unknown-text-key" });
+    expect(markdown.isError).toBe(true);
+    expect(markdown.content).toContain('"offest" (did you mean "offset"?)');
+    expect(markdown.content).toContain('For ordinary text and code, use { path: "notes.md" }; for a line range use { path: "notes.md", offset: 1, limit: 400 }.');
+    expect(markdown.content).not.toContain("ordinary Markdown text");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("read resumes dense PDF text with an opaque continuation and guides stale arguments on ordinary files", async () => {
   const { runtime, workspaceRoot } = await startReadRuntime({ vision: true });
   const lines = [...Array.from({ length: 65 }, () => "A".repeat(78)), "ENDMARKER"];

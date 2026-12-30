@@ -90,11 +90,79 @@ const readInputObjectSchema = z.object({
   modality: z.enum(READ_MODALITIES).optional().describe("auto chooses a low-cost format, text returns extracted text, image returns visual previews, both returns both. Image output requires a vision model."),
   include_images: z.boolean().optional().describe("Legacy auto-mode switch for document images. Prefer modality."),
 });
+const READ_ARGUMENT_NAMES = new Set([
+  "path", "folder", "offset", "limit", "pages", "continuation", "sheet", "modality", "include_images",
+  // Kept as a compatibility-only key so old PDF callers can get a corrective receipt.
+  "page_text_offset",
+]);
 // Keep model-facing JSON Schema closed and concise. The runtime validator accepts
 // unknown keys so legacy/stale callers can receive a helpful correction instead
 // of a validation error before the tool has a chance to explain the right shape.
 const readInputSchema = readInputObjectSchema.passthrough();
 const readInputJsonSchema = z.toJSONSchema(readInputObjectSchema) as Record<string, unknown>;
+
+function editDistance(left: string, right: string): number {
+  const row = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+    let diagonal = row[0]!;
+    row[0] = leftIndex;
+    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+      const above = row[rightIndex]!;
+      row[rightIndex] = Math.min(
+        above + 1,
+        row[rightIndex - 1]! + 1,
+        diagonal + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1),
+      );
+      diagonal = above;
+    }
+  }
+  return row[right.length]!;
+}
+
+function closestReadArgument(unknownName: string): string | undefined {
+  const candidate = [...READ_ARGUMENT_NAMES]
+    .filter((name) => name !== "page_text_offset")
+    .map((name) => ({ name, distance: editDistance(unknownName.toLowerCase(), name) }))
+    .sort((left, right) => left.distance - right.distance || left.name.localeCompare(right.name))[0];
+  return candidate && candidate.distance <= 2 ? candidate.name : undefined;
+}
+
+function readArgumentExample(path: string): string {
+  const extension = extname(path).toLowerCase();
+  const pathValue = JSON.stringify(path);
+  if (extension === ".pdf") {
+    return `For PDF page selection, use { path: ${pathValue}, pages: "1-3", modality: "text" }; omit offset and limit.`;
+  }
+  if ([".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv"].includes(extension)) {
+    return `For spreadsheet rows, use { path: ${pathValue}, offset: 1, limit: 100, modality: "text" }; add sheet: "Sheet1" when selecting a tab.`;
+  }
+  if ([".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp", ".ico", ".tif", ".tiff"].includes(extension)) {
+    return `For image inspection, use { path: ${pathValue}, modality: "image" } or modality: "both" for text plus image output.`;
+  }
+  if ([".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".mpeg", ".mpg"].includes(extension)) {
+    return `For video previews, use { path: ${pathValue}, modality: "image" } or modality: "both"; use read_video for exact timestamps.`;
+  }
+  if ([".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wma"].includes(extension)) {
+    return `For audio metadata, use { path: ${pathValue} }; read currently returns metadata rather than transcription.`;
+  }
+  if ([".doc", ".docx", ".odt", ".ppt", ".pptx", ".odp"].includes(extension)) {
+    return `For document content, use { path: ${pathValue}, modality: "text" } or modality: "both" to request visual previews too.`;
+  }
+  return `For ordinary text and code, use { path: ${pathValue} }; for a line range use { path: ${pathValue}, offset: 1, limit: 400 }.`;
+}
+
+function rejectUnknownReadArguments(path: string, argumentNames: readonly string[]) {
+  if (argumentNames.length === 0) return undefined;
+  const corrections = argumentNames.slice(0, 6).map((name) => {
+    const suggestion = closestReadArgument(name);
+    return suggestion ? `${JSON.stringify(name)} (did you mean ${JSON.stringify(suggestion)}?)` : JSON.stringify(name);
+  });
+  const remaining = argumentNames.length - corrections.length;
+  return {
+    content: `Unknown read argument${argumentNames.length === 1 ? "" : "s"}: ${corrections.join(", ")}${remaining > 0 ? `, and ${remaining} more` : ""}. No file was read. ${readArgumentExample(path)}`,
+    isError: true as const,
+  };
+}
 
 function explainLegacyPageTextOffset(
   content: string,
@@ -695,6 +763,9 @@ export const read = definePlugin({
     },
     execute: async (input, execution) => {
       const { path, folder, offset, limit, pages, continuation, sheet, modality, include_images } = input;
+      const unknownArguments = Object.keys(input).filter((key) => !READ_ARGUMENT_NAMES.has(key));
+      const unknownArgumentError = rejectUnknownReadArguments(path, unknownArguments);
+      if (unknownArgumentError) return unknownArgumentError;
       const hasLegacyPageTextOffset = Object.prototype.hasOwnProperty.call(input, "page_text_offset");
       const workspaceFolders = resolvePluginWorkspaceFolders(context, root);
       const [skillRoots, outputRoots] = await Promise.all([

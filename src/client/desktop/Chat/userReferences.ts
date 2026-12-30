@@ -50,9 +50,44 @@ function parseAttachment(line: string): UserAttachmentReference | null {
   };
 }
 
+function extractTrailingQuotedAttachments(content: string): {
+  readonly body: string;
+  readonly suffix: string;
+  readonly attachments: readonly UserAttachmentReference[];
+} {
+  const separator = content.lastIndexOf("\n\n");
+  const candidate = content.slice(separator < 0 ? 0 : separator + 2);
+  const matches = [...candidate.matchAll(/@"([^"\r\n]+)"/g)];
+  if (matches.length === 0) return { body: content, suffix: "", attachments: [] };
+
+  let cursor = 0;
+  const attachments: UserAttachmentReference[] = [];
+  for (const match of matches) {
+    const start = match.index ?? -1;
+    const path = match[1]?.trim();
+    if (start < cursor || candidate.slice(cursor, start).trim() || !path) {
+      return { body: content, suffix: "", attachments: [] };
+    }
+    const isDirectory = /[\\/]$/u.test(path);
+    const normalizedPath = path.replace(/[\\/]+$/u, "");
+    const name = normalizedPath.split(/[\\/]/u).at(-1) || path;
+    attachments.push({ name, path, ...(isDirectory ? { isDirectory: true } : {}) });
+    cursor = start + match[0].length;
+  }
+  if (candidate.slice(cursor).trim()) return { body: content, suffix: "", attachments: [] };
+
+  const suffixStart = separator < 0 ? 0 : separator;
+  return {
+    body: content.slice(0, suffixStart),
+    suffix: content.slice(suffixStart),
+    attachments,
+  };
+}
+
 /** Parse the structured reference header used by the main chat composer. */
 export function parseUserMessage(content: string): ParsedUserMessage {
-  const lines = content.split("\n");
+  const trailingReferences = extractTrailingQuotedAttachments(content);
+  const lines = trailingReferences.body.split("\n");
   const attachments: UserAttachmentReference[] = [];
   const chips: UserReferenceChip[] = [];
   const command = parseCommand(lines[0] ?? "");
@@ -84,9 +119,13 @@ export function parseUserMessage(content: string): ParsedUserMessage {
   }
 
   if (!command && attachments.length === 0 && chips.length === 0) {
+    if (trailingReferences.attachments.length > 0) {
+      return { command, attachments: trailingReferences.attachments, chips, body: lines.join("\n") };
+    }
     return { command: null, attachments: [], chips: [], body: content };
   }
   if (lines[index] === "") index += 1;
+  attachments.push(...trailingReferences.attachments);
   return { command, attachments, chips, body: lines.slice(index).join("\n") };
 }
 
@@ -98,7 +137,10 @@ export function userMessagePlainText(content: string): string {
 
 /** Replace only the authored body while retaining attachment/skill/command headers. */
 export function replaceUserMessageBody(content: string, body: string): string {
-  const parsed = parseUserMessage(content);
-  const header = parsed.body === content ? "" : content.slice(0, content.length - parsed.body.length);
-  return `${header}${body.trim()}`;
+  const trailingReferences = extractTrailingQuotedAttachments(content);
+  const parsed = parseUserMessage(trailingReferences.body);
+  const header = parsed.body === trailingReferences.body
+    ? ""
+    : trailingReferences.body.slice(0, trailingReferences.body.length - parsed.body.length);
+  return `${header}${body.trim()}${trailingReferences.suffix}`;
 }

@@ -35,7 +35,8 @@ export async function readOfficeImagesBytes(bytes: Uint8Array, signal?: AbortSig
   validateZipSize(bytes);
   const entries: string[] = [];
   unzipSync(bytes, { filter(entry) {
-    if (/^(word|ppt|xl)\/media\/[^/]+$/i.test(entry.name) && (!imageNames || imageNames.has(entry.name))) entries.push(entry.name);
+    if (/^(?:(?:word|ppt|xl)\/media|Pictures)\/[^/]+$/i.test(entry.name)
+      && (!imageNames || imageNames.has(entry.name))) entries.push(entry.name);
     return false;
   } });
   const supported = entries.filter((name) => MIME[extname(name).slice(1).toLowerCase()])

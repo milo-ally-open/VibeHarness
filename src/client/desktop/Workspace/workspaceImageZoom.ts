@@ -27,6 +27,19 @@ export function workspaceImageWheelFactor(deltaY: number, deltaMode: number, vie
   return Math.exp(-normalizedDelta * 0.002);
 }
 
+export function attachWorkspaceImageWheelZoom(
+  target: Pick<HTMLElement, "clientHeight" | "addEventListener" | "removeEventListener">,
+  onZoom: (factor: number, x: number, y: number) => void,
+): () => void {
+  const listener: EventListener = (event) => {
+    const wheel = event as WheelEvent;
+    wheel.preventDefault();
+    onZoom(workspaceImageWheelFactor(wheel.deltaY, wheel.deltaMode, target.clientHeight), wheel.clientX, wheel.clientY);
+  };
+  target.addEventListener("wheel", listener, { passive: false });
+  return () => target.removeEventListener("wheel", listener);
+}
+
 /** Scroll adjustment that keeps the same image point under the pointer after a resize. */
 export function workspaceImageAnchorScrollDelta(
   anchor: WorkspaceImageZoomAnchor,

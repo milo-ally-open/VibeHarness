@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { attachmentReferences } from "./composerAttachments.js";
 import { parseUserMessage, replaceUserMessageBody, userMessagePlainText } from "./userReferences.js";
 
 describe("parseUserMessage", () => {
@@ -44,6 +45,39 @@ describe("parseUserMessage", () => {
       attachments: [{ name: "release", path: "E:/project/release/", isDirectory: true }],
       chips: [],
       body: "/deploy production",
+    });
+  });
+
+  test("shows composer file references as attachment chips without changing the Agent message format", () => {
+    const references = attachmentReferences([
+      { name: "spec.pdf", path: "docs/spec.pdf" },
+      { name: "budget.xlsx", path: "reports/final budget.xlsx" },
+      { name: "src", path: "src/" },
+    ]);
+    const message = `Please inspect these files.\n\n${references}`;
+    const parsed = parseUserMessage(message);
+    expect(parsed).toEqual({
+      command: null,
+      attachments: [
+        { name: "spec.pdf", path: "docs/spec.pdf" },
+        { name: "final budget.xlsx", path: "reports/final budget.xlsx" },
+        { name: "src", path: "src/", isDirectory: true },
+      ],
+      chips: [],
+      body: "Please inspect these files.",
+    });
+    expect(userMessagePlainText(message)).toBe("Please inspect these files.");
+    expect(replaceUserMessageBody(message, "Review the file contents"))
+      .toBe(`Review the file contents\n\n${references}`);
+  });
+
+  test("keeps quoted references in authored prose unless the whole trailing section is file references", () => {
+    const message = 'The syntax example is @"docs/example.md" and should stay visible.';
+    expect(parseUserMessage(message)).toEqual({
+      command: null,
+      attachments: [],
+      chips: [],
+      body: message,
     });
   });
 

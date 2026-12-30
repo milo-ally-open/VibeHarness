@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LuMaximize, LuZoomIn, LuZoomOut } from "react-icons/lu";
 import { translate } from "../I18n/i18n.js";
 import {
+  attachWorkspaceImageWheelZoom,
   clampWorkspaceImageScale,
   workspaceImageAnchorScrollDelta,
   WORKSPACE_IMAGE_MAX_SCALE,
   WORKSPACE_IMAGE_MIN_SCALE,
-  workspaceImageWheelFactor,
   type WorkspaceImageZoomAnchor,
 } from "./workspaceImageZoom.js";
 
@@ -58,12 +58,7 @@ export function WorkspaceImagePreview({ url, path }: { readonly url: string; rea
   useEffect(() => {
     const view = viewport.current;
     if (!view) return;
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault();
-      changeZoom(workspaceImageWheelFactor(event.deltaY, event.deltaMode, view.clientHeight), event.clientX, event.clientY);
-    };
-    view.addEventListener("wheel", wheel, { passive: false });
-    return () => view.removeEventListener("wheel", wheel);
+    return attachWorkspaceImageWheelZoom(view, (factor, x, y) => changeZoom(factor, x, y));
   }, [scale]);
   return <div className="workspace-image-preview">
     <div className="workspace-image-preview__toolbar">

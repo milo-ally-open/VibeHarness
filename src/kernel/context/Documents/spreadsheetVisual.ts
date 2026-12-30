@@ -3,6 +3,9 @@ import { unzipSync } from "fflate";
 import { validateZipSize } from "./officeDocument.js";
 
 const MAX_RELATIONSHIP_XML_BYTES = 256 * 1024;
+// ODS content.xml contains both sheet data and drawing references. Keep visual
+// discovery bounded even when the containing archive is near its larger limit.
+const MAX_ODS_CONTENT_XML_BYTES = 16 * 1024 * 1024;
 
 function xmlValue(value: string): string {
   return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (entity, code: string) => {
@@ -19,9 +22,74 @@ function attributes(tag: string): Record<string, string> {
   return result;
 }
 
-function xmlPart(bytes: Uint8Array, path: string): string {
-  const parts = unzipSync(bytes, { filter: (entry) => entry.name === path && entry.originalSize <= MAX_RELATIONSHIP_XML_BYTES });
+function xmlPart(bytes: Uint8Array, path: string, maxBytes = MAX_RELATIONSHIP_XML_BYTES): string {
+  const parts = unzipSync(bytes, { filter: (entry) => entry.name === path && entry.originalSize <= maxBytes });
   return parts[path] ? new TextDecoder().decode(parts[path]) : "";
+}
+
+function attributeByLocalName(attributes: Record<string, string>, name: string): string | undefined {
+  return Object.entries(attributes).find(([key]) => key === name || key.endsWith(`:${name}`))?.[1];
+}
+
+function normalizeOdsImageReference(href: string | undefined): string | undefined {
+  if (!href || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href) || /[\\?#\u0000-\u001f]/.test(href)) return undefined;
+  let decoded: string;
+  try { decoded = decodeURIComponent(href); } catch { return undefined; }
+  if (decoded.startsWith("/") || /[\\?#\u0000-\u001f]/.test(decoded)) return undefined;
+  const path = posix.normalize(decoded);
+  const segments = path.split("/");
+  if (segments.length !== 2 || segments[0]?.toLowerCase() !== "pictures"
+    || !segments[1] || segments[1] === "." || segments[1] === "..") return undefined;
+  return path;
+}
+
+function odsSheetImages(xml: string, sheet?: string): ReadonlySet<string> {
+  const tableTag = /<(\/?)\s*(?:[\w.-]+:)?table(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+  const images = new Set<string>();
+  let depth = 0;
+  let selectedTable = false;
+  let selectedTableStart = 0;
+  let selectedTableFound = false;
+
+  for (const match of xml.matchAll(tableTag)) {
+    const closing = match[1] === "/";
+    const attributesText = match[2] ?? "";
+    const selfClosing = !closing && /\/\s*$/.test(attributesText);
+    if (closing) {
+      if (depth === 0) continue;
+      depth -= 1;
+      if (depth === 0 && selectedTable) {
+        const imageTag = /<(?:[\w.-]+:)?image(?=[\s/>])((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+        const tableEnd = match.index ?? selectedTableStart;
+        imageTag.lastIndex = selectedTableStart;
+        let imageMatch: RegExpExecArray | null;
+        while ((imageMatch = imageTag.exec(xml)) && imageMatch.index < tableEnd) {
+          const href = attributeByLocalName(attributes(imageMatch[1] ?? ""), "href");
+          const path = normalizeOdsImageReference(href);
+          if (path) images.add(path);
+        }
+        return images;
+      }
+      continue;
+    }
+
+    if (depth === 0) {
+      const tableName = attributeByLocalName(attributes(attributesText), "name");
+      selectedTable = !selectedTableFound && (sheet === undefined || tableName === sheet);
+      if (selectedTable) {
+        selectedTableFound = true;
+        selectedTableStart = (match.index ?? 0) + match[0].length;
+      }
+      if (selfClosing) {
+        if (selectedTable) return images;
+        continue;
+      }
+      depth = 1;
+      continue;
+    }
+    if (!selfClosing) depth += 1;
+  }
+  return images;
 }
 
 function relationshipPath(part: string): string {
@@ -47,6 +115,8 @@ function relationships(bytes: Uint8Array, part: string) {
 export function spreadsheetImageNames(bytes: Uint8Array, sheet?: string): ReadonlySet<string> | undefined {
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return undefined;
   validateZipSize(bytes);
+  const odsContent = xmlPart(bytes, "content.xml", MAX_ODS_CONTENT_XML_BYTES);
+  if (odsContent) return odsSheetImages(odsContent, sheet);
   const workbook = "xl/workbook.xml";
   const sheets = [...xmlPart(bytes, workbook).matchAll(/<(?:[\w.-]+:)?sheet\b[^>]*>/g)].map(([tag]) => attributes(tag));
   const selected = sheet === undefined ? sheets[0] : sheets.find((entry) => entry.name === sheet);
