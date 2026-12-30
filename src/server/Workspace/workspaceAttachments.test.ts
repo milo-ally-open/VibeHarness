@@ -1,12 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   hasAttachmentStorageHeadroom,
+  MAX_STREAM_ATTACHMENT_BYTES,
   MIN_ATTACHMENT_FREE_SPACE_BYTES,
   saveWorkspaceAttachment,
+  streamWorkspaceAttachment,
 } from "./workspaceAttachments.js";
 
 const roots: string[] = [];
@@ -50,6 +53,48 @@ test("attachment uploads preserve the one GiB free-space reserve", () => {
   expect(hasAttachmentStorageHeadroom(MIN_ATTACHMENT_FREE_SPACE_BYTES + 100, 100)).toBe(true);
   expect(hasAttachmentStorageHeadroom(MIN_ATTACHMENT_FREE_SPACE_BYTES + 99, 100)).toBe(false);
   expect(hasAttachmentStorageHeadroom(Number.NaN, 0)).toBe(false);
+});
+
+test("streams small uploads without a content length and preserves their bytes", async () => {
+  const path = await root();
+  const expected = Buffer.from([0, 1, 2, 255]);
+  const request = {
+    headers: {},
+    async *[Symbol.asyncIterator]() { yield expected.subarray(0, 2); yield expected.subarray(2); },
+  } as unknown as IncomingMessage;
+
+  const attachment = await streamWorkspaceAttachment(path, "data.bin", request);
+
+  expect(await readFile(join(path, attachment.path))).toEqual(expected);
+});
+
+test("rejects an oversized declared stream before reading it or creating attachment data", async () => {
+  const path = await root();
+  let consumed = false;
+  const request = {
+    headers: { "content-length": String(MAX_STREAM_ATTACHMENT_BYTES + 1) },
+    async *[Symbol.asyncIterator]() { consumed = true; yield Buffer.from("too large"); },
+  } as unknown as IncomingMessage;
+
+  await expect(streamWorkspaceAttachment(path, "large.bin", request)).rejects.toThrow("512 MiB limit");
+
+  expect(consumed).toBe(false);
+  await expect(readdir(join(path, ".vibeharness", "attachments"))).rejects.toThrow();
+});
+
+test("removes a partial stream when the request fails", async () => {
+  const path = await root();
+  const request = {
+    headers: {},
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.from("partial");
+      throw new Error("request interrupted");
+    },
+  } as unknown as IncomingMessage;
+
+  await expect(streamWorkspaceAttachment(path, "partial.bin", request)).rejects.toThrow("request interrupted");
+
+  expect(await readdir(join(path, ".vibeharness", "attachments"))).toEqual([".gitignore"]);
 });
 
 test("rejects traversal, invalid encodings, and Windows device names", async () => {
