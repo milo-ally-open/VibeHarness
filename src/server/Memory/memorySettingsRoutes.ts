@@ -41,7 +41,9 @@ export async function handleMemorySettingsRoutes(input: {
 
   const service = runtime.get(MemorySettingsServiceToken);
   if (request.method === "GET") {
-    sendJson(response, 200, service.getSettings());
+    const settings = await readMemorySettings(settingsPath);
+    service.setSettings(settings);
+    sendJson(response, 200, settings);
     return true;
   }
   if (request.method !== "POST") return false;

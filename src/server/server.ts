@@ -16,6 +16,7 @@ import { ReloadManagerToken } from "@vibeharness/system/hmr";
 import {
   configureDesktopBrowserHost,
   BackgroundJobsToken,
+  MemorySettingsServiceToken,
   assertBundledToolRuntimes,
   createAgentHarness,
   generateCommitMessage,
@@ -2019,6 +2020,10 @@ export async function startServer(options: {
     },
     onCommandsChange: () => {
       broadcast("commands-changed", { reason: "watcher" });
+    },
+    onMemorySettingsChange: async () => {
+      const settings = await readMemorySettings(memorySettingsPath);
+      runtime.get(MemorySettingsServiceToken).setSettings(settings);
     },
   });
   automationScheduler.start();

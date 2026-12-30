@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRuntimeConfigWatcher } from "./configWatcher.js";
@@ -157,6 +157,48 @@ test("watches newly created .agents and .codex files and local plugin sources", 
     const beforeDelete = skills;
     await rm(join(skillDir, "SKILL.md"));
     await waitFor(() => skills > beforeDelete);
+  } finally {
+    watcher.close();
+  }
+}, 15_000);
+
+test("detects atomic replacement of the shared memory settings file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-memory-settings-watch-"));
+  tempDirs.push(root);
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  const config = join(root, "config");
+  const configVibeHarness = join(config, "VibeHarness");
+  await Promise.all([
+    mkdir(workspace, { recursive: true }),
+    mkdir(home, { recursive: true }),
+    mkdir(configVibeHarness, { recursive: true }),
+  ]);
+
+  let changes = 0;
+  const watcher = createRuntimeConfigWatcher({
+    workspaceRoot: workspace,
+    homeDirectory: home,
+    configDirectory: config,
+    userExtensionRoot: join(root, "extensions"),
+    onMcpChange: async () => {},
+    onExtensionsChange: async () => {},
+    onMemorySettingsChange: () => { changes += 1; },
+    debounceMs: 10,
+  }, { watchDirectory: () => undefined, pollingIntervalMs: 25 });
+
+  try {
+    const settingsPath = join(configVibeHarness, "memory.json");
+    const firstTempPath = `${settingsPath}.first.tmp`;
+    await writeFile(firstTempPath, JSON.stringify({ enabled: false, autoExtract: false }));
+    await rename(firstTempPath, settingsPath);
+    await waitFor(() => changes > 0);
+
+    const beforeReplacement = changes;
+    const replacementTempPath = `${settingsPath}.replacement.tmp`;
+    await writeFile(replacementTempPath, JSON.stringify({ enabled: true, autoExtract: false }));
+    await rename(replacementTempPath, settingsPath);
+    await waitFor(() => changes > beforeReplacement);
   } finally {
     watcher.close();
   }

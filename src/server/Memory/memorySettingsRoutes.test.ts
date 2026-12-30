@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import {
   MemorySettingsServiceToken,
   memorySettings,
 } from "../../kernel/context/Memory/memorySettings.js";
+import { createRuntimeConfigWatcher } from "../Runtime/configWatcher.js";
 import { handleMemorySettingsRoutes, readMemorySettings } from "./memorySettingsRoutes.js";
 
 const temporaryDirectories: string[] = [];
@@ -44,6 +45,15 @@ async function callRoute(input: {
     settingsPath: input.settingsPath,
   });
   return { handled, status, body: responseBody ? JSON.parse(responseBody) as unknown : undefined };
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for memory settings to sync`);
 }
 
 test("memory settings routes validate, persist, and restore host settings", async () => {
@@ -118,7 +128,7 @@ test("unreadable or malformed settings do not re-enable saved context", async ()
 test("memory setting changes are visible to every runtime sharing the settings file", async () => {
   const root = await mkdtemp(join(tmpdir(), "vibeharness-memory-settings-shared-"));
   temporaryDirectories.push(root);
-  const settingsPath = join(root, "memory.json");
+  const settingsPath = join(root, "config", "VibeHarness", "memory.json");
   const initialSettings = await readMemorySettings(settingsPath);
   const runtimeA = await createRuntime({
     plugins: [{ plugin: memorySettings, config: initialSettings }],
@@ -126,6 +136,25 @@ test("memory setting changes are visible to every runtime sharing the settings f
   const runtimeB = await createRuntime({
     plugins: [{ plugin: memorySettings, config: initialSettings }],
   });
+  const workspace = join(root, "workspace");
+  const home = join(root, "home");
+  await Promise.all([
+    mkdir(workspace, { recursive: true }),
+    mkdir(home, { recursive: true }),
+  ]);
+  const watcher = createRuntimeConfigWatcher({
+    workspaceRoot: workspace,
+    homeDirectory: home,
+    configDirectory: join(root, "config"),
+    userExtensionRoot: join(root, "extensions"),
+    onMcpChange: async () => {},
+    onExtensionsChange: async () => {},
+    onMemorySettingsChange: async () => {
+      const settings = await readMemorySettings(settingsPath);
+      runtimeA.get(MemorySettingsServiceToken).setSettings(settings);
+    },
+    debounceMs: 10,
+  }, { watchDirectory: () => undefined, pollingIntervalMs: 25 });
 
   try {
     const saved = await callRoute({
@@ -136,9 +165,22 @@ test("memory setting changes are visible to every runtime sharing the settings f
     });
     expect(saved.body).toEqual({ enabled: false, autoExtract: false });
 
+    await waitFor(() => runtimeA.get(MemorySettingsServiceToken).getSettings().enabled === false);
+    expect(runtimeA.get(MemorySettingsServiceToken).getSettings()).toEqual({
+      enabled: false,
+      autoExtract: false,
+    });
+
+    runtimeA.get(MemorySettingsServiceToken).setSettings({ enabled: true, autoExtract: true });
+
     const readFromOtherRuntime = await callRoute({ runtime: runtimeA, settingsPath, method: "GET" });
     expect(readFromOtherRuntime.body).toEqual({ enabled: false, autoExtract: false });
+    expect(runtimeA.get(MemorySettingsServiceToken).getSettings()).toEqual({
+      enabled: false,
+      autoExtract: false,
+    });
   } finally {
+    watcher.close();
     await runtimeA.dispose();
     await runtimeB.dispose();
   }

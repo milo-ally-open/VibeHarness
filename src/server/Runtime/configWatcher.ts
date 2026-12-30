@@ -13,6 +13,7 @@ export interface ConfigWatcherOptions {
   readonly onExtensionsChange: () => Promise<void>;
   readonly onSkillsChange?: () => Promise<void> | void;
   readonly onCommandsChange?: () => Promise<void> | void;
+  readonly onMemorySettingsChange?: () => Promise<void> | void;
   readonly debounceMs?: number;
 }
 
@@ -21,7 +22,7 @@ export interface ConfigWatcher {
   close(): void;
 }
 
-type ConfigSource = { path: string; kind: "mcp" | "extensions" | "skills" | "commands" };
+type ConfigSource = { path: string; kind: "mcp" | "extensions" | "skills" | "commands" | "memorySettings" };
 
 function safeWatch(
   target: string,
@@ -87,6 +88,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
   let pendingExtensions = false;
   let pendingSkills = false;
   let pendingCommands = false;
+  let pendingMemorySettings = false;
   let queue = Promise.resolve();
 
   const schedule = (changes: {
@@ -94,13 +96,15 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
     readonly extensions?: boolean;
     readonly skills?: boolean;
     readonly commands?: boolean;
+    readonly memorySettings?: boolean;
   }): void => {
     if (closed) return;
     if (changes.mcp) pendingMcp = true;
     if (changes.extensions) pendingExtensions = true;
     if (changes.skills) pendingSkills = true;
     if (changes.commands) pendingCommands = true;
-    if (!pendingMcp && !pendingExtensions && !pendingSkills && !pendingCommands) return;
+    if (changes.memorySettings) pendingMemorySettings = true;
+    if (!pendingMcp && !pendingExtensions && !pendingSkills && !pendingCommands && !pendingMemorySettings) return;
     if (timer) return;
     timer = setTimeout(() => {
       timer = undefined;
@@ -109,10 +113,12 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
       const runExtensions = pendingExtensions;
       const runSkills = pendingSkills;
       const runCommands = pendingCommands;
+      const runMemorySettings = pendingMemorySettings;
       pendingMcp = false;
       pendingExtensions = false;
       pendingSkills = false;
       pendingCommands = false;
+      pendingMemorySettings = false;
       queue = queue.then(async () => {
         if (closed) return;
         syncDirectoryWatchers();
@@ -129,6 +135,9 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
         }
         if (runCommands || runExtensions) {
           await Promise.resolve().then(() => options.onCommandsChange?.()).catch(() => undefined);
+        }
+        if (runMemorySettings) {
+          await Promise.resolve().then(() => options.onMemorySettingsChange?.()).catch(() => undefined);
         }
       }).catch(() => undefined);
     }, debounceMs);
@@ -335,6 +344,9 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
         syncDirectoryWatchers();
         schedule({ commands: true });
       }
+      if (name === null || name === "memory.json" || name.startsWith("memory.json.")) {
+        schedule({ memorySettings: true });
+      }
     });
     ensureWatcher("cfg-commands", configCommandsDir, true, () => {
       schedule({ commands: true });
@@ -364,6 +376,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
       add(root, ".vibeharness/commands", "commands");
     }
     add(configDirectory, "VibeHarness/extensions-state.json", "extensions");
+    add(configDirectory, "VibeHarness/memory.json", "memorySettings");
     add(configDirectory, "VibeHarness/extensions", "extensions");
     add(configDirectory, "VibeHarness/commands", "commands");
     sources.push({ path: userExtensionRoot, kind: "extensions" });
@@ -376,7 +389,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
     ignoredNames: IGNORED_ENTRY_NAMES,
     intervalMs: dependencies.pollingIntervalMs ?? 3_000,
     onChange: (paths) => {
-      const changes = new Set<"mcp" | "extensions" | "skills" | "commands">();
+      const changes = new Set<"mcp" | "extensions" | "skills" | "commands" | "memorySettings">();
       for (const source of pollingSources()) {
         if (paths.some((path) => {
           const part = relative(source.path, path);
@@ -387,6 +400,7 @@ export function createRuntimeConfigWatcher(options: ConfigWatcherOptions, depend
       schedule({
         mcp: changes.has("mcp"), extensions: changes.has("extensions"),
         skills: changes.has("skills"), commands: changes.has("commands"),
+        memorySettings: changes.has("memorySettings"),
       });
     },
   });
