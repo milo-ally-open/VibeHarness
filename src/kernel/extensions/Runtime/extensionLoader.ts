@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import {
+  defineTool,
   definePlugin,
   BeforeToolCallHookRegistryToken,
   ToolCatalogToken,
@@ -96,11 +97,14 @@ export async function createExtensionPlugin(
       },
       registerTool(tool) {
         requirePermission(extension, "tools");
-        validateExtensionTool(tool, extension.manifest.id);
-        const ownedTool = wrapTool(tool, context);
+        const registeredTool = tool.program === undefined
+          ? defineTool(tool)
+          : tool as Tool<unknown>;
+        validateExtensionTool(registeredTool, extension.manifest.id);
+        const ownedTool = wrapTool(registeredTool, context);
         const registration = catalog.register(ownedTool, owner);
         registrations.push(registration);
-        tools.push(tool.definition.name);
+        tools.push(registeredTool.definition.name);
       },
       beforeToolCall(hook) {
         requirePermission(extension, "tool-hooks");

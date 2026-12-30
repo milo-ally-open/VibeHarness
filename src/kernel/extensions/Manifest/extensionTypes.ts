@@ -62,8 +62,16 @@ export type ExtensionManifest = {
   readonly main?: string;
 };
 
+/**
+ * A plugin tool may omit ToolProgram when it only needs to execute calls.
+ * The host supplies the standard inspect-only program in that case.
+ */
+export type ExtensionTool<Args = unknown> = Omit<Tool<Args>, "program"> & {
+  readonly program?: Tool<Args>["program"];
+};
+
 export type ExtensionToolApi = {
-  registerTool(tool: Tool<unknown>): void;
+  registerTool<Args>(tool: ExtensionTool<Args>): void;
   beforeToolCall(hook: BeforeToolCallHook): void;
   afterToolCall(hook: AfterToolCallHook): void;
   on<Event extends ExtensionHook>(

@@ -1,6 +1,6 @@
 # SDK 与扩展开发
 
-> 本文介绍如何通过 `@vibeharness/sdk` 独立组装 Agent runtime。若要开发可从桌面端导入的插件，请看 [插件开发指南](./PLUGIN_DEVELOPMENT.md)，其中包含可运行的 MCP + Skill 起步示例。两种入口的清单、生命周期和运行环境不同。
+> 本文介绍如何通过 `@vibeharness/sdk` 独立组装 Agent runtime。若要开发可从桌面端导入的插件，请看 [插件开发指南](./PLUGIN_DEVELOPMENT.md) 与其中的 [桌面工具](../examples/plugins/desktop-tool-starter/README.md)、[MCP + Skill](../examples/plugins/mcp-skill-starter/README.md) 起步示例。两种入口的清单、生命周期和运行环境不同。
 
 ## 🧩 SDK 与扩展生态
 
