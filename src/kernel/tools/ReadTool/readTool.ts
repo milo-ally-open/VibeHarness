@@ -15,7 +15,12 @@ import { StringDecoder } from "node:string_decoder";
 import { z } from "zod";
 import { recordRead } from "../../context/ReadState/readState.js";
 import { MAX_PDF_BYTES, MAX_PDF_PAGES_PER_REQUEST, readPdfTextBytes } from "../../context/Pdf/pdf.js";
-import { isOfficeDocument, MAX_DOCUMENT_BYTES, readOfficeDocumentBytes } from "../../context/Documents/officeDocument.js";
+import {
+  createOfficeDocumentCache,
+  isOfficeDocument,
+  MAX_DOCUMENT_BYTES,
+  readOfficeDocumentBytes,
+} from "../../context/Documents/officeDocument.js";
 import { inspectVideo } from "../VideoTool/video.js";
 import { ModelVisionCache } from "../modelVision.js";
 import { readAudioMetadata } from "./audioMetadata.js";
@@ -602,6 +607,7 @@ async function readWorkspaceFileImpl(
     const extension = extname(target).toLowerCase();
     const isDelimited = extension === ".csv" || extension === ".tsv";
     const isOpenDocument = extension === ".odt" || extension === ".odp";
+    const documentCache = createOfficeDocumentCache();
     if (isOpenDocument && options.pages) {
       throw new TypeError("Page selection is unavailable for ODT/ODP. Read structured text with offset/limit and omit pages; visual mode can include embedded images.");
     }
@@ -611,12 +617,12 @@ async function readWorkspaceFileImpl(
     if (wantsImage && explicitVisual && !isDelimited && !selectedSheet && !isOpenDocument) {
       try {
         const { renderOfficePagesBytes } = await import("../../context/Documents/officePages.js");
-        const rendered = await renderOfficePagesBytes(bytes, options.pages, options.signal, options.maxImages);
+        const rendered = await renderOfficePagesBytes(bytes, options.pages, options.signal, options.maxImages, documentCache);
         const content = wantsText ? await readOfficeDocumentBytes(bytes, extension, {
           offset, limit, budgetTokens: options.budgetTokens ?? MAX_READ_OUTPUT_TOKENS, maxChars: MAX_READ_OUTPUT_CHARS,
           ...(options.sheet && [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods"].includes(extension) ? { sheet: options.sheet } : {}),
           ...(options.signal ? { signal: options.signal } : {}),
-        }) : "Office visual preview.";
+        }, documentCache) : "Office visual preview.";
         await recordRead(target, sourceHash);
         return { content: content + `\nLocally rendered Office preview (layout may differ). Visual pages attached: ${rendered.images.map((image) => image.label).join(", ")}.`
           + (rendered.omitted.length ? ` Remaining pages: ${rendered.omitted.join(", ")}. Request them with pages.` : ""), images: rendered.images };
@@ -632,16 +638,16 @@ async function readWorkspaceFileImpl(
       ...(options.sheet && [".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv"].includes(extname(target).toLowerCase())
         ? { sheet: options.sheet } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
-    });
+    }, documentCache);
     await recordRead(target, sourceHash);
     if (wantsImage && selectedSheet) {
       const { renderTextPreview } = await import("./textVisual.js");
       const { spreadsheetImageNames } = await import("../../context/Documents/spreadsheetVisual.js");
       const { readOfficeImagesBytes } = await import("../../context/Documents/officeVisual.js");
-      const names = spreadsheetImageNames(bytes, options.sheet);
+      const names = spreadsheetImageNames(bytes, options.sheet, documentCache);
       const maxImages = Math.max(1, options.maxImages ?? 8);
       const embedded = names?.size
-        ? await readOfficeImagesBytes(bytes, options.signal, maxImages, names)
+        ? await readOfficeImagesBytes(bytes, options.signal, maxImages, names, documentCache)
         : { images: [], skipped: 0 };
       const images = embedded.images.length >= maxImages
         ? embedded.images
@@ -653,7 +659,7 @@ async function readWorkspaceFileImpl(
     if (wantsImage && [".docx", ".pptx", ".odt", ".odp", ".xlsx", ".xlsm", ".xlsb", ".ods"].includes(extension)) {
       try {
         const { readOfficeImagesBytes } = await import("../../context/Documents/officeVisual.js");
-        const { images, skipped } = await readOfficeImagesBytes(bytes, options.signal, options.maxImages);
+        const { images, skipped } = await readOfficeImagesBytes(bytes, options.signal, options.maxImages, undefined, documentCache);
         const previews = images.length ? images : [(await import("./textVisual.js")).renderTextPreview(target, content)];
         return {
           content: (wantsText ? content : "Office preview.") + (layoutFailure ? `\nPage rendering unavailable: ${layoutFailure}. Showing extracted content instead.` : "") + (images.length ? `\nEmbedded images attached: ${images.map((image) => image.label).join(", ")}.` : "\nGenerated text preview attached.")

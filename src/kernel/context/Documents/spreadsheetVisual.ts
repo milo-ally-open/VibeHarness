@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import { unzipSync } from "fflate";
-import { validateZipSize } from "./officeDocument.js";
+import { validateZipSize, type OfficeDocumentCache } from "./officeDocument.js";
 
 const MAX_RELATIONSHIP_XML_BYTES = 256 * 1024;
 // ODS content.xml contains both sheet data and drawing references. Keep visual
@@ -112,9 +112,13 @@ function relationships(bytes: Uint8Array, part: string) {
 }
 
 /** Follow OOXML relationships so a selected sheet never exposes another sheet's pictures. */
-export function spreadsheetImageNames(bytes: Uint8Array, sheet?: string): ReadonlySet<string> | undefined {
+export function spreadsheetImageNames(
+  bytes: Uint8Array,
+  sheet?: string,
+  cache?: OfficeDocumentCache,
+): ReadonlySet<string> | undefined {
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) return undefined;
-  validateZipSize(bytes);
+  validateZipSize(bytes, cache);
   const odsContent = xmlPart(bytes, "content.xml", MAX_ODS_CONTENT_XML_BYTES);
   if (odsContent) return odsSheetImages(odsContent, sheet);
   const workbook = "xl/workbook.xml";

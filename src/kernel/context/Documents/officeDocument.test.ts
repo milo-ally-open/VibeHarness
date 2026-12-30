@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { strToU8, zipSync } from "fflate";
 import * as xlsx from "@e965/xlsx";
 import {
+  createOfficeDocumentCache,
   isOfficeDocument,
   parseReamOfficeDocument,
   readOfficeDocument,
@@ -53,13 +54,30 @@ test("extracts Word paragraphs from an OOXML document", async () => {
   };
   const bytes = zipSync(Object.fromEntries(Object.entries(xml).map(([key, value]) => [key, strToU8(value)])));
   const file = await temporaryFile("sample.docx", bytes);
-  const firstParse = parseReamOfficeDocument(bytes);
-  expect(parseReamOfficeDocument(bytes)).toBe(firstParse);
-  const firstMarkdown = readReamOfficeMarkdown(bytes);
-  expect(readReamOfficeMarkdown(bytes)).toBe(firstMarkdown);
+  const cache = createOfficeDocumentCache();
+  const firstParse = parseReamOfficeDocument(bytes, cache);
+  expect(parseReamOfficeDocument(bytes, cache)).toBe(firstParse);
+  const firstMarkdown = readReamOfficeMarkdown(bytes, cache);
+  expect(readReamOfficeMarkdown(bytes, cache)).toBe(firstMarkdown);
   expect(await firstMarkdown).toContain("Office sample 中文");
-  expect(await readOfficeDocumentBytes(bytes, ".docx", options)).toContain("Office sample 中文");
+  expect(await readOfficeDocumentBytes(bytes, ".docx", options, cache)).toContain("Office sample 中文");
   expect(await readOfficeDocument(file, options)).toContain("Office sample 中文");
+});
+
+test("a later read sees updated content when a caller reuses a mutable byte buffer", async () => {
+  const makeDocument = (text: string) => zipSync({
+    "[Content_Types].xml": strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    "_rels/.rels": strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    "word/document.xml": strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p><w:sectPr/></w:body></w:document>`),
+  }, { level: 0 });
+  const original = makeDocument("Alpha sample 中文");
+  const updated = makeDocument("Bravo sample 中文");
+  expect(updated.byteLength).toBe(original.byteLength);
+
+  const bytes = new Uint8Array(original);
+  expect(await readOfficeDocumentBytes(bytes, ".docx", options)).toContain("Alpha sample 中文");
+  bytes.set(updated);
+  expect(await readOfficeDocumentBytes(bytes, ".docx", options)).toContain("Bravo sample 中文");
 });
 
 test("reads OpenDocument text with headings, inline spans, spaces, and safe entity handling", async () => {

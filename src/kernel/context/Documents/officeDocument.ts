@@ -13,9 +13,21 @@ const MAX_SHEET_COLUMNS = 128;
 const SPREADSHEETS = new Set([".xlsx", ".xls", ".xlsm", ".xlsb", ".ods", ".csv", ".tsv"]);
 const DOCUMENTS = new Set([".docx", ".doc", ".pptx", ".ppt", ".odt", ".odp"]);
 const MAX_OPEN_DOCUMENT_CONTENT_BYTES = 32 * 1024 * 1024;
-const validatedArchives = new WeakSet<Uint8Array>();
-const parsedDocuments = new WeakMap<Uint8Array, Promise<ReamDocument>>();
-const markdownDocuments = new WeakMap<Uint8Array, Promise<string>>();
+
+/** Caches are scoped to one read operation so mutable buffers cannot retain stale results across calls. */
+export type OfficeDocumentCache = {
+  readonly validatedArchives: WeakSet<Uint8Array>;
+  readonly parsedDocuments: WeakMap<Uint8Array, Promise<ReamDocument>>;
+  readonly markdownDocuments: WeakMap<Uint8Array, Promise<string>>;
+};
+
+export function createOfficeDocumentCache(): OfficeDocumentCache {
+  return {
+    validatedArchives: new WeakSet(),
+    parsedDocuments: new WeakMap(),
+    markdownDocuments: new WeakMap(),
+  };
+}
 
 export function isOfficeDocument(path: string): boolean {
   const extension = extname(path).toLowerCase();
@@ -40,41 +52,46 @@ export async function readOfficeDocument(file: string, options: OfficeReadOption
 }
 
 /** Share the source buffer with visual extraction and avoid rereading the document. */
-export async function readOfficeDocumentBytes(bytes: Uint8Array, extension: string, options: OfficeReadOptions): Promise<string> {
+export async function readOfficeDocumentBytes(
+  bytes: Uint8Array,
+  extension: string,
+  options: OfficeReadOptions,
+  cache?: OfficeDocumentCache,
+): Promise<string> {
   if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new RangeError("Office document exceeds the 32 MiB extraction limit.");
   options.signal?.throwIfAborted();
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes);
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes, cache);
   if (SPREADSHEETS.has(extension)) return readSpreadsheet(bytes, extension, options);
   if (options.sheet) throw new Error("The sheet parameter is only available for spreadsheets.");
   if (extension === ".odt" || extension === ".odp") {
     return sliceText(readOpenDocumentText(bytes, extension), options);
   }
-  const markdown = await readReamOfficeMarkdown(bytes);
+  const markdown = await readReamOfficeMarkdown(bytes, cache);
   options.signal?.throwIfAborted();
   return sliceText(markdown, options);
 }
 
 /** Parse each immutable source buffer once while it is being used by Read. */
-export function parseReamOfficeDocument(bytes: Uint8Array): Promise<ReamDocument> {
-  const cached = parsedDocuments.get(bytes);
+export function parseReamOfficeDocument(bytes: Uint8Array, cache?: OfficeDocumentCache): Promise<ReamDocument> {
+  const cached = cache?.parsedDocuments.get(bytes);
   if (cached) return cached;
   const promise = import("reamkit").then(({ Ream }) => Ream.parse(bytes));
-  parsedDocuments.set(bytes, promise);
-  void promise.catch(() => {
-    if (parsedDocuments.get(bytes) === promise) parsedDocuments.delete(bytes);
+  cache?.parsedDocuments.set(bytes, promise);
+  if (cache) void promise.catch(() => {
+    if (cache.parsedDocuments.get(bytes) === promise) cache.parsedDocuments.delete(bytes);
   });
   return promise;
 }
 
 /** Reuse Markdown conversion for text extraction and visual font selection. */
-export function readReamOfficeMarkdown(bytes: Uint8Array): Promise<string> {
-  const cached = markdownDocuments.get(bytes);
+export function readReamOfficeMarkdown(bytes: Uint8Array, cache?: OfficeDocumentCache): Promise<string> {
+  const cached = cache?.markdownDocuments.get(bytes);
   if (cached) return cached;
-  const promise = parseReamOfficeDocument(bytes)
+  const promise = parseReamOfficeDocument(bytes, cache)
     .then(async (document) => new TextDecoder().decode(await document.convert("md", { images: "drop" })));
-  markdownDocuments.set(bytes, promise);
-  void promise.catch(() => {
-    if (markdownDocuments.get(bytes) === promise) markdownDocuments.delete(bytes);
+  cache?.markdownDocuments.set(bytes, promise);
+  if (cache) void promise.catch(() => {
+    if (cache.markdownDocuments.get(bytes) === promise) cache.markdownDocuments.delete(bytes);
   });
   return promise;
 }
@@ -209,8 +226,8 @@ function appendOpenDocumentParagraph(
   if (text) paragraphs.push(paragraph.heading ? `# ${text}` : text);
 }
 
-export function validateZipSize(bytes: Uint8Array): void {
-  if (validatedArchives.has(bytes)) return;
+export function validateZipSize(bytes: Uint8Array, cache?: OfficeDocumentCache): void {
+  if (cache?.validatedArchives.has(bytes)) return;
   let total = 0;
   let entries = 0;
   unzipSync(bytes, { filter: (entry) => {
@@ -221,7 +238,7 @@ export function validateZipSize(bytes: Uint8Array): void {
     }
     return false;
   } });
-  validatedArchives.add(bytes);
+  cache?.validatedArchives.add(bytes);
 }
 
 function sliceText(text: string, options: {

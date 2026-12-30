@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import type { ImageAttachment } from "@vibeharness/sdk";
-import { parseReamOfficeDocument, readReamOfficeMarkdown, validateZipSize } from "./officeDocument.js";
+import {
+  createOfficeDocumentCache,
+  parseReamOfficeDocument,
+  readReamOfficeMarkdown,
+  validateZipSize,
+  type OfficeDocumentCache,
+} from "./officeDocument.js";
 import { renderPdfBytes } from "../Pdf/pdfVisual.js";
 
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
@@ -44,18 +50,24 @@ export async function renderOfficePages(file: string, pages?: string, signal?: A
   const info = await stat(file);
   if (!info.isFile() || info.size > MAX_SOURCE_BYTES) throw new RangeError("Office page preview is limited to 16 MiB files.");
   const bytes = await readFile(file, signal ? { signal } : undefined);
-  return renderOfficePagesBytes(bytes, pages, signal, maxImages);
+  return renderOfficePagesBytes(bytes, pages, signal, maxImages, createOfficeDocumentCache());
 }
 
-export async function renderOfficePagesBytes(bytes: Uint8Array, pages?: string, signal?: AbortSignal, maxImages = 8): Promise<Pages> {
+export async function renderOfficePagesBytes(
+  bytes: Uint8Array,
+  pages?: string,
+  signal?: AbortSignal,
+  maxImages = 8,
+  documentCache: OfficeDocumentCache = createOfficeDocumentCache(),
+): Promise<Pages> {
   if (bytes.byteLength > MAX_SOURCE_BYTES) throw new RangeError("Office page preview is limited to 16 MiB files.");
   signal?.throwIfAborted();
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes);
+  if (bytes[0] === 0x50 && bytes[1] === 0x4b) validateZipSize(bytes, documentCache);
   const key = createHash("sha256").update(bytes).update(`\0${pages ?? ""}\0${maxImages}`).digest("hex");
   const cached = cache.get(key);
   if (cached) { cache.delete(key); cache.set(key, cached); return cached; }
-  const document = await parseReamOfficeDocument(bytes);
-  const text = await readReamOfficeMarkdown(bytes);
+  const document = await parseReamOfficeDocument(bytes, documentCache);
+  const text = await readReamOfficeMarkdown(bytes, documentCache);
   const font = await localFont(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/u.test(text));
   signal?.throwIfAborted();
   const pdf = await document.convert("pdf", {

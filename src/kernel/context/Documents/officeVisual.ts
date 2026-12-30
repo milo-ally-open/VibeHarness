@@ -3,7 +3,7 @@ import type { ImageAttachment } from "@vibeharness/sdk";
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import { unzipSync } from "fflate";
-import { validateZipSize } from "./officeDocument.js";
+import { validateZipSize, type OfficeDocumentCache } from "./officeDocument.js";
 
 const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -26,13 +26,13 @@ export async function readOfficeImages(file: string, signal?: AbortSignal, maxIm
 }
 
 export async function readOfficeImagesBytes(bytes: Uint8Array, signal?: AbortSignal, maxImages = MAX_IMAGES,
-  imageNames?: ReadonlySet<string>): Promise<{
+  imageNames?: ReadonlySet<string>, cache?: OfficeDocumentCache): Promise<{
   readonly images: readonly ImageAttachment[];
   readonly skipped: number;
 }> {
   if (bytes.byteLength > MAX_DOCUMENT_BYTES) throw new RangeError("Office document exceeds the visual extraction limit.");
   signal?.throwIfAborted();
-  validateZipSize(bytes);
+  validateZipSize(bytes, cache);
   const entries: string[] = [];
   unzipSync(bytes, { filter(entry) {
     if (/^(?:(?:word|ppt|xl)\/media|Pictures)\/[^/]+$/i.test(entry.name)
