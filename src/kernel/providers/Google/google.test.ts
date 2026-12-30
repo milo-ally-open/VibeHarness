@@ -167,4 +167,7 @@ test("GoogleProvider ignores invalid API token limits and uses curated model met
     contextWindow: 2_000_000,
     maxOutputTokens: 65_536,
   });
+  const unknown = await provider.resolveModel("gemini-unlisted-model");
+  expect(unknown).not.toHaveProperty("contextWindow");
+  expect(unknown).not.toHaveProperty("maxOutputTokens");
 });

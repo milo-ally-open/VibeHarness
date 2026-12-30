@@ -132,4 +132,8 @@ test("AnthropicProvider ignores invalid token limits and avoids inventing metada
   const unknown = models.find((model) => model.id === "claude-custom-model");
   expect(unknown?.contextWindow).toBeUndefined();
   expect(unknown?.maxOutputTokens).toBeUndefined();
+
+  const unlisted = await provider.resolveModel("claude-unlisted-model");
+  expect(unlisted).not.toHaveProperty("contextWindow");
+  expect(unlisted).not.toHaveProperty("maxOutputTokens");
 });

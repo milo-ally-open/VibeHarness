@@ -536,8 +536,6 @@ export class GoogleProvider implements GoogleModelProvider {
       id: modelId,
       displayName: modelId,
       provider: this.id,
-      contextWindow: 1_000_000,
-      maxOutputTokens: 65_536,
       supportsTools: true,
       vision: true,
       ...resolveModelReasoningCapabilities(modelId),

@@ -512,8 +512,6 @@ export class AnthropicProvider implements AnthropicModelProvider {
       id: modelId,
       displayName: modelId,
       provider: this.id,
-      contextWindow: 200_000,
-      maxOutputTokens: 16_384,
       supportsTools: true,
       vision: true,
       ...resolveModelReasoningCapabilities(modelId),
