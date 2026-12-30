@@ -74,6 +74,28 @@ test("OpenAI Responses search rejects empty queries and unusable sources", async
     .rejects.toThrow("provider failure");
 });
 
+test("OpenAI Responses search bounds cached token buckets by the inclusive input total", async () => {
+  const result = await openAIWebSearch("access-token", "gpt-test", "query", {}, async () =>
+    responseStream({
+      type: "response.completed",
+      response: {
+        output: [{ type: "web_search_call", action: { sources: [{ url: "https://example.com/a" }] } }],
+        usage: {
+          input_tokens: 4,
+          output_tokens: 1.5,
+          input_tokens_details: { cached_tokens: 9, cache_write_tokens: 8 },
+        },
+      },
+    }));
+
+  expect(result.usage).toEqual({
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 4,
+    cacheWriteTokens: 0,
+  });
+});
+
 function responseStream(...events: readonly Record<string, unknown>[]): Response {
   const body = [...events.map((event) => `data: ${JSON.stringify(event)}\n\n`), "data: [DONE]\n\n"].join("");
   return new Response(body, { headers: { "content-type": "text/event-stream" } });

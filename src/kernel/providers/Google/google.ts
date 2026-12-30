@@ -26,6 +26,7 @@ import {
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { providerStreamError } from "../Stream/providerStreamError.js";
+import { normalizeInclusiveInputUsage, readTokenCount, sumTokenCounts } from "../usage.js";
 
 const configSchema = z.object({
   appName: z.string().min(1).default("VibeHarness"),
@@ -277,14 +278,11 @@ function buildThinkingConfig(model: string, effort: string | undefined): Record<
 
 function parseUsage(value: unknown): Usage | undefined {
   if (!isRecord(value)) return undefined;
-  const promptTokens = typeof value.promptTokenCount === "number" ? value.promptTokenCount : 0;
-  const candidateTokens = typeof value.candidatesTokenCount === "number" ? value.candidatesTokenCount : 0;
-  const thoughtTokens = typeof value.thoughtsTokenCount === "number" ? value.thoughtsTokenCount : 0;
-  const cacheReadTokens = typeof value.cachedContentTokenCount === "number" ? value.cachedContentTokenCount : undefined;
+  const candidateTokens = readTokenCount(value.candidatesTokenCount) ?? 0;
+  const thoughtTokens = readTokenCount(value.thoughtsTokenCount) ?? 0;
   return {
-    inputTokens: Math.max(0, promptTokens - (cacheReadTokens ?? 0)),
-    outputTokens: candidateTokens + thoughtTokens,
-    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...normalizeInclusiveInputUsage(value.promptTokenCount, value.cachedContentTokenCount),
+    outputTokens: sumTokenCounts(candidateTokens, thoughtTokens),
   };
 }
 

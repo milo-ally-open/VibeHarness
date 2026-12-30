@@ -16,6 +16,7 @@ import { withUnavailableImages } from "../imageAvailability.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { providerResponseError, providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
+import { normalizeInclusiveInputUsage, readTokenCount } from "../usage.js";
 import {
   readProviderModelReasoningCapabilities,
   resolveModelReasoningCapabilities,
@@ -165,18 +166,9 @@ function modelInfo(provider: ConfiguredProvider, modelId: string): ModelInfo {
 function usage(value: unknown): Usage | undefined {
   if (!isRecord(value)) return undefined;
   const details = isRecord(value.input_tokens_details) ? value.input_tokens_details : undefined;
-  const inputTokens = typeof value.input_tokens === "number" ? value.input_tokens : 0;
-  const cacheReadTokens = typeof details?.cached_tokens === "number"
-    ? details.cached_tokens
-    : 0;
-  const cacheWriteTokens = typeof details?.cache_write_tokens === "number"
-    ? details.cache_write_tokens
-    : 0;
   return {
-    inputTokens: Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens),
-    outputTokens: typeof value.output_tokens === "number" ? value.output_tokens : 0,
-    ...(typeof details?.cached_tokens === "number" ? { cacheReadTokens } : {}),
-    ...(typeof details?.cache_write_tokens === "number" ? { cacheWriteTokens } : {}),
+    ...normalizeInclusiveInputUsage(value.input_tokens, details?.cached_tokens, details?.cache_write_tokens),
+    outputTokens: readTokenCount(value.output_tokens) ?? 0,
   };
 }
 

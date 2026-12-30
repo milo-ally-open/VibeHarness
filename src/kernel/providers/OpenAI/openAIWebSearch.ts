@@ -6,6 +6,7 @@ import {
   type WebSearchSource,
 } from "../webSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
+import { normalizeInclusiveInputUsage, readTokenCount } from "../usage.js";
 
 const RESPONSES_ENDPOINT = "https://api.openai.com/v1/responses";
 
@@ -74,24 +75,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseOpenAIUsage(value: unknown): WebSearchResult["usage"] {
   const record = asRecord(value);
   const rawUsage = asRecord(record?.usage);
-  if (typeof rawUsage?.input_tokens !== "number"
-    || !Number.isFinite(rawUsage.input_tokens)
-    || typeof rawUsage.output_tokens !== "number"
-    || !Number.isFinite(rawUsage.output_tokens)) return undefined;
+  if (!rawUsage) return undefined;
   const details = asRecord(rawUsage.input_tokens_details);
-  const cacheReadTokens = typeof details?.cached_tokens === "number"
-    && Number.isFinite(details.cached_tokens)
-    ? Math.max(0, details.cached_tokens)
-    : 0;
-  const cacheWriteTokens = typeof details?.cache_write_tokens === "number"
-    && Number.isFinite(details.cache_write_tokens)
-    ? Math.max(0, details.cache_write_tokens)
-    : 0;
   return {
-    inputTokens: Math.max(0, rawUsage.input_tokens - cacheReadTokens - cacheWriteTokens),
-    outputTokens: Math.max(0, rawUsage.output_tokens),
-    ...(typeof details?.cached_tokens === "number" ? { cacheReadTokens } : {}),
-    ...(typeof details?.cache_write_tokens === "number" ? { cacheWriteTokens } : {}),
+    ...normalizeInclusiveInputUsage(rawUsage.input_tokens, details?.cached_tokens, details?.cache_write_tokens),
+    outputTokens: readTokenCount(rawUsage.output_tokens) ?? 0,
   };
 }
 

@@ -29,6 +29,7 @@ import { providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 import { withUnavailableImages } from "../imageAvailability.js";
+import { readTokenCount } from "../usage.js";
 
 const configSchema = z.object({
   apiKey: z.string().min(1).optional(),
@@ -243,14 +244,10 @@ function providerError(status: number, message: string): ProviderError {
 
 function parseUsage(value: unknown): Usage | undefined {
   if (!isRecord(value)) return undefined;
-  const inputTokens = typeof value.input_tokens === "number" ? value.input_tokens : 0;
-  const outputTokens = typeof value.output_tokens === "number" ? value.output_tokens : 0;
-  const cacheReadTokens = typeof value.cache_read_input_tokens === "number"
-    ? value.cache_read_input_tokens
-    : undefined;
-  const cacheWriteTokens = typeof value.cache_creation_input_tokens === "number"
-    ? value.cache_creation_input_tokens
-    : undefined;
+  const inputTokens = readTokenCount(value.input_tokens) ?? 0;
+  const outputTokens = readTokenCount(value.output_tokens) ?? 0;
+  const cacheReadTokens = readTokenCount(value.cache_read_input_tokens);
+  const cacheWriteTokens = readTokenCount(value.cache_creation_input_tokens);
   return {
     inputTokens,
     outputTokens,

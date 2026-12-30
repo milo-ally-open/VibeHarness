@@ -23,6 +23,7 @@ import { openAIWebSearch } from "./openAIWebSearch.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { providerResponseError, providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
+import { normalizeInclusiveInputUsage, readTokenCount } from "../usage.js";
 import {
   readProviderModelReasoningCapabilities,
   resolveModelReasoningCapabilities,
@@ -53,18 +54,9 @@ function responseUsage(value: unknown): Usage | undefined {
   const details = isRecord(value.input_tokens_details)
     ? value.input_tokens_details
     : undefined;
-  const inputTokens = value.input_tokens;
-  const cacheReadTokens = typeof details?.cached_tokens === "number"
-    ? details.cached_tokens
-    : 0;
-  const cacheWriteTokens = typeof details?.cache_write_tokens === "number"
-    ? details.cache_write_tokens
-    : 0;
   return {
-    inputTokens: Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens),
-    outputTokens: value.output_tokens,
-    ...(typeof details?.cached_tokens === "number" ? { cacheReadTokens } : {}),
-    ...(typeof details?.cache_write_tokens === "number" ? { cacheWriteTokens } : {}),
+    ...normalizeInclusiveInputUsage(value.input_tokens, details?.cached_tokens, details?.cache_write_tokens),
+    outputTokens: readTokenCount(value.output_tokens) ?? 0,
   };
 }
 

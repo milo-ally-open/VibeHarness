@@ -26,6 +26,7 @@ import {
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
 import { providerStreamError } from "../Stream/providerStreamError.js";
+import { readTokenCount } from "../usage.js";
 import { readProviderTokenLimit } from "../modelCapabilities.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 
@@ -251,18 +252,10 @@ function toMessages(
 
 function parseUsage(value: unknown): Partial<Usage> | undefined {
   if (!isRecord(value)) return undefined;
-  const inputTokens = typeof value.input_tokens === "number" && Number.isFinite(value.input_tokens)
-    ? Math.max(0, value.input_tokens)
-    : undefined;
-  const outputTokens = typeof value.output_tokens === "number" && Number.isFinite(value.output_tokens)
-    ? Math.max(0, value.output_tokens)
-    : undefined;
-  const cacheReadTokens = typeof value.cache_read_input_tokens === "number" && Number.isFinite(value.cache_read_input_tokens)
-    ? Math.max(0, value.cache_read_input_tokens)
-    : undefined;
-  const cacheWriteTokens = typeof value.cache_creation_input_tokens === "number" && Number.isFinite(value.cache_creation_input_tokens)
-    ? Math.max(0, value.cache_creation_input_tokens)
-    : undefined;
+  const inputTokens = readTokenCount(value.input_tokens);
+  const outputTokens = readTokenCount(value.output_tokens);
+  const cacheReadTokens = readTokenCount(value.cache_read_input_tokens);
+  const cacheWriteTokens = readTokenCount(value.cache_creation_input_tokens);
   return {
     ...(inputTokens === undefined ? {} : { inputTokens }),
     ...(outputTokens === undefined ? {} : { outputTokens }),
