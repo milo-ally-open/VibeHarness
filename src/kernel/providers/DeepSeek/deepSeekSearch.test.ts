@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ProviderError } from "@vibeharness/sdk";
 import { deepSeekWebSearch } from "./deepSeekSearch.js";
 
 test("DeepSeek search uses the configured key and preserves the original question", async () => {
@@ -54,4 +55,19 @@ test("DeepSeek search rejects missing credentials and empty queries", async () =
   await expect(deepSeekWebSearch("key", "  ")).rejects.toThrow(/non-empty/);
   await expect(deepSeekWebSearch("key", "q".repeat(129)))
     .rejects.toThrow(/128 characters or fewer/);
+});
+
+test("DeepSeek search preserves insufficient-balance errors as non-retryable quota failures", async () => {
+  let failure: unknown;
+  try {
+    await deepSeekWebSearch("test-key", "release notes", {}, async () => Response.json({ error: {
+      message: "Account balance is empty.",
+    } }, { status: 402 }));
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "quota", status: 402, message: "Account balance is empty." });
+  expect((failure as ProviderError).retryable).toBe(false);
 });

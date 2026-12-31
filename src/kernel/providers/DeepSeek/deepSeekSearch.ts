@@ -4,6 +4,7 @@ import {
   type WebSearchOptions,
   type WebSearchResult,
 } from "../webSearch.js";
+import { providerResponseError } from "../Stream/providerStreamError.js";
 
 const SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search";
 
@@ -35,9 +36,20 @@ export async function deepSeekWebSearch(
     }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   });
-  const payload = await response.json().catch(() => undefined) as unknown;
+  const responseBody = await response.text().catch(() => "");
+  let payload: unknown;
+  try {
+    payload = JSON.parse(responseBody) as unknown;
+  } catch {
+    payload = undefined;
+  }
   if (!response.ok) {
-    throw new Error(`DeepSeek web search failed (HTTP ${response.status}).`);
+    throw providerResponseError(
+      "deepseek",
+      response.status,
+      responseBody,
+      `DeepSeek web search failed (HTTP ${response.status}).`,
+    );
   }
   const record = asRecord(payload);
   if (!record) throw new Error("DeepSeek web search returned an invalid response.");

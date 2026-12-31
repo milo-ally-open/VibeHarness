@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { ProviderError } from "@vibeharness/sdk";
 import { providerResponseError, providerStreamError } from "./providerStreamError.js";
 
-test("normalizes Google, Anthropic, and OpenAI stream error envelopes", () => {
+test("normalizes Google, Anthropic, OpenAI, and DeepSeek stream error envelopes", () => {
   const cases = [
     ["google", { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded." }, "rate_limit", 429],
     ["google", { status: "UNAVAILABLE", message: "Try again later." }, "server", 503],
@@ -11,6 +11,7 @@ test("normalizes Google, Anthropic, and OpenAI stream error envelopes", () => {
     ["openai", { code: "rate_limit_exceeded", message: "Rate limit reached." }, "rate_limit", 429],
     ["openai", { code: "insufficient_quota", message: "Your account has no remaining quota." }, "quota", 429],
     ["openai", { code: "context_length_exceeded", message: "Input exceeds the context window." }, "overflow", 400],
+    ["deepseek", { type: "rate_limit_error", message: "Too many requests." }, "rate_limit", 429],
   ] as const;
 
   for (const [source, envelope, kind, status] of cases) {
@@ -29,6 +30,17 @@ test("preserves OpenAI insufficient-quota codes in HTTP error responses", () => 
     "OpenAI request failed.",
   );
   expect(error).toMatchObject({ kind: "quota", status: 429, message: "Billing limit reached." });
+  expect(error.retryable).toBe(false);
+});
+
+test("classifies DeepSeek insufficient balance as a non-retryable quota error", () => {
+  const error = providerResponseError(
+    "deepseek",
+    402,
+    JSON.stringify({ error: { message: "Account balance is empty." } }),
+    "DeepSeek request failed (402).",
+  );
+  expect(error).toMatchObject({ kind: "quota", status: 402, message: "Account balance is empty." });
   expect(error.retryable).toBe(false);
 });
 

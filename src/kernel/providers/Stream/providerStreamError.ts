@@ -1,6 +1,6 @@
 import { isContextOverflowError, ProviderError, type ProviderErrorKind } from "@vibeharness/sdk";
 
-export type ProviderStreamErrorSource = "google" | "anthropic" | "openai";
+export type ProviderStreamErrorSource = "google" | "anthropic" | "openai" | "deepseek";
 
 const STATUS_BY_PROVIDER_CODE: Readonly<Record<ProviderStreamErrorSource, Readonly<Record<string, number>>>> = {
   google: {
@@ -40,6 +40,9 @@ const STATUS_BY_PROVIDER_CODE: Readonly<Record<ProviderStreamErrorSource, Readon
     invalid_api_key: 401,
     permission_error: 403,
     model_not_found: 404,
+  },
+  deepseek: {
+    rate_limit_error: 429,
   },
 };
 
@@ -81,7 +84,10 @@ export function providerStreamError(
       : (typeof record?.code === "string" ? record.code : typeof record?.type === "string" ? record.type : "");
   const mappedStatus = STATUS_BY_PROVIDER_CODE[source][providerCode];
   const status = directStatus ?? mappedStatus;
-  const codeKind = source === "openai" && providerCode === "insufficient_quota" ? "quota" : undefined;
+  const codeKind = (source === "openai" && providerCode === "insufficient_quota")
+    || (source === "deepseek" && directStatus === 402)
+    ? "quota"
+    : undefined;
   const kind = codeKind ?? (status === undefined
     ? isContextOverflowError(`${providerCode} ${message}`) ? "overflow" : "unknown"
     : kindForStatus(status, `${providerCode} ${message}`));

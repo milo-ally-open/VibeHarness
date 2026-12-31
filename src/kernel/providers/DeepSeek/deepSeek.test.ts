@@ -465,3 +465,27 @@ test("classifies DeepSeek Messages rate-limit SSE errors as retryable", async ()
   expect(failure).toBeInstanceOf(ProviderError);
   expect(failure).toMatchObject({ kind: "rate_limit", status: 429 });
 });
+
+test("classifies DeepSeek Messages insufficient balance HTTP errors as quota", async () => {
+  const provider = new DeepSeekProvider({
+    apiKey: "test-key",
+    baseUrl: "https://api.deepseek.com/anthropic",
+    model: "deepseek-flash",
+  }, async () => Response.json({ error: {
+    message: "Account balance is empty.",
+  } }, { status: 402 }));
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({
+      model: "deepseek-flash",
+      messages: [{ role: "user", content: "hi" }],
+    })) {}
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "quota", status: 402, message: "Account balance is empty." });
+  expect((failure as ProviderError).retryable).toBe(false);
+});

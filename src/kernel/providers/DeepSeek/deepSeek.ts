@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import {
   createServiceToken,
   definePlugin,
-  isContextOverflowError,
   ProviderError,
   type ConversationMessage,
   type ModelEvent,
@@ -25,7 +24,7 @@ import {
   type BuiltInAccountProfile,
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
-import { providerStreamError } from "../Stream/providerStreamError.js";
+import { providerResponseError, providerStreamError } from "../Stream/providerStreamError.js";
 import { parseCompleteToolArguments } from "../Stream/toolArguments.js";
 import type { WebSearchOptions, WebSearchResult } from "../webSearch.js";
 import { withUnavailableImages } from "../imageAvailability.js";
@@ -226,22 +225,6 @@ function toMessages(
   return { system, messages: output };
 }
 
-function providerError(status: number, message: string): ProviderError {
-  const overflowMessage = isContextOverflowError(message);
-  const kind = status === 413 || (status === 400 && overflowMessage)
-    ? "overflow"
-    : status === 401 || status === 403
-      ? "auth"
-      : status === 408
-        ? "timeout"
-        : status === 429
-          ? "rate_limit"
-          : status >= 500
-            ? "server"
-            : "invalid_request";
-  return new ProviderError(kind, message, { status });
-}
-
 function parseUsage(value: unknown): Usage | undefined {
   if (!isRecord(value)) return undefined;
   const inputTokens = readTokenCount(value.input_tokens) ?? 0;
@@ -435,9 +418,11 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     });
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw providerError(
+      throw providerResponseError(
+        "deepseek",
         response.status,
-        `DeepSeek Messages request failed (${response.status}): ${detail.slice(0, 1_000)}`,
+        detail,
+        `DeepSeek Messages request failed (${response.status}).`,
       );
     }
     if (!response.body) throw new ProviderError("network", "DeepSeek Messages returned no event stream.");
@@ -454,7 +439,7 @@ export class DeepSeekProvider implements DeepSeekModelProvider {
     })) {
       const type = event.type;
       if (type === "error") {
-        throw providerStreamError("anthropic", event.error, "DeepSeek Messages stream failed.");
+        throw providerStreamError("deepseek", event.error, "DeepSeek Messages stream failed.");
       }
       if (type === "message_start" && isRecord(event.message)) {
         // DeepSeek's message_delta usage is the final billed total. message_start reports
