@@ -56,6 +56,27 @@ function httpStatus(value: unknown): number | undefined {
     : undefined;
 }
 
+function isGoogleDailyQuotaFailure(error: Record<string, unknown> | undefined): boolean {
+  if (!Array.isArray(error?.details)) return false;
+  return error.details.some((detail) => {
+    if (!isRecord(detail) || typeof detail["@type"] !== "string"
+      || !detail["@type"].endsWith("google.rpc.QuotaFailure")
+      || !Array.isArray(detail.violations)) return false;
+    return detail.violations.some((violation) => {
+      if (!isRecord(violation)) return false;
+      const quotaId = typeof violation.quotaId === "string"
+        ? violation.quotaId
+        : typeof violation.quota_id === "string" ? violation.quota_id : "";
+      const quotaMetric = typeof violation.quotaMetric === "string"
+        ? violation.quotaMetric
+        : typeof violation.quota_metric === "string" ? violation.quota_metric : "";
+      const identifiers = `${quotaId} ${quotaMetric}`.toLowerCase().replace(/[^a-z0-9]/gu, "");
+      return identifiers.includes("perday")
+        && (identifiers.includes("request") || identifiers.includes("token"));
+    });
+  });
+}
+
 function kindForStatus(status: number, message: string): ProviderErrorKind {
   if (status === 413 || (status === 400 && isContextOverflowError(message))) return "overflow";
   if (status === 401 || status === 403) return "auth";
@@ -87,6 +108,8 @@ export function providerStreamError(
   const codeKind = (source === "openai" && providerCode === "insufficient_quota")
     || (source === "deepseek" && directStatus === 402)
     ? "quota"
+    : source === "google" && status === 429 && isGoogleDailyQuotaFailure(record)
+      ? "quota"
     : undefined;
   const kind = codeKind ?? (status === undefined
     ? isContextOverflowError(`${providerCode} ${message}`) ? "overflow" : "unknown"

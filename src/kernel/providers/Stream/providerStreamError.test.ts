@@ -33,6 +33,50 @@ test("preserves OpenAI insufficient-quota codes in HTTP error responses", () => 
   expect(error.retryable).toBe(false);
 });
 
+test("classifies explicit Google daily request quotas as non-retryable while preserving transient limits", () => {
+  const dailyQuotaFailure = {
+    "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+    violations: [{
+      quotaId: "GenerateRequestsPerDayPerProjectPerModel",
+      quotaMetric: "generativelanguage.googleapis.com/generate_content_requests",
+    }],
+  };
+  const daily = providerStreamError("google", {
+    code: 429,
+    status: "RESOURCE_EXHAUSTED",
+    message: "Quota exceeded.",
+    details: [dailyQuotaFailure],
+  }, "Google Gemini stream failed.");
+  expect(daily).toMatchObject({ kind: "quota", status: 429 });
+  expect(daily.retryable).toBe(false);
+
+  const perMinute = providerResponseError(
+    "google",
+    429,
+    JSON.stringify({ error: {
+      code: 429,
+      status: "RESOURCE_EXHAUSTED",
+      message: "Quota exceeded.",
+      details: [{
+        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+        violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel" }],
+      }],
+    } }),
+    "Google Gemini request failed.",
+  );
+  expect(perMinute).toMatchObject({ kind: "rate_limit", status: 429 });
+  expect(perMinute.retryable).toBe(true);
+
+  const unspecified = providerStreamError("google", {
+    code: 429,
+    status: "RESOURCE_EXHAUSTED",
+    message: "Resource exhausted.",
+    details: [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ description: "Daily limit exceeded." }] }],
+  }, "Google Gemini stream failed.");
+  expect(unspecified).toMatchObject({ kind: "rate_limit", status: 429 });
+  expect(unspecified.retryable).toBe(true);
+});
+
 test("classifies DeepSeek insufficient balance as a non-retryable quota error", () => {
   const error = providerResponseError(
     "deepseek",

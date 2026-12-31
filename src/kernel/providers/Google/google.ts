@@ -25,7 +25,7 @@ import {
   type BuiltInAccountProfile,
 } from "../builtInProvider.js";
 import { readSseEvents } from "../Stream/sse.js";
-import { providerStreamError } from "../Stream/providerStreamError.js";
+import { providerResponseError, providerStreamError } from "../Stream/providerStreamError.js";
 import { normalizeInclusiveInputUsage, readTokenCount, sumTokenCounts } from "../usage.js";
 
 const configSchema = z.object({
@@ -600,10 +600,17 @@ export class GoogleProvider implements GoogleModelProvider {
     });
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      throw providerError(
+      const prefix = `Google Gemini request failed (${response.status}, model=${model}, project=${projectId ?? "none"})`;
+      const normalized = providerResponseError(
+        "google",
         response.status,
-        `Google Gemini request failed (${response.status}, model=${model}, project=${projectId ?? "none"}): ${detail.slice(0, 1_000)}`,
+        detail,
+        prefix,
       );
+      const message = normalized.message.startsWith(prefix) ? normalized.message : `${prefix}: ${normalized.message}`;
+      throw new ProviderError(normalized.kind, message, {
+        ...(normalized.status === undefined ? {} : { status: normalized.status }),
+      });
     }
     if (!response.body) throw new ProviderError("network", "Google Gemini returned no event stream.");
 

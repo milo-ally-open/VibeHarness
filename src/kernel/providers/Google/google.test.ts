@@ -122,6 +122,16 @@ test("GoogleProvider classifies structured SSE errors by their HTTP status", asy
 
   for (const scenario of [
     { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded.", kind: "rate_limit" },
+    {
+      code: 429,
+      status: "RESOURCE_EXHAUSTED",
+      message: "Daily quota exceeded.",
+      details: [{
+        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+        violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel" }],
+      }],
+      kind: "quota",
+    },
     { code: 503, status: "UNAVAILABLE", message: "Service temporarily unavailable.", kind: "server" },
     { code: 400, status: "INVALID_ARGUMENT", message: "Prompt is invalid.", kind: "invalid_request" },
   ] as const) {
@@ -145,7 +155,43 @@ test("GoogleProvider classifies structured SSE errors by their HTTP status", asy
 
     expect(failure).toBeInstanceOf(ProviderError);
     expect(failure).toMatchObject({ kind: scenario.kind, status: scenario.code });
+    expect((failure as ProviderError).retryable).toBe(scenario.kind === "rate_limit");
   }
+});
+
+test("GoogleProvider classifies HTTP daily quota details as non-retryable", async () => {
+  process.env.VIBEHARNESS_CREDENTIALS_KEY = "c".repeat(64);
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-google-http-quota-"));
+  directories.push(directory);
+  const provider = new GoogleProvider({ credentialsPath: join(directory, "google.enc") }, async () => Response.json({
+    error: {
+      code: 429,
+      status: "RESOURCE_EXHAUSTED",
+      message: "Quota exceeded.",
+      details: [{
+        "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+        violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel" }],
+      }],
+    },
+  }, { status: 429 }));
+  await provider.setApiKey("AIza-test-key");
+
+  let failure: unknown;
+  try {
+    for await (const _event of provider.generate({
+      model: "gemini-4-neon",
+      messages: [{ role: "user", content: "hi" }],
+    })) {
+      // The HTTP quota response should fail before an event stream is opened.
+    }
+  } catch (error) {
+    failure = error;
+  }
+
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect(failure).toMatchObject({ kind: "quota", status: 429 });
+  expect((failure as ProviderError).retryable).toBe(false);
+  expect((failure as Error).message).toContain("model=gemini-4-neon");
 });
 
 test("GoogleProvider ignores invalid API token limits and uses curated model metadata", async () => {
