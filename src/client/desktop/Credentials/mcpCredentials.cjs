@@ -23,6 +23,18 @@ async function readMcpCredentials(filePath, keyValue) {
   ));
 }
 
+async function readMcpCredentialsForStartup(filePath, keyValue, logger = console) {
+  try {
+    return await readMcpCredentials(filePath, keyValue);
+  } catch (error) {
+    logger.warn(
+      "Saved MCP credentials could not be unlocked. Starting VibeHarness without those credentials and preserving the encrypted file.",
+      error,
+    );
+    return {};
+  }
+}
+
 async function updateMcpCredentials(filePath, updates, keyValue) {
   if (!updates || typeof updates !== "object" || Array.isArray(updates)) {
     throw new TypeError("MCP credentials must be an object.");
@@ -89,4 +101,4 @@ function credentialsKey(value) {
   return Buffer.from(value, "hex");
 }
 
-module.exports = { isMcpCredentialName, readMcpCredentials, updateMcpCredentials };
+module.exports = { isMcpCredentialName, readMcpCredentials, readMcpCredentialsForStartup, updateMcpCredentials };

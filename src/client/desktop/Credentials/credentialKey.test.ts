@@ -20,6 +20,8 @@ const { createTrustedAgentEnvironment, ensureCredentialsKey } = require("./crede
     keyPath: string;
     platform?: string;
     environment?: Record<string, string | undefined>;
+    retryDelays?: number[];
+    wait?: (milliseconds: number) => Promise<void>;
   }): Promise<string>;
 };
 
@@ -85,6 +87,35 @@ test("honors a host-provided key and fails clearly when secure storage is unavai
     keyPath: "unused",
     environment: {},
   })).rejects.toThrow("Secure credential storage is unavailable.");
+});
+
+test("retries a temporarily unavailable system credential store before creating the key", async () => {
+  let availabilityChecks = 0;
+  let waited = 0;
+  const environment: Record<string, string | undefined> = {};
+  const safeStorage = {
+    isAsyncEncryptionAvailable: async () => ++availabilityChecks >= 3,
+    encryptStringAsync: async (value: string) => Buffer.from(`protected:${value}`),
+    decryptStringAsync: async (value: Buffer) => ({
+      result: value.toString("utf8").replace(/^protected:/, ""),
+      shouldReEncrypt: false,
+    }),
+  };
+  const directory = await mkdtemp(join(tmpdir(), "vibeharness-credential-key-retry-"));
+  directories.push(directory);
+
+  const key = await ensureCredentialsKey({
+    safeStorage,
+    keyPath: join(directory, "credential-key.enc"),
+    environment,
+    retryDelays: [10, 20, 30],
+    wait: async (milliseconds) => { waited += milliseconds; },
+  });
+
+  expect(key).toMatch(/^[\da-f]{64}$/i);
+  expect(availabilityChecks).toBe(3);
+  expect(waited).toBe(30);
+  expect(environment.VIBEHARNESS_CREDENTIALS_KEY).toBe(key);
 });
 
 test("refuses Electron's unprotected Linux fallback backend", async () => {

@@ -3,8 +3,13 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const { readMcpCredentials, updateMcpCredentials } = require("./mcpCredentials.cjs") as {
+const { readMcpCredentials, readMcpCredentialsForStartup, updateMcpCredentials } = require("./mcpCredentials.cjs") as {
   readMcpCredentials(path: string, key: string): Promise<Record<string, string>>;
+  readMcpCredentialsForStartup(
+    path: string,
+    key: string | undefined,
+    logger?: { warn(...args: unknown[]): void },
+  ): Promise<Record<string, string>>;
   updateMcpCredentials(path: string, updates: Record<string, string | null>, key: string): Promise<void>;
 };
 
@@ -29,6 +34,22 @@ test("MCP credentials are encrypted at rest and can be removed", async () => {
 
   await updateMcpCredentials(path, { SERVICE_ACCESS_TOKEN: null }, key);
   expect(await readMcpCredentials(path, key)).toEqual({});
+});
+
+test("unavailable saved MCP credentials do not block desktop startup or overwrite encrypted data", async () => {
+  const root = await mkdtemp(join(tmpdir(), "vibeharness-mcp-startup-"));
+  roots.push(root);
+  const path = join(root, "mcp-credentials.enc");
+  await updateMcpCredentials(path, { SERVICE_ACCESS_TOKEN: "preserved-token" }, key);
+  const before = await readFile(path, "utf8");
+  const warnings: unknown[][] = [];
+  const logger = { warn: (...args: unknown[]) => warnings.push(args) };
+
+  await expect(readMcpCredentialsForStartup(path, undefined, logger)).resolves.toEqual({});
+
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]?.[0]).toContain("preserving the encrypted file");
+  expect(await readFile(path, "utf8")).toBe(before);
 });
 
 test("MCP credential storage supports arbitrary MCP variables but blocks process controls", async () => {

@@ -9,7 +9,21 @@ async function ensureCredentialsKey(options) {
   }
 
   const { safeStorage, keyPath } = options;
-  if (!await safeStorage.isAsyncEncryptionAvailable()) {
+  const wait = options.wait || ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  const retryDelays = options.retryDelays || [100, 250, 500];
+  let available = false;
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    try {
+      if (await safeStorage.isAsyncEncryptionAvailable()) {
+        available = true;
+        break;
+      }
+    } catch (error) {
+      if (attempt === retryDelays.length) throw error;
+    }
+    if (attempt < retryDelays.length) await wait(retryDelays[attempt]);
+  }
+  if (!available) {
     throw new Error(
       "Secure credential storage is unavailable. Unlock the system keychain or set VIBEHARNESS_CREDENTIALS_KEY.",
     );

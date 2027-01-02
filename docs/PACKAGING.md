@@ -8,8 +8,8 @@
 
 Windows 构建使用非固实 7z 快速压缩，安装时由 Inno Setup 解包并记录卸载文件。应用输入未变化时，修改安装器可复用 Electron 暂存目录和经 SHA256 校验的归档。完整安装包未变化时可直接复用安装包。首次构建仍需读取全部依赖文件，安装耗时也受磁盘和实时安全扫描影响。
 
-首次打包需要联网下载并校验固定版本的工具运行时和打包工具。下载和构建缓存保存在 `build/`，详细日志保存在 `build/logs/`。后续构建复用未变化的 GUI 和安装包，并增量检查 TypeScript。Windows 默认使用无损 ZIP 快速压缩，可通过 `ELECTRON_BUILDER_COMPRESSION_LEVEL` 调整，发布时可选择更高等级以减小体积。完整打包结束后会检查包内文件，并在匹配的平台上运行内置运行时和服务的冒烟测试。手动修改 `node_modules` 或运行时缓存时，使用 `VIBEHARNESS_DISABLE_PACKAGE_CACHE=1` 强制重新打包。
+首次打包需要联网下载并校验固定版本的工具运行时和打包工具。下载和构建缓存保存在 `build/`，详细日志保存在 `build/logs/`。后续构建复用未变化的 GUI 和安装包，并增量检查 TypeScript。Windows 默认使用无损 ZIP 快速压缩，可通过 `ELECTRON_BUILDER_COMPRESSION_LEVEL` 调整，发布时可选择更高等级以减小体积。完整打包结束后会检查包内文件，并在匹配的平台上运行内置运行时和服务的冒烟测试。`bun run package:win` 还会尝试在隔离数据目录启动打包后的 Electron 主程序，检查受保护 MCP 凭据不可用时的恢复行为。如果主机在应用入口执行前触发 Electron 原生 V8 异常，该项会记录为跳过，不代表桌面界面启动已通过。手动修改 `node_modules` 或运行时缓存时，使用 `VIBEHARNESS_DISABLE_PACKAGE_CACHE=1` 强制重新打包。
 
-Windows 需要系统 .NET Framework 4.x 编译器，可用 `bun run package:win --msi` 额外生成 MSI。Inno 编译器和解包工具从固定版本下载，并在使用前校验 SHA256。安装器默认按当前用户安装，支持选择目录和卸载，也可选择便携安装。使用 `bun run package:win --install-smoke` 会在隔离目录执行便携安装并验证安装后的应用。未配置受信任的代码签名证书时，Windows 可能提示未知发布者。发布版本应配置 electron-builder 签名凭据和 `VIBEHARNESS_INNO_SIGN_COMMAND`，并设置 `VIBEHARNESS_REQUIRE_SIGNING=1`。签名命令使用 Inno SignTool 格式，`$f` 为待签名文件。macOS 公开分发还需配置 Developer ID 签名和公证。
+Windows 需要系统 .NET Framework 4.x 编译器，可用 `bun run package:win --msi` 额外生成 MSI。Inno 编译器和解包工具从固定版本下载，并在使用前校验 SHA256。安装器默认按当前用户安装，支持选择目录和卸载，也可选择便携安装。每次 `bun run package:win` 都会在隔离目录检查长路径和锁定文件拒绝行为，并真实安装、校验便携载荷；这一步会增加数分钟，可用 `--skip-install-smoke` 显式跳过。未配置受信任的代码签名证书时，Windows 可能提示未知发布者。发布版本应配置 electron-builder 签名凭据和 `VIBEHARNESS_INNO_SIGN_COMMAND`，并设置 `VIBEHARNESS_REQUIRE_SIGNING=1`。签名命令使用 Inno SignTool 格式，`$f` 为待签名文件。macOS 公开分发还需配置 Developer ID 签名和公证。
 
 跨平台构建需要目标平台 Bun 和预备好的目标运行时，分别通过 `VIBEHARNESS_PACKAGE_BUN` 和 `VIBEHARNESS_PREBUILT_TOOL_RUNTIMES` 提供。目标架构由 `VIBEHARNESS_PACKAGE_ARCH` 指定。部分安装格式需要在原生平台构建，推荐在对应平台的 CI 执行完整构建与测试。

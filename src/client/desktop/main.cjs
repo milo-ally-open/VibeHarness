@@ -37,7 +37,10 @@ const {
   ensureCredentialsKey,
 } = require("./Credentials/credentialKey.cjs");
 const { isMcpCredentialName } = require("./Credentials/mcpCredentials.cjs");
-const { readMcpCredentials, updateMcpCredentials } = require("./Credentials/mcpCredentials.cjs");
+const {
+  readMcpCredentialsForStartup,
+  updateMcpCredentials,
+} = require("./Credentials/mcpCredentials.cjs");
 const { startWithCachedBundleRecovery } = require("./Workspace/agentServerStartup.cjs");
 const {
   WALLPAPER_EXTENSIONS,
@@ -460,7 +463,7 @@ async function createAgentServer(workspaceIdOrPath) {
   const bun = resolveAgentBunExecutable();
   const entry = path.join(root, "src", "server", "server.ts");
   const port = await availablePort();
-  const mcpCredentials = await readMcpCredentials(
+  const mcpCredentials = await readMcpCredentialsForStartup(
     path.join(app.getPath("userData"), "mcp-credentials.enc"),
     process.env.VIBEHARNESS_CREDENTIALS_KEY,
   );
@@ -1868,7 +1871,7 @@ async function createWindow() {
   });
   mainWindow.once("ready-to-show", () => {
     if (savedBounds.maximized) mainWindow.maximize();
-    mainWindow.show();
+    if (process.env.VIBEHARNESS_STARTUP_SMOKE !== "1") mainWindow.show();
   });
   mainWindow.on("maximize", () => {
     persistCurrentWindowBounds();
@@ -1944,10 +1947,23 @@ app.whenReady().then(async () => {
       await agentServerBoot;
     }
     await createWindow();
+    if (process.env.VIBEHARNESS_STARTUP_SMOKE === "1") {
+      const readyPath = process.env.VIBEHARNESS_STARTUP_SMOKE_READY_FILE;
+      if (!readyPath) throw new Error("VIBEHARNESS_STARTUP_SMOKE_READY_FILE is required for startup verification.");
+      await writeFile(readyPath, "ready\n", "utf8");
+      app.quit();
+      return;
+    }
     prewarmRegisteredWorkspacesInBackground();
   } catch (error) {
     browserHost.stop();
-    dialog.showErrorBox("VibeHarness failed to start", error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    if (process.env.VIBEHARNESS_STARTUP_SMOKE === "1") {
+      console.error(`VibeHarness packaged startup failed: ${message}`, error);
+      process.exitCode = 1;
+    } else {
+      dialog.showErrorBox("VibeHarness failed to start", message);
+    }
     app.quit();
   }
 });

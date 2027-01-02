@@ -47,7 +47,7 @@ async function packageWithLog(
   const dryRun = argv.includes("--dry-run");
   const dirOnly = argv.includes("--dir");
   const includeMsi = argv.includes("--msi");
-  const installSmoke = argv.includes("--install-smoke");
+  const installSmoke = platform === "win" && !dirOnly && !argv.includes("--skip-install-smoke");
   const skipBuild = argv.includes("--skip-build");
 
   if (!skipBuild && !dryRun) {
@@ -184,6 +184,13 @@ async function packageWithLog(
     await log.run("Package verification", process.execPath, [
       "./scripts/package/verifyDesktopPackage.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers", platform, targetArch,
     ], { cwd: projectRoot });
+    if (platform === "win" && targetPlatform === process.platform && targetArch === process.arch) {
+      const unpackedDirectory = targetArch === "arm64" ? "win-arm64-unpacked" : "win-unpacked";
+      await log.run("Packaged desktop startup verification", process.execPath, [
+        "./scripts/package/win/startupSmoke.ts",
+        join(outputDirectory, unpackedDirectory, "VibeHarness.exe"),
+      ], { cwd: projectRoot });
+    }
     await log.run("Installer verification", process.execPath, [
       "./scripts/package/verifyInstaller.ts", process.env.VIBEHARNESS_PACKAGE_OUTPUT ?? "dist/installers", platform,
     ], { cwd: projectRoot });
